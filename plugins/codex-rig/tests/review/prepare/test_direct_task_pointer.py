@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
 from pathlib import Path
 
 import pytest
 from _artifact_files import read_json, read_jsonl
+from _platform import FILE_SYMLINKS_AVAILABLE
 from test_review_direct import (
     _assemble_direct,
     _complete_direct_retry,
@@ -98,6 +100,138 @@ def test_dispatch_rejects_changed_frozen_task(direct_run: tuple[Path, Path]) -> 
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    "coordinate",
+    [
+        "absolute",
+        "relative",
+        "powershell-crlf",
+        pytest.param(
+            "symlinked-cwd",
+            marks=pytest.mark.skipif(not FILE_SYMLINKS_AVAILABLE, reason="the host reports a symlinked directory"),
+        ),
+    ],
+)
+def test_opaque_dispatch_accepts_audited_first_task_read(direct_run: tuple[Path, Path], coordinate: str) -> None:
+    """Admit opaque transport when the bound child first receives the entire frozen task from a native read."""
+    run, home = direct_run
+    _opaque_task_read(run, home, coordinate)
+
+    result = _assemble_direct(run, home)
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "wrong-path",
+        "wrong-cwd",
+        "wrong-command",
+        "late-read",
+        "after-terminal",
+        "after-followup",
+        "wrong-turn",
+        "failed-command",
+        "different-output",
+        "duplicate-receipt",
+        "foreign-token",
+    ],
+)
+def test_opaque_dispatch_requires_complete_read_proof(direct_run: tuple[Path, Path], damage: str) -> None:
+    """Reject opaque transport unless the successful read and delivery bind the same task, child and initial turn."""
+    run, home = direct_run
+    _opaque_task_read(run, home, "relative", damage=damage)
+
+    result = _assemble_direct(run, home)
+
+    assert result.returncode != 0
+    assert "review-direct-spawn-pointer-mismatch:" in result.stderr
+    assert not (run / "specialist-manifest.json").exists()
+
+
+def _opaque_task_read(run: Path, home: Path, coordinate: str, *, damage: str = "") -> None:
+    """Attach a native command event and its paired tool output to the original child's first tool call."""
+    context = read_json(run / "direct-plan.json")["contexts"][0]
+    task = run.resolve() / context["context_path"]
+    token = "opaque-host-task-delivery"  # noqa: S105 - host record, not a credential
+    _deliver_opaque(home, token, "different-delivery" if damage == "foreign-token" else token, None)
+    cwd = reported = run.resolve()
+    if coordinate == "symlinked-cwd":
+        reported = run.parent / "linked-run"
+        reported.symlink_to(cwd, target_is_directory=True)
+    task_argument = task.as_posix() if coordinate == "absolute" else task.relative_to(cwd).as_posix()
+    if damage == "wrong-path":
+        task_argument += ".other"
+    command = "cat " + shlex.quote(task_argument)
+    task_text = task.read_bytes().decode("utf-8")
+    windows = coordinate == "powershell-crlf"
+    if windows:
+        # PowerShell's `cat` (Get-Content) hands the model the same file with CRLF line endings.
+        task_text = task_text.replace("\n", "\r\n")
+    shell = (
+        ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "-Command"]
+        if windows
+        else ["/bin/bash", "-lc"]
+    )
+
+    child_path = home / "sessions/rollout-child-0.jsonl"
+    child = read_jsonl(child_path)
+    call_id = "task-read"
+    records = [
+        {
+            "type": "response_item",
+            "payload": {
+                "type": "custom_tool_call",
+                "name": "exec",
+                "call_id": call_id,
+                "input": f"const r = await tools.exec_command({json.dumps({'cmd': command})}); text(r.output);",
+            },
+        },
+        {
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "thread_id": child[0]["payload"]["id"],
+                "turn_id": "foreign-turn" if damage == "wrong-turn" else child[1]["payload"]["turn_id"],
+                "item": {
+                    "type": "CommandExecution",
+                    "command": [*shell, command + "; :" if damage == "wrong-command" else command],
+                    "cwd": (cwd.parent if damage == "wrong-cwd" else reported).as_uri(),
+                    "status": "completed",
+                    "exit_code": int(damage == "failed-command"),
+                    "parsed_cmd": [{"type": "read", "path": task_argument}],
+                    "aggregated_output": task_text,
+                },
+            },
+        },
+        {
+            "type": "response_item",
+            "payload": {
+                "type": "custom_tool_call_output",
+                "call_id": call_id,
+                "output": [
+                    {"type": "input_text", "text": "Script completed\nWall time 0.2 seconds\nOutput:\n"},
+                    {"type": "input_text", "text": task_text[:-1] if damage == "different-output" else task_text},
+                ],
+            },
+        },
+    ]
+    if damage == "duplicate-receipt":
+        records.append(records[-1])
+    if damage == "after-terminal":
+        del child[3:5]
+    insertion = {"late-read": -1, "after-terminal": len(child)}.get(damage, 3)
+    if damage == "after-followup":
+        followup = json.loads(json.dumps(child[2]))
+        followup["payload"]["content"][0]["encrypted_content"] = "subsequent-directive"
+        records.insert(0, followup)
+    child[insertion:insertion] = records
+    _write_jsonl(child_path, child)
+
+
+@pytest.mark.integration
 def test_retry_dispatch_points_to_its_own_frozen_task(direct_run: tuple[Path, Path]) -> None:
     """A partial review's replacement binds the retry task and retains its reconciliation instructions."""
     run, home, child, final = _partial_direct_evidence(direct_run)
@@ -116,6 +250,21 @@ def test_retry_dispatch_points_to_its_own_frozen_task(direct_run: tuple[Path, Pa
     _complete_direct_retry(home, child, retry, final)
     assembled = _assemble_direct(run, home)
 
+    assert assembled.returncode == 0, assembled.stderr
+
+
+@pytest.mark.integration
+def test_direct_retry_retains_authenticated_opaque_original(direct_run: tuple[Path, Path]) -> None:
+    """An authenticated opaque original remains eligible for recovery when its source coverage is incomplete."""
+    _opaque_task_read(*direct_run, "relative")
+    run, home, child, final = _partial_direct_evidence(direct_run)
+    role = read_json(run / "direct-plan.json")["contexts"][0]["role_id"]
+
+    result = _retry_direct(run, home, role)
+    assert result.returncode == 0, result.stderr
+
+    _complete_direct_retry(home, child, json.loads(result.stdout), final)
+    assembled = _assemble_direct(run, home)
     assert assembled.returncode == 0, assembled.stderr
 
 

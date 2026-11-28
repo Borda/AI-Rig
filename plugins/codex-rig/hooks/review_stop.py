@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Request one diagnostic continuation when review or remediation stops before closure.
+"""Request a bounded diagnostic continuation when review or remediation stops before closure.
 
 ## Purpose
 
@@ -13,8 +13,9 @@ Read the bounded host transcript supplied with the Stop event. For nested invoca
 of enclosing Git markers to identify the session's checkout. Bind successful direct packaged helper executions to
 the current session and turn, including run promotion and same-run completion. Creation may precede a bounded literal
 read-only suffix batch; completion requires its own successful direct command. This is an advisory recovery prompt, not
-an authorization or security boundary. Unknown lifecycle shapes, visible controlling stops and already-continued turns
-produce no continuation. Known native answers for continuation, review entry and remediation require an outstanding
+an authorization or security boundary. Unknown lifecycle shapes and visible controlling stops produce no continuation.
+One bound PR review may get a follow-up diagnostic after its first recovery reacquires its own slot.
+Known native answers for continuation, review entry and remediation require an outstanding
 question and a distinct host receipt with matching decision and scope. An integrity restart can reactivate an observed
 inspection hold for its original exclusive slot and owner. Checkout-slot receipts can bind recovery before run
 creation and supersede an earlier observation at the same slot. Recovery ends for the turn on a terminal plain-text
@@ -22,6 +23,7 @@ question before run creation, a user message after an observed report lookup or 
 error at an admitted slot. Pause words inside receipt owner IDs or slot paths are data. Every command receipt accepts
 the same host output endings. Standalone PR review and remediation bind the invoking checkout's
 report storage to the requested PR. Remediation can resolve storage before admission and bind it at allocation.
+A direct standalone PR promotion can restore missed allocation evidence in the admitted repository's canonical storage.
 An undelivered scope question can recover inventory preparation and question delivery only. The documented incomplete
 handoff, or a scope question or menu anywhere in the message, keeps that status controlling.
 On an in-place resumed PR, a checked original branch receipt plus the same retained run's selection render can restore
@@ -47,13 +49,13 @@ trust the hook definition before it runs. Local replay can supply the same envel
 
 ## Outputs
 
-Print one JSON hook response. A proved unfinished active workflow requests one continuation to inspect stops first and
-finish only already-authorized work; other inputs return an empty object. No transcript content is copied to output.
+Print one JSON hook response. An unfinished active workflow can receive a bounded diagnostic to check for stops and
+finish already-authorized work. Other inputs return an empty object. No transcript content is copied to output.
 
 ## Failure
 
 Malformed, oversized, unavailable or unsupported input fails open. No subprocess, network, installation, permission
-change or filesystem write occurs. A one-shot continuation does not guarantee that a model completes the review.
+change or filesystem write occurs. A diagnostic does not guarantee that a model completes the review.
 
 ## Used by
 
@@ -183,6 +185,19 @@ def _report_root_matches(root: str, checkout: str, slot: str) -> bool:
     )
 
 
+def _newer_pr_run(run: str, previous: str, pr_number: str) -> bool:
+    """Check whether two numbered reports share a PR directory and the first was allocated later."""
+    parent, _, index = run.rpartition("/run-")
+    previous_parent, _, previous_index = previous.rpartition("/run-")
+    return (
+        parent == previous_parent
+        and parent.endswith("/pr-" + pr_number)
+        and re.fullmatch(r"[0-9]{3,}", index) is not None
+        and re.fullmatch(r"[0-9]{3,}", previous_index) is not None
+        and int(index) > int(previous_index)
+    )
+
+
 def _checked_remediation_run(arguments: list[str], output: str, cwd: str, slot: str, target: str) -> str:
     """Recognize an in-place retained PR run checked against its original branch and exact current revision."""
     if len(arguments) != 5 or arguments[:2] != ["check", "--receipt"] or arguments[3] != "--expected-head":
@@ -219,6 +234,15 @@ TERMINAL_QUESTION = re.compile(r"\?[`*_\"')\]]*$")
 CONTROLLING_PAUSE = (
     "First honor any user stop, denial, pending question, closed PR, unverified source or exhausted retry limit; "
     "if one applies, preserve that pause and ask the concrete missing decision without retrying a denied action."
+)
+UNFINISHED_DIAGNOSTIC = (
+    "Codex Rig detected an unfinished workflow. This is a one-time diagnostic, not new authorization. "
+)
+CONTINUE_REVIEW = "Continue the read-only review."
+REACQUIRE_PR = (
+    "Follow checkout scheduling for the next step. For ordinary inspection, reacquire the released PR slot "
+    "with its retained locator and original owner ID. "
+    "Apply PR State Preflight and reverify the isolated source before resuming inspection. "
 )
 
 
@@ -299,7 +323,10 @@ def _resolved_question(item: dict, remediation_active: bool) -> bool:
     known = (
         answer == "Continue"
         or options == ["Resume last", "Start fresh"]
-        or (options == ["New review", "Resume last one", "Stop"] and answer in {"New review", "Resume last one"})
+        or (
+            options in (["New review", "Resume last one", "Stop"], ["Resume last one", "New review", "Stop"])
+            and answer in {"New review", "Resume last one"}
+        )
     )
     question = arguments.get("question")
     if isinstance(question, str):
@@ -644,9 +671,43 @@ def _fork_checkout_status(output: str, target: str) -> str:
     return ""
 
 
+def _matches_review_diagnostic(message: dict, record: dict, session: str, turn: str, plugin_root: str) -> bool:
+    """Recognize the host's paired Stop prompt for an unfinished read-only review."""
+    event = record.get("payload")
+    if record.get("type") != "event_msg" or not isinstance(event, dict):
+        return False
+    item = event.get("item")
+    if (
+        event.get("type") != "item_completed"
+        or (event.get("thread_id"), event.get("turn_id")) != (session, turn)
+        or not isinstance(item, dict)
+        or item.get("type") != "HookPrompt"
+        or not isinstance(item.get("id"), str)
+        or not item["id"]
+        or item["id"] != message.get("id")
+    ):
+        return False
+    fragments = item.get("fragments")
+    if not isinstance(fragments, list) or len(fragments) != 1 or not isinstance(fragments[0], dict):
+        return False
+    fragment = fragments[0]
+    hook_id, reason = fragment.get("hookRunId"), fragment.get("text")
+    hook = re.fullmatch(r"stop:[0-9]+:(.+)", hook_id) if isinstance(hook_id, str) else None
+    return (
+        hook is not None
+        and _coordinate(hook[1], plugin_root) == _coordinate("hooks/hooks.json", plugin_root)
+        and isinstance(reason, str)
+        and reason.startswith(UNFINISHED_DIAGNOSTIC)
+        and CONTINUE_REVIEW in reason
+        and message.get("content")
+        == [{"type": "input_text", "text": f'<hook_prompt hook_run_id="{hook_id}">{reason}</hook_prompt>'}]
+    )
+
+
 def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
     """Continue positively bound review or remediation work without overriding a controlling pause."""
-    if payload.get("hook_event_name") != "Stop" or payload.get("stop_hook_active") is not False:
+    continued = payload.get("stop_hook_active")
+    if payload.get("hook_event_name") != "Stop" or type(continued) is not bool:
         return {}
     session, turn, cwd = (payload.get(name) for name in ("session_id", "turn_id", "cwd"))
     message = payload.get("last_assistant_message")
@@ -684,12 +745,16 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
     checked_run = checked_scope_digest = ""
     active = False
     runs: dict[str, str] = {}
-    superseded_review = ""
+    superseded_reviews: set[str] = set()
     owner = ""
     remediation_pr: tuple[str, str] | None = None
     remediation_source = checkout_root
     terminal_checkout = ""
     ordinary_slot = released_slot = review_scope = ""
+    diagnostic_index = -1
+    diagnostic_run = ""
+    diagnostic_claim: tuple[str, str] | None = None
+    diagnostic_reacquired = False
     pending_questions = 0
     scope_answered = False
     question_receipts: set[str] = set()
@@ -725,7 +790,8 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             terminal_checkout, \
             ordinary_slot, \
             released_slot, \
-            review_scope
+            review_scope, \
+            diagnostic_reacquired
         if (
             historical_pr
             and receipt.slot is not None
@@ -773,6 +839,20 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             ):
                 checkout_binding = None
                 receipt = receipt._replace(via_checkout=True)
+            elif (
+                superseded_reviews
+                and owner == "code-review"
+                and not writer_claims
+                and checkout is None
+                and receipt.action == "acquire"
+                and receipt.status == "acquired"
+                and receipt.via_checkout
+                and receipt.scope == review_scope
+                and receipt.slot == ordinary_slot == released_slot == checkout_binding.slot
+            ):
+                # A verified acquisition of the released same-PR slot may bind the new invocation
+                # when the user chose a fresh review. Keep old runs pending until new allocation.
+                checkout_binding = None
         if checkout_binding is not None:
             same_slot = receipt.slot == checkout_binding.slot
             same_requester = receipt.requester == checkout_binding.requester
@@ -819,9 +899,15 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             admitted_slots.add(checkout.slot)
             if checkout.state == "error" or checkout.slot in errored_slots:
                 return False
+            if (
+                receipt.action == "acquire"
+                and receipt.status == "acquired"
+                and (receipt.requester, receipt.slot) == diagnostic_claim
+            ):
+                diagnostic_reacquired = True
         return True
 
-    for record in records:
+    for index, record in enumerate(records):
         data = record.get("payload", {})
         if not isinstance(data, dict):
             return {}
@@ -829,7 +915,7 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
         if record.get("type") == "event_msg" and kind == "task_started":
             active = data.get("turn_id") == turn
             runs.clear()
-            superseded_review = ""
+            superseded_reviews.clear()
             review_cwd = checkout_root
             historical_pr = ""
             pr_reports = None
@@ -841,6 +927,10 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             remediation_source = checkout_root
             terminal_checkout = ""
             ordinary_slot = released_slot = review_scope = ""
+            diagnostic_index = -1
+            diagnostic_run = ""
+            diagnostic_claim = None
+            diagnostic_reacquired = False
             owner = ""
             pending_questions = 0
             scope_answered = False
@@ -982,7 +1072,23 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 and data.get("role") == "user"
                 and (runs or historical_pr or early_pr_reports or slot_receipt_seen or queue_calls or queue_processes)
             ):
-                return {}
+                # A hook prompt appears as a user message, followed by its host-owned receipt.
+                if (
+                    not continued
+                    or diagnostic_claim is not None
+                    or owner != "code-review"
+                    or len(runs) != 1
+                    or checkout_binding is None
+                    or not ordinary_slot
+                    or ordinary_slot != checkout_binding.slot
+                    or not PR_URL.fullmatch(review_scope)
+                    or index + 1 >= len(records)
+                    or not _matches_review_diagnostic(data, records[index + 1], session, turn, plugin_root)
+                ):
+                    return {}
+                diagnostic_index = index + 1
+                diagnostic_run = next(iter(runs))
+                diagnostic_claim = (checkout_binding.requester, checkout_binding.slot)
             elif kind not in {"message", "reasoning", "additional_tools", "agent_message"}:
                 return {}
             continue
@@ -998,6 +1104,8 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             return {}
         item = data.get("item", {})
         item_type = item.get("type")
+        if index == diagnostic_index and item_type == "HookPrompt":
+            continue
         if item_type == "UserMessage":
             if runs or historical_pr or early_pr_reports or slot_receipt_seen or queue_calls or queue_processes:
                 return {}
@@ -1052,10 +1160,14 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 "Start fresh",
                 "New review",
             }:
-                # Keep the prior run pending until a verified replacement allocation. A joined remediation
-                # stays active, and ambiguous concurrent reviews retain their separate completion obligations.
+                # Keep prior runs pending until a verified replacement allocation. A joined remediation
+                # and any reviews outside the admitted PR retain their own completion obligations.
                 reviews = [run for run, skill in runs.items() if skill == "code-review"]
-                superseded_review = reviews[0] if len(reviews) == 1 else ""
+                if len(reviews) == 1:
+                    superseded_reviews.update(reviews)
+                elif owner == "code-review" and pr_reports and pr_reports[1] == review_scope:
+                    pr_root = pr_reports[0] + "/code-review/pr-" + review_scope.rsplit("/", 1)[-1]
+                    superseded_reviews.update(run for run in reviews if run.rpartition("/")[0] == pr_root)
             if item["status"] == "completed" and item["arguments"]["options"] == SCOPE_CHOICES:
                 if checked_run and item["arguments"]["scope_digest"] != checked_scope_digest:
                     return {}
@@ -1386,6 +1498,7 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 return {}
             run = _coordinate(report, command_cwd)
             root = _coordinate(f".reports/codex/{skill}", command_cwd) + "/"
+            recovered_promotion = False
             if historical_pr and "--promote-pr-run" in creation:
                 expected_number = historical_pr.rsplit("/", 1)[1]
                 if re.fullmatch(rf"pr-{expected_number}/run-[0-9]{{3,}}", run.removeprefix(root)) is None:
@@ -1414,6 +1527,34 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 ):
                     binding = early_pr_reports
                 requested_root = _coordinate(creation["--root"], command_cwd)
+                if (
+                    admitted_pr
+                    and promoting
+                    and not batched_creation
+                    and skill == "code-review"
+                    and owner in {"", "code-review"}
+                    and not historical_pr
+                    and not writer_claims
+                    and requested_root == _slot_common(ordinary_slot) + "/codex-rig/reports"
+                    and (binding == (requested_root, review_scope) or (not binding and not report_lookup_seen))
+                ):
+                    # The direct helper verified the collected PR identity and moved the staging
+                    # directory. Its own success can bind a promotion when allocation was missed.
+                    stage = _coordinate(creation["--promote-pr-run"], command_cwd)
+                    parent, _, stage_name = stage.rpartition("/")
+                    number = review_scope.rsplit("/", 1)[-1]
+                    recovered_promotion = (
+                        parent == requested_root + "/code-review"
+                        and re.fullmatch(
+                            # _coordinate casefolds Windows paths, so the T and Z markers can arrive lowercase.
+                            rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}[Tt][0-9]{{2}}-[0-9]{{2}}-[0-9]{{2}}-"
+                            rf"[0-9]{{6}}[Zz]-pr-{number}-[a-z0-9_]+",
+                            stage_name,
+                        )
+                        is not None
+                    )
+                    if recovered_promotion:
+                        binding = (requested_root, review_scope)
                 # A later turn can reuse a previous root without its lookup receipt. The original writer and
                 # target plus a canonical main-checkout allocation justify recovering that missing proof only.
                 if (
@@ -1462,14 +1603,26 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                     return {}
             if "--promote-pr-run" in creation:
                 previous = _coordinate(creation["--promote-pr-run"], command_cwd)
-                if runs.get(previous) != skill:
+                if runs.get(previous) == skill:
+                    del runs[previous]
+                    if previous in superseded_reviews:
+                        superseded_reviews.remove(previous)
+                        superseded_reviews.add(run)
+                elif not recovered_promotion or previous in runs:
                     return {}
-                del runs[previous]
-                if previous == superseded_review:
-                    superseded_review = run
-            elif skill == "code-review" and superseded_review:
-                runs.pop(superseded_review, None)
-                superseded_review = ""
+            elif skill == "code-review":
+                for superseded in superseded_reviews:
+                    del runs[superseded]
+                superseded_reviews.clear()
+            if recovered_promotion and run not in superseded_reviews:
+                # Earlier numbered attempts remain on disk. The latest promotion in this admitted PR
+                # is the one that must complete, even when the transition followed a failed reviewer.
+                for earlier in list(runs):
+                    if runs[earlier] == skill and _newer_pr_run(run, earlier, number):
+                        del runs[earlier]
+                        superseded_reviews.discard(earlier)
+                        if diagnostic_run == earlier:
+                            diagnostic_run = run
             if skill == "code-remediate":
                 remediation_pr = (run, number) if number and "--promote-pr-run" not in creation else None
                 remediation_source = command_checkout
@@ -1544,8 +1697,13 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             else:
                 if "--complete-run" in completion:
                     run = _coordinate(completion["--complete-run"], command_cwd)
-                    if runs.get(run) == "code-review" and run != superseded_review:
+                    if runs.get(run) == "code-review" and run not in superseded_reviews:
                         del runs[run]
+                    # A later sibling completion can close recovery when its promotion escaped the scanner.
+                    if diagnostic_run and (
+                        run == diagnostic_run or _newer_pr_run(run, diagnostic_run, review_scope.rsplit("/", 1)[-1])
+                    ):
+                        diagnostic_run = ""
         elif helper == _coordinate("shared/remediation_finalize.py", plugin_root):
             if args[2:3] != ["finalize"] or "--promote" not in args or args.count("--run") != 1:
                 continue
@@ -1572,6 +1730,23 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
     checkout_state = checkout.state if checkout is not None else ""
     if checkout_state == "stop" or (
         checkout_state not in {"peer", "available"} and CONTROLLING_STOP.search(stop_prose)
+    ):
+        return {}
+    if continued and (
+        diagnostic_claim is None
+        or not diagnostic_reacquired
+        or (
+            (checkout is None and released_slot != diagnostic_claim[1])
+            or (
+                checkout is not None
+                and (checkout.state != "acquired" or (checkout.requester, checkout.slot) != diagnostic_claim)
+            )
+        )
+        or runs != {diagnostic_run: "code-review"}
+        or owner != "code-review"
+        or writer_claims
+        or delivery_only
+        or TERMINAL_QUESTION.search(terminal_block)
     ):
         return {}
     if selection_status and (
@@ -1739,22 +1914,26 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             )
     else:
         next_step = (
-            "Continue the read-only review. Prepare eligible dependencies and continue independent inspection despite "
-            "failed tests. Use disposable source copies for autofixing hooks. Finish reviewer reconciliation and the "
-            "configured gates and promote the result. For standalone delivery emit successful --complete-run stdout "
+            f"{CONTINUE_REVIEW} Prepare eligible dependencies and continue independent inspection despite "
+            "failed tests. Use disposable source copies for autofixing hooks. If reviewer inspection and gates are "
+            "already recorded, finish report finalization using those receipts, including failed check results. "
+            "For standalone delivery emit successful --complete-run stdout "
             "verbatim, including its validated tables. Disclose any missed blind checkpoint during finalization."
         )
         if released_slot and released_slot == ordinary_slot and PR_URL.fullmatch(review_scope):
-            next_step = (
-                "Follow checkout scheduling for the next step. For ordinary inspection, reacquire the released PR slot "
-                "with its retained locator and original owner ID. "
-                "Apply PR State Preflight and reverify the isolated source before resuming inspection. " + next_step
-            )
+            next_step = REACQUIRE_PR + next_step
+    diagnostic = (
+        "The bound PR review reacquired its slot without completing. This is the final diagnostic, not new authorization. "
+        "Check current slot status before using the claim. Restore only the same locator and owner if it was released. "
+        "If a parent fallback was already promoted for the same PR, confirm its exact run with the retained lookup "
+        "and finish its pending finalization and completion checks. Reuse the verified inspection and gate evidence. "
+        if continued
+        else UNFINISHED_DIAGNOSTIC
+    )
     return {
         "decision": "block",
         "reason": (
-            "Codex Rig detected an unfinished workflow. This is a one-time diagnostic, not new authorization. "
-            f"{CONTROLLING_PAUSE} Otherwise execute the first unmet checkpoint now under existing authority. "
+            f"{diagnostic}{CONTROLLING_PAUSE} Otherwise execute the first unmet checkpoint now under existing authority. "
             f"{next_step}"
         ),
     }

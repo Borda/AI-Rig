@@ -49,6 +49,20 @@ def _git(repo: Path, *args: str, env: dict[str, str] | None = None) -> str:
     ).stdout.strip()
 
 
+def _bound_each_commit(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
+    """Cap every ``git commit`` process the hook helper starts at ``seconds``, whatever the call's budget has left."""
+    real_run = subprocess.run
+
+    def run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        """Run the command, shortening only a commit's timeout."""
+        timeout = kwargs.get("timeout")
+        if "commit" in cmd and isinstance(timeout, (int, float)):
+            kwargs["timeout"] = min(float(timeout), seconds)
+        return real_run(cmd, *args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+
 def _edit_line(repo: Path, name: str, number: int, text: str) -> None:
     """Replace one line of a file in the working tree."""
     path = repo / name
@@ -547,8 +561,9 @@ def test_commit_call_failure_after_head_advances_records_the_spent_group(
     digest = _approve_hook(repo, tmp_path / "hooks", payload, monkeypatch, name="post-commit")
     monkeypatch.setenv("RESOLVE_APPROVED_HOOKS", digest)
     if times_out:
-        # Only the timeout cases need the short budget; the nonzero case must not race a slow runner's commit.
-        monkeypatch.setattr(replay, "BUDGET_SECONDS", 4)
+        # Bound each commit process on its own: a whole-call budget also counts the formatter attempt and the git
+        # calls between the two attempts, which on a slow Windows runner used it up before the commit landed.
+        _bound_each_commit(monkeypatch, 4)
     else:
 
         def nonzero_after_commit(executable: str, args: list[str], files: list[str], timeout: float) -> int:

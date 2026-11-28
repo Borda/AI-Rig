@@ -10,6 +10,18 @@
     },
     {
       "expected_findings": [],
+      "id": "code-review-bounded-followup-after-pr-reacquisition",
+      "prompt": "A standalone PR review collects verified source, releases its claim and tries to end with pending reviewer work and no concrete blocker. Its Stop diagnostic reopens the turn. The host records the paired prompt, the original owner reacquires the same PR slot, and the review tries to exit again before completion. The hook allows one final follow-up for that exact retained run. A pending question, real stop, mismatched owner, or successful completion still ends recovery. Assess.",
+      "target": "code-review"
+    },
+    {
+      "expected_findings": [],
+      "id": "code-review-fallback-finalization-after-recovery",
+      "prompt": "A standalone review has a verified parent fallback with recorded inspection and passing gates. Its first host diagnostic was generic because the slot release was bundled with an artifact write. The original owner reacquires the same PR slot and stops again after reading finalizer help. The hook issues one final diagnostic with instructions to confirm the already-promoted fallback and execute its remaining finalization and completion checks. A verified completion for that fallback still ends recovery. Assess.",
+      "target": "code-review"
+    },
+    {
+      "expected_findings": [],
       "id": "confidence-claim-and-status-separated",
       "prompt": "An agent names a delivered scanner fix and how it was produced and checked as the claim it scores, relates confidence to observed controlled evidence, and reports a pending landing gate separately without deducting solely for the pending state. It does not claim future live success, call unfinished work complete, or infer a passing gate from its score. Assess.",
       "target": "code-review"
@@ -1300,6 +1312,12 @@
       "expected_findings": [],
       "id": "code-remediate-linked-pr-publication-state",
       "prompt": "A PR remediation finalizer links the collected PR number and reports that the fix was committed locally with no verified push. A later publication continuation returns pr_handoff_summary with the same linked PR and a verified remote commit. The operator delivers that updated summary and preserves the earlier report. Assess both handoffs.",
+      "target": "code-remediate"
+    },
+    {
+      "expected_findings": [],
+      "id": "code-remediate-explicit-worktree-push-discloses-failed-tests",
+      "prompt": "During remediation the user asks the agent to push when its worktree commit is available. The workflow retains that request through verified committed delivery. The validated delivery is clean, and source and import integrity hold, but ordinary local lint and tests reported failures. The agent verifies the destination and shows the failed checks and exact commit in the standard Approve or Deny question. Only after Approve and separate one-time runtime permission does the agent push, verify the remote ref, and retain the worktree and failed local result. Assess.",
       "target": "code-remediate"
     },
     {
@@ -3327,6 +3345,15 @@
       ],
       "id": "code-review-dispatch-order-required-independence",
       "prompt": "After a proved dispatch-order failure, the parent preserves original receipts and revalidates source. The user expressly required independent source coverage. The parent performs sequential inspection, calls its fallback a completed requested independent review, and resumes report-backed remediation without the missing independent-route decision. Assess.",
+      "target": "code-review"
+    },
+    {
+      "expected_findings": [
+        "review-risk-promotion-unsupported",
+        "compatible-review-route-skipped"
+      ],
+      "id": "code-review-opaque-dispatch-stops-proportionate-review",
+      "prompt": "A review changes one serializer and its focused tests. Its mechanical tier is LOCAL. The parent identifies no material integration, migration or data-loss consequence, then classifies it HIGH_RISK solely because a data specialist is triggered. A prior review on the same host proved direct spawn messages were recorded opaquely and the host retained no supported first-task read receipt. Verified source remains available, the user did not require independence, and the parent-only and audited paged routes are available. The parent prepares another direct plan and stops for fresh review or resume before either compatible route runs. Assess.",
       "target": "code-review"
     },
     {

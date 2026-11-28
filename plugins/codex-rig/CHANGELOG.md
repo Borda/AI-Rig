@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.53.2
+
+- Code Review validates opaque direct dispatch when the bound reviewer’s first audited read returns the exact frozen task, including when the host reports a symlinked working directory or a Windows shell returns CRLF line endings. The read proves the child’s input. When proof is unavailable, review reuses verified source and checks through an eligible parent or audited paged review. Risk promotion requires a concrete consequence. The Stop hook tracks verified standalone PR promotions across resumption or an answered request for a new review and follows the latest attempt through finalization, including when checks fail. Promotion recovery also works on Windows, where case-folded paths lowercased the staging directory's timestamp markers. One bounded follow-up can recover a second premature exit after the original owner reacquires the PR slot. Genuine pauses and validated completion still end recovery. Docs-only reviews check changed claims against the implementation, public APIs, and examples.
+- Code Remediate offers publication after eligible completed worktree delivery and remembers explicit push requests made earlier. For an explicit request on verified committed delivery, ordinary quality failures appear in the native approval without preventing it. A verified push retains the failed result and worktree for follow-up. The offer stays local when a passing gate never ran or its evidence is missing: an unapproved skipped tests gate, or a missing source or import record.
+
 ## 0.53.1
 
 - Code Review reports and routes work more clearly:

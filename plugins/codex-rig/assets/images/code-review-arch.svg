@@ -129,8 +129,8 @@ text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvet
 <text x="356" y="903" font-size="10.5" fill="#6240cf" font-weight="700" text-anchor="start" letter-spacing="0.6">NATIVE WAVE</text>
 <text x="356" y="921" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Independent reviewers</text>
 <g><polygon points="584.0,917.0 593.0,912.2 602.0,917.0 593.0,921.8" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="584.0,917.0 593.0,921.8 593.0,927.4 584.0,922.5" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="593.0,921.8 602.0,917.0 602.0,922.5 593.0,927.4" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/></g>
-<text x="356" y="941" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">independent review route</text>
-<text x="356" y="957.5" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">one child</tspan> per triggered role</text>
+<text x="356" y="941" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">direct task proof or audited pages</text>
+<text x="356" y="957.5" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">covers <tspan font-weight="700" fill="#1c2150">every triggered role</tspan></text>
 <text x="356" y="974.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">read-only, instruction-bounded</tspan></text>
 <text x="356" y="990.5" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">probes → <tspan font-style="italic">parent executes</tspan></text>
 </g>

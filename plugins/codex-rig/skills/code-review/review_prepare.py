@@ -887,6 +887,7 @@ def _direct_failure_evidence(out: Path, codex_home: Path, context: dict[str, Any
         raise ValueError(f"review-direct-failure-spawn-not-unique:{role}")
     call = calls[0]
     pointer = None
+    task_path = None
     if plan_version in {2, 3, 4}:
         card = validator._load_role_card(out / "role-cards", role)
         selection = plan.get("model_selection")
@@ -915,8 +916,6 @@ def _direct_failure_evidence(out: Path, codex_home: Path, context: dict[str, Any
             if validator._sha256(task_path) != context["context_sha256"]:
                 raise ValueError(f"review-direct-task-changed:{role}")
             pointer = _direct_task_pointer(out, context)
-            if arguments.get("message") != pointer:
-                raise ValueError(f"review-direct-spawn-pointer-mismatch:{role}")
         observed_model = (
             selected_model if selected_model is not None else validator._inherited_parent_model(parent, call)
         )
@@ -960,6 +959,8 @@ def _direct_failure_evidence(out: Path, codex_home: Path, context: dict[str, Any
                 "agent_thread_id": session.get("id"),
                 "agent_path": session.get("agent_path"),
                 "spawn_call_id": call["payload"]["call_id"],
+                "turn_id": turn.get("turn_id"),
+                "context_sha256": context["context_sha256"],
             }
             receipt_rows = [
                 {**row, "payload": {**row["payload"], "name": "spawn_agent"}} if row is call else row for row in parent
@@ -971,9 +972,12 @@ def _direct_failure_evidence(out: Path, codex_home: Path, context: dict[str, Any
                 attempt,
                 pointer or (out / context["context_path"]).read_text(encoding="utf-8"),
                 direct_delivery=True,
+                direct_task_path=task_path,
                 model=selected_model,
                 effort=card["model_reasoning_effort"],
             ):
+                if pointer is not None and arguments.get("message") != pointer:
+                    raise ValueError(f"review-direct-spawn-pointer-mismatch:{role}")
                 raise ValueError(f"review-direct-failure-lineage-invalid:{role}")
             if aborted and (len(aborted) != 1 or aborted[0].get("turn_id") != turn.get("turn_id")):
                 raise ValueError(f"review-direct-failure-turn-invalid:{role}")
@@ -1050,6 +1054,8 @@ def _direct_failure_evidence(out: Path, codex_home: Path, context: dict[str, Any
                 pending.append((decoded, False))
     # Scan the retained failure evidence before routing an unverifiable no-child launch to a fresh review.
     if not children and plan_version in {2, 3, 4}:
+        if pointer is not None and arguments.get("message") != pointer:
+            raise ValueError(f"review-direct-spawn-pointer-mismatch:{role}")
         raise ValueError(f"review-direct-failure-no-child-rerun-fresh:{role}")
     return evidence
 

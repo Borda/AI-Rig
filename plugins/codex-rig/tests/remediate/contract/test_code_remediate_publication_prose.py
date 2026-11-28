@@ -31,6 +31,22 @@ def _sentence(text: str, fragment: str) -> str:
     return next(sentence for sentence in text.split(". ") if fragment in sentence)
 
 
+def test_explicit_linked_push_discloses_failed_quality_checks_in_the_native_offer() -> None:
+    """Keep automatic eligibility strict and bind disclosed quality failures to one normal native offer."""
+    lines = CONTRACT.read_text(encoding="utf-8").splitlines()
+    exception = next(
+        (line for line in lines if line.startswith("An explicit request to push from a linked worktree")), ""
+    )
+    assert "post-delivery route" in exception
+    assert "executed lint, format, types or tests checks" in exception
+    assert "passing or documented not-applicable review gate" in exception
+    assert "`failed_quality_gates_sha256`" in exception
+    assert "standard **Approve** / **Deny** question" in exception
+    assert "one-time runtime approval" in exception
+    assert "retain the checkout" in exception
+    assert "disclose the failed local quality checks" in _gate_step(2)
+
+
 def test_manual_publication_command_is_bound_to_verified_delivery_and_native_consent() -> None:
     """Require one literal human-run command and keep holds and uncertain destinations out of the fallback."""
     lines = CONTRACT.read_text(encoding="utf-8").splitlines()

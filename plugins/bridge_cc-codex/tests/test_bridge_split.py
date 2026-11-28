@@ -31,12 +31,14 @@ args = sys.argv[1:]
 task = Path(args[args.index("--task-file") + 1]).read_text(encoding="utf-8")
 log = Path(args[args.index("--workspace") + 1]) / "calls.jsonl"
 # Windows append is not atomic across processes: sibling children started together overwrite each other's line.
+# Windows also answers a create on a lock another child just unlinked (delete pending) with PermissionError, not
+# FileExistsError; an unhandled one kills the child before it logs, so its call silently vanishes from the log.
 lock = log.with_name("calls.lock")
 while True:
     try:
         os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
         break
-    except FileExistsError:
+    except (FileExistsError, PermissionError):
         time.sleep(0.01)
 try:
     with log.open("a", encoding="utf-8") as stream:
@@ -974,13 +976,16 @@ class TestPartition:
         assert first["waves"] > 1
         (tmp_path / "calls.jsonl").unlink()
         for wave in range(1, int(first["waves"]) + 1):
-            _partition(
+            code, output = _partition(
                 split,
                 tmp_path,
                 spec,
                 *("--max-weight", "1000", "--max-files", "1000", "--wave", str(wave)),
                 *("--expect-digest", str(first["partition_digest"])),
             )
+            # A child that died before logging must fail here, naming its wave, not as a short file list below.
+            assert code == 0, output
+            assert [row["status"] for row in output["splits"]] == ["complete"] * len(output["splits"]), output
         sizes = [len(str(call["task"]).encode("utf-8")) for call in _calls(tmp_path)]
         assert max(sizes) <= module.TASK_BYTE_LIMIT
         assert sorted(name for call in _calls(tmp_path) for name in _files_in(call["task"])) == sorted(names)

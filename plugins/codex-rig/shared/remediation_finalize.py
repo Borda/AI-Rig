@@ -384,6 +384,10 @@ def _publication_state(run: Path, delivery: dict[str, Any], *, resume: bool = Fa
         offer, offer_digest = _publication_record(run, offer_path.name)
         if (
             not worktree_publication.valid_offer_fields(offer)
+            or (
+                worktree_publication.FAILED_QUALITY_GATES_FIELD in offer
+                and run.name != worktree_publication.REQUEST_DIRECTORY
+            )
             or offer["checkout"] != delivery["checkout"]
             or offer["branch"] != delivery["branch"]
             or offer["common_dir"] != delivery["common_dir"]
@@ -2456,12 +2460,23 @@ def _publication_resume_action(arguments: argparse.Namespace) -> dict[str, Any]:
         else:
             original_result, digest = _publication_record(run.parent, "result.json")
             metadata = original_result.get("metadata")
-            if (
-                not worktree_publication.publication_result_eligible(run.parent, original_result)
-                or not isinstance(metadata, dict)
-                or metadata.get("mode") != "pr"
-            ):
+            if not isinstance(metadata, dict) or metadata.get("mode") != "pr":
                 raise DeriveError("publication-promoted-delivery-required")
+            if not worktree_publication.publication_result_eligible(run.parent, original_result):
+                # Before an offer exists there is no authorization to reconstruct. Recognize the retained quality-gate
+                # failure only to report the otherwise valid empty checkpoint as skipped.
+                try:
+                    gates, gates_digest = _publication_record(run.parent, "gates.json")
+                    worktree_publication._committed_result(
+                        run.parent,
+                        "result.json",
+                        failed_quality_offer={
+                            "checkout": worktree_publication.failed_quality_checkout(gates),
+                            worktree_publication.FAILED_QUALITY_GATES_FIELD: gates_digest,
+                        },
+                    )
+                except (KeyError, TypeError, ValueError, OSError) as error:
+                    raise DeriveError("publication-promoted-delivery-required") from error
             publication = {
                 "schema_version": 1,
                 "status": "skipped",

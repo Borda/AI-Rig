@@ -17,7 +17,8 @@ Issue a one-time runtime approval for this helper with the run path and the exac
 input and worktree delivery belong to Code Remediate. The initial transport requires the validated candidate's retained
 digest, its committed handoff, local gate evidence and the matching native approval. A promoted PR can retain a failed
 status when only hosted CI needs the delivered commit. For separately approved post-delivery publication, pass the fixed
-publication-request directory inside the promoted run. Its attempt and outcome stay separate from local delivery.
+publication-request directory inside the promoted run. An explicit linked-worktree request may bind ordinary failed
+quality gates to its offer while retaining the incomplete result. Preserve its attempt and outcome separately.
 
 ## Outputs
 
@@ -68,7 +69,7 @@ from typing import Any
 sys.pycache_prefix = str(Path(__file__).resolve())
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gate_test_approval import validate_pass  # noqa: E402
+from gate_test_approval import validate_pass, validate_tests  # noqa: E402
 
 OFFER_FILE = "publication-offer.json"
 ATTEMPT_FILE = "publication-attempt.json"
@@ -80,6 +81,8 @@ REPORT_LIMIT = 16 * 1024 * 1024  # Same output bound as the PR collector.
 # Either record closes the run: the gate's terminal publication disposition, or the promoted local result.
 TERMINAL_RECORDS = ("publication.json", "result.json")
 OFFER_FIELDS = {"checkout", "branch", "common_dir", "url", "ref", "source_oid", "expected_oid"}
+FAILED_QUALITY_GATES_FIELD = "failed_quality_gates_sha256"
+ADVISORY_QUALITY_GATES = {"lint", "format", "types", "tests"}
 GITHUB_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+\.git")
 GIT_OID = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -117,9 +120,15 @@ def _read_record(run: Path, name: str, *, limit: int = 16_384) -> bytes:
 
 
 def valid_offer_fields(offer: dict) -> bool:
-    """Recognize the original push offer and the opt-in removal of its exact checkout after a verified push."""
-    return offer.keys() == OFFER_FIELDS or (
-        offer.keys() == OFFER_FIELDS | {"after_push"} and offer["after_push"] == "remove-owned-worktree"
+    """Recognize ordinary, combined cleanup and explicit publication offers with failed quality checks."""
+    return (
+        offer.keys() == OFFER_FIELDS
+        or (offer.keys() == OFFER_FIELDS | {"after_push"} and offer["after_push"] == "remove-owned-worktree")
+        or (
+            offer.keys() == OFFER_FIELDS | {FAILED_QUALITY_GATES_FIELD}
+            and isinstance(offer[FAILED_QUALITY_GATES_FIELD], str)
+            and DIGEST.fullmatch(offer[FAILED_QUALITY_GATES_FIELD]) is not None
+        )
     )
 
 
@@ -132,6 +141,7 @@ def read_offer(run: Path, digest: str) -> dict[str, str]:
     if (
         not isinstance(offer, dict)
         or not valid_offer_fields(offer)
+        or (FAILED_QUALITY_GATES_FIELD in offer and run.name != REQUEST_DIRECTORY)
         or any(not isinstance(value, str) or not value for value in offer.values())
     ):
         raise ValueError("publication-offer-invalid")
@@ -389,7 +399,73 @@ def _local_checks_pass(run: Path) -> bool:
     return True
 
 
-def _committed_result(original: Path, result_name: str) -> tuple[dict, dict]:
+def failed_quality_checkout(gates: dict[str, Any]) -> str:
+    """Return the canonical gate runner's bound or directly observed checkout."""
+    source = gates.get("source")
+    return source["worktree"] if isinstance(source, dict) else gates["execution_cwd"]
+
+
+def _failed_quality_request_eligible(run: Path, result: dict, offer: dict[str, str]) -> bool:
+    """Admit disclosed ordinary check failures on a verified delivery, preserving integrity stops."""
+    try:
+        failed = result["checks_failed"]
+        if (
+            result["status"] != "fail"
+            or not isinstance(failed, list)
+            or not set(failed)
+            or not set(failed) <= ADVISORY_QUALITY_GATES
+            or len(failed) != len(set(failed))
+            or result["findings"]["critical"] != 0
+            or any(
+                item["resolution_status"] in {"unresolved", "needs-clarification"}
+                and (item["severity"] == "critical" or item.get("item_type") == "security")
+                for item in result["metadata"]["final_resolution_table"]["items"]
+            )
+        ):
+            return False
+        raw = _read_record(run, "gates.json", limit=REPORT_LIMIT)
+        if hashlib.sha256(raw).hexdigest() != offer[FAILED_QUALITY_GATES_FIELD]:
+            return False
+        gates = json.loads(raw)
+        checks = gates["checks"]
+        if (
+            gates["status"] != "fail"
+            or set(gates["checks_failed"]) != set(failed)
+            or gates.get("checks_refused")
+            or failed_quality_checkout(gates) != offer["checkout"]
+            or [check["id"] for check in checks] != ["lint", "format", "types", "tests", "review"]
+        ):
+            return False
+        if "tests" not in failed:
+            # Same skip rule as the automatic route: an unapproved skipped tests gate never reaches the question.
+            validate_tests(gates, {}, run, documentation_only_allowed=True)
+        for check in checks:
+            if type(check["exit_code"]) is not int:
+                return False
+            if check["status"] in {"pass", "fail"}:
+                # An executed check needs an intact source record; a missing one is not evidence of integrity.
+                source, imports = check.get("source"), check.get("python_imports")
+                if (
+                    not isinstance(source, dict)
+                    or source.get("guard_error")
+                    or source.get("before") is None
+                    or source["before"] != source.get("after")
+                    or (check["id"] == "tests" and (not isinstance(imports, dict) or imports.get("status") != "pass"))
+                ):
+                    return False
+            if check["id"] in failed:
+                if check["status"] != "fail" or not 0 < check["exit_code"] < 124:
+                    return False
+            elif check["status"] not in {"pass", "not-applicable"} or check["exit_code"] != 0:
+                return False
+        return True
+    except (KeyError, TypeError, ValueError, AttributeError, OSError, SystemExit):
+        return False
+
+
+def _committed_result(
+    original: Path, result_name: str, *, failed_quality_offer: dict[str, str] | None = None
+) -> tuple[dict, dict]:
     """Load an eligible PR result and the committed handoff bound to its exact bytes."""
     invalid = (
         "publication-validated-candidate-required"
@@ -409,8 +485,13 @@ def _committed_result(original: Path, result_name: str) -> tuple[dict, dict]:
     handoff_bytes = _read_record(original, "final-handoff.json", limit=REPORT_LIMIT)
     handoff = json.loads(handoff_bytes)
     try:
+        eligible = (
+            _failed_quality_request_eligible(original, result, failed_quality_offer)
+            if failed_quality_offer is not None
+            else publication_result_eligible(original, result, recheck_passing_gates=True)
+        )
         committed = (
-            publication_result_eligible(original, result, recheck_passing_gates=True)
+            eligible
             and result["metadata"]["mode"] == "pr"
             and result["metadata"]["final_handoff"]["handoff_sha256"] == hashlib.sha256(handoff_bytes).hexdigest()
             and handoff["skill"] == "code-remediate"
@@ -471,7 +552,10 @@ def requested_delivery(run: Path, offer: dict[str, str]) -> dict[str, str]:
         if not isinstance(previous, dict) or previous.get("status") != "skipped":
             raise ValueError("publication-prior-decision")
 
-    result, handoff = _committed_result(original, "result.json")
+    failed_quality_offer = offer if FAILED_QUALITY_GATES_FIELD in offer else None
+    if failed_quality_offer is not None and (run.name != REQUEST_DIRECTORY or not valid_offer_fields(offer)):
+        raise ValueError("publication-offer-invalid")
+    result, handoff = _committed_result(original, "result.json", failed_quality_offer=failed_quality_offer)
     prior_binding = result["metadata"].get("worktree_publication")
     if prior_binding is not None and (
         not isinstance(prior_binding, dict)
@@ -480,7 +564,24 @@ def requested_delivery(run: Path, offer: dict[str, str]) -> dict[str, str]:
     ):
         raise ValueError("publication-prior-decision")
 
-    return _offered_destination(original, offer, handoff)
+    delivery = _offered_destination(original, offer, handoff)
+    if failed_quality_offer is not None:
+        # This exception belongs to a retained worktree, never to a primary checkout or a combined cleanup offer.
+        env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+        env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_NO_REPLACE_OBJECTS="1")
+        git = shutil.which("git")
+        if git is None or not Path(git).is_absolute():
+            raise ValueError("publication-git-unavailable")
+        checkout = Path(delivery["checkout"])
+        common = Path(delivery["common_dir"]).resolve(strict=True)
+        try:
+            _source_identity(git, checkout, env, delivery["branch"], common, delivery["head"])
+            own = Path(_git(git, checkout, env, "rev-parse", "--absolute-git-dir")).resolve(strict=True)
+        except subprocess.SubprocessError as error:
+            raise ValueError("publication-delivery-mismatch") from error
+        if own == common:
+            raise ValueError("publication-delivery-mismatch")
+    return delivery
 
 
 def _publication_target(original: Path) -> tuple[str, str, str]:

@@ -245,7 +245,8 @@ class TestReviewEntryAndRoutes:
             workflow,
             (
                 "first reproduced defect",
-                "one-shot Stop hook",
+                "bounded Stop hook",
+                "continue through the next unmet checkpoint",
                 "required reviewer coverage",
                 "reconcile the candidates",
                 "run the applicable gates",
@@ -1137,3 +1138,32 @@ def test_exhausted_direct_retry_loads_fallback_before_recovery_question() -> Non
     assert "Exhausted replacement recovery" in assembled
     assert "BROAD" in assembled
     assert "HIGH_RISK" in assembled
+
+
+def test_opaque_direct_dispatch_uses_an_eligible_route_before_stopping() -> None:
+    """A proven transport mismatch must not strand verified source or weaken provenance."""
+    skill = _read(CODE_REVIEW_SKILL).splitlines()
+    recovery = _read(REVIEW_VALIDATION_RECOVERY).splitlines()
+    entry = next((line for line in skill if line.startswith("When retained host evidence")), "")
+    pointer = next(line for line in recovery if line.startswith("For `review-direct-spawn-pointer-mismatch:"))
+
+    assert "before preparing" in entry
+    assert "parent-only" in entry
+    assert "`prepare --paged`" in entry
+    assert "first unmet checkpoint" in pointer
+    assert "no fresh collection solely" in pointer
+    assert "exact message" in pointer
+    assert "before asking" in pointer
+
+
+def test_optional_data_axis_does_not_set_the_semantic_risk_tier() -> None:
+    """Keep proportional classification evidence separate from specialist triggers."""
+    scope = _read(CODE_REVIEW_SKILL.parent / "references/source-and-scope.md").splitlines()
+    routing = _read(CODE_REVIEW_SKILL.parent / "references/routing.md").splitlines()
+    criteria = next((line for line in scope if line.startswith("Record the concrete consequence")), "")
+    floor = next(line for line in routing if line.startswith("- Keep declared tier"))
+
+    assert "above the mechanical tier" in criteria
+    assert "bounded format change" in criteria
+    assert "demonstrated impact" in criteria
+    assert "signals select review axes" in floor

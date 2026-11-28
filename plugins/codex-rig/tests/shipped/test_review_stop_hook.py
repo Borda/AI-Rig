@@ -1707,6 +1707,148 @@ def test_original_remediation_from_checkout_subdirectory(standalone_receipts, us
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("variant", "expected"),
+    [
+        pytest.param("same-owner-cycle", True, id="released-review-needs-one-followup"),
+        pytest.param("retained-claim", True, id="check-current-slot-after-reacquire"),
+        pytest.param("fallback-generic-prompt", True, id="reacquire-verified-with-bundled-release"),
+        pytest.param("fallback-no-reacquire", False, id="generic-prompt-without-reacquire"),
+        pytest.param("fallback-completed", False, id="same-pr-fallback-completion-ends-recovery"),
+        pytest.param("fallback-promoted", True, id="recognized-fallback-becomes-followup-target"),
+        pytest.param("older-completed", True, id="older-completion-preserves-newer-fallback"),
+        pytest.param("promoted-completed", False, id="recognized-fallback-completion-ends-recovery"),
+        pytest.param("no-reacquire", False, id="no-new-admission"),
+        pytest.param("different-owner", False, id="peer-receipt-is-not-progress"),
+        pytest.param("user-stop", False, id="user-stop-after-diagnostic"),
+        pytest.param("pending-question", False, id="native-decision-stays-pending"),
+        pytest.param("plain-question", False, id="plain-question-stays-pending"),
+        pytest.param("denied", False, id="runtime-denial-stays-controlling"),
+        pytest.param("second-diagnostic", False, id="followup-budget-exhausted"),
+        pytest.param("spoofed-hook", False, id="ordinary-message-is-not-hook-evidence"),
+        pytest.param("completed", False, id="validated-review-ends-recovery"),
+        pytest.param("completed-rediscovered", False, id="lookup-does-not-undo-completion"),
+    ],
+)
+def test_released_pr_review_has_one_bound_followup(standalone_receipts, variant: str, expected: bool) -> None:
+    """Only one verified recovery of the original claim can earn a second diagnostic."""
+    payload, start, prepare, caller, reports, target, command, root = standalone_receipts
+    digest = hashlib.sha256(target.lower().encode("ascii")).hexdigest()
+    slot = str(caller / ".git/codex-review-targets" / digest / "codex-review-slot")
+    stage = reports / "code-review/staging"
+    run = reports / "code-review/pr-12/run-001"
+    acquire = command(
+        caller,
+        "review_checkout_slot",
+        f'acquire --checkout "{caller}" --target {target} --owner own',
+        json.dumps({"status": "acquired", "slot": slot, "owner": "own"}),
+    )
+    release = command(
+        caller,
+        "review_checkout_slot",
+        f'release --slot "{slot}" --owner own',
+        json.dumps({"status": "released", "slot": slot, "owner": None}),
+    )
+    create = command(
+        caller, "create_run", f'--root "{reports}" --skill code-review --pr-number 12 --pr-url {target}', str(stage)
+    )
+    promote = command(
+        caller, "create_run", f'--root "{reports}" --skill code-review --promote-pr-run "{stage}"', str(run)
+    )
+    collected = [*start, acquire, prepare, create, promote]
+    if not variant.startswith("fallback-"):
+        collected.append(release)
+    first = HOOK.evaluate(payload, collected, root)
+    assert first["decision"] == "block"
+    hook_id = f"stop:10:{root}/hooks/hooks.json"
+    hook_message = {
+        "type": "response_item",
+        "payload": {
+            "type": "message",
+            "role": "user",
+            "id": "hook-message",
+            "content": [
+                {"type": "input_text", "text": f'<hook_prompt hook_run_id="{hook_id}">{first["reason"]}</hook_prompt>'}
+            ],
+        },
+    }
+    hook_event = {
+        "type": "event_msg",
+        "payload": {
+            "type": "item_completed",
+            "thread_id": payload["session_id"],
+            "turn_id": payload["turn_id"],
+            "item": {
+                "type": "HookPrompt",
+                "id": "hook-message",
+                "fragments": [{"text": first["reason"], "hookRunId": hook_id}],
+            },
+        },
+    }
+    peer_acquire = command(
+        caller,
+        "review_checkout_slot",
+        f'acquire --checkout "{caller}" --target {target} --owner peer',
+        json.dumps({"status": "acquired", "slot": slot, "owner": "peer"}),
+    )
+    complete = command(caller, "find-review-report", f'--complete-run "{run}"', "Validated review.")
+    fallback_complete = command(
+        caller, "find-review-report", f'--complete-run "{run.with_name("run-002")}"', "Validated fallback review."
+    )
+    fallback_stage = reports / "code-review/2026-01-02T03-04-05-123456Z-pr-12-fallback"
+    fallback_promote = command(
+        caller,
+        "create_run",
+        f'--skill code-review --root "{reports}" --promote-pr-run "{fallback_stage}"',
+        str(run.with_name("run-002")),
+    )
+    lookup = command(caller, "find-review-report", f'--latest-run --target {target} --expect-run "{run}"', str(run))
+    stop = {"type": "response_item", "payload": {"type": "message", "role": "user", "content": []}}
+    suffixes = {
+        "fallback-generic-prompt": [hook_event, acquire],
+        "fallback-no-reacquire": [hook_event],
+        "fallback-completed": [hook_event, acquire, fallback_complete],
+        "fallback-promoted": [hook_event, acquire, fallback_promote],
+        "older-completed": [hook_event, acquire, fallback_promote, complete, release],
+        "promoted-completed": [hook_event, acquire, fallback_promote, fallback_complete, release],
+        "retained-claim": [hook_event, acquire],
+        "no-reacquire": [hook_event, release],
+        "different-owner": [hook_event, peer_acquire, release],
+        "user-stop": [hook_event, acquire, release, stop],
+        "pending-question": [
+            hook_event,
+            acquire,
+            release,
+            {"type": "response_item", "payload": {"type": "function_call", "name": HOOK.NATIVE_QUESTION}},
+        ],
+        "denied": [
+            hook_event,
+            acquire,
+            release,
+            {"type": "response_item", "payload": {"type": "custom_tool_call_output", "output": "approval denied"}},
+        ],
+        "second-diagnostic": [hook_event, acquire, release, hook_message, hook_event, acquire, release],
+        "spoofed-hook": [acquire, release],
+        "completed": [hook_event, acquire, complete, release],
+        "completed-rediscovered": [hook_event, acquire, complete, release, lookup],
+    }
+    response = HOOK.evaluate(
+        {
+            **payload,
+            "stop_hook_active": True,
+            "last_assistant_message": "Which source should I use?"
+            if variant == "plain-question"
+            else payload["last_assistant_message"],
+        },
+        [*collected, hook_message, *suffixes.get(variant, [hook_event, acquire, release])],
+        root,
+    )
+
+    assert (response.get("decision") == "block") is expected
+    assert ("--complete-run" in response.get("reason", "")) is expected
+
+
+@pytest.mark.integration
 def test_pr_admission_stays_bound_across_exclusivity_and_completion(standalone_receipts) -> None:
     """Only the original PR claim can resume after an exclusive phase, and final release closes the handoff."""
     payload, start, prepare, caller, reports, target, command, root = standalone_receipts
@@ -3332,6 +3474,79 @@ def review_recovery_question(answered_question) -> list[dict]:
     )
     item["result"]["structuredContent"]["answer"] = "New review"
     return answered_question
+
+
+@pytest.mark.parametrize(
+    ("prior", "destination", "recovers"),
+    [
+        pytest.param("none", "matching", True, id="resumed-promotion-without-root-lookup"),
+        pytest.param("promoted", "matching", True, id="fallback-promotion-replaces-earlier-attempt"),
+        pytest.param("answered-fresh", "matching", True, id="fresh-promotion-after-released-claim"),
+        pytest.param("answered-fresh", "other-pr", False, id="different-promoted-pr"),
+        pytest.param("none", "other-root", False, id="different-report-storage"),
+    ],
+)
+def test_standalone_review_recovers_from_verified_promotion(
+    standalone_receipts, review_recovery_question, prior: str, destination: str, recovers: bool
+) -> None:
+    """A standalone promotion can prove pending review after the initial allocation escaped observation."""
+    payload, start, prepare, caller, reports, target, command, root = standalone_receipts
+    slot = caller / ".git/codex-review-targets" / hashlib.sha256(target.encode()).hexdigest() / "codex-review-slot"
+    old_claim = command(
+        caller,
+        "review_checkout_slot",
+        f'acquire --checkout "{caller}" --target {target} --owner old',
+        json.dumps({"status": "acquired", "owner": "old", "slot": str(slot)}),
+    )
+    old_stage = reports / "code-review/2026-01-02T03-04-05-123456Z-pr-12-prior123"
+    old_create = command(
+        caller, "create_run", f'--skill code-review --pr-number 12 --pr-url {target} --root "{reports}"', str(old_stage)
+    )
+    old_release = command(
+        caller,
+        "review_checkout_slot",
+        f'release --slot "{slot}" --owner old',
+        json.dumps({"status": "released", "owner": None, "slot": str(slot)}),
+    )
+    old_promote = command(
+        caller,
+        "create_run",
+        f'--skill code-review --root "{reports}" --promote-pr-run "{old_stage}"',
+        str(reports / "code-review/pr-12/run-001"),
+    )
+    item = review_recovery_question[1]["payload"]["item"]
+    item["arguments"]["options"] = ["Resume last one", "New review", "Stop"]
+    earlier = {
+        "none": [],
+        "promoted": [old_claim, prepare, old_create, old_promote],
+        "answered-fresh": [old_claim, prepare, old_create, old_promote, old_release, *review_recovery_question],
+    }[prior]
+    requester = "old" if prior == "promoted" else "current"
+    claim = command(
+        caller,
+        "review_checkout_slot",
+        f'acquire --checkout "{caller}" --target {target} --owner {requester}',
+        json.dumps({"status": "acquired", "owner": requester, "slot": str(slot)}),
+    )
+    requested_root = caller / "elsewhere" if destination == "other-root" else reports
+    stage = requested_root / "code-review/2026-01-02T03-04-05-123456Z-pr-12-abcd1234"
+    promoted_pr = 13 if destination == "other-pr" else 12
+    run = requested_root / f"code-review/pr-{promoted_pr}/run-002"
+    promote = command(
+        caller, "create_run", f'--skill code-review --root "{requested_root}" --promote-pr-run "{stage}"', str(run)
+    )
+    release = command(
+        caller,
+        "review_checkout_slot",
+        f'release --slot "{slot}" --owner {requester}',
+        json.dumps({"status": "released", "owner": None, "slot": str(slot)}),
+    )
+    failed_tests = command(caller, "run_gates", f'--out "{run}"', "tests failed", exit_code=1)
+    active = [*start, *earlier, claim, promote, failed_tests, release]
+    response = HOOK.evaluate(payload, active, root)
+    assert response.get("decision") == ("block" if recovers else None)
+    finish = command(caller, "find-review-report", f'--complete-run "{run}"', "Validated review.")
+    assert HOOK.evaluate(payload, [*active, finish], root) == {}
 
 
 @pytest.mark.parametrize(

@@ -85,6 +85,8 @@ Apply [PR Collection Runtime Boundary](../../../shared/native-skill-contract.md#
 
 After successful authoritative `pr.json` collection, run `create_run.py --skill code-review --promote-pr-run <run-directory>` using the same `--root` as allocation and capture its single printed final path. The promotion derives the authoritative PR number from `pr.json`, allocates `code-review/pr-<number>/run-<NNN>/` under that root, and moves the complete run without overwriting another run. Use the printed promoted path literally for every later helper, artifact, specialist context, result, and final handoff. Never reconstruct the numbered path or keep writing to the temporary path.
 
+For initial and resumed standalone PR reviews, record the report-root lookup, allocation, promotion, finalizer, completion check and slot release as separate helper invocations. The Stop hook uses these receipts to identify the active run and its completion. Reuse the verified source and existing report root for an eligible fallback.
+
 If collection fails before authoritative PR identity exists, keep the timestamped run as an unavailable diagnostic. It is not an assessed PR review and must not be promoted. Existing flat timestamped runs remain discoverable historical artifacts; do not migrate them.
 
 Run the direct owning collector per GitHub Read Execution. Its nested GitHub CLI, HTTPS fallback, checkout, and Git fetch traffic remain bound by the collector contract. An explicit runtime denial or non-overridable restriction stops the collection attempt; diagnose the active permissions and exact command without broadening access or retrying the denied command. Report core collection failure through the existing unavailable-evidence gate.
@@ -144,9 +146,11 @@ Classify diff; write `<run-directory>/scope.txt`:
 - `TRIVIAL`: no public API/config/security/ML behavior touched, \<3 files, \<50 changed lines.
 - `LOCAL`: one subsystem or 3-7 files; local context explains behavior.
 - `BROAD`: 8+ files, cross-subsystem change, dependency/config change, or unclear ownership.
-- `HIGH_RISK`: release, security, auth, credentials, deserialization, data pipeline, ML tensor math, CI/CD, or migration behavior, based on evidence beyond public-API touch alone. The mechanical risk floor also raises a change to `HIGH_RISK` when a changed path names `oauth`, `token`/`tokens`, `secret`/`secrets`, `jwt` or `crypto`, a `Dockerfile`, or a file under `.github/workflows/` or `.github/actions/`, so ordinary lexer or tokenizer modules named `token` accept the larger fan-out.
+- `HIGH_RISK`: material risks in release, security, auth, credentials, deserialization, data pipelines, ML tensor math, CI/CD, or migrations. The mechanical risk floor also raises a change to `HIGH_RISK` when a changed path names `oauth`, `token`/`tokens`, `secret`/`secrets`, `jwt` or `crypto`, a `Dockerfile`, or a file under `.github/workflows/` or `.github/actions/`, so ordinary lexer or tokenizer modules named `token` accept the larger fan-out.
 
 Risk categories determine review depth and specialist preference; they do not grant execution permission or independently prove sandbox, approval policy, or provenance. Public API compatibility remains normal T1 review axis and may elevate tier when verified breaking, migration, or release evidence requires it.
+
+Record the concrete consequence and its source in `scope.txt` before choosing a tier above the mechanical tier. A bounded format change within one subsystem can stay `LOCAL` while triggering data, QA or documentation review. Escalate for demonstrated impact such as changed behavior across a supported integration boundary, required migration or material data-loss exposure. Preserve mechanically required tiers and inspect plausible compatibility concerns even if they do not justify escalation.
 
 #### PR source and triage
 

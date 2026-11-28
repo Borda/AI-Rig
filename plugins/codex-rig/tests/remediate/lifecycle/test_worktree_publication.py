@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -1509,6 +1510,203 @@ def _record_hosted_ci_result(original: Path) -> None:
         },
     )
     path.write_text(json.dumps(result), encoding="utf-8")
+
+
+@pytest.fixture
+def failed_test_delivery(delivered_request: tuple[Path, dict[str, str], Path]) -> tuple[Path, dict[str, str], Path]:
+    """Bind one failed test gate and closed selected work to a committed linked checkout."""
+    request, offer, remote = delivered_request
+    run = request.parent
+    source = Path(offer["checkout"])
+    linked = source.parent / "delivery worktree"
+    _git(source, "worktree", "add", "-b", "delivered", str(linked), offer["source_oid"])
+    offer.update(checkout=linked.as_posix(), branch="delivered")
+    _record_pr_target(run, offer, captured=_git(remote, "rev-parse", TARGET))
+    _record_destination(run, offer)
+    result_path = run / "result.json"
+    result = json.loads(result_path.read_bytes())
+    result.update(status="fail", checks_failed=["tests"], findings={"critical": 0})
+    result["metadata"].update(
+        unresolved_summary={
+            "selected_items_total": 1,
+            "selected_items_unresolved": 0,
+            "all_local_actionable_items_closed": True,
+        },
+        resolution_scope={"selected_indexes": [1]},
+        final_resolution_table={"items": [{"selectable": True, "resolution_status": "implemented", "severity": "low"}]},
+    )
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+    gates_path = run / "gates.json"
+    gates = json.loads(gates_path.read_bytes())
+    gates.update(status="fail", checks_failed=["tests"], execution_cwd=offer["checkout"])
+    gates["checks"][3] = {"id": "tests", "status": "fail", "exit_code": 1}
+    observed = {"head": offer["source_oid"], "status": ""}
+    for check in gates["checks"]:
+        check["source"] = {"expected_head": offer["source_oid"], "before": observed, "after": observed}
+    gates["checks"][3]["python_imports"] = {"status": "pass"}
+    gates_path.write_text(json.dumps(gates), encoding="utf-8")
+    return (
+        request,
+        {**offer, "failed_quality_gates_sha256": hashlib.sha256(gates_path.read_bytes()).hexdigest()},
+        remote,
+    )
+
+
+@pytest.mark.integration
+def test_explicit_linked_push_with_disclosed_failed_tests(
+    failed_test_delivery: tuple[Path, dict[str, str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A separate approved request can publish an exact committed tip without changing its failed result."""
+    request, offer, remote = failed_test_delivery
+    original = (request.parent / "result.json").read_bytes()
+    finalize = load_module("failed_test_publication_finalize", PLUGIN_ROOT / "shared" / "remediation_finalize.py")
+    assert finalize.main(["publication-resume", "--run", str(request)]) == 0
+    assert json.loads(capsys.readouterr().out)["publication"]["status"] == "skipped"
+    assert not (request / "publication.json").exists()
+    ordinary_offer = {key: value for key, value in offer.items() if key != "failed_quality_gates_sha256"}
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, ordinary_offer)
+    digest = _open_attempt(request, offer)
+    resolved = PUBLICATION.requested_delivery(request, offer)
+    assert resolved["checkout"] == offer["checkout"]
+    assert resolved["head"] == offer["source_oid"]
+    argv = ["--run", str(request), "--offer-digest", digest, *HELPER_ARGS]
+    answer = request / "publication-answer.json"
+    answer.unlink()
+    real_push = PUBLICATION._isolated_push
+    monkeypatch.setattr(
+        PUBLICATION, "_isolated_push", lambda *a, **kw: pytest.fail("transport reached without consent")
+    )
+    assert PUBLICATION.main(argv) == 1
+    assert json.loads(capsys.readouterr().out)["reason"] == "publication-record-missing:publication-answer.json"
+    assert _git(remote, "rev-parse", BRANCH) == offer["expected_oid"]
+    answer.write_bytes((request / PUBLICATION.ATTEMPT_FILE).read_bytes())
+
+    def local_endpoint(git: str, checkout: Path, url: str, *args: object, **kwargs: object) -> None:
+        """Use the fixture repository for the approved transport while keeping the real Git checks."""
+        assert url == offer["url"]
+        kwargs["base"] = (remote.as_uri(), *kwargs["base"][1:])
+        real_push(git, checkout, remote.as_uri(), *args, protocol="file", **kwargs)
+
+    monkeypatch.setattr(PUBLICATION, "_isolated_push", local_endpoint)
+    assert PUBLICATION.main(argv) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "pushed"
+    assert _git(remote, "rev-parse", BRANCH) == offer["source_oid"]
+    assert (request.parent / "result.json").read_bytes() == original
+    assert Path(offer["checkout"]).is_dir()
+    readback = {
+        "ref": BRANCH,
+        "object": {"type": "commit", "sha": offer["source_oid"]},
+        "url": "https://api.github.com/repos/contributor/widgets/git/refs/heads/change",
+    }
+    (request / "publication-readback.json").write_text(json.dumps(readback), encoding="utf-8")
+    assert finalize.main(["publication-resume", "--run", str(request)]) == 0
+    assert json.loads(capsys.readouterr().out)["publication"]["status"] == "verified"
+
+
+@pytest.mark.parametrize(
+    ("pin_new_gates", "failed_checks", "source", "severity", "selected_status"),
+    [
+        pytest.param(False, ["tests"], {}, "low", "implemented", id="changed-gates"),
+        pytest.param(True, ["tests", "review"], {}, "low", "implemented", id="failed-review-gate"),
+        pytest.param(True, ["tests"], {"guard_error": "checkout changed"}, "low", "implemented", id="source-guard"),
+        pytest.param(True, ["tests"], {}, "critical", "unresolved", id="open-critical-item"),
+    ],
+)
+def test_explicit_linked_push_refuses_unmatched_failed_test_evidence(
+    failed_test_delivery: tuple[Path, dict[str, str], Path],
+    pin_new_gates: bool,
+    failed_checks: list[str],
+    source: dict[str, str],
+    severity: str,
+    selected_status: str,
+) -> None:
+    """An explicit push request cannot stand in for the failed gate or closed selected source evidence."""
+    request, offer, _ = failed_test_delivery
+    gates_path = request.parent / "gates.json"
+    gates = json.loads(gates_path.read_bytes())
+    gates["checks"][3]["source"].update(source)
+    gates_path.write_text(json.dumps(gates, indent=2), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = (
+        hashlib.sha256(gates_path.read_bytes()).hexdigest() if pin_new_gates else offer["failed_quality_gates_sha256"]
+    )
+    result_path = request.parent / "result.json"
+    result = json.loads(result_path.read_bytes())
+    result["checks_failed"] = failed_checks
+    result["metadata"]["final_resolution_table"]["items"][0].update(
+        severity=severity, resolution_status=selected_status
+    )
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+def _drop_source(gates: dict) -> None:
+    """Remove the executed tests check's source verification record."""
+    del gates["checks"][3]["source"]
+
+
+def _drop_imports(gates: dict) -> None:
+    """Remove the executed tests check's import verification record."""
+    del gates["checks"][3]["python_imports"]
+
+
+def _skip_tests_without_approval(gates: dict) -> None:
+    """Fail lint and skip tests with a reason but no recorded user approval."""
+    gates["checks_failed"] = ["lint"]
+    gates["checks"][0].update(status="fail", exit_code=1)
+    gates["checks"][3] = {"id": "tests", "status": "not-applicable", "exit_code": 0, "reason": "slow"}
+
+
+@pytest.mark.parametrize(
+    ("mutate", "failed_checks"),
+    [
+        pytest.param(_drop_source, ["tests"], id="missing-source-record"),
+        pytest.param(_drop_imports, ["tests"], id="missing-import-record"),
+        pytest.param(_skip_tests_without_approval, ["lint"], id="unapproved-test-skip"),
+    ],
+)
+def test_explicit_linked_push_refuses_unproven_gate_evidence(
+    failed_test_delivery: tuple[Path, dict[str, str], Path], mutate: Callable[[dict], None], failed_checks: list[str]
+) -> None:
+    """A failed-quality push offer needs verified source and imports and no unapproved skipped tests gate."""
+    request, offer, _ = failed_test_delivery
+    gates_path = request.parent / "gates.json"
+    gates = json.loads(gates_path.read_bytes())
+    mutate(gates)
+    gates_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gates_path.read_bytes()).hexdigest()
+    result_path = request.parent / "result.json"
+    result = json.loads(result_path.read_bytes())
+    result["checks_failed"] = failed_checks
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+def test_explicit_linked_push_accepts_multiple_ordinary_quality_failures(
+    failed_test_delivery: tuple[Path, dict[str, str], Path],
+) -> None:
+    """An explicit publication offer may disclose ordinary lint and tests issues without marking them closed."""
+    request, offer, _ = failed_test_delivery
+    result_path = request.parent / "result.json"
+    result = json.loads(result_path.read_bytes())
+    result["checks_failed"] = ["lint", "tests"]
+    result["metadata"]["final_resolution_table"]["items"][0]["resolution_status"] = "unresolved"
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+    gates_path = request.parent / "gates.json"
+    gates = json.loads(gates_path.read_bytes())
+    gates["checks_failed"] = ["lint", "tests"]
+    gates["checks"][0].update(status="fail", exit_code=1)
+    gates_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gates_path.read_bytes()).hexdigest()
+
+    assert not PUBLICATION.publication_result_eligible(request.parent, result)
+    assert PUBLICATION.requested_delivery(request, offer)["head"] == offer["source_oid"]
 
 
 @pytest.mark.parametrize(

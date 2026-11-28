@@ -119,7 +119,7 @@ def _read_only_hook_message(home: Path, plugin_root: Path) -> str:
 
 
 def test_default_hook_config_declares_session_guidance_and_stop_diagnostic() -> None:
-    """Declare session guidance for all host sources and a one-shot review/remediation diagnostic.
+    """Declare session guidance for all host sources and a bounded review/remediation diagnostic.
 
     The shipped ``hooks.json`` is compared byte-for-field: one SessionStart hook for ordinary sessions and one Stop
     check for unfinished review work, with the plugin manifest declaring no hooks of its own.

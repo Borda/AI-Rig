@@ -48,6 +48,8 @@ from datetime import datetime, timezone
 from glob import escape
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 # A source file cannot contain a bytecode cache directory.
 sys.pycache_prefix = str(Path(__file__).resolve())
@@ -512,9 +514,6 @@ def _validate_direct_review(
             or arguments.get("reasoning_effort") != role_card["model_reasoning_effort"]
         ):
             raise SystemExit(f"review-direct-spawn-mismatch:{role}")
-        # An opaque transport match cannot establish which pointer the parent supplied.
-        if plan_version == 4 and arguments.get("message") != message:
-            raise SystemExit(f"review-direct-spawn-pointer-mismatch:{role}")
         # Reuse the audited receipt/creation binding after normalizing only the tool namespace.
         receipt_rows = [
             {**row, "payload": {**row["payload"], "name": "spawn_agent"}} if row is calls[0] else row
@@ -527,10 +526,13 @@ def _validate_direct_review(
             attempt,
             message,
             direct_delivery=True,
+            direct_task_path=context_path if plan_version == 4 else None,
             model=selected_model,
             effort=role_card["model_reasoning_effort"],
             session_index=session_index,
         ):
+            if plan_version == 4 and arguments.get("message") != message:
+                raise SystemExit(f"review-direct-spawn-pointer-mismatch:{role}")
             raise SystemExit(f"review-direct-lineage-mismatch:{role}")
         child_rows = _read_jsonl(_find_rollout(codex_home, thread))
         metadata = [row["payload"] for row in child_rows if row.get("type") == "session_meta"]
@@ -1195,6 +1197,113 @@ def _command_streams(command: dict[str, Any]) -> tuple[str | None, str | None]:
     if not isinstance(stdout, str) or not isinstance(stderr, str) or stdout + stderr != aggregate:
         raise SystemExit("review-inspection-command-output-conflict")
     return stdout, stderr
+
+
+def _direct_task_read_matches(
+    child_rows: list[dict[str, Any]], attempt: dict[str, Any], task_path: Path, delivery_window: tuple[int, int]
+) -> bool:
+    """Prove that the bound child's first tool result delivered the entire frozen direct task."""
+    tools = [
+        (index, row["payload"])
+        for index, row in enumerate(child_rows)
+        if row.get("type") == "response_item"
+        and isinstance(row.get("payload"), dict)
+        and row["payload"].get("type")
+        in {"custom_tool_call", "function_call", "custom_tool_call_output", "function_call_output"}
+    ]
+    if len(tools) < 2:
+        return False
+    (call_index, call), (output_index, output) = tools[:2]
+    call_id = call.get("call_id")
+    turn_id = attempt.get("turn_id")
+    terminal_index = next(
+        (
+            index
+            for index, row in enumerate(child_rows)
+            if row.get("type") == "event_msg"
+            and isinstance(row.get("payload"), dict)
+            and row["payload"].get("type") in {"task_complete", "turn_aborted"}
+            and row["payload"].get("turn_id") == turn_id
+        ),
+        -1,
+    )
+    delivery_index, next_delivery_index = delivery_window
+    if (
+        call_index <= delivery_index
+        or output_index >= min(terminal_index, next_delivery_index)
+        or call.get("type") != "custom_tool_call"
+        or call.get("name") != "exec"
+        or not isinstance(call.get("input"), str)
+        or not isinstance(call_id, str)
+        or not call_id
+        or output.get("type") != "custom_tool_call_output"
+        or output.get("call_id") != call_id
+        or sum(payload.get("call_id") == call_id for _, payload in tools) != 2
+    ):
+        return False
+
+    # The native command event comes between the first tool call and its matched result. Both outputs must agree.
+    commands = [
+        row["payload"]
+        for row in child_rows[call_index + 1 : output_index]
+        if row.get("type") == "event_msg"
+        and isinstance(row.get("payload"), dict)
+        and row["payload"].get("type") == "item_completed"
+        and isinstance(row["payload"].get("item"), dict)
+        and row["payload"]["item"].get("type") == "CommandExecution"
+    ]
+    if len(commands) != 1:
+        return False
+    event = commands[0]
+    command = event["item"]
+    reads = command.get("parsed_cmd")
+    if (
+        event.get("thread_id") != attempt["agent_thread_id"]
+        or not turn_id
+        or event.get("turn_id") != turn_id
+        or type(command.get("exit_code")) is not int
+        or command["exit_code"] != 0
+        or command.get("status") != "completed"
+        or not isinstance(reads, list)
+        or len(reads) != 1
+        or not isinstance(reads[0], dict)
+        or reads[0].get("type") != "read"
+        or not isinstance(reads[0].get("path"), str)
+        or not reads[0]["path"]
+        or not isinstance(command.get("cwd"), str)
+    ):
+        return False
+    read_path = reads[0]["path"]
+    if not _reader_command_matches(command.get("command"), "cat " + shlex.quote(read_path)):
+        return False
+    receipt = output.get("output")
+    if (
+        not isinstance(receipt, list)
+        or len(receipt) != 2
+        or not all(isinstance(block, dict) and block.get("type") == "input_text" for block in receipt)
+        or not isinstance(receipt[0].get("text"), str)
+        or not receipt[0]["text"].startswith("Script completed\n")
+        or not isinstance(receipt[1].get("text"), str)
+    ):
+        return False
+    received_text = receipt[1]["text"]
+    try:
+        uri = urlsplit(command["cwd"])
+        cwd = Path(url2pathname(uri.path))
+        if uri.scheme != "file" or uri.netloc or uri.query or uri.fragment or not cwd.is_absolute():
+            return False
+        return (
+            # The host reports its working directory unresolved: a symlinked checkout names the same file.
+            (cwd / read_path).resolve() == task_path.resolve()
+            # A Windows shell rewrites line endings of the same file; accept the exact bytes or their LF form.
+            and any(
+                hashlib.sha256(text.encode("utf-8")).hexdigest() == attempt.get("context_sha256")
+                for text in (received_text, received_text.replace("\r\n", "\n"))
+            )
+            and _command_streams(command) == (received_text, "")
+        )
+    except (ValueError, SystemExit, OSError, RuntimeError):
+        return False
 
 
 def _validate_context_read(
@@ -3013,6 +3122,7 @@ def _receipt_binds_child(
     model: str | None = None,
     effort: str | None = None,
     direct_delivery: bool = False,
+    direct_task_path: Path | None = None,
     session_index: list[dict[str, Any]] | None = None,
 ) -> bool:
     """Bind a path-only native spawn receipt to one newly created runtime child session.
@@ -3020,7 +3130,7 @@ def _receipt_binds_child(
     This inspection-only route requires call, receipt, and child creation timestamps to prevent a retained older same-
     path child from substituting for a missing new log. Unknown receipt formats, missing timestamps, and ambiguous
     sessions fail closed. Direct delivery accepts an exact plaintext task or matching parent/child opaque host delivery
-    records. The latter proves delivery identity, not recovered plaintext or its cryptographic contents.
+    records. For a frozen task pointer, opaque delivery additionally requires the child's audited first task read.
     """
     call_id = attempt.get("spawn_call_id")
     if not isinstance(call_id, str) or not call_id:
@@ -3099,8 +3209,8 @@ def _receipt_binds_child(
     child_rows = _read_jsonl(_find_rollout(codex_home, attempt["agent_thread_id"]))
     if direct_delivery:
         incoming = [
-            row["payload"]
-            for row in child_rows
+            (index, row["payload"])
+            for index, row in enumerate(child_rows)
             if row.get("type") == "response_item"
             and isinstance(row.get("payload"), dict)
             and row["payload"].get("type") == "agent_message"
@@ -3113,7 +3223,7 @@ def _receipt_binds_child(
                 for item in payload.get("content", [])
                 if isinstance(item, dict) and isinstance(item.get("encrypted_content"), str)
             ]
-            for payload in incoming
+            for _, payload in incoming
         ]
         # Ordinary review may receive later progress messages. Bind creation to the first incoming task, and reject
         # replay of its token without treating distinct followups as a different original dispatch.
@@ -3124,6 +3234,15 @@ def _receipt_binds_child(
             and bool(token)
             and deliveries[0] == [token]
             and sum(delivery.count(token) for delivery in deliveries) == 1
+            and (
+                direct_task_path is None
+                or _direct_task_read_matches(
+                    child_rows,
+                    attempt,
+                    direct_task_path,
+                    (incoming[0][0], incoming[1][0] if len(incoming) > 1 else len(child_rows)),
+                )
+            )
         )
     delivered = [
         item["encrypted_content"]
