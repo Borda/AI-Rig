@@ -391,6 +391,18 @@ const NON_CODE_OPTION_WORDS = new Map([
     },
   ],
   ["rtk", { words: new Set(), pattern: RTK_OWN_FLAG }],
+  // `pre-commit run` options select files, hooks or output: none takes code. The hooks it runs come from the project's
+  // own config, which is not command text; `--files $(git diff --name-only)` only hands it the output of a read.
+  [
+    "pre-commit",
+    {
+      words: new Set(
+        "-files -all-files -a -show-diff-on-failure -verbose -v -color -config -from-ref -to-ref -hook-stage".split(
+          " ",
+        ),
+      ),
+    },
+  ],
 ]);
 
 const VALUE_OPTIONS = new Set(["-separator", "-newline", "-nullvalue"]);
@@ -429,7 +441,7 @@ function requiredOptionMissing(key, own) {
 // code-running option stay out: rsync (`-e` remote shell), make (`-E` eval), psql (`-c` runs SQL with `\!`), tar
 // (`--to-command`, `-I`). A `PATH` or `hash` rebinding of a listed name is a pre-existing-script residual, see LIMITS.
 const LETTER_OPTION_DATA_PROGRAMS = new Set(
-  "ls cp mv rm ln touch mkdir stat date cat head tail wc uniq cut du diff cmp test [ [[ jq column od xxd file readlink realpath basename dirname tr tac rev sha256sum shasum md5sum find".split(
+  "ls cp mv rm ln touch mkdir chmod chown chgrp stat date cat head tail wc uniq cut du diff cmp test [ [[ jq column od xxd file readlink realpath basename dirname tr tac rev sha256sum shasum md5sum find".split(
     " ",
   ),
 );

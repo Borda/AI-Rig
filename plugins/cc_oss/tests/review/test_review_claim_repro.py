@@ -1202,10 +1202,18 @@ class TestPlan:
         return plan
 
     @pytest.mark.integration
-    def test_direct_same_repo_run_reproduces_a_real_speedup(self, direct_plan: dict[str, object]) -> None:
-        """A real direct run imports both planned revisions even when the source checkouts drift."""
+    def test_direct_same_repo_run_measures_both_planned_revisions(self, direct_plan: dict[str, object]) -> None:
+        """A real direct run imports both planned revisions even when the source checkouts drift.
+
+        A drifted checkout raises on import, so a run that read it instead of the planned revision would record no
+        samples for that side. The verdict is not asserted: it rests on wall-clock spread, which a loaded runner can
+        inflate, and its thresholds are covered with fixed measurements above.
+        """
         result = rcr.run_claims(direct_plan, rcr.RunMode("direct", "same-repo"), 3, 60)
-        assert result["claims"][0]["verdict"] == "reproduced"  # type: ignore[index]
+        record = result["claims"][0]  # type: ignore[index]
+        assert (record["base_samples_n"], record["head_samples_n"]) == (3, 3)
+        assert 0 < record["head_median"] < record["base_median"]
+        assert record["verdict"] != "not-run"
         assert (result["method"]["base"], result["method"]["head"], result["rounds_completed"]) == (  # type: ignore[index]
             direct_plan["base"], direct_plan["head"], 3
         )  # fmt: skip

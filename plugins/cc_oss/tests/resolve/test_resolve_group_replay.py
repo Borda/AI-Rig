@@ -546,8 +546,10 @@ def test_commit_call_failure_after_head_advances_records_the_spent_group(
     payload = "import time\ntime.sleep(8)\n" if times_out else "pass\n"
     digest = _approve_hook(repo, tmp_path / "hooks", payload, monkeypatch, name="post-commit")
     monkeypatch.setenv("RESOLVE_APPROVED_HOOKS", digest)
-    monkeypatch.setattr(replay, "BUDGET_SECONDS", 4)
-    if not times_out:
+    if times_out:
+        # Only the timeout cases need the short budget; the nonzero case must not race a slow runner's commit.
+        monkeypatch.setattr(replay, "BUDGET_SECONDS", 4)
+    else:
 
         def nonzero_after_commit(executable: str, args: list[str], files: list[str], timeout: float) -> int:
             """Return a failed command status only after Git actually commits."""

@@ -2739,6 +2739,13 @@ class TestUnmodeledProgramOptionsFailClosed:
                 'rtk sqlite3 -safe -readonly db "select $(git log -1 --format=%ct)"',
                 id="rtk-before-a-sqlite3-call-cleared-by-safe",
             ),
+            pytest.param(
+                "pre-commit run --files $(git diff --name-only)", id="pre-commit-files-from-a-git-read-substitution"
+            ),
+            pytest.param(
+                "git status --short; pre-commit run ruff-check --all-files --show-diff-on-failure",
+                id="pre-commit-hook-run-beside-a-git-read",
+            ),
             pytest.param('find . -type f -newermt "$(git log -1 --format=%cI)"', id="find-predicate"),
             pytest.param('basename -s .git "$(git rev-parse --show-toplevel)"', id="basename-suffix-option"),
             pytest.param("rtk err -- git log -1", id="options-after-the-target-program-belong-to-it"),
@@ -2848,6 +2855,9 @@ class TestDataProgramsWithLetterOptions:
             pytest.param('jq -e ".a" "$(git rev-parse --show-toplevel)/f.json"', id="jq-e"),
             pytest.param('head -c 10 "$(git rev-parse --show-toplevel)/f"', id="head-c"),
             pytest.param('diff -r a "$(git rev-parse --show-toplevel)/b"', id="diff-r"),
+            pytest.param('chmod +x "$(git rev-parse --show-toplevel)/x.sh"', id="chmod-plus-x"),
+            pytest.param('chmod -R u+x "$(git rev-parse --show-toplevel)/bin"', id="chmod-recursive"),
+            pytest.param('chown -R me "$(git rev-parse --show-toplevel)/bin"', id="chown-recursive"),
         ],
     )
     def test_a_letter_option_of_a_data_program_does_not_stop_the_guard(self, command: str) -> None:
@@ -2864,6 +2874,10 @@ class TestDataProgramsWithLetterOptions:
     @pytest.mark.parametrize(
         "command",
         [
+            pytest.param("pre-commit run -e 'git push origin main'", id="pre-commit-option-not-in-table"),
+            pytest.param(
+                "pre-commit run --unlisted 'git push origin main'", id="pre-commit-unlisted-long-option-naming-git"
+            ),
             pytest.param("rsync -e \"ssh -o ProxyCommand='git push'\" a b", id="rsync-e-remote-shell"),
             pytest.param('make -E "\\$(shell git push)"', id="make-eval"),
             pytest.param('psql -c "\\\\! git push"', id="psql-c"),

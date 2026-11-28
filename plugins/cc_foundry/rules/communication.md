@@ -61,6 +61,8 @@ Any execution or progress failure, including partial failure, leads with the bol
 
 **Hard constraint — stop before writing any question.** Need user info → invoke `AskUserQuestion` tool immediately. Prose question + "note: should use tool" caveat = still violation. Two options only: answer without asking, or call tool. No plain-text question ever.
 
+**Convention answers it → no question.** Before asking, check whether an existing repo convention (sibling files, hook config, `AGENTS.md`/`CLAUDE.md`) settles the choice. If so, follow it and state that in the report. Reserve the question for a case where following the convention would drop something the user explicitly asked for.
+
 Any bracketed, annotated, narrated, or simulated form of a question — parenthetical, bracket notation, intent narration — is still plain text, still violates this constraint; only an actual tool invocation satisfies it. Full catalogue of non-compliant forms + compliant example: `_full/communication.md`.
 
 - Applies to: ambiguous input, clarifying choices, scope decisions, continuation guards, any point where user input required before proceeding
