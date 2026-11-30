@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { Skill } from "@opencode/plugin"
+import { parseOptions, RECIPE_COMMAND_CONTRACT } from "../options.ts"
 import { SKILLS } from "../skill-manifest.ts"
 
 export interface Registration {
@@ -20,20 +21,23 @@ function stripFrontmatter(markdown: string): string {
 }
 
 export async function registerSkills(ctx: any, resourcesDir: string): Promise<Registration> {
+  const { commandStyle } = parseOptions(ctx.options)
   const loaded = SKILLS.map((skill) => {
     const directory = join(resourcesDir, "skills", skill.id)
     const content = stripFrontmatter(readFileSync(join(directory, "SKILL.md"), "utf8"))
     const references = new Set(
       [...content.matchAll(/\]\(\.\.\/\.\.\/references\/([a-z0-9-]+\.md)\)/g)].map((match) => match[1]!),
     )
+    const parts = [
+      content,
+      ...[...references].map((name) => readFileSync(join(resourcesDir, "references", name), "utf8")),
+    ]
+    if (commandStyle === "recipe") parts.push(`## Command contract\n\n${RECIPE_COMMAND_CONTRACT}`)
     return {
       ...skill,
       directory,
       path: join(directory, "SKILL.md"),
-      content: [
-        content,
-        ...[...references].map((name) => readFileSync(join(resourcesDir, "references", name), "utf8")),
-      ].join("\n\n"),
+      content: parts.join("\n\n"),
     }
   })
 

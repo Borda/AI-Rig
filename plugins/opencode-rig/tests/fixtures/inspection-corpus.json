@@ -376,6 +376,74 @@
     {
       "command": "find \\/etc -name passwd",
       "effect": "ask"
+    },
+    {
+      "command": "ls 2>&1",
+      "effect": "inspection"
+    },
+    {
+      "command": "git status >&2",
+      "effect": "inspection"
+    },
+    {
+      "command": "cat file.ts 1>&2",
+      "effect": "inspection"
+    },
+    {
+      "command": "echo \"exit=$?\"",
+      "effect": "inspection"
+    },
+    {
+      "command": "echo $? $# $$ $!",
+      "effect": "inspection"
+    },
+    {
+      "command": "cat tests/../file.ts",
+      "effect": "inspection"
+    },
+    {
+      "command": "cat /repo/file.ts",
+      "effect": "inspection"
+    },
+    {
+      "command": "pytest tests -q -p no:cacheprovider",
+      "effect": "verification"
+    },
+    {
+      "command": "python -m pytest -p no:cacheprovider tests",
+      "effect": "verification"
+    },
+    {
+      "command": "cat file.ts > out.txt 2>&1",
+      "effect": "ask"
+    },
+    {
+      "command": "cat file.ts 2>errors.log",
+      "effect": "ask"
+    },
+    {
+      "command": "echo \"$HOME\"",
+      "effect": "ask"
+    },
+    {
+      "command": "echo \"$(rm -rf x)\"",
+      "effect": "ask"
+    },
+    {
+      "command": "cat ../outside.ts",
+      "effect": "ask"
+    },
+    {
+      "command": "cat ..",
+      "effect": "ask"
+    },
+    {
+      "command": "pytest -p evil tests",
+      "effect": "ask"
+    },
+    {
+      "command": "pytest -p no:cacheprovider -c other.ini tests",
+      "effect": "ask"
     }
   ]
 }

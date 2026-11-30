@@ -100,7 +100,6 @@ describe("encoded launcher payloads", () => {
   it.each([
     String.raw`caffeinate env -S 'printf\tgit status'`,
     String.raw`arch /usr/bin/env --split='printf\_git status'`,
-    String.raw`taskset env -iS 'printf\tgit status'`,
     String.raw`chrt bash -c $'\x67\x69\x74 status'`,
     String.raw`caffeinate bash -c g$'\x69't' status'`,
   ])("asks for opaque words behind an uncatalogued launcher: %s", (command) => {
@@ -109,13 +108,23 @@ describe("encoded launcher payloads", () => {
     expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 
+  it.each([String.raw`taskset env -iS 'printf\tgit status'`])(
+    "defers an inert split-string payload behind an uncatalogued launcher: %s",
+    (command) => {
+      expect(classifyCommand(command).kind).toBe("other")
+      expect(decide(classifyCommand(command), "standard", GRANTED)).toBeUndefined()
+    },
+  )
+
   it.each([String.raw`printf '%s' 'env -S printf\tgit status'`])("keeps inert output data unguarded: %s", (command) => {
     expect(classifyCommand(command).kind).toBe("other")
   })
 
-  // Grammar gate: ANSI-C quoting is outside the modelled quotes, so this asks.
-  it.each([String.raw`printf $'a\n'`])("asks for ANSI-C quoted output data: %s", (command) => {
-    expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
+  // Grammar gate: ANSI-C quoting is outside the modelled quotes; the narrowed
+  // fallback defers inert output data.
+  it.each([String.raw`printf $'a\n'`])("defers ANSI-C quoted output data: %s", (command) => {
+    expect(classifyCommand(command).kind).toBe("other")
+    expect(decide(classifyCommand(command), "standard", GRANTED)).toBeUndefined()
   })
 })
 
@@ -155,14 +164,18 @@ describe("encoded executable and split-string boundaries", () => {
     expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 
-  // Grammar gate: ANSI-C quoting and env split strings are outside the modelled grammar, so these ask.
-  it.each([
-    String.raw`echo $'a\tb'`,
-    String.raw`printf $'%s\n' x`,
-    "ls $'dir name'",
-    "env -S 'FOO=1 true'",
-    "env --split-string='printf safe'",
-  ])("asks for encoded data and split strings outside the grammar: %s", (command) => {
-    expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
-  })
+  // ANSI-C quoted data is inert; an env split string is still an opaque launcher boundary.
+  it.each([String.raw`echo $'a\tb'`, String.raw`printf $'%s\n' x`, "ls $'dir name'"])(
+    "defers ANSI-C quoted output data outside the grammar: %s",
+    (command) => {
+      expect(classifyCommand(command).kind).toBe("other")
+      expect(decide(classifyCommand(command), "standard", GRANTED)).toBeUndefined()
+    },
+  )
+  it.each(["env -S 'FOO=1 true'", "env --split-string='printf safe'"])(
+    "asks for an opaque env split string: %s",
+    (command) => {
+      expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
+    },
+  )
 })

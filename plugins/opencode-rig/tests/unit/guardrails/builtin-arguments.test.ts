@@ -12,28 +12,37 @@ const savedThenSh = (body: string) => `cat > x.sh <<'SAVED_END'\n${body}\nSAVED_
 describe("evaluated builtin arguments ask unless they are plain numbers", () => {
   it.each([
     "exit 'HOME[$(gi$9t push)]'",
+    "printf %d 'HOME[$(gi$9t push)]'",
+    "printf '%*s' 'path[$(gi$9t push)]' x",
+    "TZ='HOME[$(gi$9t push)]' printf %d \"$TZ\"",
+    "test -t 'argv[$(gi$9t push)]'",
+    "[ -t 'HOME[$(gi$9t push)]' ]",
+  ])("asks for a guarded arithmetic subscript: %s", (command) => {
+    expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
+    expect(decide(classifyCommand(savedThenSh(command)), "standard", GRANTED)?.effect).toBe("ask")
+  })
+
+  // The remaining non-number arguments carry no executable payload; the narrowed
+  // fallback defers them at top level while a saved script run by sh still asks.
+  it.each([
     'exit "$status"',
     "exit HOME",
     "exit 1 'a[1]'",
-    "printf %d 'HOME[$(gi$9t push)]'",
     "printf '%x' 'a[1]'",
     "printf '%e' x",
     "printf '%d' \"$n\"",
-    "printf '%*s' 'path[$(gi$9t push)]' x",
     "printf '%.*s' \"$w\" x",
     "printf '%s %d' a 'b[1]'",
     "printf '%s %d' a b",
     "printf '%1$d' x",
     'printf "$fmt" 1',
-    "TZ='HOME[$(gi$9t push)]' printf %d \"$TZ\"",
-    "test -t 'argv[$(gi$9t push)]'",
-    "[ -t 'HOME[$(gi$9t push)]' ]",
     "[ -t HOME ]",
     'test -t "$fd"',
     "[ 'a[1]' = x ]",
     "test x = 'y[1]'",
-  ])("asks for %s", (command) => {
-    expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
+  ])("defers a benign non-Git non-exec argument form: %s", (command) => {
+    expect(classifyCommand(command).kind).toBe("other")
+    expect(decide(classifyCommand(command), "standard", GRANTED)).toBeUndefined()
     expect(decide(classifyCommand(savedThenSh(command)), "standard", GRANTED)?.effect).toBe("ask")
   })
 
@@ -66,9 +75,10 @@ describe("evaluated builtin arguments ask unless they are plain numbers", () => 
 
 describe("printf options are read only before the format", () => {
   it.each(["printf -v x %s 1", "printf -vx %s 1", "printf '-v' x %s 1", "printf $opt %s 1", "printf -x %s 1"])(
-    "asks for %s",
+    "defers a benign printf option form: %s",
     (command) => {
-      expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
+      expect(classifyCommand(command).kind).toBe("other")
+      expect(decide(classifyCommand(command), "standard", GRANTED)).toBeUndefined()
     },
   )
 

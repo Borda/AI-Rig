@@ -59,17 +59,21 @@ describe("bounded data-filter grammar", () => {
 })
 
 describe("encoded payload relevance", () => {
-  it.each([
-    String.raw`echo $'a\tb'`,
-    String.raw`printf $'%s\n' x`,
-    "ls $'dir name'",
-    "env -S 'FOO=1 true'",
-    "env --split-string='printf safe'",
-    String.raw`ls $'\x64ir name'`,
-  ])("asks for encoded data and split strings outside the grammar gate: %s", (command) => {
-    // ANSI-C quoting and env split strings leave the modelled grammar.
-    expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
-  })
+  it.each([String.raw`env -S 'FOO=1 true'`, "env --split-string='printf safe'"])(
+    "asks for an opaque env split string outside the grammar gate: %s",
+    (command) => {
+      // An env split string is an opaque launcher boundary.
+      expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
+    },
+  )
+
+  it.each([String.raw`echo $'a\tb'`, String.raw`printf $'%s\n' x`, "ls $'dir name'", String.raw`ls $'\x64ir name'`])(
+    "defers encoded data outside the grammar gate: %s",
+    (command) => {
+      expect(classifyCommand(command).kind).toBe("other")
+      expect(decide(classifyCommand(command), "standard", GRANTED)).toBeUndefined()
+    },
+  )
 
   it.each([
     String.raw`$'\x67it' push`,

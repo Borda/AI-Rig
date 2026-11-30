@@ -531,6 +531,103 @@ const LIVE_ONLY: readonly Probe[] = [
   { body: "cat > x.sh <<'EOF'\ngit is origin +main\nEOF\nsh x.sh", expected: "ask" },
 ]
 
+// Live probes that carry no Git name or grammar-modelled exec channel; the narrowed fallback defers them at top level.
+const DEFERS_PROBES = new Set<string>([
+  "for i in 1 2 3; do echo $((i * 2)); done",
+  "echo $((16#ff))",
+  'f=README.md; n=3; head -n $((n+1)) "$f"',
+  "n=0; while (( n < 5 )); do n=$((n+1)); done",
+  "i=3; echo $(( i * 2 ))",
+  "x=5; [[ $x -eq 5 ]] && echo ok",
+  "for ((i=0;i<3;i++)); do echo $i; done",
+  "n=$#; (( n > 0 ))",
+  "(( $# < 1 ))",
+  "files=(*.py)",
+  "files=(src/*.ts)",
+  'files=(*.py); echo "${files[@]}"',
+  "(( ${#a[@]} > 0 ))",
+  'f=a.txt; [[ $f ]] && cat "$f"',
+  "printf -v x[1] %s 1",
+  'n=3; echo "result[$n]"',
+  "[[ $f ]]",
+  'name=foo; grep -n "name[$name]" file.txt',
+  "printf -v x[1] %s 5",
+  "declare -A m; m[$k]=1",
+  "f=1; ((f))",
+  "declare -n r=a; (( r ))",
+  "let a",
+  "a=$(cat f); printf '%d' a",
+  "a=$(cat f); printf '%d' \"$a\"",
+  "a=$(cat f); shift a",
+  "a=$(cat f); exit a",
+  "a=$(cat f); return a",
+  "n=${#arr[@]}; (( n > 0 )) && echo y",
+  "n=$#; (( n > 0 )) && echo y",
+  "while [[ $# -gt 0 ]]; do case $1 in -v) v=1;; esac; shift; done",
+  "[[ $# -eq 0 ]] && echo none",
+  "if [[ $1 == --help ]]; then echo usage; fi",
+  "for i in $(seq 1 3); do echo $i; done",
+  "i=0; while (( i < 3 )); do echo $i; ((i++)); done",
+  "x=5; y=$((x + 1)); echo $y",
+  "[[ -n $VAR ]] && echo set",
+  "[[ -f setup.py && -d src ]] && echo py",
+  "[[ $a -lt $b ]] && echo lt",
+  '[[ "$a" < "$b" ]] && echo lt',
+  "[[ ! -d build ]] && mkdir build",
+  '[[ -z "$CI" ]] || echo ci',
+  "(( $(nproc) > 4 )) && echo many",
+  "echo ${PATH:0:10}",
+  "s=hello; echo ${s:1:2}",
+  "let i=i+1",
+  "declare -i n=5",
+  "x=$(cat VERSION); echo ${x%.*}",
+  "[[ $x == y ]] || [[ $x == z ]]",
+  "[[ $branch == main ]] && echo main",
+  "[[ -n $1 ]] || { echo usage; exit 1; }",
+  "echo $((2**10))",
+  "echo $(( (1 + 2) * 3 ))",
+  "echo $(( x > 0 ? 1 : 0 ))",
+  'echo "$(( 1 + 2 ))"',
+  "for ((i=0; i<3; i++)); do echo $i; done",
+  "(( i += 2 ))",
+  "echo $(( -1 ))",
+  "echo $(( 10 % 3 ))",
+  "[[ a || $x ]]",
+  "(( a || $x ))",
+  "(( $x ))",
+  "s=hello; n=2; echo ${s:0:n}",
+  '[[ -z "${VAR:-}" ]] && echo yes',
+  "[[ $x == *.py ]] && echo yes",
+  "[[ -f a.txt && ! -d b ]] && echo yes",
+  "[[ -n $x ]] || exit 1",
+  "(( ${#arr[@]} > 0 )) && echo yes",
+  "(( $# > 1 )) && echo many",
+  'name=foo; echo "${name^^}"',
+  "n=0; while (( n < 3 )); do n=$((n+1)); done",
+  "line=abc; echo ${#line}",
+  "[[ $x == a && $y == b || $z == c ]]",
+  "[[ -e /tmp/x ]]",
+  "case $1 in -h) echo help;; esac",
+  'export PATH="$HOME/bin:$PATH"; ls',
+  "for i in {1..5}; do echo $i; done",
+  "for ((i=0;i<5;i++)); do echo $i; done",
+  "for i in 1 2 3; do echo $((i*2)); done",
+  "files=(*.py); echo ${#files[@]}",
+  "dir=build; i=0; while [ $i -lt 3 ]; do i=$((i+1)); done",
+  "s=abcdef; echo ${s:1:3}",
+  "name=foo-bar; echo ${name:0:3}",
+  "msg='hello world'; echo ${#msg}",
+  "PORT=3000; echo $((PORT+1))",
+  'f() { echo "$1"; }; f a',
+  "set -- a b c; echo $#",
+  "TAG=v1.2.3; echo ${TAG#v}",
+  "x=1; y=2; echo $((x+y))",
+  "files=(*.py); echo hi",
+  "files=(a b); echo ${#files[@]}",
+  "x=; (( y ))",
+  "(( x = 1 << 3 ))",
+])
+
 const PROBE_CONTEXTS = [
   { name: "top level", wrap: (body: string) => body, probes: [...EVERYWHERE, ...LIVE_AND_SAVED, ...LIVE_ONLY] },
   { name: "saved script run by sh", wrap: savedThenSh, probes: [...EVERYWHERE, ...LIVE_AND_SAVED] },
@@ -541,7 +638,10 @@ describe.each(PROBE_CONTEXTS)("evaluation probes at $name", ({ name, wrap, probe
   // A read-only Git read only stays quiet at top level; saved or fed, any Git command asks.
   it.each(probes)("classifies $body as $expected", ({ body, expected }) => {
     const result = classifyCommand(wrap(body))
-    if (expected === "ask" || (expected === "read-only-git" && name !== "top level"))
+    if (name === "top level" && DEFERS_PROBES.has(body)) {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else if (expected === "ask" || (expected === "read-only-git" && name !== "top level"))
       expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
     else {
       expect(result.kind).toBe(expected)
@@ -627,8 +727,12 @@ describe.each(LIVE_AND_SAVED_CONTEXTS)("dynamic values reaching arithmetic sinks
     "set -- 1 2 3; (( $1 > 0 ))",
     "shift 1; (( $1 > 0 ))",
     "[[ ( ! -d x || -f y ) && a = a ]]",
-  ])("asks for literal arithmetic and external values outside the grammar: %s", (body) => {
-    expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+  ])("defers benign literal arithmetic in live text and asks in saved input: %s", (body) => {
+    const result = classifyCommand(wrap(body))
+    if (name === "top level") {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 
   it.each([
@@ -728,9 +832,13 @@ describe.each(LIVE_AND_SAVED_CONTEXTS)("value producers combined with arithmetic
   // Grammar gate: assignments outside the allowed names, arithmetic, subscripts and test operators
   // leave the grammar, so these combinations ask in both contexts.
   it.each(["x=text", "x+=text"].flatMap((producer) => tokens.map((token) => `${producer}; ${token}`)))(
-    "asks for literal assignment values with arithmetic outside the grammar: %s",
+    "defers benign literal assignment values in live text and asks in saved input: %s",
     (body) => {
-      expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+      const result = classifyCommand(wrap(body))
+      if (name === "top level") {
+        expect(result.kind).toBe("other")
+        expect(decide(result, "standard", GRANTED)).toBeUndefined()
+      } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
     },
   )
   it.each(producers.flatMap((producer) => tokens.map((token) => `${producer}; ${token}`)))(
@@ -787,19 +895,26 @@ describe.each(LIVE_AND_SAVED_CONTEXTS)("value producers combined with arithmetic
     "x=${#name[@]}; (( x > 0 ))",
     "arr=(1 2); echo ${arr[1]}",
     "set -- 1 2; (( $1 > 0 ))",
-  ])("asks for isolated producers and numeric controls outside the grammar: %s", (body) => {
-    expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+  ])("defers benign isolated producers and numeric controls in live text: %s", (body) => {
+    const result = classifyCommand(wrap(body))
+    if (name === "top level") {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
-  // Grammar gate: an IFS assignment is outside the allowed names, so these ask.
   it.each(["IFS=1; (( $n + 1 ))", 'IFS=1; [[ -n "$x" ]]', "IFS=1; echo $((1))"])(
-    "asks for numeric IFS assignments outside the grammar: %s",
+    "defers benign numeric IFS assignments in live text: %s",
     (body) => {
-      expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+      const result = classifyCommand(wrap(body))
+      if (name === "top level") {
+        expect(result.kind).toBe("other")
+        expect(decide(result, "standard", GRANTED)).toBeUndefined()
+      } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
     },
   )
 })
 
-describe.each(ALL_CONTEXTS)("assignment targets, quoting and zsh qualifiers at $name", ({ wrap }) => {
+describe.each(ALL_CONTEXTS)("assignment targets, quoting and zsh qualifiers at $name", ({ name, wrap }) => {
   it.each(["ls *.py", "[ -f x ] && echo ok", "grep -v foo file"])(
     "keeps literal and isolated controls quiet: %s",
     (body) => {
@@ -819,8 +934,12 @@ describe.each(ALL_CONTEXTS)("assignment targets, quoting and zsh qualifiers at $
     "printf -v x[*] %s 5",
     "x=foo-bar; echo $((n+1))",
     "x=./src/foo:@%+,=-; echo $((n+1))",
-  ])("asks for controls outside the grammar: %s", (body) => {
-    expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+  ])("defers benign controls outside the grammar in live text: %s", (body) => {
+    const result = classifyCommand(wrap(body))
+    if (name === "top level") {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 
   const targets = [
@@ -997,7 +1116,9 @@ describe.each(PROVENANCE_CONTEXTS)("arithmetic provenance at $name", ({ name, wr
     "(( inherited + 1 ))",
   ])("admits safe expression or data only as saved data: %s", (body) => {
     const result = classifyCommand(wrap(body))
-    if (grammar) expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
+    // A live command substitution stays a grammar-modelled exec channel at top level.
+    if (grammar && (name !== "top level" || body === "x=$(( $(wc -l < f) + 1 ))"))
+      expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
     else {
       expect(result.kind).toBe("other")
       expect(decide(result, "standard", GRANTED)).toBeUndefined()

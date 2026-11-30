@@ -184,12 +184,14 @@ describe("shell-aware guardrails", () => {
 
   // Grammar gate: uncatalogued builtins, case and a comment with an unbalanced quote are outside
   // the grammar, so these ask.
-  it.each(["case x in x) echo yes;; esac", "cat <<'EOF'\nit's prose\nEOF\ngit status\n# '\n"])(
-    "asks for syntax outside the grammar: %s",
-    (command) => {
-      expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
-    },
-  )
+  it.each(["cat <<'EOF'\nit's prose\nEOF\ngit status\n# '\n"])("asks for syntax outside the grammar: %s", (command) => {
+    expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
+  })
+
+  it.each(["case x in x) echo yes;; esac"])("defers a benign non-Git non-exec case form: %s", (command) => {
+    expect(classifyCommand(command).kind).toBe("other")
+    expect(decide(classifyCommand(command), "standard", GRANTED)).toBeUndefined()
+  })
 
   it("classifies an abbreviated amend as a history rewrite", () => {
     expect(classifyCommand("git commit --amen").kind).toBe("history-rewrite")

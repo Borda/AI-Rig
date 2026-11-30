@@ -112,8 +112,8 @@ describe("review coverage instructions", () => {
   })
 
   it("describes the changelog trigger as a performance or memory claim", () => {
-    const pending = changelog.find((line) => line.startsWith("## "))
-    const axes = section(changelog, pending?.slice(3) ?? "").find((line) => line.includes("review axes"))
+    // The entry moves into released history when its version ships; locate it by content, not section position.
+    const axes = changelog.find((line) => line.includes("review axes"))
     expect(axes).toContain("stated performance or memory claims")
   })
 

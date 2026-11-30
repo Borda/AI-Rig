@@ -156,7 +156,6 @@ describe("conservative shell recognition", () => {
   it.each([
     "git &>out status",
     "git &>>out status",
-    "{ echo safe; }",
     "where git",
     "eval 'printf safe'",
     'eval "$(ssh-agent)"',
@@ -165,6 +164,11 @@ describe("conservative shell recognition", () => {
     "PAGER=hook; printf '%s' git",
   ])("asks for syntax outside the grammar: %s", (command) => {
     expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
+  })
+
+  it.each(["{ echo safe; }"])("defers a benign non-Git non-exec brace group: %s", (command) => {
+    expect(classifyCommand(command).kind).toBe("other")
+    expect(decide(classifyCommand(command), "standard", GRANTED)).toBeUndefined()
   })
 
   it.each([

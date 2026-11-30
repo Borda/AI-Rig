@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1160" width="920" height="1160" role="img" aria-labelledby="t d"><title id="t">code-review</title><desc id="d">code-review workflow — intake binds scope and one evidence run; one labelled local or PR source route rejoins; axes selected, independent reviewers fanned per axis and joined; findings validated; sandbox or per-commit trust verification; report and finalize. Content-tight cards, zig-zag stages.</desc><style>
+text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
+.dash{animation:dash 1.1s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-26}}
+@media (prefers-reduced-motion:reduce){.dash{animation:none}}
+</style><defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="2.5" stdDeviation="3.2" flood-color="#5b66b3" flood-opacity=".14"/></filter><pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#dde0f4"/></pattern><marker id="ar-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#5b66b3"/></marker><marker id="ar-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#7a5ae0"/></marker><marker id="ar-ask" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#d6284a"/></marker><marker id="ar-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#2f9e73"/></marker></defs>
+<rect width="920" height="1160" fill="#f8f9ff"/><rect width="920" height="1160" fill="url(#grid)"/>
+<text x="40" y="44" font-size="26" fill="#1c2150" font-weight="700">code-review</text>
+<text x="40" y="66" font-size="13" fill="#6b72a8">Independent read-only review — correctness is mandatory, findings are validated against source</text>
+<g><polygon points="40,88 46,85 52,88 46,91" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="40,88 46,91 46,95 40,92" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="46,91 52,88 52,92 46,95" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/></g>
+<text x="58" y="92" font-size="10.5" fill="#454d87">agent spawn</text>
+<g><path d="M 141.0827,84 L 147.0827,93 L 159.0827,93 L 165.0827,84 L 165.0827,88 L 159.0827,97 L 147.0827,97 L 141.0827,88 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="165.0827,84 159.0827,92 147.0827,92 141.0827,84 147.0827,76 159.0827,76" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M 149.0827,84 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="173.0827" y="92" font-size="10.5" fill="#454d87">gate / check</text>
+<circle cx="264.95477" cy="88" r="9" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.4"/><path d="M 260.45477,88 l3.2,3.2 l6,-6.4" fill="none" stroke="#2f9e73" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="279.95477" y="92" font-size="10.5" fill="#454d87">join</text>
+<line x1="318.80517" y1="88" x2="342.80517" y2="88" stroke="#5b66b3" stroke-width="2.2"/>
+<text x="350.80517" y="92" font-size="10.5" fill="#454d87">flow</text>
+<rect x="40" y="100" width="672" height="24" rx="7" fill="#e1f4ef" stroke="#17766e" stroke-width="1.2"/>
+<text x="56" y="116" font-size="12" fill="#145e55" font-weight="600">Read-only apart from evidence artifacts, one PR ref and worktree, and a throwaway verification environment.</text>
+<text x="700" y="92" font-size="10.5" fill="#6b72a8">FAN n · concurrent lanes</text>
+<rect x="40" y="130" width="5" height="15" rx="2.5" fill="#6670b8"/>
+<text x="52" y="142" font-size="11" fill="#6670b8" font-weight="700" letter-spacing="1.1">INTAKE — CLASSIFY AND BIND SCOPE</text>
+<line x1="330" y1="138" x2="880" y2="138" stroke="#c8ccf2" stroke-width="1"/>
+<g>
+<rect x="40" y="156" width="298" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="40" y="157" width="5.5" height="76" rx="2.75" fill="#6670b8"/>
+<text x="56" y="173" font-size="10.5" fill="#4b559f" font-weight="700" letter-spacing="0.6">ENTRY · RISK AND EVIDENCE</text>
+<text x="56" y="191" font-size="12" fill="#363d75" text-anchor="start">scope: <tspan font-weight="700" fill="#1c2150">workspace · path · commit · pr</tspan></text>
+<text x="56" y="207" font-size="12" fill="#363d75" text-anchor="start">tier: TRIVIAL · LOCAL · BROAD · <tspan font-weight="700" fill="#1c2150">HIGH_RISK</tspan></text>
+<text x="56" y="223" font-size="12" fill="#363d75" text-anchor="start">start <tspan font-weight="700" fill="#1c2150">rig_evidence</tspan> · exact target paths</text></g>
+<g><rect x="40" y="241" width="278" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="253.5" font-size="10.5" fill="#6b72a8" font-weight="400">handoff: run ID + criteria · PR: repo + head SHA via gh</text></g>
+<g><rect x="40" y="263" width="217" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="275.5" font-size="10.5" fill="#6b72a8" font-weight="400">risk sets depth, never execution authority</text></g>
+<path d="M 190,280 L 190,296" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g><rect x="40" y="296" width="840" height="24" rx="12" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.3"/>
+<path d="M 56,308 h6 M 62,308 l8,-6 h4 M 62,308 h12 M 62,308 l8,6 h4" fill="none" stroke="#6670b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="312" font-size="11.5" fill="#4b559f" font-weight="700">BRANCH · exactly one source route per run — not a FAN</text>
+<text x="864" y="312" font-size="11.5" fill="#4b559f" text-anchor="end"><tspan font-style="italic">local: source bytes · PR: one consent + worktree</tspan></text>
+</g>
+<path d="M 200,320 L 200,332" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 660,320 L 660,332" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g>
+<rect x="40" y="332" width="257" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="40" y="333" width="5.5" height="76" rx="2.75" fill="#6670b8"/>
+<text x="56" y="349" font-size="10.5" fill="#4b559f" font-weight="700" letter-spacing="0.6">COLLECT · LOCAL</text>
+<text x="56" y="367" font-size="12" fill="#363d75" text-anchor="start">staged + unstaged diff · same root</text>
+<text x="56" y="383" font-size="12" fill="#363d75" text-anchor="start">read <tspan font-weight="700" fill="#1c2150">complete file bytes</tspan> · <tspan font-weight="700" fill="#1c2150">digest</tspan> per file</text>
+<text x="56" y="399" font-size="12" fill="#363d75" text-anchor="start"><tspan font-style="italic">uncommitted changes stay in scope</tspan></text></g>
+<g>
+<rect x="480" y="332" width="335" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="480" y="333" width="5.5" height="76" rx="2.75" fill="#e0a010"/>
+<text x="496" y="349" font-size="10.5" fill="#a86f00" font-weight="700" letter-spacing="0.6">PR PREP · ONE CONSENT</text>
+<text x="496" y="367" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_review_prepare</tspan> · PR number · repo · head SHA</text>
+<text x="496" y="383" font-size="12" fill="#363d75" text-anchor="start">plugin builds <tspan font-weight="700" fill="#1c2150">literal</tspan> temp root/ref/worktree</text>
+<text x="496" y="399" font-size="12" fill="#363d75" text-anchor="start">one <tspan font-weight="700" fill="#1c2150">ctx.permission.assert</tspan> · fetch · verify</text>
+<g><path d="M 780.5065847999999,348 L 786.5065847999999,357.4 L 798.5065847999999,357.4 L 804.5065847999999,348 L 804.5065847999999,352.6 L 798.5065847999999,361.9 L 786.5065847999999,361.9 L 780.5065847999999,352.6 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="804.5065847999999,348 798.5065847999999,356.1 786.5065847999999,356.1 780.5065847999999,348 786.5065847999999,339.9 798.5065847999999,339.9" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M 788.7065848,348 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></g>
+<g><rect x="480" y="417" width="178" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="489" y="429.5" font-size="10.5" fill="#6b72a8" font-weight="400">receipt: ref · worktree · head_sha</text></g>
+<path d="M 200,411 L 200,443" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 660,434 L 660,443" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g><rect x="40" y="443" width="700" height="24" rx="12" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.3"/>
+<path d="M 56,449 h6 l8,6 M 56,461 h6 l8,-6 M 70,455 h8" fill="none" stroke="#2f9e73" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="459" font-size="11.5" fill="#1b7f59" font-weight="700">JOIN · both routes reconverge as one verified source</text>
+<text x="724" y="459" font-size="11.5" fill="#1b7f59" text-anchor="end"><tspan font-style="italic">· one source digest</tspan></text>
+</g>
+<path d="M 660,467 L 660,483" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g>
+<rect x="480" y="483" width="292" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="480" y="484" width="5.5" height="76" rx="2.75" fill="#6670b8"/>
+<text x="496" y="500" font-size="10.5" fill="#4b559f" font-weight="700" letter-spacing="0.6">SELECT AXES · BEFORE DISPATCH</text>
+<text x="496" y="518" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">correctness mandatory</tspan> · cannot be omitted</text>
+<text x="496" y="534" font-size="12" fill="#363d75" text-anchor="start">security · tests · api · performance · docs · data</text>
+<text x="496" y="550" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">cap 4 axes</tspan> below BROAD · promoted axes first</text></g>
+<path d="M 500,562 L 500,596" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g><rect x="510" y="568" width="239" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="519" y="580.5" font-size="10.5" fill="#6b72a8" font-weight="400">axis choice never changes execution authority</text></g>
+<g><rect x="40" y="596" width="840" height="24" rx="12" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.3"/>
+<path d="M 56,608 h8 M 64,608 l8,-6 h6 M 64,608 l8,6 h6" fill="none" stroke="#7a5ae0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="56" cy="608" r="2.4" fill="#7a5ae0"/>
+<text x="88" y="612" font-size="11.5" fill="#6240cf" font-weight="700">FAN n · one read-only rig-auditor per axis · width 1–4 · ‖ same turn</text>
+<text x="864" y="612" font-size="11.5" fill="#6240cf" text-anchor="end"><tspan font-style="italic">correctness + up to 3 risk axes</tspan></text>
+</g>
+<path d="M 160,620 L 160,632" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 460,620 L 460,632" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 760,620 L 760,632" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g><rect x="102" y="632" width="116" height="48" rx="9" fill="#fff" stroke="#c8baf3" stroke-width="1.2" filter="url(#sh)"/>
+<g><polygon points="114,650 120.6,646.5 127.2,650 120.6,653.5" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="114,650 120.6,653.5 120.6,657.6 114,654.1" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="120.6,653.5 127.2,650 127.2,654.1 120.6,657.6" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/></g>
+<text x="136" y="649" font-size="12" fill="#1c2150" font-weight="700">correctness</text>
+<text x="136" y="665" font-size="10.5" fill="#6b72a8"><tspan font-style="italic">mandatory</tspan></text></g>
+<g><rect x="392" y="632" width="135" height="48" rx="9" fill="#fff" stroke="#c8baf3" stroke-width="1.2" filter="url(#sh)"/>
+<g><polygon points="404,650 410.6,646.5 417.2,650 410.6,653.5" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="404,650 410.6,653.5 410.6,657.6 404,654.1" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="410.6,653.5 417.2,650 417.2,654.1 410.6,657.6" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/></g>
+<text x="426" y="649" font-size="12" fill="#1c2150" font-weight="700">security · tests</text>
+<text x="426" y="665" font-size="10.5" fill="#6b72a8"><tspan font-style="italic">when warranted</tspan></text></g>
+<g><rect x="689" y="632" width="142" height="48" rx="9" fill="#fff" stroke="#c8baf3" stroke-width="1.2" filter="url(#sh)"/>
+<g><polygon points="701,650 707.6,646.5 714.2,650 707.6,653.5" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="701,650 707.6,653.5 707.6,657.6 701,654.1" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="707.6,653.5 714.2,650 714.2,654.1 707.6,657.6" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/></g>
+<text x="723" y="649" font-size="12" fill="#1c2150" font-weight="700">api · perf · docs</text>
+<text x="723" y="665" font-size="10.5" fill="#6b72a8"><tspan font-style="italic">data too · 1–4 lanes</tspan></text></g>
+<path d="M 160,680 L 160,696" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 460,680 L 460,696" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 760,680 L 760,696" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g><rect x="40" y="696" width="840" height="24" rx="12" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.3"/>
+<path d="M 56,702 h6 l8,6 M 56,714 h6 l8,-6 M 70,708 h8" fill="none" stroke="#2f9e73" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="712" font-size="11.5" fill="#1b7f59" font-weight="700">JOIN · every reviewer returned or its gap recorded · parent never counts</text>
+<text x="864" y="712" font-size="11.5" fill="#1b7f59" text-anchor="end"><tspan font-style="italic">· gaps named, never counted</tspan></text>
+</g>
+<path d="M 220,720 L 220,736" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g>
+<rect x="40" y="736" width="260" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="40" y="737" width="5.5" height="76" rx="2.75" fill="#6670b8"/>
+<text x="56" y="753" font-size="10.5" fill="#4b559f" font-weight="700" letter-spacing="0.6">VALIDATE FINDINGS</text>
+<text x="56" y="771" font-size="12" fill="#363d75" text-anchor="start">reject without <tspan font-weight="700" fill="#1c2150">file + observed source</tspan></text>
+<text x="56" y="787" font-size="12" fill="#363d75" text-anchor="start">dedupe by <tspan font-weight="700" fill="#1c2150">file + invariant</tspan> · never wording</text>
+<text x="56" y="803" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_findings write</tspan> · axes run + coverage</text></g>
+<g><rect x="40" y="821" width="284" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="833.5" font-size="10.5" fill="#6b72a8" font-weight="400">suspicion stays labelled · findings bind the scope digest</text></g>
+<g><rect x="40" y="843" width="245" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="855.5" font-size="10.5" fill="#6b72a8" font-weight="400">PR: refresh hosted CI once · record the change</text></g>
+<path d="M 220,860 L 220,876" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g><rect x="40" y="876" width="840" height="24" rx="12" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.3"/>
+<path d="M 56,888 h6 M 62,888 l8,-6 h4 M 62,888 h12 M 62,888 l8,6 h4" fill="none" stroke="#6670b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="892" font-size="11.5" fill="#4b559f" font-weight="700">BRANCH · one verification route per check — sandbox or per-commit trust</text>
+<text x="864" y="892" font-size="11.5" fill="#4b559f" text-anchor="end"><tspan font-style="italic">sandbox: isolate · trust: consent</tspan></text>
+</g>
+<path d="M 200,900 L 200,912" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 660,900 L 660,912" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g>
+<rect x="40" y="912" width="251" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="40" y="913" width="5.5" height="76" rx="2.75" fill="#e0a010"/>
+<text x="56" y="929" font-size="10.5" fill="#a86f00" font-weight="700" letter-spacing="0.6">VERIFY · SANDBOX</text>
+<text x="56" y="947" font-size="12" fill="#363d75" text-anchor="start">all-sandbox → <tspan font-weight="700" fill="#1c2150">rig_sandbox</tspan> every check</text>
+<text x="56" y="963" font-size="12" fill="#363d75" text-anchor="start">fork-sandbox → forked / unknown PR</text>
+<text x="56" y="979" font-size="12" fill="#363d75" text-anchor="start">host → own worktree or trust record</text></g>
+<g><rect x="40" y="997" width="196" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="1009.5" font-size="10.5" fill="#6b72a8" font-weight="400">pinned image · network off by default</text></g>
+<g>
+<rect x="480" y="912" width="231" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="480" y="913" width="5.5" height="76" rx="2.75" fill="#e0a010"/>
+<text x="496" y="929" font-size="10.5" fill="#a86f00" font-weight="700" letter-spacing="0.6">VERIFY · TRUST</text>
+<text x="496" y="947" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_trust</tspan> after literal “Trust this PR”</text>
+<text x="496" y="963" font-size="12" fill="#363d75" text-anchor="start">one commit + worktree · expires</text>
+<text x="496" y="979" font-size="12" fill="#363d75" text-anchor="start">declined / unanswered → incomplete</text></g>
+<g><rect x="480" y="997" width="224" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="489" y="1009.5" font-size="10.5" fill="#6b72a8" font-weight="400">never a general allow · push human-owned</text></g>
+<path d="M 200,1014 L 200,1030" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 660,1014 L 660,1022 L 240,1022 L 240,1030" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g>
+<rect x="40" y="1030" width="265" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="40" y="1031" width="5.5" height="76" rx="2.75" fill="#6670b8"/>
+<text x="56" y="1047" font-size="10.5" fill="#4b559f" font-weight="700" letter-spacing="0.6">REPORT</text>
+<text x="56" y="1065" font-size="12" fill="#363d75" text-anchor="start">verdict: APPROVE … REJECT <tspan font-style="italic">or null</tspan></text>
+<text x="56" y="1081" font-size="12" fill="#363d75" text-anchor="start">axes run / not run · gaps name closure</text>
+<text x="56" y="1097" font-size="12" fill="#363d75" text-anchor="start">claim: supported · contradicted · unverified</text></g>
+<g><rect x="40" y="1115" width="247" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="1127.5" font-size="10.5" fill="#6b72a8" font-weight="400">incomplete · inconclusive · one disposition each</text></g>
+<path d="M 305,1069 L 480,1069" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g>
+<rect x="480" y="1030" width="288" height="62" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="480" y="1031" width="5.5" height="60" rx="2.75" fill="#2f9e73"/>
+<text x="496" y="1047" font-size="10.5" fill="#1b7f59" font-weight="700" letter-spacing="0.6">FINALIZE</text>
+<text x="496" y="1065" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_evidence finalize</tspan> · scope digest bound</text>
+<text x="496" y="1081" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">open findings are valid</tspan> · drift → new run</text>
+<g><path d="M 734.2955664,1046 L 740.2955664,1055.4 L 752.2955664,1055.4 L 758.2955664,1046 L 758.2955664,1050.6 L 752.2955664,1059.9 L 740.2955664,1059.9 L 734.2955664,1050.6 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="758.2955664,1046 752.2955664,1054.1 740.2955664,1054.1 734.2955664,1046 740.2955664,1037.9 752.2955664,1037.9" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M 742.4955664,1046 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></g>
+<text x="40" y="1148" font-size="11" fill="#6b72a8">Diagram only, non-normative — code-review/SKILL.md is normative; update both with any step, gate, fan-out or boundary change.</text>
+</svg>

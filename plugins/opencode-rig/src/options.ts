@@ -9,6 +9,7 @@
 export type GuardrailMode = "standard" | "strict" | "off"
 export type CodemapMode = "auto" | "off" | "require"
 export type ExecutionMode = "fork-sandbox" | "all-sandbox" | "host"
+export type CommandStyle = "recipe" | "composed"
 
 export interface RigOptions {
   readonly guardrails: GuardrailMode
@@ -27,11 +28,29 @@ export interface RigOptions {
   readonly sandboxImage: string
   /** Allow the hook to accept exact-text shipped command blocks. */
   readonly blueprint: boolean
+  /** Instruction surface: recipe injects the exact command contract; composed keeps grammar-bounded composition. */
+  readonly commandStyle: CommandStyle
   readonly ttlDays: number
   readonly journal: boolean
   readonly codemap: CodemapMode
   readonly compactionPreserve: boolean
+  /**
+   * Cheap-model delegation roster as `provider/model[#variant]`, at most five entries.
+   *
+   * An empty array is deliberate: it disables routing, so a delegated child inherits
+   * the parent model and an explicit model is refused instead of silently substituted.
+   */
+  readonly delegationRoster: readonly string[]
 }
+
+/** Locked default cheap-model roster; users may adjust it up to five entries. */
+export const DEFAULT_DELEGATION_ROSTER: readonly string[] = [
+  "opencode-go/beam-free",
+  "opencode-go/hy4-flash-free",
+  "opencode-go/deepseek-v4.1-flash",
+  "opencode-go/claude-haiku-5-5",
+  "opencode-go/qwen4-max",
+]
 
 export const DEFAULT_OPTIONS: RigOptions = {
   guardrails: "standard",
@@ -45,15 +64,42 @@ export const DEFAULT_OPTIONS: RigOptions = {
   execution: "fork-sandbox",
   sandboxImage: "",
   blueprint: true,
+  commandStyle: "recipe",
   ttlDays: 30,
   journal: true,
   codemap: "auto",
   compactionPreserve: true,
+  delegationRoster: DEFAULT_DELEGATION_ROSTER,
 }
 
 const GUARDRAIL_MODES: readonly GuardrailMode[] = ["standard", "strict", "off"]
 const CODEMAP_MODES: readonly CodemapMode[] = ["auto", "off", "require"]
 const EXECUTION_MODES: readonly ExecutionMode[] = ["fork-sandbox", "all-sandbox", "host"]
+const COMMAND_STYLES: readonly CommandStyle[] = ["recipe", "composed"]
+
+/**
+ * One roster entry: `provider/model[#variant]`.
+ *
+ * Split at the first `/` only, so a model ID may contain `/` (`openrouter/org/model`);
+ * `#` introduces the optional variant and may not appear inside the provider or model ID.
+ * No segment may carry whitespace.
+ */
+const MODEL_REF = /^[^\s/#]+\/[^\s#]+(?:#[^\s#]+)?$/
+
+const MAX_DELEGATION_ROSTER = 5
+
+/**
+ * Recipe-mode command contract, injected as guidance into skill bodies and
+ * role-card dispatch. It grants no permission: guarded write, exec,
+ * destructive, and remote operations still follow the permission protocol.
+ */
+export const RECIPE_COMMAND_CONTRACT = [
+  "- Run only the shipped literal command forms; parameterized steps use the exact template with named substitution slots filled by literal values.",
+  "- Route ad-hoc code through `rig_script`; never inline `-c` snippets or heredocs.",
+  '- Never append `; echo "exit=$?"` tails to a designed Git write, and never spell a designed path as a shell variable.',
+  "- Chain worktree inspection with `&&`, not `;`.",
+  "- If a form is not proven, stop and switch to the shipped template or `rig_script`; do not spam variants until one passes.",
+].join("\n")
 
 export class OptionError extends Error {
   constructor(message: string) {
@@ -116,6 +162,23 @@ function readStringArray(raw: Record<string, unknown>, key: string, fallback: re
   return value as string[]
 }
 
+function readModelRoster(raw: Record<string, unknown>, key: string, fallback: readonly string[]): readonly string[] {
+  const value = raw[key]
+  if (value === undefined) return fallback
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || entry.trim() === "")) {
+    throw new OptionError(`'${key}' must be an array of provider/model strings`)
+  }
+  const roster = value as string[]
+  if (roster.length > MAX_DELEGATION_ROSTER) {
+    throw new OptionError(`'${key}' accepts at most ${MAX_DELEGATION_ROSTER} models`)
+  }
+  for (const entry of roster) {
+    if (!MODEL_REF.test(entry)) throw new OptionError(`'${key}' entries must be provider/model[#variant]`)
+  }
+  if (new Set(roster).size !== roster.length) throw new OptionError(`'${key}' must not repeat a model`)
+  return roster
+}
+
 const KNOWN_KEYS = new Set([
   "guardrails",
   "artifacts",
@@ -128,10 +191,12 @@ const KNOWN_KEYS = new Set([
   "execution",
   "sandboxImage",
   "blueprint",
+  "commandStyle",
   "ttlDays",
   "journal",
   "codemap",
   "compactionPreserve",
+  "delegationRoster",
 ])
 
 /**
@@ -158,9 +223,11 @@ export function parseOptions(raw: unknown): RigOptions {
     execution: readEnum(raw, "execution", EXECUTION_MODES, DEFAULT_OPTIONS.execution),
     sandboxImage: readStringAllowEmpty(raw, "sandboxImage", DEFAULT_OPTIONS.sandboxImage),
     blueprint: readBoolean(raw, "blueprint", DEFAULT_OPTIONS.blueprint),
+    commandStyle: readEnum(raw, "commandStyle", COMMAND_STYLES, DEFAULT_OPTIONS.commandStyle),
     ttlDays: Math.trunc(readNumber(raw, "ttlDays", DEFAULT_OPTIONS.ttlDays, 1, 3_650)),
     journal: readBoolean(raw, "journal", DEFAULT_OPTIONS.journal),
     codemap: readEnum(raw, "codemap", CODEMAP_MODES, DEFAULT_OPTIONS.codemap),
     compactionPreserve: readBoolean(raw, "compactionPreserve", DEFAULT_OPTIONS.compactionPreserve),
+    delegationRoster: readModelRoster(raw, "delegationRoster", DEFAULT_OPTIONS.delegationRoster),
   }
 }

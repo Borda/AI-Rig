@@ -31,26 +31,39 @@ const savedThenRun = (body: string): string => `cat > x.sh <<'SAVED_END'\n${body
 
 describe.each(["top level", "saved script"])("response-file operands: %s", (scope) => {
   const wrap = (body: string) => (scope === "top level" ? body : savedThenRun(body))
-  it.each(
-    (
-      "file less more cd pwd test [ true false " +
-      "find sed uniq jq du df realpath readlink basename dirname cut tr nl column fold comm join " +
-      "paste od hexdump xxd shasum sha256sum md5 date which base64"
-    ).split(" "),
-  )("asks for option-file operands to %s", (program) => {
+  // Response-file operands on programs that can write or execute still ask.
+  it.each("file find sed du".split(" "))("asks for option-file operands to %s", (program) => {
     expect(decide(classifyCommand(wrap(`${program} @args.txt`)), "standard", GRANTED)?.effect).toBe("ask")
   })
+  it.each(
+    (
+      "less more cd pwd test [ true false " +
+      "uniq jq df realpath readlink basename dirname cut tr nl column fold comm join " +
+      "paste od hexdump xxd shasum sha256sum md5 date which base64"
+    ).split(" "),
+  )("defers a benign reader response-file operand to %s", (program) => {
+    const result = classifyCommand(wrap(`${program} @args.txt`))
+    if (scope === "top level") {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
+  })
 
+  it.each(["find . -name=@args.txt", "sed -e@args.txt input"])("asks for decoded option-file values: %s", (body) => {
+    expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+  })
   it.each([
     "head -n@args.txt input",
     "head --lines=@args.txt input",
     "head -n @args.txt input",
-    "find . -name=@args.txt",
-    "sed -e@args.txt input",
     "jq --arg key @args.txt . input",
     "cd @args.txt; echo x > out",
-  ])("asks for decoded option-file values: %s", (body) => {
-    expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+  ])("defers a benign decoded option-file value: %s", (body) => {
+    const result = classifyCommand(wrap(body))
+    if (scope === "top level") {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 
   it.each([
@@ -167,7 +180,6 @@ const WRITES = [
   "cargo build --manifest-path ../x/Cargo.toml",
   // Code and output modes have no read exemption; npx does not borrow its target's input flags.
   "awk '{print $1}' /etc/hosts",
-  "tree -L 2 ..",
   "npx tsc -p ../tsconfig.json",
   "cd -'HOME[$(gi$9t push)]'",
   "find .. -delete",
@@ -194,20 +206,14 @@ const WRITES = [
   "sort -o../out input",
   "sort --output=~/.profile input",
   "uniq input .git/config",
-  "uniq -f 1 input ../out",
   "xxd -r input .git/config",
   "xxd input .git/config",
-  "xxd input .ssh/config",
   "find . -execdir xxd input config \\;",
   "xargs -0I{} -a input cp payload {}",
   "sort --compress-prog=sh input",
   "sort --temporary-directory=.ssh input",
-  "less --log-f=.ssh/config input",
-  "tree --output=.ssh/config .",
   "rg --pr='sh -c x' .",
   "npm install --prefix .ssh",
-  "xxd -s 0 input ../out",
-  "xxd -rinput ../out",
   "less -o .git/config input",
   "less -O.git/config input",
   "file -C -m magic",
@@ -215,25 +221,36 @@ const WRITES = [
   "rg --pre 'sh -c x' ..",
   "rg --hostname-bin sh ..",
   "sort --compress-program sh ../input",
-  "date -s now",
   "docker run --rm -v /tmp/data:/data alpine ls /data",
   "podman run -v ../data:/data alpine ls /data",
   "docker run -v .git:/data alpine true",
+  // These existing asks concern command-substitution provenance and unknown cwd, not input path spelling.
+  "wc -l $(git ls-files '*.py')",
+  "env -C web npm install",
+]
+
+/** Benign non-Git non-exec writes and unknown readers defer at top level. */
+const DEFERS_WRITES = [
+  "uniq -f 1 input ../out",
+  "xxd input .ssh/config",
+  "less --log-f=.ssh/config input",
+  "tree --output=.ssh/config .",
+  "xxd -s 0 input ../out",
+  "xxd -rinput ../out",
+  "date -s now",
   "touch .gitkeep",
   "cp .env.example .env.local",
   "ln -s ../shared shared",
   "echo $HOME:t",
   "unlisted-reader ../file",
   "unlisted-reader --config=../file",
-  // These existing asks concern command-substitution provenance and unknown cwd, not input path spelling.
-  "wc -l $(git ls-files '*.py')",
-  "env -C web npm install",
+  "tree -L 2 ..",
 ]
 
 describe.each([
   ["top level", (body: string) => body],
   ["saved script", savedThenRun],
-] as const)("read-only operands and output exceptions: %s", (_, wrap) => {
+] as const)("read-only operands and output exceptions: %s", (scope, wrap) => {
   it.each(READS)("keeps ordinary reads quiet: %s", (command) => {
     if (wrap === savedThenRun && command.startsWith("git ")) {
       expect(decide(classifyCommand(wrap(command)), "standard", GRANTED)?.effect).toBe("ask")
@@ -250,6 +267,14 @@ describe.each([
 
   it.each(WRITES)("asks for writes, command channels and unknown programs: %s", (command) => {
     expect(decide(classifyCommand(wrap(command)), "standard", GRANTED)?.effect).toBe("ask")
+  })
+
+  it.each(DEFERS_WRITES)("defers a benign non-exec write or unknown reader: %s", (command) => {
+    const result = classifyCommand(wrap(command))
+    if (scope === "top level") {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 
   it.each([

@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1190" width="920" height="1190" role="img" aria-labelledby="t d"><title id="t">rig-implement</title><desc id="d">rig-implement workflow — frozen plan or mini-plan bound and gated; depth-first task tree, disjoint leaves fanned to bounded subagents, shared paths serialized; reconcile, gates, record; one independent final challenge; severity decides a horizontal convergence loop; finalize and human-owned commit handoff.</desc><style>
+text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
+.dash{animation:dash 1.1s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-26}}
+@media (prefers-reduced-motion:reduce){.dash{animation:none}}
+</style><defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="2.5" stdDeviation="3.2" flood-color="#5b66b3" flood-opacity=".14"/></filter><pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#dde0f4"/></pattern><marker id="ar-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#5b66b3"/></marker><marker id="ar-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#7a5ae0"/></marker><marker id="ar-ask" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#d6284a"/></marker><marker id="ar-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#2f9e73"/></marker></defs>
+<rect width="920" height="1190" fill="#f8f9ff"/><rect width="920" height="1190" fill="url(#grid)"/>
+<text x="40" y="44" font-size="26" fill="#1c2150" font-weight="700">rig-implement</text>
+<text x="40" y="66" font-size="13" fill="#6b72a8">Frozen plan, depth-first leaves, configured gates, one independent challenge, recorded convergence</text>
+<g><polygon points="40,88 46,85 52,88 46,91" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="40,88 46,91 46,95 40,92" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="46,91 52,88 52,92 46,95" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/></g>
+<text x="58" y="92" font-size="10.5" fill="#454d87">agent / owner</text>
+<g><path d="M 147.82286,84 L 153.82286,93 L 165.82286,93 L 171.82286,84 L 171.82286,88 L 165.82286,97 L 153.82286,97 L 147.82286,88 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="171.82286,84 165.82286,92 153.82286,92 147.82286,84 153.82286,76 165.82286,76" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M 155.82286,84 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="179.82286" y="92" font-size="10.5" fill="#454d87">gate</text>
+<circle cx="231.67523" cy="88" r="9" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.4"/><path d="M 227.17523,88 l3.2,3.2 l6,-6.4" fill="none" stroke="#2f9e73" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="246.67523" y="92" font-size="10.5" fill="#454d87">join</text>
+<line x1="285.52563" y1="88" x2="309.52563" y2="88" stroke="#5b66b3" stroke-width="2.2"/>
+<text x="317.52563" y="92" font-size="10.5" fill="#454d87">flow</text>
+<line x1="360.58862999999997" y1="88" x2="384.58862999999997" y2="88" stroke="#7a5ae0" stroke-width="2.2" stroke-dasharray="5 4"/>
+<text x="392.58862999999997" y="92" font-size="10.5" fill="#454d87">↺ loop</text>
+<line x1="445.97249999999997" y1="88" x2="469.97249999999997" y2="88" stroke="#d6284a" stroke-width="2.2"/>
+<text x="477.97249999999997" y="92" font-size="10.5" fill="#454d87">blocked</text>
+<rect x="536.8327499999999" y="79" width="30" height="18" rx="5" fill="#fff" stroke="#c8ccf2" stroke-dasharray="4 3"/>
+<text x="574.8327499999999" y="92" font-size="10.5" fill="#454d87">↺ reuse ghost</text>
+<rect x="40" y="100" width="776" height="24" rx="7" fill="#e1f4ef" stroke="#17766e" stroke-width="1.2"/>
+<text x="56" y="116" font-size="12" fill="#145e55" font-weight="600">No plan, no implementation. Completion needs gates, an independent challenge and a converged loop when severity demands it.</text>
+<rect x="40" y="130" width="5" height="15" rx="2.5" fill="#6670b8"/>
+<text x="52" y="142" font-size="11" fill="#6670b8" font-weight="700" letter-spacing="1.1">ENTRY — FROZEN PLAN OR MINI-PLAN</text>
+<line x1="331" y1="138" x2="880" y2="138" stroke="#c8ccf2" stroke-width="1"/>
+<g>
+<rect x="40" y="156" width="295" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="40" y="157" width="5.5" height="76" rx="2.75" fill="#6670b8"/>
+<text x="56" y="173" font-size="10.5" fill="#4b559f" font-weight="700" letter-spacing="0.6">START · BIND THE PLAN</text>
+<text x="56" y="191" font-size="12" fill="#363d75" text-anchor="start">frozen plan: <tspan font-weight="700" fill="#1c2150">run ID · revision · digest</tspan></text>
+<text x="56" y="207" font-size="12" fill="#363d75" text-anchor="start">plan.digest = review.plan_digest = <tspan font-weight="700" fill="#1c2150">file SHA-256</tspan></text>
+<text x="56" y="223" font-size="12" fill="#363d75" text-anchor="start">mini-plan: under 3 files · under 50 lines</text></g>
+<g><rect x="40" y="241" width="232" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="253.5" font-size="10.5" fill="#6b72a8" font-weight="400">HIGH_RISK · 3+ files · ambiguity → rig-plan</text></g>
+<g><rect x="40" y="263" width="273" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="275.5" font-size="10.5" fill="#6b72a8" font-weight="400">rig_evidence start · detect gates · baseline repro first</text></g>
+<g>
+<rect x="520" y="156" width="280" height="62" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="520" y="157" width="5.5" height="60" rx="2.75" fill="#e0a010"/>
+<text x="536" y="173" font-size="10.5" fill="#a86f00" font-weight="700" letter-spacing="0.6">VERIFY · PLAN GATE</text>
+<text x="536" y="191" font-size="12" fill="#363d75" text-anchor="start">paths inside project · every item in-scope</text>
+<text x="536" y="207" font-size="12" fill="#363d75" text-anchor="start"><tspan font-style="italic">mismatch or out-of-scope → stop</tspan></text>
+<g><path d="M 765.9618399999999,172 L 771.9618399999999,181.4 L 783.9618399999999,181.4 L 789.9618399999999,172 L 789.9618399999999,176.6 L 783.9618399999999,185.9 L 771.9618399999999,185.9 L 765.9618399999999,176.6 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="789.9618399999999,172 783.9618399999999,180.1 771.9618399999999,180.1 765.9618399999999,172 771.9618399999999,163.9 783.9618399999999,163.9" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M 774.16184,172 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></g>
+<path d="M 335,195 L 520,195" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g>
+<rect x="520" y="252" width="262" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="520" y="253" width="5.5" height="76" rx="2.75" fill="#7a5ae0"/>
+<text x="536" y="269" font-size="10.5" fill="#6a46d1" font-weight="700" letter-spacing="0.6">TASK TREE · DEPTH-FIRST</text>
+<text x="536" y="287" font-size="12" fill="#363d75" text-anchor="start">walk in tree order · <tspan font-weight="700" fill="#1c2150">one batch per leaf</tspan></text>
+<text x="536" y="303" font-size="12" fill="#363d75" text-anchor="start">one owner + one acceptance check</text>
+<text x="536" y="319" font-size="12" fill="#363d75" text-anchor="start"><tspan font-style="italic">cannot run → block · failure blocks subtree</tspan></text></g>
+<g><rect x="520" y="337" width="279" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="529" y="349.5" font-size="10.5" fill="#6b72a8" font-weight="400">mini-plan is a single leaf · focused check in own batch</text></g>
+<path d="M 690,219 L 690,252" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 690,354 L 690,362 L 480,362 L 480,370" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g><rect x="40" y="370" width="840" height="24" rx="12" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.3"/>
+<path d="M 56,382 h6 M 62,382 l8,-6 h4 M 62,382 h12 M 62,382 l8,6 h4" fill="none" stroke="#6670b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="386" font-size="11.5" fill="#4b559f" font-weight="700">BRANCH · per leaf: disjoint → FAN; shared path → serialized</text>
+<text x="864" y="386" font-size="11.5" fill="#4b559f" text-anchor="end"><tspan font-style="italic">disjoint: parallel leaves · shared: one owner in order</tspan></text>
+</g>
+<path d="M 200,394 L 200,406" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 760,394 L 760,406" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g><rect x="40" y="406" width="411" height="24" rx="12" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.3"/>
+<path d="M 56,418 h8 M 64,418 l8,-6 h6 M 64,418 l8,6 h6" fill="none" stroke="#7a5ae0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="56" cy="418" r="2.4" fill="#7a5ae0"/>
+<text x="88" y="422" font-size="11.5" fill="#6240cf" font-weight="700">FAN n · disjoint leaves · bounded subagents · one owner/path</text>
+</g>
+<g>
+<rect x="640" y="406" width="170" height="62" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="640" y="407" width="5.5" height="60" rx="2.75" fill="#d6284a"/>
+<text x="656" y="423" font-size="10.5" fill="#b81c3c" font-weight="700" letter-spacing="0.6">SERIALIZED · SHARED</text>
+<text x="656" y="441" font-size="12" fill="#363d75" text-anchor="start">one owner, in order</text>
+<text x="656" y="457" font-size="12" fill="#363d75" text-anchor="start"><tspan font-style="italic">never run in parallel</tspan></text></g>
+<path d="M 140,430 L 140,442" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 360,430 L 360,442" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g><rect x="73" y="442" width="134" height="48" rx="9" fill="#fff" stroke="#c8baf3" stroke-width="1.2" filter="url(#sh)"/>
+<g><polygon points="85,460 91.6,456.5 98.2,460 91.6,463.5" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="85,460 91.6,463.5 91.6,467.6 85,464.1" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="91.6,463.5 98.2,460 98.2,464.1 91.6,467.6" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/></g>
+<text x="107" y="459" font-size="12" fill="#1c2150" font-weight="700">leaf A · disjoint</text>
+<text x="107" y="475" font-size="10.5" fill="#6b72a8"><tspan font-style="italic">own check</tspan></text></g>
+<g><rect x="293" y="442" width="134" height="48" rx="9" fill="#fff" stroke="#c8baf3" stroke-width="1.2" filter="url(#sh)"/>
+<g><polygon points="305,460 311.6,456.5 318.2,460 311.6,463.5" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="305,460 311.6,463.5 311.6,467.6 305,464.1" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="311.6,463.5 318.2,460 318.2,464.1 311.6,467.6" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/></g>
+<text x="327" y="459" font-size="12" fill="#1c2150" font-weight="700">leaf B · disjoint</text>
+<text x="327" y="475" font-size="10.5" fill="#6b72a8"><tspan font-style="italic">own check</tspan></text></g>
+<path d="M 140,490 L 140,506" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 360,490 L 360,506" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 760,469 L 760,506" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g><rect x="40" y="506" width="840" height="24" rx="12" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.3"/>
+<path d="M 56,512 h6 l8,6 M 56,524 h6 l8,-6 M 70,518 h8" fill="none" stroke="#2f9e73" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="522" font-size="11.5" fill="#1b7f59" font-weight="700">JOIN · every leaf terminal before reconcile</text>
+<text x="864" y="522" font-size="11.5" fill="#1b7f59" text-anchor="end"><tspan font-style="italic">blocked is not passed · one owner per path</tspan></text>
+</g>
+<path d="M 220,530 L 220,546" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g>
+<rect x="40" y="546" width="312" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="40" y="547" width="5.5" height="76" rx="2.75" fill="#6670b8"/>
+<text x="56" y="563" font-size="10.5" fill="#4b559f" font-weight="700" letter-spacing="0.6">RECONCILE · AFTER THE LAST EDIT</text>
+<text x="56" y="581" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_evidence refresh</tspan> · message names the change</text>
+<text x="56" y="597" font-size="12" fill="#363d75" text-anchor="start">adopts edited source · clears the challenge</text>
+<text x="56" y="613" font-size="12" fill="#363d75" text-anchor="start">open loop keeps rounds · closed loop archived</text></g>
+<g><rect x="40" y="631" width="178" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="643.5" font-size="10.5" fill="#6b72a8" font-weight="400">formatters run before this refresh</text></g>
+<path d="M 352,585 L 520,585" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g>
+<rect x="520" y="546" width="315" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="520" y="547" width="5.5" height="76" rx="2.75" fill="#e0a010"/>
+<text x="536" y="563" font-size="10.5" fill="#a86f00" font-weight="700" letter-spacing="0.6">GATES · PROJECT-OWNED</text>
+<text x="536" y="581" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_gate run</tspan> · configured gates · real exit codes</text>
+<text x="536" y="597" font-size="12" fill="#363d75" text-anchor="start">fix a failure → rerun the <tspan font-weight="700" fill="#1c2150">same gate</tspan></text>
+<text x="536" y="613" font-size="12" fill="#363d75" text-anchor="start">gate rewrote files → refresh, then rerun</text>
+<g><path d="M 800.842168,562 L 806.842168,571.4 L 818.842168,571.4 L 824.842168,562 L 824.842168,566.6 L 818.842168,575.9 L 806.842168,575.9 L 800.842168,566.6 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="824.842168,562 818.842168,570.1 806.842168,570.1 800.842168,562 806.842168,553.9 818.842168,553.9" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M 809.0421680000001,562 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></g>
+<g><rect x="520" y="631" width="200" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="529" y="643.5" font-size="10.5" fill="#6b72a8" font-weight="400">never retry unchanged or claim a pass</text></g>
+<path d="M 690,648 L 690,664" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g>
+<rect x="520" y="664" width="343" height="62" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="520" y="665" width="5.5" height="60" rx="2.75" fill="#6670b8"/>
+<text x="536" y="681" font-size="10.5" fill="#4b559f" font-weight="700" letter-spacing="0.6">RECORD</text>
+<text x="536" y="699" font-size="12" fill="#363d75" text-anchor="start">changed path → <tspan font-weight="700" fill="#1c2150">in-scope</tspan> row · outside → <tspan font-weight="700" fill="#1c2150">handoff stops</tspan></text>
+<text x="536" y="715" font-size="12" fill="#363d75" text-anchor="start"><tspan font-style="italic">undeclared edits excluded</tspan></text></g>
+<g>
+<rect x="40" y="664" width="332" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="40" y="665" width="5.5" height="76" rx="2.75" fill="#7a5ae0"/>
+<text x="56" y="681" font-size="10.5" fill="#6a46d1" font-weight="700" letter-spacing="0.6">FINAL CHALLENGE · ONE INDEPENDENT PASS</text>
+<text x="56" y="699" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig-challenger</tspan> on the final bytes</text>
+<text x="56" y="715" font-size="12" fill="#363d75" text-anchor="start">changed paths + plan tree + <tspan font-weight="700" fill="#1c2150">gate receipts</tspan></text>
+<text x="56" y="731" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">findings inventory required</tspan> · empty recorded</text>
+<g><polygon points="342.0945704,680 348.69457040000003,676.5 355.2945704,680 348.69457040000003,683.5" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="342.0945704,680 348.69457040000003,683.5 348.69457040000003,687.6 342.0945704,684.1" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="348.69457040000003,683.5 355.2945704,680 355.2945704,684.1 348.69457040000003,687.6" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/></g></g>
+<g><rect x="40" y="749" width="227" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="761.5" font-size="10.5" fill="#6b72a8" font-weight="400">bound to scope digest · parent never counts</text></g>
+<path d="M 520,695 L 372,695" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 220,766 L 220,784" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g>
+<rect x="40" y="784" width="248" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="40" y="785" width="5.5" height="76" rx="2.75" fill="#e0a010"/>
+<text x="56" y="801" font-size="10.5" fill="#a86f00" font-weight="700" letter-spacing="0.6">DECIDE · FINDING SEVERITY</text>
+<text x="56" y="819" font-size="12" fill="#363d75" text-anchor="start">security · critical · high open → <tspan font-weight="700" fill="#1c2150">rig_loop</tspan></text>
+<text x="56" y="835" font-size="12" fill="#363d75" text-anchor="start">low only → close by disposition</text>
+<text x="56" y="851" font-size="12" fill="#363d75" text-anchor="start">none → <tspan font-weight="700" fill="#1c2150">skip the loop</tspan> · early exit</text></g>
+<g><rect x="40" y="869" width="204" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="881.5" font-size="10.5" fill="#6b72a8" font-weight="400">finalize still needs the challenge record</text></g>
+<rect x="400" y="890" width="5" height="15" rx="2.5" fill="#7a5ae0"/><text x="412" y="902" font-size="11" fill="#7a5ae0" font-weight="700" letter-spacing="1.1">CONVERGE — rig_loop</text><line x1="580" y1="898" x2="880" y2="898" stroke="#c8ccf2" stroke-width="1"/>
+<g>
+<rect x="40" y="912" width="146" height="56" rx="10" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<text x="52" y="928" font-size="10.5" fill="#6a46d1" font-weight="700" letter-spacing="0.5">FIX</text>
+<text x="52" y="943" font-size="11" fill="#363d75" text-anchor="start">validated findings only</text>
+<text x="52" y="958" font-size="11" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_loop start</tspan> before fix</text></g>
+<g>
+<rect x="272" y="912" width="164" height="56" rx="10" fill="#fff" stroke="#7a5ae0" stroke-width="1.4" stroke-dasharray="5 4"/>
+<text x="284" y="928" font-size="10.5" fill="#6a46d1" font-weight="700" letter-spacing="0.5">↺ RECONCILE + GATES</text>
+<text x="284" y="943" font-size="11" fill="#363d75" text-anchor="start">reuse home cards above</text>
+<text x="284" y="958" font-size="11" fill="#363d75" text-anchor="start"><tspan font-style="italic">same checks, new bytes</tspan></text></g>
+<g>
+<rect x="522" y="912" width="119" height="56" rx="10" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<text x="534" y="928" font-size="10.5" fill="#6a46d1" font-weight="700" letter-spacing="0.5">RE-CHALLENGE</text>
+<text x="534" y="943" font-size="11" fill="#363d75" text-anchor="start">fresh challenger</text>
+<text x="534" y="958" font-size="11" fill="#363d75" text-anchor="start"><tspan font-style="italic">independent pass</tspan></text></g>
+<g>
+<rect x="727" y="912" width="153" height="71" rx="10" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<text x="739" y="928" font-size="10.5" fill="#6a46d1" font-weight="700" letter-spacing="0.5">ASSESS + APPEND</text>
+<text x="739" y="943" font-size="11" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_loop append</tspan></text>
+<text x="739" y="958" font-size="11" fill="#363d75" text-anchor="start">open / fixed per signature</text>
+<text x="739" y="973" font-size="11" fill="#363d75" text-anchor="start"><tspan font-style="italic">round-limit → blocked</tspan></text></g>
+<path d="M 186,943 L 272,943" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 436,943 L 522,943" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 641,943 L 727,943" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path d="M 113,886 L 113,912" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g><rect x="123" y="890" width="127" height="17" rx="8.5" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.1"/><text x="132" y="902.5" font-size="10.5" fill="#6240cf" font-weight="700">sec / crit / high open</text></g>
+<path d="M 803,983 L 803,1000 L 113,1000 L 113,968" class="dash" fill="none" stroke="#7a5ae0" stroke-width="2.2" stroke-dasharray="5 4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-loop)"/>
+<g><rect x="363" y="992" width="182" height="17" rx="8.5" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.1"/><text x="372" y="1004.5" font-size="10.5" fill="#6240cf" font-weight="700">↺ still open · ≤ maxLoopRounds</text></g>
+<path d="M 880,951 L 896,951 L 896,1018 L 220,1018 L 220,1044" fill="none" stroke="#2f9e73" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-ok)"/>
+<g><rect x="400" y="1010" width="139" height="17" rx="8.5" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.1"/><text x="409" y="1022.5" font-size="10.5" fill="#1b7f59" font-weight="700">converged · loop closed</text></g>
+<path d="M 40,823 L 20,823 L 20,1083 L 36,1083" fill="none" stroke="#2f9e73" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-ok)"/>
+<g><rect x="28" y="980" width="92" height="17" rx="8.5" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.1"/><text x="37" y="992.5" font-size="10.5" fill="#1b7f59" font-weight="700">no high finding</text></g>
+<g>
+<rect x="40" y="1044" width="266" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="40" y="1045" width="5.5" height="76" rx="2.75" fill="#2f9e73"/>
+<text x="56" y="1061" font-size="10.5" fill="#1b7f59" font-weight="700" letter-spacing="0.6">FINALIZE</text>
+<text x="56" y="1079" font-size="12" fill="#363d75" text-anchor="start">recheck plan SHA-256 from <tspan font-weight="700" fill="#1c2150">raw bytes</tspan></text>
+<text x="56" y="1095" font-size="12" fill="#363d75" text-anchor="start">gates pass · no open finding</text>
+<text x="56" y="1111" font-size="12" fill="#363d75" text-anchor="start">loop converged when required</text>
+<g><path d="M 271.7328808,1060 L 277.7328808,1069.4 L 289.7328808,1069.4 L 295.7328808,1060 L 295.7328808,1064.6 L 289.7328808,1073.9 L 277.7328808,1073.9 L 271.7328808,1064.6 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="295.7328808,1060 289.7328808,1068.1 277.7328808,1068.1 271.7328808,1060 277.7328808,1051.9 289.7328808,1051.9" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M 279.93288079999996,1060 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></g>
+<g><rect x="40" y="1129" width="165" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="1141.5" font-size="10.5" fill="#6b72a8" font-weight="400">stale → refresh once, else stop</text></g>
+<path d="M 306,1083 L 480,1083" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g>
+<rect x="480" y="1044" width="248" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
+<rect x="480" y="1045" width="5.5" height="76" rx="2.75" fill="#6670b8"/>
+<text x="496" y="1061" font-size="10.5" fill="#4b559f" font-weight="700" letter-spacing="0.6">COMMIT HANDOFF · HUMAN-OWNED</text>
+<text x="496" y="1079" font-size="12" fill="#363d75" text-anchor="start">message + paths by plan row</text>
+<text x="496" y="1095" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">Approve / Deny</tspan> on the exact commit</text>
+<text x="496" y="1111" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">never push</tspan> · grant is local only</text></g>
+<g><rect x="480" y="1129" width="156" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="489" y="1141.5" font-size="10.5" fill="#6b72a8" font-weight="400">proposing does not authorize</text></g>
+<text x="40" y="1172" font-size="11" fill="#6b72a8">Diagram only, non-normative — rig-implement/SKILL.md is normative; update both with any step, gate, fan-out or loop change.</text>
+</svg>

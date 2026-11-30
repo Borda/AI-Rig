@@ -12,7 +12,17 @@ import { isUtf8 } from "node:buffer"
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs"
 import { sha256 } from "./digest.ts"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
-import { parseOptions } from "./options.ts"
+import {
+  isTaskClass,
+  parseEnvelope,
+  parseModelRef,
+  resolveRouting,
+  type DelegationEnvelope,
+  type ModelRef,
+  type TaskClass,
+  type TokenTotals,
+} from "./delegation.ts"
+import { parseOptions, RECIPE_COMMAND_CONTRACT, type CommandStyle } from "./options.ts"
 import { resolvePaths } from "./paths.ts"
 import { loadRun, type RunRecord } from "./run.ts"
 import { activeRun } from "./state.ts"
@@ -38,6 +48,19 @@ export interface DispatchInput {
   readonly keep_session?: boolean
   /** Session that called the tool; its own active run owns the scope check. */
   readonly sessionID?: string
+  /** Roster entry `provider/model[#variant]` picked by the caller; absent lets the task class route. */
+  readonly model?: string
+  /** Task class for advisory routing; its presence marks a delegation and enables the envelope. */
+  readonly task_class?: TaskClass
+  /** One-line acceptance check the child must answer in its envelope. */
+  readonly acceptance?: string
+  /** Request the acceptance envelope; defaults to true for a delegation, false for `rig_dispatch`. */
+  readonly envelope?: boolean
+}
+
+export interface DispatchUsage {
+  readonly tokens: TokenTotals
+  readonly cost_usd?: number
 }
 
 export interface DispatchResult {
@@ -48,14 +71,38 @@ export interface DispatchResult {
   readonly violations: readonly string[]
   readonly workspace_unverified: boolean
   readonly observed_concurrently: readonly string[]
+  /** Advisory child claim; `present: false` (blocked) when no trailing envelope was returned. */
+  readonly envelope: DelegationEnvelope
+  readonly usage?: DispatchUsage
 }
 
-function buildPrompt(roleCard: string, input: DispatchInput): string {
+const ENVELOPE_CONTRACT = `End your answer with one fenced \`envelope\` block and nothing after it:
+
+\`\`\`envelope
+status: pass|fail|blocked
+acceptance: <one line: how the acceptance check was met, or why not>
+evidence: <one line: file:line, receipt id, or command result>
+changed: <project-relative path>
+\`\`\`
+
+Repeat \`changed:\` once per changed file, or write \`changed: none\`. The envelope is your claim only: the parent runs gates and verification, so do not run gates, commit, or create further subagents.`
+
+function buildPrompt(
+  roleCard: string,
+  input: DispatchInput,
+  commandStyle: CommandStyle,
+  wantsEnvelope: boolean,
+): string {
   const paths = input.paths?.length ? input.paths.map((path) => `- ${path}`).join("\n") : "- none supplied"
   const accounting =
     input.read_only === false
       ? "\n- List every file you changed as its own line `changed: <path>`, using project-relative paths; write `changed: none` when nothing changed."
       : ""
+  const commandContract = commandStyle === "recipe" ? `\n${RECIPE_COMMAND_CONTRACT}` : ""
+  const acceptance = input.acceptance?.trim() ?? ""
+  const acceptanceSection = wantsEnvelope
+    ? `\n\n## Acceptance\n\n${acceptance ? `${acceptance}\n\n` : ""}${ENVELOPE_CONTRACT}`
+    : ""
   return `${roleCard}
 
 ## Task
@@ -71,7 +118,7 @@ ${paths}
 - Return one final answer with concrete evidence and file references.
 - Do not run project gates or commit; the parent owns gates and integration.
 - ${input.read_only === false ? "You may edit only the paths listed above." : "Read-only: do not edit files."}
-- Do not create further subagents.${accounting}`
+- Do not create further subagents.${commandContract}${accounting}${acceptanceSection}`
 }
 
 function lastAssistantText(messages: unknown): string {
@@ -90,6 +137,64 @@ function lastAssistantText(messages: unknown): string {
     if (text) return text
   }
   return ""
+}
+
+/** One non-negative finite token or cost count; anything else contributes zero. */
+function counted(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0
+}
+
+/**
+ * Sum tokens and cost across assistant messages. Returns `undefined` when no
+ * assistant message carried usage, so a caller can tell "unknown" from "zero".
+ */
+function assistantUsage(messages: unknown): DispatchUsage | undefined {
+  if (!Array.isArray(messages)) return undefined
+  const tokens = { input: 0, output: 0, reasoning: 0, cache_read: 0, cache_write: 0 }
+  let cost: number | undefined
+  let observed = false
+  for (const value of messages) {
+    const message = value as Record<string, unknown> | undefined
+    if (!message) continue
+    const info = (message.info ?? message) as Record<string, unknown>
+    if (info.role !== "assistant") continue
+    const usage = info.tokens as Record<string, unknown> | undefined
+    if (usage && typeof usage === "object") {
+      const cache = (usage.cache ?? {}) as Record<string, unknown>
+      tokens.input += counted(usage.input)
+      tokens.output += counted(usage.output)
+      tokens.reasoning += counted(usage.reasoning)
+      tokens.cache_read += counted(cache.read)
+      tokens.cache_write += counted(cache.write)
+      observed = true
+    }
+    if (typeof info.cost === "number" && Number.isFinite(info.cost)) {
+      cost = (cost ?? 0) + info.cost
+      observed = true
+    }
+  }
+  if (!observed) return undefined
+  return cost === undefined ? { tokens } : { tokens, cost_usd: cost }
+}
+
+/**
+ * Resolve the model for one delegated child. An absent task class keeps the
+ * composed call shape, so `rig_dispatch` creates children exactly as before; an
+ * empty roster inherits the parent model and an explicit non-roster model is
+ * refused rather than substituted.
+ */
+function delegationModel(roster: readonly string[], input: DispatchInput): ModelRef | undefined {
+  if (input.task_class === undefined) {
+    if (input.model !== undefined) throw new Error("a delegation model needs a task_class")
+    return undefined
+  }
+  if (!isTaskClass(input.task_class)) throw new Error(`unknown task class: ${String(input.task_class)}`)
+  const routing = resolveRouting(roster, input.model, input.task_class)
+  if (routing.kind === "refused") throw new Error(`delegation model refused: ${routing.reason}`)
+  if (routing.kind === "inherit") return undefined
+  const model = parseModelRef(routing.model)
+  if (!model) throw new Error(`delegation model '${routing.model}' is not provider/model[#variant]`)
+  return model
 }
 
 /** A `changed: <path>` report line, optionally prefixed by a list bullet. */
@@ -360,6 +465,8 @@ export async function dispatchRole(ctx: any, input: DispatchInput, resourcesDir:
   if (input.read_only === false && !input.paths?.length) throw new Error("a writing child needs explicit owned paths")
   const options = parseOptions(ctx.options)
   const paths = resolvePaths(ctx.location?.directory ?? process.cwd(), options.artifacts)
+  const model = delegationModel(options.delegationRoster, input)
+  const wantsEnvelope = input.envelope ?? (input.acceptance !== undefined || input.task_class !== undefined)
   const scope = recordedScope(ctx, input.sessionID)
   const verified = workspaceAvailable(paths.projectRoot)
   const flight = registerFlight(paths.projectRoot, input)
@@ -369,6 +476,7 @@ export async function dispatchRole(ctx: any, input: DispatchInput, resourcesDir:
     const session = await ctx.session.create({
       title: `opencode-rig ${input.role}`,
       permissions: childPermissions(resourcesDir, input),
+      ...(model ? { model } : {}),
     })
     let retain = input.keep_session === true
     try {
@@ -376,15 +484,21 @@ export async function dispatchRole(ctx: any, input: DispatchInput, resourcesDir:
       let failed = false
       let failure: unknown
       try {
-        await ctx.session.prompt({ sessionID: session.id, text: buildPrompt(roleCard, input) })
+        await ctx.session.prompt({
+          sessionID: session.id,
+          text: buildPrompt(roleCard, input, options.commandStyle, wantsEnvelope),
+        })
         await ctx.session.wait({ sessionID: session.id })
       } catch (error) {
         failed = true
         failure = error
       }
       let text = ""
+      let usage: DispatchUsage | undefined
       try {
-        text = lastAssistantText(await ctx.session.context({ sessionID: session.id }))
+        const messages = await ctx.session.context({ sessionID: session.id })
+        text = lastAssistantText(messages)
+        usage = assistantUsage(messages)
       } catch (error) {
         if (!failed) failure = error
         failed = true
@@ -446,6 +560,8 @@ export async function dispatchRole(ctx: any, input: DispatchInput, resourcesDir:
         violations,
         workspace_unverified: !verified,
         observed_concurrently: concurrent,
+        envelope: parseEnvelope(text),
+        ...(usage ? { usage } : {}),
       }
     } finally {
       if (!retain) await ctx.session.remove({ sessionID: session.id }).catch(() => undefined)

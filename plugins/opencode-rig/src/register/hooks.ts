@@ -9,7 +9,7 @@
 import { appendFileSync, chmodSync, realpathSync } from "node:fs"
 import { isAbsolute, join, relative, sep } from "node:path"
 import { classifyCommand, decide, dirtyPaths, type Classification, type DiscardContext } from "../guardrails.ts"
-import { blueprintSafe, splitFragments, type BlueprintManifest } from "../blueprint.ts"
+import { blueprintSafe, normalizeCommand, splitFragments, templateSafe, type BlueprintManifest } from "../blueprint.ts"
 import { designedWriteSafe } from "../designed-writes.ts"
 import { inspectionSequence, type InspectionSequence } from "../inspection.ts"
 import { effectiveCommand, isOwnWorktree, isReviewWorktree, trustFor } from "../trust.ts"
@@ -113,6 +113,30 @@ function commandResources(value: unknown): string[] | undefined {
   return resources.every((item) => typeof item === "string") ? resources : undefined
 }
 
+/** Bound journaled resource records so one oversized event cannot bloat the ledger. */
+const MAX_JOURNAL_RESOURCES = 20
+
+/** Append the permission outcome without recording command text. */
+function journalDecision(event: any, resources: readonly string[] | undefined, deps: HookDeps): void {
+  const decisions = (resources ?? []).slice(0, MAX_JOURNAL_RESOURCES).map((command) => {
+    let classification: Classification
+    try {
+      classification = classifyResource(command, deps.options.guardrails, deps.paths.projectRoot)
+    } catch {
+      return { sha256: sha256(command), kind: "unclassified" }
+    }
+    return { sha256: sha256(command), kind: classification.kind, reason: redact(classification.reason) }
+  })
+  const omitted = (resources?.length ?? 0) - decisions.length
+  journal(deps.paths, event.sessionID, {
+    event: "permission.evaluate",
+    action: event.action,
+    effect: event.effect,
+    resources: decisions,
+    ...(omitted > 0 ? { omitted } : {}),
+  })
+}
+
 /** Prove the narrow Git-write exception for preparing reviews or staging owned paths. */
 function isDesignedWriteEvent(action: string, resources: readonly string[] | undefined, deps: HookDeps): boolean {
   return Boolean(
@@ -123,19 +147,55 @@ function isDesignedWriteEvent(action: string, resources: readonly string[] | und
   )
 }
 
-/** Prove exact shipped text without granting the final permission effect. */
+/**
+ * Prove a designed write composed with inert inspection fragments.
+ *
+ * Every top-level fragment must pass its own prover: a write fragment still has
+ * to be the whole designed form, and a tail is allowed only when the positive
+ * inspection model proves it. The event never passes as one string, so a write
+ * cannot ride an unproven tail and a variable path stays refused. One designed
+ * write is still required, so plain inspection keeps the stricter directory
+ * and trust checks in `inspectionSequence` alone.
+ */
+function isComposedWriteEvent(action: string, resources: readonly string[] | undefined, deps: HookDeps): boolean {
+  if (action !== "shell" || !deps.options.designedWrites || !resources?.length) return false
+  let designedWrite = false
+  for (const resource of resources) {
+    const normalized = normalizeCommand(resource)
+    if (!normalized.safe) return false
+    const fragments = splitFragments(normalized.text)
+    if (fragments.length === 0) return false
+    for (const fragment of fragments) {
+      if (designedWriteSafe(fragment, { projectRoot: deps.paths.projectRoot }).ok) {
+        designedWrite = true
+        continue
+      }
+      const sequence = inspectionSequence(fragment, deps.paths.projectRoot, deps.options.guardrails, (directory) =>
+        allowedDirectory(deps.paths.projectRoot, directory),
+      )
+      if (!sequence.ok || !sequence.verifications.every((directory) => trustedRoot(deps.paths, directory))) return false
+    }
+  }
+  return designedWrite
+}
+
+/** Prove exact shipped text, literal or as a shipped template with literal slots, without granting the effect. */
 function isShippedBlock(
   action: string,
   resources: readonly string[] | undefined,
   blueprint: BlueprintManifest | undefined,
   deps: HookDeps,
 ): boolean {
+  const trustedDirectory = (directory: string) => trustedRoot(deps.paths, directory)
   return Boolean(
     action === "shell" &&
     deps.options.blueprint &&
     blueprint &&
     resources?.length &&
-    resources.every((command) => blueprintSafe(command, blueprint, (directory) => trustedRoot(deps.paths, directory))),
+    resources.every(
+      (command) =>
+        blueprintSafe(command, blueprint, trustedDirectory) || templateSafe(command, blueprint, trustedDirectory),
+    ),
   )
 }
 
@@ -240,29 +300,45 @@ export async function registerHooks(deps: HookDeps): Promise<HookRegistration[]>
       // v2 reports shell commands as `shell` and Code Mode commands as
       // `execute`; both carry extractable subcommands that need classifying.
       if (event.action !== "shell" && event.action !== "execute") return
-      if (event.effect === "deny") return
       const resources = commandResources(event.resources)
-      const designedWrite = isDesignedWriteEvent(event.action, resources, deps)
-      const sandboxSequences =
-        options.execution === "all-sandbox" ? inspectResources(resources ?? [], paths, options.guardrails) : undefined
-      if (sandboxSequences && !permittedInSandboxMode(sandboxSequences, designedWrite)) {
-        event.effect = "deny"
-        event.message =
-          "opencode-rig: all-sandbox requires rig_sandbox for verification. Host commands must be proven inspection or designed Git writes."
-        return
+      try {
+        if (event.effect === "deny") return
+        const designedWrite = isDesignedWriteEvent(event.action, resources, deps)
+        const sandboxSequences =
+          options.execution === "all-sandbox" ? inspectResources(resources ?? [], paths, options.guardrails) : undefined
+        if (sandboxSequences && !permittedInSandboxMode(sandboxSequences, designedWrite)) {
+          event.effect = "deny"
+          event.message =
+            "opencode-rig: all-sandbox requires rig_sandbox for verification. Host commands must be proven inspection or designed Git writes."
+          return
+        }
+        // A shipped command block is exact-text provenance; the always-ask classes
+        // still run below, so this only sets the effect and continues.
+        if (isShippedBlock(event.action, resources, shippedBlueprint, deps)) {
+          event.effect = "allow"
+          event.message = "opencode-rig: shipped command block (exact text)."
+        }
+        if (designedWrite) {
+          event.effect = "allow"
+          event.message = "opencode-rig: designed Git write (review fetch, review worktree, owned staging)."
+          return
+        }
+        if (isComposedWriteEvent(event.action, resources, deps)) {
+          event.effect = "allow"
+          event.message = "opencode-rig: designed Git write with proven inspection fragments."
+          return
+        }
+        evaluateGuardrails(event, resources, sandboxSequences, deps)
+      } finally {
+        // Journaling is observation only; a ledger failure must not change the decision.
+        if (options.journal) {
+          try {
+            journalDecision(event, resources, deps)
+          } catch {
+            // Keep the evaluation result even when the ledger cannot be written.
+          }
+        }
       }
-      // A shipped command block is exact-text provenance; the always-ask classes
-      // still run below, so this only sets the effect and continues.
-      if (isShippedBlock(event.action, resources, shippedBlueprint, deps)) {
-        event.effect = "allow"
-        event.message = "opencode-rig: shipped command block (exact text)."
-      }
-      if (designedWrite) {
-        event.effect = "allow"
-        event.message = "opencode-rig: designed Git write (review fetch, review worktree, owned staging)."
-        return
-      }
-      evaluateGuardrails(event, resources, sandboxSequences, deps)
     }),
   )
 

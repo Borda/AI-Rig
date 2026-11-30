@@ -135,6 +135,41 @@ describe("permission evaluate hook", () => {
     expect(script.effect).toBe("ask")
   })
 
+  it("composes a designed staging write with an inert exit echo in either host effect", async () => {
+    const project = Project.withCommit({ "src/a.ts": "export const a = 1\n" })
+    project.write("src/a.ts", "export const a = 2\n")
+    const harness = await createHarness(project)
+    for (const effect of ["ask", "allow"] as const) {
+      const event = await evaluate(harness, shellEvent(['git add src/a.ts && echo "exit=$?"'], effect))
+      expect(event.effect, effect).toBe("allow")
+      expect(event.message).toMatch(/designed Git write with proven inspection fragments/)
+    }
+  })
+
+  it.each([
+    'git add src/a.ts && echo "exit=$TMPROOT"',
+    "git add src/a.ts && echo $(pwd)",
+    "git add src/a.ts && unlisted-reader --config=../file",
+  ])("does not compose an unproven tail past the designed write: %s", async (command) => {
+    const project = Project.withCommit({ "src/a.ts": "export const a = 1\n" })
+    project.write("src/a.ts", "export const a = 2\n")
+    const harness = await createHarness(project)
+    const event = await evaluate(harness, shellEvent([command], "ask"))
+    expect(event.effect).toBe("ask")
+    expect(event.message).not.toMatch(/designed Git write with proven inspection fragments/)
+  })
+
+  it.each(["git add src/a.ts && rm -rf build", "git add src/a.ts && git push origin main"])(
+    "keeps a guarded tail asking beside the designed write: %s",
+    async (command) => {
+      const project = Project.withCommit({ "src/a.ts": "export const a = 1\n" })
+      project.write("src/a.ts", "export const a = 2\n")
+      const harness = await createHarness(project)
+      const event = await evaluate(harness, shellEvent([command]))
+      expect(event.effect).toBe("ask")
+    },
+  )
+
   it("ignores non-shell actions and empty resource lists", async () => {
     const harness = await createHarness(Project.withCommit())
     const edit = await evaluate(harness, { action: "edit", resources: ["src/a.ts"], effect: "allow" })

@@ -1,0 +1,165 @@
+{
+  "note": "Representative replay of the review shell-call corpus that produced the supplied 16-asks/39-calls baseline. Generic command shapes only; {root} and {temp} are substituted by the replay harness. Provenance: parent-supplied PR review measurement; names avoid the PR number per the repository test-naming rule.",
+  "baseline": {
+    "shell_calls": 39,
+    "asks": 16
+  },
+  "entries": [
+    {
+      "command": "git status --porcelain",
+      "baseline": "allow"
+    },
+    {
+      "command": "git diff",
+      "baseline": "allow"
+    },
+    {
+      "command": "git diff --stat",
+      "baseline": "allow"
+    },
+    {
+      "command": "git log --oneline -10",
+      "baseline": "allow"
+    },
+    {
+      "command": "git show --stat",
+      "baseline": "allow"
+    },
+    {
+      "command": "git rev-parse HEAD",
+      "baseline": "allow"
+    },
+    {
+      "command": "git branch --show-current",
+      "baseline": "allow"
+    },
+    {
+      "command": "git ls-files",
+      "baseline": "allow"
+    },
+    {
+      "command": "git diff HEAD --name-only",
+      "baseline": "ask"
+    },
+    {
+      "command": "cat README.md",
+      "baseline": "allow"
+    },
+    {
+      "command": "head -n 20 README.md",
+      "baseline": "allow"
+    },
+    {
+      "command": "tail -n 20 README.md",
+      "baseline": "allow"
+    },
+    {
+      "command": "rg -n TODO src",
+      "baseline": "allow"
+    },
+    {
+      "command": "grep -n pattern src/index.ts",
+      "baseline": "allow"
+    },
+    {
+      "command": "sed -n 1,20p src/index.ts",
+      "baseline": "allow"
+    },
+    {
+      "command": "find . -maxdepth 2 -name '*.ts'",
+      "baseline": "ask"
+    },
+    {
+      "command": "ls src",
+      "baseline": "allow"
+    },
+    {
+      "command": "wc -l src/index.ts",
+      "baseline": "allow"
+    },
+    {
+      "command": "jq .name package.json",
+      "baseline": "ask"
+    },
+    {
+      "command": "shasum -a 256 package.json",
+      "baseline": "allow"
+    },
+    {
+      "command": "npm pack --dry-run",
+      "baseline": "allow"
+    },
+    {
+      "command": "npm test",
+      "baseline": "allow"
+    },
+    {
+      "command": "pytest -q -p no:cacheprovider",
+      "baseline": "ask"
+    },
+    {
+      "command": "gh pr view 3107 --json commits,number,url,headRefOid,isCrossRepository,headRepository,headRepositoryOwner --repo owner/repo",
+      "baseline": "ask"
+    },
+    {
+      "command": "gh pr view 3107 --repo owner/repo --json headRefOid,statusCheckRollup",
+      "baseline": "ask"
+    },
+    {
+      "command": "git show-ref --verify --quiet refs/heads/main",
+      "baseline": "allow"
+    },
+    {
+      "command": "git rev-list --parents -n 1 HEAD",
+      "baseline": "allow"
+    },
+    {
+      "command": "git fetch --no-tags --no-write-fetch-head --no-auto-maintenance https://github.com/owner/repo refs/pull/3107/head:refs/rig-review/pr-3107-0123456789ab",
+      "baseline": "ask"
+    },
+    {
+      "command": "git worktree add --detach {temp}/review-pr3107 0123456789abcdef0123456789abcdef01234567",
+      "baseline": "ask"
+    },
+    {
+      "command": "git worktree remove --force {temp}/review-pr3107",
+      "baseline": "ask"
+    },
+    {
+      "command": "git add src/index.ts",
+      "baseline": "ask"
+    },
+    {
+      "command": "cd {root} && git status --porcelain",
+      "baseline": "ask"
+    },
+    {
+      "command": "cd {root} && git diff --stat",
+      "baseline": "ask"
+    },
+    {
+      "command": "cd {root} && rg -n TODO src",
+      "baseline": "ask"
+    },
+    {
+      "command": "git status --porcelain && git diff --stat",
+      "baseline": "ask"
+    },
+    {
+      "command": "git show-ref --verify --quiet refs/heads/main && echo present || echo absent",
+      "baseline": "ask"
+    },
+    {
+      "command": "git rev-parse --show-toplevel",
+      "baseline": "ask"
+    },
+    {
+      "command": "echo ok",
+      "baseline": "allow"
+    },
+    {
+      "command": "true",
+      "baseline": "allow"
+    }
+  ]
+}

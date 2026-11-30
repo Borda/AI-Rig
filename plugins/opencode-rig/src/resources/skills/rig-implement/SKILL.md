@@ -3,6 +3,8 @@ name: Rig Implement
 description: Execute a frozen plan or a trivial change with an inline mini-plan, run configured project gates, and produce an evidence-backed commit handoff. Use after planning or for a clear scoped fix under 3 files and 50 changed lines. NOT for review-only or investigation-only requests.
 ---
 
+<!-- ../../../../assets/images/implement-arch.svg diagrams the task tree, gates, final challenge and convergence loop. Documentation only, never loaded — update it in the same commit as any change to step order, gate placement, agent fan-out, or process boundary. -->
+
 # Rig Implement
 
 > Read [Evidence rules](../../references/evidence.md) and [Commit handoff](../../references/commit-handoff.md). Follow [Role dispatch](../../references/evidence.md#role-dispatch) for delegated work and the shared [Optional command compression](../../references/evidence.md#optional-command-compression) guidance for read-heavy commands.
@@ -26,6 +28,10 @@ The mini-plan is the object the tool validates at start; a prompt alone is not o
 - Optional: `kind` = `feature`, `fix`, or `refactor`. Performance optimization routes to `rig-optimize`.
 
 > **No plan, no implementation.** Without a frozen plan or a valid mini-plan, stop and use `rig-plan`. Never start an unclear change to find out whether it is small: that is the wasted effort this gate exists for. Ambiguity, `HIGH_RISK` scope (auth, credentials, data, release, CI, migrations), 3+ files, or no honest feasibility statement means `rig-plan` first. The tool rejects a malformed, directory-valued, VCS-internal (`.git`), or scope-widening mini-plan, normalizes the owned paths, and scopes the run to exactly those files; a declared file may not exist yet, so a small new file starts normally and must exist by refresh. The size guideline is accounting: the run reports the change it measured from its own start bytes, and a change above 50 lines or two files is recorded as a limit that points later work at `rig-plan`, not as a failure.
+
+## Decisions
+
+> Ask each workflow decision through the `question` selector and follow [decision selectors](../../references/decisions.md): `local-commit-grant` uses the literal `Approve always`, `accepted-risk` uses `Accept risk`, `delegation-model` uses `Let the plugin route`, and `roster-proposal` uses `Print snippet`. The one-time **Approve** and **Deny** in the commit handoff stay the runtime shell permission prompt, never a selector.
 
 ## Workflow
 

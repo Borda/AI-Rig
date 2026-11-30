@@ -20,9 +20,10 @@ describe("persistent exec redirects", () => {
 
   // Grammar gate: the exec builtin, subshells and function definitions are outside the grammar,
   // so these scope controls ask.
-  it.each(["exec 3>&-", "exec 2>/dev/null"])("asks for prose after %s", (prefix) => {
+  it.each(["exec 3>&-", "exec 2>/dev/null"])("defers prose after %s", (prefix) => {
     const command = `${prefix}\ncat <<'EOF'\nIt's a note\nEOF`
-    expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
+    expect(classifyCommand(command).kind).toBe("other")
+    expect(decide(classifyCommand(command), "standard", GRANTED)).toBeUndefined()
   })
 
   it.each([

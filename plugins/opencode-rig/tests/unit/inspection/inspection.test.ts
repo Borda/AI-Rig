@@ -1,8 +1,10 @@
 /** The inspection allow is a positive, stateless model: reads and configured verification only. */
-import { resolve } from "node:path"
+import { symlinkSync } from "node:fs"
+import { basename, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { classifyCommand } from "../../../src/guardrails.ts"
 import { inspectionSafe, inspectionSequence } from "../../../src/inspection.ts"
+import { Project } from "../../helpers/harness.ts"
 
 describe("inspection allow", () => {
   it.each([
@@ -34,6 +36,17 @@ describe("inspection allow", () => {
     "npm test -- --run",
     "npm run test -- --run",
     "uv run python -m pytest -q",
+    "ls 2>&1",
+    "git status >&2",
+    "cat src/a.ts 1>&2",
+    "cat src/a.ts 2>&1",
+    'echo "exit=$?"',
+    "echo $? $# $$ $!",
+    'echo "${?} ${#} ${$} ${!}"',
+    "pytest tests -q -p no:cacheprovider",
+    "python -m pytest -p no:cacheprovider tests",
+    ".venv/bin/python -m pytest tests -q -p no:cacheprovider",
+    "uv run pytest -p no:cacheprovider tests",
   ])("allows %s", (command) => {
     expect(inspectionSafe(command), command).toMatchObject({ ok: true })
   })
@@ -82,6 +95,18 @@ describe("inspection allow", () => {
     "git config --get http.extraheader",
     "cat C:\\Users\\me\\.ssh\\id_rsa",
     'cat "$HOME/x"',
+    "cat src/a.ts > out.txt 2>&1",
+    "cat src/a.ts 2>errors.log",
+    'echo "$HOME"',
+    'echo "$(rm -rf /)"',
+    "echo `id`",
+    'echo "$?$(id)"',
+    "echo ${#HOME}",
+    "echo ${!HOME}",
+    "pytest -p evil tests",
+    "pytest -p no:cacheprovider -p evil tests",
+    "pytest -pno:cacheprovider tests",
+    "pytest -c other.ini tests",
   ])("does not allow %s", (command) => {
     expect(inspectionSafe(command).ok, command).toBe(false)
   })
@@ -111,6 +136,7 @@ describe("inspection sequence", () => {
     "git status --porcelain && git diff --stat",
     "sed -n 1,20p src/a.ts | head -n 5",
     "echo ok && git status --porcelain",
+    "git show-ref --verify --quiet refs/heads/main && echo present || echo absent",
   ])("allows a compound of proven commands: %s", (command) => {
     expect(inspectionSequence(command, "/repo", "standard", () => true)).toMatchObject({
       ok: true,
@@ -155,4 +181,53 @@ describe("inspection sequence", () => {
       expect(inspectionSequence(command, "/repo", "standard", () => true).ok).toBe(false)
     },
   )
+})
+
+describe("inspection containment", () => {
+  const sequence = (command: string, directory: string) =>
+    inspectionSequence(command, directory, "standard", () => true)
+
+  it("admits operands that resolve inside the effective directory", () => {
+    const project = new Project()
+    project.write("tests/.keep", "")
+    project.write("pyproject.toml", "[project]\n")
+    expect(sequence("cat tests/../pyproject.toml", project.root)).toMatchObject({ ok: true, kind: "inspection" })
+    // A non-existent operand keeps the lexical containment proof.
+    expect(sequence("cat tests/../missing.toml", project.root).ok).toBe(true)
+    expect(sequence("cat /dev/null", project.root).ok).toBe(true)
+    // A POSIX absolute operand resolves inside the tree; a Windows drive operand stays outside the positive model.
+    expect(sequence(`cat ${project.path("pyproject.toml")}`, project.root).ok).toBe(process.platform !== "win32")
+  })
+
+  it("judges containment in the directory a literal cd establishes", () => {
+    const project = new Project()
+    project.write("sub/deep/.keep", "")
+    project.write("sub/file.txt", "x")
+    project.write("root.txt", "x")
+    expect(sequence(`cd ${project.path("sub")} && cat deep/../file.txt`, project.root)).toMatchObject({
+      ok: true,
+      directory: project.path("sub"),
+    })
+    // Leaving the effective directory is an escape even when the target stays inside the project root.
+    expect(sequence(`cd ${project.path("sub")} && cat ../root.txt`, project.root).ok).toBe(false)
+    expect(sequence(`cd ${project.path("sub")} && cat ../../etc/passwd`, project.root).ok).toBe(false)
+  })
+
+  it("refuses operands that escape the effective directory", () => {
+    const project = new Project()
+    project.write("file.txt", "x")
+    const outside = new Project()
+    outside.write("secret.txt", "secret")
+    expect(sequence("cat ../outside.txt", project.root).ok).toBe(false)
+    expect(sequence("cat ..", project.root).ok).toBe(false)
+    expect(sequence("cat /etc/passwd", project.root).ok).toBe(false)
+    expect(sequence("cat /dev/urandom", project.root).ok).toBe(false)
+    expect(sequence("cat ~/.ssh/id_rsa", project.root).ok).toBe(false)
+    expect(sequence("cat C:\\Users\\me\\.ssh\\id_rsa", project.root).ok).toBe(false)
+    expect(sequence("cat \\\\server\\share\\secret.txt", project.root).ok).toBe(false)
+    expect(sequence(`cat ../${basename(outside.root)}/secret.txt`, project.root).ok).toBe(false)
+    // A symlink or junction that resolves outside the tree is an escape even when its spelling is relative.
+    symlinkSync(outside.root, project.path("linked"), "junction")
+    expect(sequence("cat linked/secret.txt", project.root).ok).toBe(false)
+  })
 })

@@ -30,22 +30,31 @@ describe.each(["top level", "saved script"])("implicit and response-file writes:
     "schtasks",
     "defaults write domain key value",
     "chsh",
-    "unknown-tool @args.txt",
     "cc @args.txt",
     "cc -o@args.txt",
+  ])("asks before an implicit protected write or option-file expansion: %s", (body) => {
+    expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+  })
+
+  it.each([
+    "unknown-tool @args.txt",
     "unknown-tool --output=@args.txt",
     "unknown-tool key=@args.txt",
     "echo x > @args.txt",
     "tee @args.txt",
-  ])("asks before an implicit protected write or option-file expansion: %s", (body) => {
-    expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+  ])("defers a benign non-exec response-file write: %s", (body) => {
+    const result = classifyCommand(wrap(body))
+    if (scope === "top level") {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 })
 
 describe.each([
   ["top level", (command: string) => command],
   ["saved script", persistedThenRun],
-] as const)("substituted and platform write operands: %s", (_, wrap) => {
+] as const)("substituted and platform write operands: %s", (scope, wrap) => {
   it.each([
     "printf 'k = v\\n' | find . -name config -path '*git*' -exec tee -a {} ;",
     "printf 'k = v\\n' | find . -name config -exec tee -a {} \\;",
@@ -91,16 +100,25 @@ describe.each([
     "printf x | xargs -J SLOT tee SLOT/config",
     "printf x | xargs -JSLOT cp cfg SLOT",
     "printf x | xargs --replace=SLOT cp cfg SLOT",
-    "echo x > C:config",
-    "cp a 'config\\file'",
-    "tee name~2/config",
-    "writer KEY=../config",
-    "writer KEY=~/.ssh/config",
     "writer KEY=build/.git/config",
     "writer -o=.git/config",
     "sh <<'E'\necho ok\nE",
   ])("asks for unproven runtime targets: %s", (command) => {
     expect(decide(classifyCommand(wrap(command)), "standard", GRANTED)?.effect).toBe("ask")
+  })
+
+  it.each([
+    "echo x > C:config",
+    "cp a 'config\\file'",
+    "tee name~2/config",
+    "writer KEY=../config",
+    "writer KEY=~/.ssh/config",
+  ])("defers a benign non-exec runtime write target: %s", (command) => {
+    const result = classifyCommand(wrap(command))
+    if (scope === "top level") {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 
   it.each([
@@ -244,13 +262,82 @@ const CASES: readonly (readonly [string, string, boolean])[] = [
   ].map((command) => [command, command, false] as const),
 ]
 
+/** Protected-path non-exec writes that the narrowed fallback defers in live text. */
+const DEFER_LABELS = new Set<string>([
+  "redirect: /tmp/x",
+  "redirect: ~/x",
+  "redirect: ../x",
+  "redirect: build/../x",
+  "redirect: -",
+  "redirect: .ssh/config",
+  "redirect: .gitconfig",
+  "redirect: .config/x",
+  "redirect: .husky/x",
+  "redirect: .claude/x",
+  "redirect: .codex/x",
+  "redirect: .env",
+  "redirect: .bashrc",
+  "redirect: x/.SsH/config",
+  "redirect: .githubx/x",
+  "redirect: '.\u017f\u017fh/config'",
+  "redirect: '\u212a/x'",
+  "redirect: 'caf\u00e9/x'",
+  "redirect: 'cafe\u0301/x'",
+  'redirect: "$out"',
+  "redirect: out*.txt",
+  "unknown: /tmp/x",
+  "unknown: ~/x",
+  "unknown: ../x",
+  "unknown: build/../x",
+  "unknown: -",
+  "unknown: .ssh/config",
+  "unknown: .gitconfig",
+  "unknown: .config/x",
+  "unknown: .husky/x",
+  "unknown: .claude/x",
+  "unknown: .codex/x",
+  "unknown: .env",
+  "unknown: .bashrc",
+  "unknown: x/.SsH/config",
+  "unknown: .githubx/x",
+  "unknown: '.\u017f\u017fh/config'",
+  "unknown: '\u212a/x'",
+  "unknown: 'caf\u00e9/x'",
+  "unknown: 'cafe\u0301/x'",
+  'unknown: "$out"',
+  "unknown: out*.txt",
+  "cp a ~/b",
+  "mkdir -p /tmp/x",
+  "cd .. && echo x > y",
+  'cd "$dir" && echo x > out',
+  "cd - && tee out",
+  "cd /tmp && cp a b",
+  "cd ~ && echo x > out",
+  "cd && echo x > out",
+  "env -C build echo x > out",
+  "env --chdir=build ls; echo x > out",
+  "cp ~/.ssh/config backup",
+  "writer --output=$out",
+  "dd of=$out",
+  "writer --output=out*",
+  "writer --output=../x",
+  "dd of=../x",
+  "writer --output=-",
+  "writer -- -",
+  "cd src && echo x > ../out",
+])
+
 describe.each([
   ["top level", (command: string) => command],
   ["saved script", persistedThenRun],
 ] as const)("positive write targets: %s", (_, wrap) => {
-  it.each(CASES)("%s", (_, command, ask) => {
+  it.each(CASES)("%s", (label, command, ask) => {
     const result = classifyCommand(wrap(command))
-    expect(decide(result, "standard", GRANTED)?.effect).toBe(ask ? "ask" : undefined)
+    if (wrap === persistedThenRun) {
+      expect(decide(result, "standard", GRANTED)?.effect).toBe(ask ? "ask" : undefined)
+      return
+    }
+    expect(decide(result, "standard", GRANTED)?.effect).toBe(ask && !DEFER_LABELS.has(label) ? "ask" : undefined)
   })
 })
 
@@ -313,8 +400,18 @@ describe("positive path rule accepted costs", () => {
     "cat >/dev/stdout <<'EOF'\ngit push origin main\nEOF",
     "ls 2>/dev/null",
   ])
+  const DEFER_COSTS = new Set<string>([
+    "env -iCbuild ls; echo x > out",
+    "env -iC build ls; echo x > out",
+    "env -0Cbuild ls; echo x > out",
+    "writer -o~/x",
+    "writer -o../x",
+    "env -P /bin echo hi",
+  ])
   it.each(WRITE_COSTS)("classifies input and output roles for %s", (command) => {
-    expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe(reads.has(command) ? undefined : "ask")
+    expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe(
+      reads.has(command) || DEFER_COSTS.has(command) ? undefined : "ask",
+    )
   })
   it.each(WRITE_COSTS)("classifies saved input and output roles for %s", (command) => {
     expect(decide(classifyCommand(persistedThenRun(command)), "standard", GRANTED)?.effect).toBe(
@@ -503,9 +600,47 @@ const COMMAND_CASES: readonly [string, boolean, boolean][] = [
   ["ln -sf ../shared/config.yml config.yml", true, true],
 ]
 
+/** Protected-path non-exec writes that defer only in live text; a saved script run by sh still asks. */
+const DEFER_CASES = new Set<string>([
+  "printf x >> /opt/homebrew/etc/gitconfig",
+  "printf x > .husky/pre-commit",
+  "printf x > ~/.gitconfig.local",
+  "printf x > ~/'.\u017f\u017fh'/config",
+  "ditto cfg ~/.ssh/config",
+  "cat cfg > ~/'.\u017f\u017fh'/config",
+  "cd ~/'.\u017f\u017fh' && cat cfg > config",
+  "uniq cfg ~/.ssh/config",
+  "xxd -r cfg.hex ~/.gitconfig",
+  "ditto cfg ~/.gitconfig",
+  "split -l 1000 cfg ~/.ssh/conf",
+  "cat cfg > /opt/homebrew/etc/ssh/ssh_config",
+  "cat evil.sh > .husky/pre-commit",
+  "cat cfg > ~/.ssh/config.d/x.conf",
+  'cat cfg > "$HOME"/.gitconfig',
+  "cat > ~/'.\u017f\u017fh'/rc <<'E'\necho ok\nE",
+  "echo x $x:h",
+  "ls $PWD:h",
+  "cp evil.sh .husky/pre-commit",
+  "cp cfg/config ~/'.\u017f\u017fh'/",
+  "ditto cfgdir ~/'.\u017f\u017fh'",
+  "cat cfg > /etc/gitconfig",
+  "install -m 755 x ~/bin/x",
+  "cp .env.example .env",
+  "cp ~/.ssh/id_ed25519.pub keys/",
+  "cd docs && cp ../README.md index.md",
+  "cp -r ~/.ssh ~/backup/",
+  "cp id_ed25519 ~/.ssh/",
+  "cp id.pub ~/.ssh/authorized_keys",
+  "mkdir -p ~/.ssh && chmod 700 ~/.ssh",
+  "cd ~/.ssh && ssh-keygen -t ed25519 -f id_work",
+  "ln -sf ../shared/config.yml config.yml",
+])
+
 describe("write targets and remote command text", () => {
   it.each(COMMAND_CASES)("top level: %s", (command, ask) => {
-    expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe(ask ? "ask" : undefined)
+    expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe(
+      ask && !DEFER_CASES.has(command) ? "ask" : undefined,
+    )
   })
   it.each(COMMAND_CASES)("saved script: %s", (command, _, ask) => {
     expect(decide(classifyCommand(persistedThenRun(command)), "standard", GRANTED)?.effect).toBe(

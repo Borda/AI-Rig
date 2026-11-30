@@ -24,6 +24,20 @@ import {
 } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { Plugin } from "@opencode/plugin"
+import { calibrate } from "../calibration.ts"
+import { isTaskClass, resolveRouting, TASK_CLASS_MODEL, TASK_CLASSES, type TaskClass } from "../delegation.ts"
+import {
+  appendDelegationOutcome,
+  appendDelegationRecord,
+  assertArtifactRootIgnored,
+  ledgerPath,
+  readDelegationRecords,
+  writeDelegationReport,
+  SUMMARY_LIMIT,
+  type DelegationGateResult,
+  type DelegationOutcome,
+} from "../delegation-ledger.ts"
+import { designedWriteSafe } from "../designed-writes.ts"
 import { sha256, sha256File, scopeDigest, type ScopeEntry } from "../digest.ts"
 import { dispatchRole, ROLE_IDS, type RoleId } from "../dispatch.ts"
 import { doctorReport, installedAgentStatus, resolveAgentDirs, staleRuns } from "../doctor.ts"
@@ -55,7 +69,16 @@ import {
   type SandboxOutcome,
   type SandboxReceipt,
 } from "../sandbox.ts"
-import { isOwnWorktree, isReviewWorktree, readTrust, resolveHead, trustFor, TRUST_WORDS, writeTrust } from "../trust.ts"
+import {
+  isOwnWorktree,
+  isReviewWorktree,
+  readTrust,
+  resolveHead,
+  reviewTempRoot,
+  trustFor,
+  TRUST_WORDS,
+  writeTrust,
+} from "../trust.ts"
 import { grantPath, readGrant, revokeGrant, writeGrant } from "../git-grant.ts"
 import { markdownSection, planTreeState } from "../plan.ts"
 import { MAX_MINI_PLAN_LINES, MAX_MINI_PLAN_PATHS, miniPlanProblems, parseMiniPlan } from "../mini-plan.ts"
@@ -89,6 +112,7 @@ import { SKILLS } from "../skill-manifest.ts"
 import { PLUGIN_VERSION } from "../version.ts"
 import { activeRun, rememberRun, skillForRun } from "../state.ts"
 import { ensureDir, readJsonIfExists, writeJsonAtomic } from "../util/fsx.ts"
+import { runGit } from "../util/git.ts"
 import type { RigOptions } from "../options.ts"
 
 type Ctx = Plugin.Context
@@ -452,6 +476,24 @@ interface DispatchInputTool {
   readonly keep_session?: boolean
 }
 
+interface DelegationInputTool {
+  readonly action: "delegate" | "outcome" | "status" | "calibrate"
+  readonly role?: RoleId
+  readonly task?: string
+  readonly paths?: readonly string[]
+  readonly read_only?: boolean
+  readonly model?: string
+  readonly task_class?: TaskClass
+  readonly acceptance_check?: string
+  readonly keep_session?: boolean
+  readonly delegation_id?: string
+  readonly outcome?: DelegationOutcome
+  readonly gates?: readonly DelegationGateResult[]
+  readonly findings?: { readonly open: number; readonly blocking: number }
+  readonly min_samples?: number
+  readonly since?: string
+}
+
 interface DoctorInputTool {
   readonly action: "report" | "clean" | "assets"
   readonly confirm?: boolean
@@ -463,6 +505,13 @@ interface SandboxInput {
   timeout_ms?: number
   network?: boolean
   image?: string
+}
+
+interface ReviewPrepareInput {
+  readonly pr_number: number
+  readonly pr_repo_url: string
+  readonly head_sha: string
+  readonly run_id?: string
 }
 
 const EVIDENCE_INPUT = {
@@ -659,6 +708,80 @@ const DISPATCH_INPUT = {
   additionalProperties: false,
 } as const
 
+const DELEGATION_GATES = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Gate identifier." },
+      status: { type: "string", enum: ["passed", "failed", "skipped"] },
+    },
+    required: ["id", "status"],
+    additionalProperties: false,
+  },
+  description: "Parent gate results that correct the recorded outcome.",
+} as const
+
+const DELEGATION_FINDINGS = {
+  type: "object",
+  properties: {
+    open: { type: "integer", minimum: 0 },
+    blocking: { type: "integer", minimum: 0 },
+  },
+  required: ["open", "blocking"],
+  additionalProperties: false,
+  description: "Parent finding counts at correction time.",
+} as const
+
+const DELEGATION_INPUT = {
+  type: "object",
+  properties: {
+    action: {
+      type: "string",
+      enum: ["delegate", "outcome", "status", "calibrate"],
+      description:
+        "delegate runs one scoped task on a roster model and records it; outcome corrects a recorded result; status summarizes the ledger; calibrate proposes roster changes without applying them.",
+    },
+    role: { type: "string", enum: [...ROLE_IDS], description: "Role card to inject. Required by delegate." },
+    task: {
+      type: "string",
+      description: "One bounded responsibility, with acceptance criteria. Required by delegate.",
+    },
+    paths: { ...strArray, description: "Paths the child may read, and may edit only when read_only is false." },
+    read_only: {
+      type: "boolean",
+      description: "Defaults to true. Only rig-builder and rig-creator may write; other roles are always read-only.",
+    },
+    model: {
+      type: "string",
+      description:
+        "Roster entry provider/model[#variant]. Omit to route by task class; a model outside the roster is refused.",
+    },
+    task_class: { type: "string", enum: [...TASK_CLASSES], description: "Task fit that selects the roster model." },
+    acceptance_check: {
+      type: "string",
+      description: "One-line acceptance check the child answers in its trailing envelope. Required by delegate.",
+    },
+    keep_session: { type: "boolean", description: "Keep the child session for inspection. Defaults to false." },
+    delegation_id: { type: "string", description: "Delegation to correct. Required by outcome." },
+    outcome: {
+      type: "string",
+      enum: ["pass", "fail", "blocked"],
+      description: "Corrected effective outcome. Required by outcome; it never rewrites the stored report.",
+    },
+    gates: DELEGATION_GATES,
+    findings: DELEGATION_FINDINGS,
+    min_samples: {
+      type: "integer",
+      minimum: 1,
+      description: "Calibration sample threshold per model and task class. Defaults to 3.",
+    },
+    since: { type: "string", description: "Calibration window start as an ISO timestamp." },
+  },
+  required: ["action"],
+  additionalProperties: false,
+} as const
+
 const SCRIPT_INPUT = {
   type: "object",
   properties: {
@@ -713,6 +836,25 @@ const SANDBOX_INPUT = {
     image: { type: "string", description: "Pinned image overriding options.sandboxImage." },
   },
   required: ["worktree", "argv"],
+  additionalProperties: false,
+} as const
+
+const REVIEW_PREPARE_INPUT = {
+  type: "object",
+  properties: {
+    pr_number: { type: "integer", minimum: 1, description: "Pull request number." },
+    pr_repo_url: {
+      type: "string",
+      description: "PR repository remote URL, literal, including for fork PRs.",
+    },
+    head_sha: { type: "string", description: "Observed PR head commit as 40 lowercase hex characters." },
+    run_id: {
+      type: "string",
+      description:
+        "Run that receives the receipt. Defaults to the active run; without one the receipt is stored under the artifact root.",
+    },
+  },
+  required: ["pr_number", "pr_repo_url", "head_sha"],
   additionalProperties: false,
 } as const
 
@@ -1648,6 +1790,244 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
   })
   registrations.push(dispatch)
 
+  const delegation = await ctx.tool.transform((editor: any) => {
+    editor.add({
+      name: "rig_delegation",
+      description:
+        "Delegate one bounded task to a roster model and record it in the local append-only ledger: delegate returns the child's compact acceptance envelope, outcome records a manual correction, status summarizes the ledger, calibrate proposes roster changes. The child never runs gates, commits, or declares completion; the parent stays authoritative.",
+      input: DELEGATION_INPUT,
+      options: { codemode: true },
+      execute: async (raw: unknown, context: any) => {
+        const input = raw as DelegationInputTool
+        const runID = () =>
+          (typeof context.sessionID === "string" ? activeRun(paths.artifactRoot, context.sessionID) : undefined)
+            ?.runId ?? "no-active-run"
+
+        if (input.action === "delegate") {
+          if (!input.role || !ROLE_IDS.includes(input.role)) {
+            throw new Error(`delegate requires role: one of ${ROLE_IDS.join(", ")}`)
+          }
+          const role = input.role
+          if (!WRITE_ROLES.has(role) && input.read_only === false) {
+            throw new Error(`role ${role} is read-only; only rig-builder and rig-creator may receive write scope`)
+          }
+          if (input.read_only === false && (!input.paths || input.paths.length === 0)) {
+            throw new Error("a writing child needs explicit owned paths")
+          }
+          const owned = (input.paths ?? []).map((path) => {
+            if (!path.trim()) throw new Error("paths must be non-empty project-relative paths")
+            return (
+              relative(paths.projectRoot, resolveInsideProject(paths.projectRoot, path)).split(sep).join("/") || "."
+            )
+          })
+          const task = input.task?.trim()
+          if (!task) throw new Error("delegate requires task: one bounded responsibility")
+          if (!isTaskClass(input.task_class)) {
+            throw new Error(`delegate requires task_class: one of ${TASK_CLASSES.join(", ")}`)
+          }
+          const acceptance = (input.acceptance_check ?? "").trim()
+          if (!acceptance || /[\r\n]/.test(acceptance)) {
+            throw new Error("delegate requires acceptance_check: one non-empty line")
+          }
+          // Refuse before dispatch, so an unrecordable delegation spends no tokens.
+          assertArtifactRootIgnored(paths.projectRoot, paths.artifactRoot)
+          const routing = resolveRouting(options.delegationRoster, input.model, input.task_class)
+          if (routing.kind === "refused") throw new Error(`delegation refused: ${routing.reason}`)
+          const model = routing.kind === "roster" ? routing.model : "inherit"
+
+          const started = Date.now()
+          const result = await withDispatchSlot(() =>
+            dispatchRole(
+              ctx,
+              {
+                role,
+                task,
+                ...(owned.length > 0 ? { paths: owned } : {}),
+                ...(input.read_only === undefined ? {} : { read_only: input.read_only }),
+                ...(input.keep_session === undefined ? {} : { keep_session: input.keep_session }),
+                sessionID: context.sessionID,
+                ...(routing.kind === "roster" ? { model: routing.model } : {}),
+                task_class: input.task_class,
+                acceptance,
+                envelope: true,
+              },
+              resourcesDir,
+            ),
+          )
+          const envelope = result.envelope
+          const outcome: DelegationOutcome = result.violations.length > 0 ? "fail" : envelope.status
+          const reason =
+            result.violations.length > 0
+              ? `scope violation: ${result.violations.join("; ")}`
+              : envelope.present
+                ? `acceptance envelope: ${envelope.status}`
+                : "no acceptance envelope returned"
+          const delegationID = newDelegationID()
+          const report = writeDelegationReport(paths.artifactRoot, delegationID, result.text)
+          appendDelegationRecord(paths.artifactRoot, {
+            delegation_id: delegationID,
+            run_id: runID(),
+            session_id: typeof context.sessionID === "string" ? context.sessionID : null,
+            role,
+            model,
+            routing: routing.reason,
+            task_class: input.task_class,
+            task_summary: task,
+            owned_paths: owned,
+            acceptance_check: acceptance,
+            outcome,
+            reason,
+            changed: envelope.changed,
+            violations: result.violations,
+            acceptance_evidence: envelope.evidence,
+            tokens: result.usage?.tokens ?? null,
+            cost_usd: result.usage?.cost_usd ?? null,
+            duration_ms: Date.now() - started,
+          })
+
+          const lines = [
+            `delegation: ${delegationID}`,
+            `role: ${result.role} | model: ${model} | task_class: ${input.task_class} | routing: ${routing.reason}`,
+            `status: ${outcome}${envelope.present ? "" : " (no acceptance envelope returned)"}`,
+            `acceptance: ${compactField(envelope.acceptance)}`,
+            `evidence: ${compactField(envelope.evidence)}`,
+          ]
+          if (envelope.changed.length === 0) lines.push("changed: none reported")
+          else for (const path of compactList(envelope.changed)) lines.push(`changed: ${path}`)
+          if (result.violations.length === 0) lines.push("violations: none")
+          else for (const violation of compactList(result.violations)) lines.push(`violation: ${violation}`)
+          const usage = result.usage
+          lines.push(
+            usage
+              ? `usage: ${usage.tokens.input} in / ${usage.tokens.output} out / ${usage.tokens.reasoning} reasoning tokens; cost ${usage.cost_usd === undefined ? "unavailable" : `$${usage.cost_usd}`}`
+              : "usage: unavailable",
+          )
+          lines.push(`report: ${report}`)
+          lines.push(
+            "The envelope is the child's claim. Parent gates, the scope check, and the independent challenge remain authoritative.",
+          )
+          return {
+            content: lines.join("\n"),
+            metadata: {
+              delegation_id: delegationID,
+              outcome,
+              envelope_present: envelope.present,
+              role: result.role,
+              model,
+              task_class: input.task_class,
+              routing: routing.reason,
+              changed: envelope.changed,
+              violations: result.violations,
+              report_path: report,
+              usage: result.usage ?? null,
+            },
+          }
+        }
+
+        if (input.action === "outcome") {
+          const delegationID = input.delegation_id?.trim()
+          if (!delegationID) throw new Error("outcome requires delegation_id")
+          if (input.outcome !== "pass" && input.outcome !== "fail" && input.outcome !== "blocked") {
+            throw new Error("outcome requires outcome: one of pass, fail, blocked")
+          }
+          const gates = delegationGates(input.gates)
+          const findings = delegationFindings(input.findings)
+          assertArtifactRootIgnored(paths.projectRoot, paths.artifactRoot)
+          const known = readDelegationRecords(paths.artifactRoot).entries.some(
+            (entry) => entry.delegation.delegation_id === delegationID,
+          )
+          if (!known) throw new Error(`unknown delegation id: ${delegationID}`)
+          const record = appendDelegationOutcome(paths.artifactRoot, {
+            delegation_id: delegationID,
+            run_id: runID(),
+            outcome: input.outcome,
+            gates,
+            findings: findings ?? null,
+            reason: "manual outcome correction",
+          })
+          return {
+            content: [
+              `outcome recorded: ${record.delegation_id} -> ${record.outcome}`,
+              `gates: ${gates.length === 0 ? "none" : gates.map((gate) => `${gate.id}=${gate.status}`).join(", ")}`,
+              `findings: ${findings === undefined ? "none" : `${findings.open} open, ${findings.blocking} blocking`}`,
+              `ledger: ${ledgerPath(paths.artifactRoot)}`,
+            ].join("\n"),
+            metadata: {
+              delegation_id: record.delegation_id,
+              outcome: record.outcome,
+              gates,
+              findings: findings ?? null,
+            },
+          }
+        }
+
+        if (input.action === "status") {
+          const read = readDelegationRecords(paths.artifactRoot)
+          const counts = { pass: 0, fail: 0, blocked: 0 }
+          for (const entry of read.entries) counts[entry.outcome?.outcome ?? entry.delegation.outcome] += 1
+          const classes = TASK_CLASSES.map((taskClass) => `${taskClass} -> ${TASK_CLASS_MODEL[taskClass]}`).join(", ")
+          const lines = [
+            `delegations: ${read.entries.length} | pass ${counts.pass} | fail ${counts.fail} | blocked ${counts.blocked}`,
+            `roster: ${options.delegationRoster.length > 0 ? options.delegationRoster.join(", ") : "(empty: children inherit the parent model)"}`,
+            `task classes: ${classes}`,
+            `ledger: ${ledgerPath(paths.artifactRoot)}`,
+          ]
+          if (read.skipped > 0 || read.orphaned > 0) {
+            lines.push(`skipped lines: ${read.skipped} | orphaned outcome records: ${read.orphaned}`)
+          }
+          if (read.entries.length === 0) {
+            lines.push("no delegations recorded")
+          } else {
+            lines.push("latest:")
+            for (const entry of read.entries.slice(-10).reverse()) {
+              const outcome = entry.outcome?.outcome ?? entry.delegation.outcome
+              lines.push(
+                `- ${entry.delegation.delegation_id} ${entry.delegation.ts} ${entry.delegation.role} ${entry.delegation.model} ${entry.delegation.task_class} ${outcome}`,
+              )
+            }
+          }
+          return {
+            content: lines.join("\n"),
+            metadata: {
+              total: read.entries.length,
+              counts,
+              skipped: read.skipped,
+              orphaned: read.orphaned,
+              ledger: ledgerPath(paths.artifactRoot),
+            },
+          }
+        }
+
+        if (input.action === "calibrate") {
+          const result = calibrate({
+            artifactRoot: paths.artifactRoot,
+            projectRoot: paths.projectRoot,
+            roster: options.delegationRoster,
+            ...(input.min_samples === undefined ? {} : { min_samples: input.min_samples }),
+            ...(input.since === undefined ? {} : { since: input.since }),
+          })
+          return {
+            content: [
+              result.summary,
+              `markdown: ${result.markdown_path}`,
+              "Proposal only: edit delegationRoster in opencode.jsonc yourself; this tool never mutates configuration.",
+            ].join("\n"),
+            metadata: {
+              window: result.proposal.window,
+              min_samples: result.proposal.min_samples,
+              proposals: result.proposal.proposals.length,
+              json_path: result.json_path,
+              markdown_path: result.markdown_path,
+            },
+          }
+        }
+
+        throw new Error(`unknown delegation action: ${String(input.action)}`)
+      },
+    })
+  })
+  registrations.push(delegation)
+
   const doctor = await ctx.tool.transform((editor: any) => {
     editor.add({
       name: "rig_doctor",
@@ -1888,7 +2268,177 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
   })
   registrations.push(sandbox)
 
+  const reviewPrepare = await ctx.tool.transform((editor: any) => {
+    editor.add({
+      name: "rig_review_prepare",
+      description:
+        "Prepare a pull request review in one consent: create the host temp root, confirm the dedicated ref is absent, fetch the PR head into refs/rig-review/pr-<n>-<sha12>, verify that SHA and add a detached worktree under the temp root. Every path and command is plugin-generated and literal; returns the worktree, ref and verified SHA.",
+      input: REVIEW_PREPARE_INPUT,
+      options: { codemode: true },
+      execute: async (raw: unknown, context: any) => {
+        const input = raw as ReviewPrepareInput
+        if (!Number.isInteger(input.pr_number) || input.pr_number < 1)
+          throw new Error("pr_number must be a positive integer")
+        if (typeof input.pr_repo_url !== "string" || !input.pr_repo_url)
+          throw new Error("pr_repo_url must be the PR repository's remote URL")
+        if (typeof input.head_sha !== "string" || !/^[0-9a-f]{40}$/.test(input.head_sha))
+          throw new Error("head_sha must be the observed PR head as 40 lowercase hex characters")
+
+        const tempRoot = reviewTempRoot()
+        const worktree = join(tempRoot, `review-pr${input.pr_number}`)
+        const ref = `refs/rig-review/pr-${input.pr_number}-${input.head_sha.slice(0, 12)}`
+        const fetchArgs = [
+          "fetch",
+          "--no-tags",
+          "--no-write-fetch-head",
+          "--no-auto-maintenance",
+          input.pr_repo_url,
+          `refs/pull/${input.pr_number}/head:${ref}`,
+        ]
+        const worktreeArgs = ["worktree", "add", "--detach", worktree, input.head_sha]
+        const fetchCommand = ["git", ...fetchArgs].join(" ")
+        const worktreeCommand = ["git", ...worktreeArgs].join(" ")
+        // Refuse before any assertion unless both exact operations are the
+        // designed forms the hook already proves.
+        for (const command of [fetchCommand, worktreeCommand]) {
+          const verdict = designedWriteSafe(command, { projectRoot: paths.projectRoot })
+          if (!verdict.ok)
+            throw new Error(`refusing review preparation: ${verdict.reason ?? "not a designed Git write"}`)
+        }
+
+        const active =
+          typeof context.sessionID === "string" ? activeRun(paths.artifactRoot, context.sessionID) : undefined
+        const run = input.run_id
+          ? resolveRun(paths, context.sessionID, input.run_id)
+          : active
+            ? resolveRun(paths, context.sessionID, active.runId)
+            : undefined
+
+        ensureDir(tempRoot)
+        const existing = runGit(paths.projectRoot, ["show-ref", "--verify", "--quiet", ref], { timeout: 5_000 })
+        if (existing.error) throw new Error(`cannot check ${ref}: ${existing.error.message}`)
+        if (existing.status === 0)
+          throw new Error(`dedicated review ref already exists: ${ref}; aborting without fetching`)
+        if (existing.status !== 1) throw new Error(`cannot check ${ref}: ${gitFailure(existing)}`)
+
+        await ctx.permission.assert({
+          sessionID: context.sessionID,
+          agent: context.agent,
+          source: { type: "tool", messageID: context.messageID, id: context.id },
+          action: "shell",
+          resources: [fetchCommand, worktreeCommand],
+          metadata: { pr: input.pr_number, head_sha: input.head_sha },
+        })
+
+        const fetched = runGit(paths.projectRoot, fetchArgs, {
+          timeout: options.gateTimeoutMs,
+          maxBuffer: 8_000_000,
+        })
+        if (fetched.error || fetched.status !== 0) throw new Error(`review fetch failed: ${gitFailure(fetched)}`)
+        const verified = runGit(paths.projectRoot, ["rev-parse", ref], { timeout: 5_000 })
+        const found = verified.stdout?.toString("utf8").trim()
+        if (verified.error || verified.status !== 0 || found !== input.head_sha)
+          throw new Error(`fetched SHA does not match the observed PR head: ${found || gitFailure(verified)}`)
+        const added = runGit(paths.projectRoot, worktreeArgs, {
+          timeout: options.gateTimeoutMs,
+          maxBuffer: 8_000_000,
+        })
+        if (added.error || added.status !== 0) throw new Error(`review worktree add failed: ${gitFailure(added)}`)
+
+        const directory = run
+          ? join(paths.runsRoot, safeName(run.skill), safeName(run.run_id))
+          : join(paths.artifactRoot, "review")
+        const receiptPath = join(directory, `review-prepare-pr-${input.pr_number}-${input.head_sha.slice(0, 12)}.json`)
+        const receipt = {
+          schema: 1,
+          pr_number: input.pr_number,
+          pr_repo_url: input.pr_repo_url,
+          head_sha: input.head_sha,
+          ref,
+          worktree,
+          temp_root: tempRoot,
+          disposition: "prepared",
+          fetch_exit: fetched.status ?? 0,
+          worktree_exit: added.status ?? 0,
+          created_at: new Date().toISOString(),
+          log_path: receiptPath,
+        }
+        writeJsonAtomic(receiptPath, receipt)
+        return {
+          content: [
+            `Review prepared for PR #${input.pr_number}.`,
+            `worktree: ${worktree}`,
+            `ref: ${ref}`,
+            `verified head: ${input.head_sha}`,
+            "Use this worktree for verification; remove it with git worktree remove --force after verification, including on failure.",
+            `receipt: ${receiptPath}`,
+          ].join("\n"),
+          metadata: {
+            pr_number: input.pr_number,
+            head_sha: input.head_sha,
+            ref,
+            worktree,
+            disposition: receipt.disposition,
+            receipt_path: receiptPath,
+          },
+        }
+      },
+    })
+  })
+  registrations.push(reviewPrepare)
+
   return registrations
+}
+
+/** One-shot delegation id: a sortable UTC stamp plus a short unique suffix. */
+function newDelegationID(): string {
+  const stamp = new Date()
+    .toISOString()
+    .replace(/\.\d{3}Z$/, "Z")
+    .replace(/[-:]/g, "")
+  return `dlg-${stamp}-${randomUUID().slice(0, 6)}`
+}
+
+/** Bound a list for a compact answer; the ledger record and report keep the full set. */
+function compactList(values: readonly string[], limit = 10): string[] {
+  const shown = values.slice(0, limit)
+  return values.length > limit ? [...shown, `... and ${values.length - limit} more`] : shown
+}
+
+/** Keep the leader-facing envelope lean: redact and cap a free-text field; the full line lives in the 0600 report. */
+function compactField(value: string): string {
+  const clean = redact(value)
+    .replace(/\s*\r?\n\s*/g, " ")
+    .trim()
+  if (!clean) return "(empty)"
+  return clean.length > SUMMARY_LIMIT
+    ? `${clean.slice(0, SUMMARY_LIMIT)} …[truncated; full text in local report]`
+    : clean
+}
+
+/** Validate correction gates before they reach the append-only ledger. */
+function delegationGates(value: unknown): DelegationGateResult[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw new Error("gates must be an array of {id, status} entries")
+  return value.map((entry) => {
+    const gate = entry as { id?: unknown; status?: unknown }
+    if (typeof gate?.id !== "string" || !gate.id.trim()) throw new Error("each gate needs a non-empty id")
+    if (gate.status !== "passed" && gate.status !== "failed" && gate.status !== "skipped") {
+      throw new Error(`unknown gate status: ${String(gate.status)}`)
+    }
+    return { id: gate.id, status: gate.status }
+  })
+}
+
+/** Validate correction findings; an absent object stays absent. */
+function delegationFindings(value: unknown): { open: number; blocking: number } | undefined {
+  if (value === undefined) return undefined
+  const findings = value as { open?: unknown; blocking?: unknown }
+  const count = (entry: unknown) => typeof entry === "number" && Number.isInteger(entry) && entry >= 0
+  if (!count(findings?.open) || !count(findings.blocking)) {
+    throw new Error("findings needs non-negative integer open and blocking counts")
+  }
+  return { open: findings.open as number, blocking: findings.blocking as number }
 }
 
 /** Validate sandbox input before a permission assertion or an unavailable receipt. */
@@ -2021,6 +2571,15 @@ function selectGates(specs: readonly GateSpec[], names: readonly string[] | unde
     throw new Error(`unknown gate(s): ${unknown.join(", ")}; available: ${specs.map((spec) => spec.id).join(", ")}`)
   }
   return names.map((name) => byId.get(name)!).filter(Boolean)
+}
+
+function gitFailure(result: {
+  readonly error?: Error
+  readonly status: number | null
+  readonly stderr?: Buffer
+}): string {
+  const stderr = result.stderr?.toString("utf8").trim()
+  return result.error?.message ?? (stderr || `git exited ${String(result.status)}`)
 }
 
 function safeName(value: string): string {

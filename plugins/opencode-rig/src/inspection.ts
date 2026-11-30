@@ -10,7 +10,7 @@
 import { realpathSync } from "node:fs"
 import { isAbsolute, relative, resolve } from "node:path"
 import { normalizeCommand, splitFragments } from "./blueprint.ts"
-import { classifyCommand, programIdentity } from "./guardrails.ts"
+import { classifyCommand, programIdentity, withoutNumericParameters } from "./guardrails.ts"
 import type { GuardrailMode } from "./options.ts"
 import { effectiveCommand } from "./trust.ts"
 
@@ -38,7 +38,9 @@ const JQ_AMBIENT =
 
 /** A redirect other than the supported /dev sinks can read or write a host path. */
 function unsafeRedirect(text: string): boolean {
-  for (const match of text.matchAll(/(\d*)(>>?|<<?|>&|<&)([^\s]+)/g)) {
+  // The duplication operators must match before `>`/`<`, or `2>&1` reads as a file
+  // redirect to `&1` and the numeric-target exemption below never fires.
+  for (const match of text.matchAll(/(\d*)(>&|<&|>>?|<<?)([^\s]+)/g)) {
     const target = match[3]!
     // A stream duplication such as `2>&1` is not a path.
     if (match[2]!.endsWith("&") && /^\d+$/.test(target)) continue
@@ -107,16 +109,16 @@ function hostPathOperand(text: string): boolean {
   })
 }
 
-/** True when a relative operand in a fragment resolves outside the directory. */
+/** True when an operand in a fragment resolves outside the directory. */
 function escapesDirectory(text: string, directory: string): boolean {
   const tokens = text.split(/\s+/)
   const skip = skippedOperands(tokens)
   for (let index = 1; index < tokens.length; index += 1) {
     if (skip.has(index)) continue
     const clean = operandPath(tokens[index]!)
-    if (clean === undefined || /^\/dev\//.test(clean)) continue
-    if (clean.startsWith("/") || clean.startsWith("~") || /^[A-Za-z]:[\\/]/.test(clean) || /^\\\\/.test(clean))
-      return true
+    if (clean === undefined || /^\/dev\/(?:null|stderr|stdout)$/.test(clean)) continue
+    // A home, Windows drive or UNC operand cannot be proven inside the tree.
+    if (clean.startsWith("~") || /^[A-Za-z]:[\\/]/.test(clean) || /^\\\\/.test(clean)) return true
     const target = resolve(directory, clean)
     try {
       const rel = relative(realpathSync(directory), realpathSync(target))
@@ -125,7 +127,6 @@ function escapesDirectory(text: string, directory: string): boolean {
     } catch {
       // A non-existent operand keeps the lexical containment check below.
     }
-    if (!clean.includes("/")) continue
     const rel = relative(directory, target)
     if (rel.startsWith("..") || isAbsolute(rel)) return true
   }
@@ -133,7 +134,11 @@ function escapesDirectory(text: string, directory: string): boolean {
 }
 
 /** Return ok only for a positively proven inspection or verification command. */
-export function inspectionSafe(command: string, mode: GuardrailMode = "standard"): InspectionVerdict {
+export function inspectionSafe(
+  command: string,
+  mode: GuardrailMode = "standard",
+  directory?: string,
+): InspectionVerdict {
   const normalized = normalizeCommand(command)
   if (!normalized.safe) return { ok: false, reason: normalized.reason ?? "not a literal command" }
   // One command only: the sequence checker splits compounds.
@@ -141,10 +146,14 @@ export function inspectionSafe(command: string, mode: GuardrailMode = "standard"
   if (fragments.length !== 1) return { ok: false, reason: "compound command" }
   const text = normalized.text
   if (!text) return { ok: false, reason: "empty command" }
-  // A runtime value or a host path is not provable inspection.
-  if (/[`$]/.test(text)) return { ok: false, reason: "runtime value" }
+  // A runtime value or a host path is not provable inspection. The closed numeric
+  // special parameters ($?, $#, $$, $! and their braced forms) expand to digits only
+  // and stay data; every other expansion still refuses.
+  if (/[`$]/.test(withoutNumericParameters(text))) return { ok: false, reason: "runtime value" }
   if (unsafeRedirect(text)) return { ok: false, reason: "redirect outside the /dev sinks" }
-  if (hostPathOperand(text)) return { ok: false, reason: "host path operand" }
+  // With a proven effective directory, escapesDirectory judges containment by resolution
+  // (including a contained `..` or absolute operand); without one, only shape is provable.
+  if (directory === undefined && hostPathOperand(text)) return { ok: false, reason: "host path operand" }
 
   const plain = text.replace(ASSIGNMENTS, "")
   const first = plain.split(/\s+/, 1)[0] ?? ""
@@ -224,7 +233,7 @@ export function inspectionSequence(
   let kind: "inspection" | "verification" | undefined
   const verifications: string[] = []
   for (const fragment of splitFragments(effective.command)) {
-    const verdict = inspectionSafe(fragment, mode)
+    const verdict = inspectionSafe(fragment, mode, directory)
     if (!verdict.ok) return { ok: false, reason: verdict.reason, verifications: [] }
     if (escapesDirectory(fragment, directory))
       return { ok: false, reason: "operand outside the reviewed tree", verifications: [] }

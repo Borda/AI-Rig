@@ -22,13 +22,22 @@ const SENSITIVE_KEY =
 const SECRET_ASSIGNMENT =
   /(?<![\w/.-])(["']?[A-Za-z][A-Za-z0-9_-]*["']?)\s*[:=]\s*(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s&,}\]]+)/g
 
-export function redact(value: string): string {
-  let output = value
-    .slice(0, 2_000)
+function redactAssignments(value: string): string {
+  return value
     .replace(/\b((?:authorization|proxy-authorization|cookie|set-cookie)\s*:)\s*[^\r\n]*/gi, "$1 [redacted]")
     .replace(SECRET_ASSIGNMENT, (match, key: string) =>
       SENSITIVE_KEY.test(key.replace(/^["']|["']$/g, "")) ? `${key}=[redacted]` : match,
     )
+}
+
+function redactPatterns(value: string): string {
+  let output = value
+  for (const pattern of SECRET_PATTERNS) output = output.replace(pattern, "[redacted]")
+  return output
+}
+
+export function redact(value: string): string {
+  let output = redactAssignments(value.slice(0, 2_000))
   if (value.length > 2_000) {
     // A cut token or authorization value must not leak its remaining visible prefix.
     output = output.replace(
@@ -36,8 +45,18 @@ export function redact(value: string): string {
       "[redacted]",
     )
   }
-  for (const pattern of SECRET_PATTERNS) output = output.replace(pattern, "[redacted]")
-  return output
+  return redactPatterns(output)
+}
+
+/**
+ * Redact every credential shape in the whole value.
+ *
+ * Report bodies use this instead of `redact()`: a full child answer is local
+ * evidence and must stay readable, so nothing is sliced and no cut-token
+ * cleanup is needed. Summaries keep the bounded `redact()`.
+ */
+export function redactAll(value: string): string {
+  return redactPatterns(redactAssignments(value))
 }
 
 export function redactValue(value: unknown, depth = 0): unknown {

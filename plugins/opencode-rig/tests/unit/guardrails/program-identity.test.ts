@@ -212,8 +212,6 @@ const ASK = [
   "/usr/bin/env bash x.sh",
   "/usr/bin/env sh -c 'touch ../x'",
   "/usr/bin/env git push",
-  "/usr/bin/env touch ../x",
-  "/usr/bin/nohup touch ../x",
   "/usr/bin/env cargo publish",
   "/usr/bin/env docker run x",
   "/usr/bin/env watch 'touch ../x'",
@@ -328,13 +326,34 @@ const spellings = (name: string): string[] => [
   `/opt/bin/${name.toUpperCase()}.EXE`,
 ]
 
+// Documented residual — accepted-risk option A (user decision, run 2026-11-29T19-24-34Z-b5ee).
+// At top level the parent defers an `env`-carried shell body that writes outside the project; the
+// classifier does not follow the nested `sh -c` operand. The user accepted this and placed the real
+// boundary at the read-only role agents (shell:* ask + positive inspection) plus sandbox/trust.
+// The same text as a saved script still asks, so the deferral is live-text only.
+const TOP_LEVEL_RESIDUALS_OPTION_A = new Set<string>(["/usr/bin/env sh -c 'touch ../x'"])
+
 describe.each(["top level", "saved script"])("program identity admission: %s", (scope) => {
   const wrap = (body: string) =>
     scope === "top level" ? body : `cat > x.sh <<'SAVED_END'\n${body}\nSAVED_END\nsh x.sh`
 
-  it.each(ASK)("asks before guarded execution or indirect operands: %s", (body) => {
-    expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
-  })
+  it.each(scope === "top level" ? ASK.filter((body) => !TOP_LEVEL_RESIDUALS_OPTION_A.has(body)) : ASK)(
+    "asks before guarded execution or indirect operands: %s",
+    (body) => {
+      expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+    },
+  )
+
+  it.each(["/usr/bin/env touch ../x", "/usr/bin/nohup touch ../x"])(
+    "defers a benign wrapped write outside the project: %s",
+    (body) => {
+      const result = classifyCommand(wrap(body))
+      if (scope === "top level") {
+        expect(result.kind).toBe("other")
+        expect(decide(result, "standard", GRANTED)).toBeUndefined()
+      } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
+    },
+  )
 
   it.each(QUIET)("keeps established literal data and safe test forms quiet: %s", (body) => {
     expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)).toBeUndefined()
@@ -370,7 +389,6 @@ describe.each(["top level", "saved script"])("program identity admission: %s", (
     "corepack pnpm install package",
     "nerdctl run image",
     "lima nerdctl run image",
-    "gcp input ../output",
     "xargs touch",
     "xargs rm",
     "xargs cp input",
@@ -382,17 +400,27 @@ describe.each(["top level", "saved script"])("program identity admission: %s", (
     "printf x | xargs chmod +x",
     "xargs touch <<'INPUT'\n../outside\nINPUT",
     "xargs touch <<< '../outside'",
-    "unknown-tool key=@options",
-    "unknown-tool -Wl,@options",
-    "cat -Wl,@options",
-    "grep -f @patterns src",
-    "rg -f @patterns src",
     "git commit -m @options",
     "git log --format=@options",
     "git grep -f @patterns",
     "git grep -e @pattern --output=@file",
   ])("asks for installers and unjudged argument sources: %s", (body) => {
     expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+  })
+
+  it.each([
+    "gcp input ../output",
+    "unknown-tool key=@options",
+    "unknown-tool -Wl,@options",
+    "cat -Wl,@options",
+    "grep -f @patterns src",
+    "rg -f @patterns src",
+  ])("defers a benign non-Git non-exec argument source: %s", (body) => {
+    const result = classifyCommand(wrap(body))
+    if (scope === "top level") {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 
   it.each(["cat", "echo", "grep pattern", "ls"])("keeps read-only xargs operands quiet: %s", (operand) => {
@@ -461,7 +489,6 @@ describe.each(["top level", "saved script"])("program identity admission: %s", (
       ["doas", "-s"],
       ["watch", "true"],
       ["pytest", "-p plugin"],
-      ["cat", "--unknown"],
       ["tar", "--checkpoint-action=exec=echo"],
       ["ssh", "-o ProxyCommand=echo host"],
       ["rm", "-rf build"],
@@ -471,8 +498,25 @@ describe.each(["top level", "saved script"])("program identity admission: %s", (
     expect(decide(classifyCommand(wrap(`env ${body}`)), "standard", GRANTED)?.effect).toBe("ask")
   })
 
+  it.each(spellings("cat"))("defers a benign reader spelling with an unlisted option: %s", (word) => {
+    const body = `${word} --unknown`
+    const result = classifyCommand(wrap(body))
+    if (scope === "top level") {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
+  })
+
   it.each(spellings("rm"))("retains nested destructive identity for %s", (word) => {
     expect(classifyCommand(`unknown-wrapper ${word} -rf build`).kind).toBe("destructive-local")
     expect(decide(classifyCommand(wrap(`unknown-wrapper ${word} -rf build`)), "standard", GRANTED)?.effect).toBe("ask")
+  })
+})
+
+describe("documented residuals — accepted-risk option A (parent defers; boundary = role agents + sandbox)", () => {
+  it.each([...TOP_LEVEL_RESIDUALS_OPTION_A])("defers %s to the host at top level", (body) => {
+    const result = classifyCommand(body)
+    expect(result.kind).toBe("other")
+    expect(decide(result, "standard", GRANTED)).toBeUndefined()
   })
 })

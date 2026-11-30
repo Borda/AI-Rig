@@ -25,6 +25,8 @@ describe("parseOptions", () => {
       execution: "fork-sandbox",
       sandboxImage: "",
       blueprint: true,
+      commandStyle: "composed",
+      delegationRoster: ["opencode-go/deepseek-v4.1-flash"],
     })
     expect(parsed).toEqual({
       guardrails: "strict",
@@ -42,6 +44,8 @@ describe("parseOptions", () => {
       execution: "fork-sandbox",
       sandboxImage: "",
       blueprint: true,
+      commandStyle: "composed",
+      delegationRoster: ["opencode-go/deepseek-v4.1-flash"],
     })
   })
 
@@ -53,6 +57,15 @@ describe("parseOptions", () => {
   it("rejects an invalid enum value", () => {
     expect(() => parseOptions({ guardrails: "lenient" })).toThrow(/must be one of standard, strict, off/)
     expect(() => parseOptions({ codemap: "always" })).toThrow(/must be one of auto, off, require/)
+  })
+
+  it("accepts both command styles and defaults to recipe", () => {
+    expect(parseOptions({}).commandStyle).toBe("recipe")
+    expect(parseOptions({ commandStyle: "recipe" }).commandStyle).toBe("recipe")
+    expect(parseOptions({ commandStyle: "composed" }).commandStyle).toBe("composed")
+    expect(() => parseOptions({ commandStyle: "freeform" })).toThrow(/must be one of recipe, composed/)
+    expect(() => parseOptions({ commandStyle: true })).toThrow(/must be one of recipe, composed/)
+    expect(() => parseOptions({ commandstyle: "recipe" })).toThrow(/unknown option 'commandstyle'/)
   })
 
   it("rejects out-of-range numbers", () => {

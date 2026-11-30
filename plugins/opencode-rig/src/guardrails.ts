@@ -115,9 +115,28 @@ function withoutFences(text: string): string {
   return text.replace(/^```[^\s`]*[ \t]*\r?$/gm, "")
 }
 
+/**
+ * Expansions that cannot supply a letter of a program name: numeric and special positionals
+ * expire as digits or a process value, and an empty-word default (`${x+}`, `${x-}`, `${x:=}`)
+ * may expand to nothing. Quote fragments concatenate, so removing them first lets `gi$9t`
+ * read as `git` before the mention match.
+ */
+const INERT_MENTION_EXPANSION = /\$(?:[0-9]|[?#$!]|\{[0-9]\}|\{[?#$!]\}|\{[A-Za-z_][A-Za-z0-9_]*(?::?[-+=])\})/g
+
 /** Detect literal and quote-fragmented Git names without interpreting shell programs. */
 function mentionsGit(text: string): boolean {
   return GIT_MENTION.test(text) || GIT_MENTION.test(text.replace(/\\\n|['"\\]/g, ""))
+}
+
+/**
+ * Detect a Git name assembled through quote fragments and inert parameters. Numeric positionals and
+ * empty defaults collapse to nothing, so `gi$9t` and `gi${_+}t` read as `git`. Used where a program
+ * name hidden by expansion must keep an unmodelled shape asking.
+ */
+function mentionsHiddenGit(text: string): boolean {
+  if (mentionsGit(text)) return true
+  const compact = text.replace(/\\\n|['"\\]/g, "")
+  return GIT_MENTION.test(compact.replace(INERT_MENTION_EXPANSION, ""))
 }
 
 /** Prove a raw assignment value literal or numeric without interpreting shell context. */
@@ -146,6 +165,15 @@ function rawInertValue(text: string): boolean {
   }
   // Array values are numeric only when every element is an integer literal.
   return /^\(\s*(?:[+-]?[0-9]+(?:\s+[+-]?[0-9]+)*)?\s*\)(?=$|[\s;&|()<>])/.test(text)
+}
+
+/**
+ * Strip the closed numeric special parameters ($?, $#, $$, $! and their braced forms).
+ * They expand to digits only — never to a command, an option word or a path segment —
+ * so text left without any other `$` or backtick carries no runtime payload.
+ */
+export function withoutNumericParameters(text: string): string {
+  return text.replace(/\$(?:[?#$!]|\{[?#$!]\})/g, "")
 }
 
 /** Expose quote concatenation and encoded syntax for the independent raw predicates. */
@@ -965,6 +993,9 @@ const WRAPPER_OPERANDS: Readonly<
 > = {
   env: { options: "-u --unset -C --chdir -P" },
   command: { options: "" },
+  // rtk compresses a command's output for token savings; it runs the inner command, so assess that
+  // inner command exactly as if unwrapped (read-only stays quiet, exec/guarded still ask).
+  rtk: { options: "" },
   nohup: { options: "", createsFile: true },
   sudo: {
     options:
@@ -1069,6 +1100,21 @@ const WRAPPER_FLAGS: Readonly<Record<string, string>> = {
   unbuffer: "-p",
 }
 
+/** Interpreter launchers whose versioned and alias spellings normalize to a code-running identity. */
+const INTERPRETER_PROGRAMS = new Set([
+  "node",
+  "py",
+  "pypy",
+  "python",
+  "perl",
+  "ruby",
+  "lua",
+  "rscript",
+  "julia",
+  "ipython",
+  "py.test",
+])
+
 /** Resolve the same executable identity for every catalogue, retaining exact safe-form eligibility. */
 export function programIdentity(value: string): string
 export function programIdentity<T extends { value: string }>(
@@ -1099,9 +1145,7 @@ export function programIdentity<T extends { value: string }>(
       ASK_PROGRAMS.has(unversioned) ||
       Object.hasOwn(EXEC_OPTION_SPECS, unversioned) ||
       Object.hasOwn(WRAPPER_OPERANDS, unversioned) ||
-      ["node", "py", "pypy", "python", "perl", "ruby", "lua", "rscript", "julia", "ipython", "py.test"].includes(
-        unversioned,
-      )
+      INTERPRETER_PROGRAMS.has(unversioned)
     )
       name = unversioned
     if (
@@ -2291,10 +2335,16 @@ class ShellGrammar {
   private writeTarget(word: GrammarWord, literalData = false): boolean {
     // Earlier-call symlinks, archives unpacked into config directories, core.hooksPath in ordinary directories,
     // editors and other-language writers remain limits of this lexical guard.
-    if (!this.cwdKnown || !ordinaryProjectPath(word) || (!literalData && /(?:^|[,=])@/.test(word.value))) return false
+    if (!this.cwdKnown) return false
+    // Equality data may carry the closed numeric special parameters: they expand to digits
+    // only, and the word's literal skeleton still passes every path check below.
+    const numericData =
+      literalData && !word.substitution && !word.glob && !/[`$]/.test(withoutNumericParameters(word.raw))
+    const target = numericData ? { ...word, literal: true } : word
+    if (!ordinaryProjectPath(target) || (!literalData && /(?:^|[,=])@/.test(word.value))) return false
     for (let equal = word.value.indexOf("="); equal >= 0; equal = word.value.indexOf("=", equal + 1)) {
       const value = word.value.slice(equal + 1)
-      if ((!literalData && value.startsWith("@")) || !ordinaryProjectPath({ ...word, value })) return false
+      if ((!literalData && value.startsWith("@")) || !ordinaryProjectPath({ ...target, value })) return false
     }
     return true
   }
@@ -2487,7 +2537,7 @@ class ShellGrammar {
       this.index += 1
       return { substitution: true }
     }
-    const parameter = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\}|[1-9@*#?$])/.exec(rest)?.[0]
+    const parameter = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\}|\{[?#$!]\}|[1-9@*#?$!])/.exec(rest)?.[0]
     if (!parameter) return undefined
     const next = text[this.index + parameter.length] ?? ""
     // A following bracket is a zsh subscript, which evaluates arithmetic; zsh reads `$#name` as a length.
@@ -2869,7 +2919,23 @@ class ShellGrammar {
     switch (program) {
       case "pytest": {
         if (values.includes("--")) return false
-        const parsed = readOptions("-q -x -v -s -k= -m= -n= --tb= --maxfail= --co --collect-only", args)
+        // Only the literal cache-plugin disable pair is modelled; every other `-p` plugin
+        // load or `-c` configuration file still asks.
+        const options: GrammarWord[] = []
+        for (let index = 0; index < args.length; index += 1) {
+          const arg = args[index]!
+          if (
+            arg.literal &&
+            arg.value === "-p" &&
+            args[index + 1]?.literal &&
+            args[index + 1]!.value === "no:cacheprovider"
+          ) {
+            index += 1
+            continue
+          }
+          options.push(arg)
+        }
+        const parsed = readOptions("-q -x -v -s -k= -m= -n= --tb= --maxfail= --co --collect-only", options)
         return (
           parsed !== undefined &&
           parsed.operands.every(path) &&
@@ -3302,6 +3368,110 @@ function readOnlySedScript(script: string): boolean {
 }
 
 /**
+ * Exec options carried by otherwise read-only readers. The read-model rejects these options (so the
+ * command is outside the grammar), but they run an external program; naming them keeps the narrowed
+ * fallback asking instead of admitting the reader. Positive exec-channel model, not a deny-list.
+ */
+const READER_EXEC_OPTIONS: Readonly<Record<string, readonly string[]>> = {
+  rg: ["--pre", "--hostname-bin"],
+  grep: ["--open-files-in-pager"],
+  egrep: ["--open-files-in-pager"],
+  fgrep: ["--open-files-in-pager"],
+  rgrep: ["--open-files-in-pager"],
+}
+
+/** Reader operands that run a command rather than a read mode: `less +!cmd` / `more +cmd`. */
+const READER_EXEC_OPERANDS: Readonly<Record<string, (value: string) => boolean>> = {
+  less: (value) => value.startsWith("+"),
+  more: (value) => value.startsWith("+"),
+}
+
+/**
+ * Long options accept any unambiguous prefix. An argument is treated as the exec option when its
+ * `--` name is a prefix of that option (with or without an `=value`), so `--pr`/`--pre=x` both
+ * match `--pre` while the match stays bounded by the known positive option list.
+ */
+function execOptionMatch(value: string, option: string): boolean {
+  if (value === option || value.startsWith(`${option}=`)) return true
+  if (!option.startsWith("--") || !value.startsWith("--")) return false
+  const name = value.split("=", 1)[0]!
+  return name.length > 2 && option.startsWith(name)
+}
+
+/** Whether the grammar's refusal catalogues name this program identity as a code-execution channel. */
+function codeChannelProgram(name: string): boolean {
+  return (
+    SHELLS.has(name) ||
+    NON_POSIX_SHELLS.has(name) ||
+    OPAQUE.has(name) ||
+    ASK_PROGRAMS.has(name) ||
+    PROJECT_PROGRAMS.has(name) ||
+    Object.hasOwn(EXEC_OPTION_SPECS, name) ||
+    INTERPRETER_PROGRAMS.has(name) ||
+    // Elevation wrappers run a target with privilege. The grammar admits an unprivileged inner
+    // reader but refuses privilege for anything it cannot positively admit, so any unmodelled
+    // elevation shape keeps asking regardless of the wrapper's spelling or alias.
+    WRAPPER_OPERANDS[name]?.elevation !== undefined
+  )
+}
+
+/**
+ * Positive code-execution channel model for the narrowed grammar fallback. A command is a channel when
+ * the grammar's own refusal catalogues name its program — the original launcher or the wrapper-normalized
+ * inner program — as a shell, opaque launcher, interpreter, project tool, ask-program or exec-option
+ * carrier, or a sed form the read-only script model rejects. Reusing those tables keeps the set complete
+ * by construction rather than enumerating bypass spellings; nested code bodies are read the same way.
+ */
+function codeExecutionChannel(command: string, depth = 0): boolean {
+  // Bound recursion like the grammar: an over-deep or over-long body stays unprovable, so keep asking.
+  if (depth > MAX_SHELL_DEPTH || command.length > MAX_SHELL_CHARS) return true
+  const parsed = shellCommands(command)
+  const bodies: string[] = [...parsed.expandingBodies]
+  for (const raw of parsed.commands) {
+    for (const body of raw.flatMap((word) => word.substitutions ?? [])) {
+      if (body !== undefined) bodies.push(body)
+    }
+    for (const body of parsed.substitutions.get(raw) ?? []) {
+      if (body !== undefined) bodies.push(body)
+    }
+    const input = raw.filter(
+      (word) => !word.scope && !(word.syntax && /^[{}()]$/.test(word.value)) && (word.quoted || word.value !== "!"),
+    )
+    const normalized = executableWords(input)
+    for (const body of normalized.shellBodies ?? []) bodies.push(body.value)
+    // env split strings are an opaque launcher boundary even when the split body itself looks benign.
+    if (normalized.opaque) return true
+    // xargs runs its operands as a program; an unmodelled xargs shape is an exec channel even when a
+    // catalogued wrapper (nohup, timeout) sits in front of it.
+    if (normalized.inputOperands) return true
+    const words = normalized.words
+    // Normalization collapses `python -m mod` to the module and unwraps env/sudo/busybox to the inner
+    // program, so check the original launcher too: its identity is what the refusal catalogues name.
+    const lead = input.find((word) => !/^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]+\])?\+?=/.test(word.value))
+    if (codeChannelProgram(programIdentity(lead?.value ?? "")) || codeChannelProgram(words[0]?.value ?? "")) return true
+    const name = words[0]?.value ?? ""
+    // A reader carrying an exec option (--pre, --hostname-bin, --open-files-in-pager) or a
+    // `+command` operand runs code; keep asking.
+    const readerExec = READER_EXEC_OPTIONS[name]
+    if (readerExec && words.slice(1).some((word) => readerExec.some((option) => execOptionMatch(word.value, option))))
+      return true
+    if (words.length > 1 && words.slice(1).some((word) => READER_EXEC_OPERANDS[name]?.(word.value))) return true
+    // sed runs code unless every script is a provably read-only form, mirroring the grammar's sed branch.
+    if (name === "sed") {
+      const form = readOptions(READ_OPTIONS.sed ?? "", words.slice(1).map(grammarArgument))
+      const expressions = form?.values.filter((value) => ["-e", "--expression"].includes(value.option)) ?? []
+      const scripts = expressions.length ? expressions.map((value) => value.word) : (form?.operands.slice(0, 1) ?? [])
+      if (
+        !scripts.length ||
+        scripts.some((script) => !script.literal || script.glob || !readOnlySedScript(script.value))
+      )
+        return true
+    }
+  }
+  return bodies.some((body) => codeExecutionChannel(body, depth + 1))
+}
+
+/**
  * How a recursive classification reads its text: `code` runs in a shell and must satisfy the
  * modelled grammar; `persisted` is saved or fed data judged by executable relevance; `data` is an
  * expanding heredoc body, whose substitutions alone run.
@@ -3712,10 +3882,15 @@ function classifyShellCommand(
     }
   }
   const weaker = SEVERITY[winner.kind] < SEVERITY["unparsed-git"]
+  // Path 2 no longer blanket-nets every unmodelled shape: only Git-naming text, a grammar-modelled
+  // code-execution channel, or dynamic code the grammar cannot prove (value producers, arithmetic and
+  // command construction) keeps asking. Benign non-Git non-exec syntax defers to the host (D2/R1).
   const classification =
     uncertain && relevant && weaker
       ? unparsed
-      : outsideGrammar && weaker
+      : outsideGrammar &&
+          weaker &&
+          (mentionsHiddenGit(command) || codeExecutionChannel(command) || rawDynamicCode(command))
         ? { kind: "unparsed-git" as const, command, reason: "shell syntax outside the modelled grammar" }
         : winner
   // Preserve fail-closed wrapper verdicts in bodies; uncatalogued launchers remain outside the body grammar.

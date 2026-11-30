@@ -40,10 +40,10 @@ describe.each(consumers)("expression boundaries in %s", (consumer) => {
     "{ [[ -f x ]]; }",
     "( [[ -f x ]] )",
   ])("admits genuine expressions only as saved data: %s", (body) => {
-    // Grammar gate: arithmetic, [[ ]], loops, groups and time leave the grammar, so these expressions ask
-    // wherever it applies.
+    // Arithmetic, [[ ]], loops, groups and time leave the grammar: a saved-only
+    // control stays quiet, top-level benign forms defer, and shell-fed input asks.
     const result = classifyCommand(consumer.replace("BODY", body))
-    if (consumer === SAVED_ONLY) {
+    if (consumer === SAVED_ONLY || consumer === "BODY") {
       expect(result.kind).toBe("other")
       expect(decide(result, "standard", GRANTED)).toBeUndefined()
     } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
@@ -134,17 +134,23 @@ const GRAMMAR_COSTS = new Set([
   "flock -s /tmp/l make",
 ])
 
-describe.each(contexts)("expression probes at $name", ({ wrap, shellStdin, grammar }) => {
+/** Benign saved-only costs that no longer escalate in live text after the narrowed fallback. */
+const BENIGN_COSTS = new Set(["(( (a) + (b) ))", "((x = (1) ))", "time [[ -f x ]]"])
+
+describe.each(contexts)("expression probes at $name", ({ name, wrap, shellStdin, grammar }) => {
   it.each(probes)("classifies expression and project boundaries: $body", ({ body, safe }) => {
     const result = classifyCommand(wrap(body))
-    if (safe && !shellStdin && !(grammar && GRAMMAR_COSTS.has(body))) {
+    if (name === "top level" && BENIGN_COSTS.has(body)) {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else if (safe && !shellStdin && !(grammar && GRAMMAR_COSTS.has(body))) {
       expect(result.kind).toBe("other")
       expect(decide(result, "standard", GRANTED)).toBeUndefined()
     } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 })
 
-describe.each(contexts)("expression whitelist at $name", ({ wrap, shellStdin, grammar }) => {
+describe.each(contexts)("expression whitelist at $name", ({ name, wrap, shellStdin, grammar }) => {
   it.each(["sudo --preserve-env make install"])("asks for project execution where the grammar applies: %s", (body) => {
     const result = classifyCommand(wrap(body))
     if (shellStdin || grammar) expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
@@ -172,11 +178,10 @@ describe.each(contexts)("expression whitelist at $name", ({ wrap, shellStdin, gr
     '[[ ( -f x || -f y ) && "a;b" = "a;b" ]]',
   ])("admits safe syntax only as saved data: %s", (body) => {
     const result = classifyCommand(wrap(body))
-    if (grammar) expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
-    else {
+    if (!grammar || name === "top level") {
       expect(result.kind).toBe("other")
       expect(decide(result, "standard", GRANTED)).toBeUndefined()
-    }
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 
   it.each([
@@ -266,13 +271,20 @@ const EXPRESSION_CONTROLS = [
   ["[[ -t 1 ]] && echo tty", "other"],
 ] as const
 
-describe.each(CONTROL_CONTEXTS)("expression idioms at $name", ({ wrap, grammar }) => {
+describe.each(CONTROL_CONTEXTS)("expression idioms at $name", ({ name, wrap, grammar }) => {
+  // A live command substitution in an assignment stays a grammar-modelled exec channel.
+  const STILL_ASKING_TOP = new Set(["x=$(( $(wc -l < f) + 1 ))"])
   it.each(EXPRESSION_CONTROLS)(
     "classifies %s as %s when saved only, and asks where the grammar applies",
     (body, saved) => {
       const result = classifyCommand(wrap(body))
-      if (saved === "ask" || grammar) expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
-      else {
+      if (
+        saved === "ask" ||
+        (grammar && name !== "top level") ||
+        (name === "top level" && STILL_ASKING_TOP.has(body))
+      ) {
+        expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
+      } else {
         expect(result.kind).toBe("other")
         expect(decide(result, "standard", GRANTED)).toBeUndefined()
       }

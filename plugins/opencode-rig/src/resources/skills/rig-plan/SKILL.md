@@ -9,6 +9,10 @@ description: Produce a frozen implementation plan with owned paths, configured g
 
 Produce one plan that implementation can execute without re-deciding scope.
 
+## Decisions
+
+> Ask selector-based plan choices through `question` and follow [decision selectors](../../references/decisions.md): `delegation-model` uses the literal `Let the plugin route` for a task-fit model choice, and `roster-proposal` uses `Print snippet`, which never mutates configuration.
+
 ## Input
 
 - Goal or issue.

@@ -32,7 +32,7 @@ Use `action: "assets"` (CLI: `opencode-rig doctor --assets`) to curate the shipp
 Report each line as pass, warn, or fail. For every failure, give the exact command or edit that fixes it:
 
 - Missing or stale agents: `opencode-rig init --project` (or `--upgrade`).
-- Missing Git grant: answer **Approve always** once in the main checkout, or keep per-commit questions.
+- Missing Git grant: ask the `local-commit-grant` decision through `question` and answer **Approve always** once in the main checkout, or keep per-commit questions ([decision selectors](../../references/decisions.md)).
 - Missing artifact ignore: add `.opencode-rig/` to `.gitignore`.
 - No gates: configure a Makefile or package script, or set `options.gates`.
 - Asset roster drift: update the installed package's `rig.json`, `src/resources/agents.json`, `src/skill-manifest.ts`, and `src/dispatch.ts` `ROLE_IDS` together with the card, keeping skill and role rosters consistent.

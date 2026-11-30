@@ -6,17 +6,33 @@
  * fragments are normalized the same way at build and run time, and each
  * fragment's SHA-256 names the manifest entry. A compound command is allowed
  * only when every fragment is shipped; the whole-block digest is audit only.
+ *
+ * A parameterized template is a shipped fragment with named `<slot-name>`
+ * placeholders. It is recorded as a `template` entry and proves a concrete
+ * command only when the text is exactly the template with every slot filled
+ * by a literal value; exact-text matching is unchanged.
  */
 
 import { isAbsolute, resolve } from "node:path"
 import { sha256 } from "./digest.ts"
 import { classifyCommand } from "./guardrails.ts"
 
-export interface BlueprintEntry {
+export interface BlueprintLiteralEntry {
   readonly kind: "command" | "block"
   /** Representative source; an identical command in another block shares this entry. */
   readonly src: string
 }
+
+export interface BlueprintTemplateEntry {
+  readonly kind: "template"
+  readonly src: string
+  /** Normalized fragment text with named `<slot-name>` placeholders. */
+  readonly template: string
+  /** Distinct slot names in first-appearance order. */
+  readonly slots: readonly string[]
+}
+
+export type BlueprintEntry = BlueprintLiteralEntry | BlueprintTemplateEntry
 
 export interface BlueprintManifest {
   readonly schema: 1
@@ -189,6 +205,56 @@ export function splitFragments(text: string): string[] {
     .filter(Boolean)
 }
 
+const SLOT_TOKEN = /<([a-z][a-z0-9-]*)>/g
+
+/** Split a template into literal parts and named slots, or refuse a malformed one. */
+function templateParts(template: string): { literals: string[]; slots: string[] } | undefined {
+  const literals: string[] = []
+  const slots: string[] = []
+  let last = 0
+  for (const match of template.matchAll(SLOT_TOKEN)) {
+    literals.push(template.slice(last, match.index))
+    slots.push(match[1]!)
+    last = match.index + match[0].length
+  }
+  literals.push(template.slice(last))
+  if (slots.length === 0) return undefined
+  // Every angle bracket must belong to a slot: a stray one is a redirect, and
+  // an expansion would change the text the manifest claims to prove.
+  if (literals.some((part) => /[<>$`]/.test(part))) return undefined
+  // Adjacent slots have no deterministic boundary between their values.
+  if (literals.slice(1, -1).some((part) => part === "")) return undefined
+  return { literals, slots }
+}
+
+/** A slot value must be inert literal text: no expansion, metacharacter, quote or whitespace. */
+function literalSlot(value: string): boolean {
+  return value.length > 0 && !/[\s"'`$\\*?[\]{}()<>|;&]/.test(value) && !value.startsWith("-") && !value.startsWith("~")
+}
+
+/** Prove the fragment is exactly the template with every slot filled by a literal value. */
+function fillTemplate(fragment: string, template: string): boolean {
+  const parts = templateParts(template)
+  if (!parts) return false
+  const { literals, slots } = parts
+  if (!fragment.startsWith(literals[0]!)) return false
+  let position = literals[0]!.length
+  const bound = new Map<string, string>()
+  for (let index = 0; index < slots.length; index += 1) {
+    const next = literals[index + 1]!
+    const end = next ? fragment.indexOf(next, position) : fragment.length
+    if (end <= position) return false
+    const value = fragment.slice(position, end)
+    if (!literalSlot(value)) return false
+    const name = slots[index]!
+    const prior = bound.get(name)
+    if (prior !== undefined && prior !== value) return false
+    bound.set(name, value)
+    position = end + next.length
+  }
+  return position === fragment.length
+}
+
 /** Read the only directory-changing form eligible for automatic permission. */
 function literalCd(text: string): string | undefined {
   const match = /^cd[ \t]+(?:"([^"\\]+)"|'([^']+)'|([^\s"'\\;&|<>]+))$/.exec(text)
@@ -247,9 +313,13 @@ export function analyzeBlock(text: string): AnalyzedBlock {
   const fragments = splitFragments(normalized.text)
   if (fragments.length === 0) return { safe: false, text: normalized.text, fragments: [], reason: "empty block" }
   // A literal block cannot contain an expansion, substitution or redirect: the
-  // shell would change the text this manifest claims to prove.
-  if (fragments.some((fragment) => /[<>$`]/.test(fragment)))
-    return { safe: false, text: normalized.text, fragments, reason: "runtime value or redirect" }
+  // shell would change the text this manifest claims to prove. A parameterized
+  // template is the one exception: every angle bracket belongs to a named slot
+  // whose runtime value is validated as a literal.
+  for (const fragment of fragments) {
+    if (/[<>$`]/.test(fragment) && !templateParts(fragment))
+      return { safe: false, text: normalized.text, fragments, reason: "runtime value or redirect" }
+  }
   return { safe: true, text: normalized.text, fragments }
 }
 
@@ -266,6 +336,29 @@ export function blueprintSafe(
   return layout.directory === undefined || (trustedDirectory?.(layout.directory) ?? true)
 }
 
+/**
+ * Prove a command against shipped templates: every fragment is an exact shipped
+ * command or a template whose slots are all filled by literal values. The
+ * layout and directory-trust rules are the same as `blueprintSafe`.
+ */
+export function templateSafe(
+  command: string,
+  manifest: BlueprintManifest,
+  trustedDirectory?: (directory: string) => boolean,
+): boolean {
+  const normalized = normalizeCommand(command)
+  if (!normalized.safe) return false
+  const layout = commandLayout(normalized.text)
+  if (!layout) return false
+  const templates = Object.values(manifest.entries).filter(
+    (entry): entry is BlueprintTemplateEntry => entry.kind === "template",
+  )
+  const proven = (text: string): boolean =>
+    manifest.entries[sha256(text)]?.kind === "command" || templates.some((entry) => fillTemplate(text, entry.template))
+  if (!layout.fragments.every(({ text }) => proven(text))) return false
+  return layout.directory === undefined || (trustedDirectory?.(layout.directory) ?? true)
+}
+
 /** Build a manifest from every analyzed block; pure so the harness can diff it. */
 export function buildManifest(plugin: string, blocks: readonly { src: string; text: string }[]): BlueprintManifest {
   const entries: Record<string, BlueprintEntry> = {}
@@ -277,10 +370,15 @@ export function buildManifest(plugin: string, blocks: readonly { src: string; te
       continue
     }
     // A single-command block has one digest; the command view is the one the
-    // runtime looks up, so it wins over the audit-only block view.
+    // runtime looks up, so it wins over the audit-only block view. A template
+    // fragment is recorded with its slot names instead of an exact command.
     for (const fragment of analyzed.fragments) {
       const digest = sha256(fragment)
-      if (entries[digest]?.kind !== "command") entries[digest] = { kind: "command", src: block.src }
+      const parts = templateParts(fragment)
+      if (parts) {
+        if (entries[digest]?.kind !== "template")
+          entries[digest] = { kind: "template", src: block.src, template: fragment, slots: [...new Set(parts.slots)] }
+      } else if (entries[digest]?.kind !== "command") entries[digest] = { kind: "command", src: block.src }
     }
     const blockDigest = sha256(analyzed.text)
     if (!entries[blockDigest]) entries[blockDigest] = { kind: "block", src: block.src }

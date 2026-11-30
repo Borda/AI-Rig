@@ -70,7 +70,7 @@ describe("rig.json", () => {
     const tools = readFileSync(join(PACKAGE_ROOT, "src", "register", "tools.ts"), "utf8")
     const registered = [...tools.matchAll(/name: "(rig_[a-z_]+)"/g)].map((match) => match[1])
     expect(rig.tools.sort()).toEqual([...new Set(registered)].sort())
-    expect(rig.tools).toHaveLength(10)
+    expect(rig.tools).toHaveLength(12)
   })
 
   it("lists exactly the shipped skills and role agents", () => {

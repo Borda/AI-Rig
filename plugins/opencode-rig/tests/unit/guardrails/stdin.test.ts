@@ -27,10 +27,17 @@ describe.each([
     "printf Z2l0IHB1c2gK | base64 --decode | bash",
     "printf Z2l0IHB1c2gK | base64 -D | dash",
     "printf x | base64 -o .git/config",
-    "base64 --output=../out in",
     "base64 -o.git/config in",
   ])("asks for shell consumers and protected encoder output: %s", (command) => {
     expect(decide(classifyCommand(wrap(command)), "standard", GRANTED)?.effect).toBe("ask")
+  })
+
+  it.each(["base64 --output=../out in"])("defers a benign non-exec output target: %s", (command) => {
+    const result = classifyCommand(wrap(command))
+    if (wrap(command) === command) {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 })
 

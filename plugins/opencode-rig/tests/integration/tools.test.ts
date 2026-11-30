@@ -27,6 +27,7 @@ describe("plugin registration", () => {
     const project = changedProject()
     const harness = await createHarness(project)
     expect([...harness.tools.keys()].sort()).toEqual([
+      "rig_delegation",
       "rig_dispatch",
       "rig_doctor",
       "rig_evidence",
@@ -34,6 +35,7 @@ describe("plugin registration", () => {
       "rig_gate",
       "rig_git_grant",
       "rig_loop",
+      "rig_review_prepare",
       "rig_sandbox",
       "rig_script",
       "rig_trust",

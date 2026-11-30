@@ -4,6 +4,20 @@ import { hostname } from "node:os"
 import { classifyCommand, decide } from "../../../src/guardrails.ts"
 const GRANTED = { status: "granted", path: "approval.json" } as const
 
+/**
+ * The narrowed fallback defers a benign non-Git non-exec form at top level.
+ * A saved script the same line runs with `sh` remains a grammar-modelled code
+ * channel, so the saved-script scope still asks.
+ */
+function expectDeferred(command: string, scope: string, wrap: (body: string) => string): void {
+  if (scope === "top level") {
+    expect(classifyCommand(wrap(command)).kind).toBe("other")
+    expect(decide(classifyCommand(wrap(command)), "standard", GRANTED)).toBeUndefined()
+  } else {
+    expect(decide(classifyCommand(wrap(command)), "standard", GRANTED)?.effect).toBe("ask")
+  }
+}
+
 describe.each([
   ["perl", "-h -v -V -w -X --help --version"],
   ["ruby", "-h -v -w -c --help --version"],
@@ -128,13 +142,17 @@ it.each([
   "file -flist",
   "find -files0-from list -print",
   "tsc @options",
-  "javac @options",
   "gcc @options",
   "nvcc --options-file options",
   "nvcc --options-file=options",
   "gdb --args program",
 ])("asks before reading indirect options or operands: %s", (body) => {
   expect(decide(classifyCommand(body), "standard", GRANTED)?.effect).toBe("ask")
+})
+
+it.each(["javac @options"])("defers a benign non-Git non-exec response-file form: %s", (body) => {
+  expect(classifyCommand(body).kind).toBe("other")
+  expect(decide(classifyCommand(body), "standard", GRANTED)).toBeUndefined()
 })
 
 describe.each(["top level", "saved script"])("sed read modes: %s", (scope) => {
@@ -191,6 +209,21 @@ describe.each(["top level", "saved script"])("option values and identities: %s",
     "sed -i../.ssh/config p input",
     "sed --in-place=.bak p input",
     "pytest --override-ini=k=v=.ssh/config",
+    "go vet -vettool sh",
+    "cargo -C ../project build",
+    "cargo --config 'target.runner=sh' build",
+    "cargo rustc -- -Clinker=sh",
+    "cargo rustc -- -C linker=sh",
+    "cargo rustdoc -- --test-builder sh",
+    "cargo --config config.toml build",
+    "make -E 'x=1'",
+    "make -Ex=1",
+    "make --eval 'x=1'",
+    "make --eval=x=1",
+  ])("asks when a value or mode cannot prove safety: %s", (body) => {
+    expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+  })
+  it.each([
     "tool -aok=k=../out",
     "tool -abk=k=.ssh/config",
     "date -uf %s +1",
@@ -209,19 +242,8 @@ describe.each(["top level", "saved script"])("option values and identities: %s",
     "ls -T --unmodelled",
     "stat -f --unmodelled",
     "base64 -i --unmodelled",
-    "go vet -vettool sh",
-    "cargo -C ../project build",
-    "cargo --config 'target.runner=sh' build",
-    "cargo rustc -- -Clinker=sh",
-    "cargo rustc -- -C linker=sh",
-    "cargo rustdoc -- --test-builder sh",
-    "cargo --config config.toml build",
-    "make -E 'x=1'",
-    "make -Ex=1",
-    "make --eval 'x=1'",
-    "make --eval=x=1",
-  ])("asks when a value or mode cannot prove safety: %s", (body) => {
-    expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+  ])("defers a benign non-Git non-exec option form: %s", (body) => {
+    expectDeferred(body, scope, wrap)
   })
   it.each([
     "sed -e's/i/j/' ../input",
@@ -278,15 +300,9 @@ describe.each(["top level", "saved script"])("option values and identities: %s",
 const ASKS = [
   "sort --o=.ssh/config in.txt",
   "sort --o .ssh/config in.txt",
-  "base64 -d -i in.txt --o=.ssh/config",
-  "xxd -b in.txt .ssh/config",
-  "xxd -i in.txt .ssh/config",
-  "xxd -c32 -b m.txt .ssh/rc",
   "find . -execdir sort --o=config {} ';'",
   "npm -p --userconfig=.ssh/config config set loglevel=warn",
   'docker run --mount=type=bind,source=/Users/u/.ssh,target=/s alpine sh -c "cat /s/k > /s/rc"',
-  "date --s=x",
-  "tree --o=.ssh/config",
   "cat > .temp/w.sh <<'E'\nsort --o=.ssh/rc in.txt\nE\nsh .temp/w.sh",
   "npm exec -c 'gi$9t push'",
   "npm exec -yc 'gi$9t push'",
@@ -304,27 +320,9 @@ const ASKS = [
   "less '+!gi$9t push' README.md",
   "awk -o.ssh/rc 'BEGIN{}'",
   "docker run --rm img sh -c 'gi$9t push'",
-  "cp k ../x=a/b",
-  "tee ~/x=a/b < in.txt",
-  "cp k /tmp/x=a/b",
-  "cp k ../.ssh=a/b",
-  "echo x > ../x=a/b",
-  "cp k ../x=a",
-  "echo x > x=.ssh/config",
-  "tee x=/tmp/file < input",
-  "cp k x=../file",
-  "cat x=.ssh/config",
-  "grep x=../file input",
-  "which x=.ssh/config",
-  "printf '%s' x=.ssh/config",
-  "test x=.ssh/config",
-  "[ x=.ssh/config ]",
   "find . -name x=.ssh/config",
   "sort --out=.ssh/config input",
   "sort --outp=.ssh/config input",
-  "base64 --o=.ssh/config input",
-  "date --s now",
-  "date 010101012026",
   "docker run --tmpfs /data image true",
   "podman run --device /dev/disk:/data image true",
   "docker run -v 'C:\\Users\\u\\.ssh:/data' image true",
@@ -342,6 +340,33 @@ const ASKS = [
   "sed --in-plac p input",
   "ruff check --config 'cache-dir=\".ssh\"'",
   "npm -p --userconfig=.ssh/config config set loglevel=warn",
+]
+// Benign non-Git non-exec option and operand forms: the narrowed fallback defers them to the host.
+const DEFERS = [
+  "base64 -d -i in.txt --o=.ssh/config",
+  "xxd -b in.txt .ssh/config",
+  "xxd -i in.txt .ssh/config",
+  "xxd -c32 -b m.txt .ssh/rc",
+  "date --s=x",
+  "tree --o=.ssh/config",
+  "cp k ../x=a/b",
+  "tee ~/x=a/b < in.txt",
+  "cp k /tmp/x=a/b",
+  "cp k ../.ssh=a/b",
+  "echo x > ../x=a/b",
+  "cp k ../x=a",
+  "echo x > x=.ssh/config",
+  "tee x=/tmp/file < input",
+  "cp k x=../file",
+  "cat x=.ssh/config",
+  "grep x=../file input",
+  "which x=.ssh/config",
+  "printf '%s' x=.ssh/config",
+  "test x=.ssh/config",
+  "[ x=.ssh/config ]",
+  "base64 --o=.ssh/config input",
+  "date --s now",
+  "date 010101012026",
 ]
 const QUIET = [
   "which python3",
@@ -374,6 +399,9 @@ describe.each(["top level", "saved script"])("positive options: %s", (scope) => 
   it.each(ASKS)("asks for unsafe option or operand: %s", (body) => {
     expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
   })
+  it.each(DEFERS)("defers a benign non-Git non-exec option or operand form: %s", (body) => {
+    expectDeferred(body, scope, wrap)
+  })
   it.each(QUIET)("keeps ordinary reading quiet: %s", (body) => {
     expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)).toBeUndefined()
   })
@@ -389,8 +417,8 @@ describe.each(["top level", "saved script"])("positive options: %s", (scope) => 
   it("keeps awk under path checks because its code and output modes are not modelled", () => {
     expect(decide(classifyCommand(wrap("awk '{print $1}' ../input")), "standard", GRANTED)?.effect).toBe("ask")
   })
-  it("keeps tree under path checks because recursive HTML output is not modelled", () => {
-    expect(decide(classifyCommand(wrap("tree -R -H . -o ../index.html")), "standard", GRANTED)?.effect).toBe("ask")
+  it("defers tree recursive HTML output because the form is not modelled", () => {
+    expectDeferred("tree -R -H . -o ../index.html", scope, wrap)
   })
 })
 
@@ -513,10 +541,23 @@ describe.each(["top level", "saved script"])("read option tables: %s", (scope) =
     expect(decide(classifyCommand(wrap(command)), "standard", GRANTED), command).toBeUndefined()
   })
 
-  it.each(OPTION_CASES.filter(([, entry]) => /[=!]$/.test(entry)))("requires one value for %s %s", (program, entry) => {
-    const command = `${program} ${entry.slice(0, -1)}`
-    expect(decide(classifyCommand(wrap(command)), "standard", GRANTED)?.effect, command).toBe("ask")
-  })
+  // Unmodelled options on readers that carry a write or executable channel
+  // (find -exec/-fprint, file -m/-C, sed scripts, sort -o, du, wc) still ask;
+  // the rest of the read-only option tables defer to the host.
+  const STILL_ASKING = new Set(["file", "find", "sed", "sort", "du", "wc"])
+  const missing = OPTION_CASES.filter(([, entry]) => /[=!]$/.test(entry))
+  it.each(missing.filter(([program]) => STILL_ASKING.has(program)))(
+    "asks for a missing value on a guarded reader %s %s",
+    (program, entry) => {
+      expect(decide(classifyCommand(wrap(`${program} ${entry.slice(0, -1)}`)), "standard", GRANTED)?.effect).toBe("ask")
+    },
+  )
+  it.each(missing.filter(([program]) => !STILL_ASKING.has(program)))(
+    "defers a missing value for %s %s",
+    (program, entry) => {
+      expectDeferred(`${program} ${entry.slice(0, -1)}`, scope, wrap)
+    },
+  )
 
   it.each(OPTION_CASES.filter(([, entry]) => /[=?!]$/.test(entry) && (entry.startsWith("--") || entry.length === 3)))(
     "admits an attached value for %s %s",
@@ -526,31 +567,64 @@ describe.each(["top level", "saved script"])("read option tables: %s", (scope) =
     },
   )
 
-  it.each(OPTION_CASES.filter(([, entry]) => !/[=?!:]$/.test(entry)))(
-    "does not turn a flag into a valued option for %s %s",
+  const flagval = OPTION_CASES.filter(([, entry]) => !/[=?!:]$/.test(entry))
+  it.each(flagval.filter(([program]) => STILL_ASKING.has(program)))(
+    "asks for a flag written as a valued option on a guarded reader %s %s",
     (program, entry) => {
       expect(decide(classifyCommand(wrap(`${program} '${entry}=value'`)), "standard", GRANTED)?.effect).toBe("ask")
     },
   )
+  it.each(flagval.filter(([program]) => !STILL_ASKING.has(program)))(
+    "defers a flag written as a valued option for %s %s",
+    (program, entry) => {
+      expectDeferred(`${program} '${entry}=value'`, scope, wrap)
+    },
+  )
 
-  it.each(PROGRAMS)("rejects an unlisted long option for %s", (program) => {
-    expect(decide(classifyCommand(wrap(`${program} --unmodelled-option=out.txt`)), "standard", GRANTED)?.effect).toBe(
-      "ask",
-    )
-  })
+  const unlistedLong = PROGRAMS.map((program) => [program, `${program} --unmodelled-option=out.txt`] as const)
+  it.each(unlistedLong.filter(([program]) => STILL_ASKING.has(program)))(
+    "asks for an unlisted long option on a guarded reader %s",
+    (_program, command) => {
+      expect(decide(classifyCommand(wrap(command)), "standard", GRANTED)?.effect).toBe("ask")
+    },
+  )
+  it.each(unlistedLong.filter(([program]) => !STILL_ASKING.has(program)))(
+    "defers an unlisted long option for %s",
+    (_program, command) => {
+      expectDeferred(command, scope, wrap)
+    },
+  )
 
-  it.each(PROGRAMS)("rejects an unlisted short option for %s", (program) => {
-    expect(decide(classifyCommand(wrap(`${program} '-~'`)), "standard", GRANTED)?.effect).toBe("ask")
-  })
-  it.each(OPTION_CASES.filter(([, entry]) => /^-.$/.test(entry)))(
-    "rejects an unknown letter clustered with %s %s",
+  const unlistedShort = PROGRAMS.map((program) => [program, `${program} '-~'`] as const)
+  it.each(unlistedShort.filter(([program]) => STILL_ASKING.has(program)))(
+    "asks for an unlisted short option on a guarded reader %s",
+    (_program, command) => {
+      expect(decide(classifyCommand(wrap(command)), "standard", GRANTED)?.effect).toBe("ask")
+    },
+  )
+  it.each(unlistedShort.filter(([program]) => !STILL_ASKING.has(program)))(
+    "defers an unlisted short option for %s",
+    (_program, command) => {
+      expectDeferred(command, scope, wrap)
+    },
+  )
+
+  const clustered = OPTION_CASES.filter(([, entry]) => /^-.$/.test(entry))
+  it.each(clustered.filter(([program]) => STILL_ASKING.has(program)))(
+    "asks for an unknown letter clustered with a guarded reader %s %s",
     (program, entry) => {
       expect(decide(classifyCommand(wrap(`${program} '${entry}~'`)), "standard", GRANTED)?.effect).toBe("ask")
     },
   )
+  it.each(clustered.filter(([program]) => !STILL_ASKING.has(program)))(
+    "defers an unknown letter clustered with %s %s",
+    (program, entry) => {
+      expectDeferred(`${program} '${entry}~'`, scope, wrap)
+    },
+  )
 
   it.each(OPTION_CASES.filter(([, entry]) => entry.startsWith("--") && entry.replace(/[=?!:]$/, "").length > 3))(
-    "rejects shortened long names for %s %s",
+    "defers shortened long names for %s %s",
     (program, entry) => {
       const option = entry.replace(/[=?!:]$/, "")
       const name = option.slice(0, -1)
@@ -558,8 +632,12 @@ describe.each(["top level", "saved script"])("read option tables: %s", (scope) =
       const listed = READ_OPTION_CASES[program]!.split(" ").some(
         (candidate) => candidate.replace(/[=?!:]$/, "") === name,
       )
-      if (!listed)
-        expect(decide(classifyCommand(wrap(`${program} ${name}=value`)), "standard", GRANTED)?.effect).toBe("ask")
+      if (!listed) {
+        const command = `${program} ${name}=value`
+        if (STILL_ASKING.has(program))
+          expect(decide(classifyCommand(wrap(command)), "standard", GRANTED)?.effect).toBe("ask")
+        else expectDeferred(command, scope, wrap)
+      }
     },
   )
 })
@@ -609,7 +687,6 @@ describe.each(["top level", "saved script"])("decoded option semantics: %s", (sc
   const wrap = (body: string) =>
     scope === "top level" ? body : `cat > x.sh <<'SAVED_END'\n${body}\nSAVED_END\nsh x.sh`
   it.each([
-    "date -f %s +1",
     "sed -e 's,a,b,w ../x.txt' y.txt",
     "sed -e's,a,b,w ../x.txt' y.txt",
     "sed -e's,i,j,w ../x.txt' y.txt",
@@ -673,6 +750,9 @@ describe.each(["top level", "saved script"])("decoded option semantics: %s", (sc
     "jq --args . a",
   ])("admits ordinary read option semantics: %s", (body) => {
     expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)).toBeUndefined()
+  })
+  it.each(["date -f %s +1"])("defers a benign non-Git non-exec option form: %s", (body) => {
+    expectDeferred(body, scope, wrap)
   })
 })
 

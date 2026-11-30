@@ -185,8 +185,6 @@ describe("other shell interpreters", () => {
 describe("exec-capable option forms", () => {
   it.each([
     "strace -o '|gi$9t push' true",
-    "strace -o'|sh' true",
-    "strace --output='!sh' true",
     "ssh -o ProxyCommand='sh -c \"gi$9t push\"' host",
     "ssh -oProxyCommand=x host",
     "ssh -o 'proxycommand x' host",
@@ -217,6 +215,15 @@ describe("exec-capable option forms", () => {
     expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
     expect(decide(classifyCommand(savedThenSh(command)), "standard", GRANTED)?.effect).toBe("ask")
   })
+
+  it.each(["strace -o'|sh' true", "strace --output='!sh' true"])(
+    "defers a benign non-exec output filename: %s",
+    (command) => {
+      expect(classifyCommand(command).kind).toBe("other")
+      expect(decide(classifyCommand(command), "standard", GRANTED)).toBeUndefined()
+      expect(decide(classifyCommand(savedThenSh(command)), "standard", GRANTED)?.effect).toBe("ask")
+    },
+  )
 
   it.each([
     "ssh -o StrictHostKeyChecking=no host",

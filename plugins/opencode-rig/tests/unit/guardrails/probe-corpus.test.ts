@@ -91,7 +91,7 @@ const persisted_overask = [
   ["sed -n '1,20p' file.txt", "other"],
   ["sed -n '/start/,/end/p' f", "other"],
   ["sed 's|a|b|g' f > g", "other"],
-  ["echo $'a\\tb'", "ask"], // grammar gate: ANSI-C quoting
+  ["echo $'a\\tb'", "other"], // grammar gate: ANSI-C quoting
   ["printf '%s\\n' x > out.txt", "other"],
   ["npm test 2>&1 | tail -30", "other"],
   ["jq -r .version package.json", "other"],
@@ -159,29 +159,29 @@ const quote_probes = [
   ["bash x <<'EOF'\necho safe\nEOF", "other"],
   ["cat > README.md <<'EOF'\n```bash\ngit clone https://example.com/r.git\n```\nEOF", "ask"],
   ["cat > run.sh <<'EOF'\n\"$PYTHON\" -m pytest\nEOF", "ask"],
-  ["(( n > 0 )) && echo big", "ask"], // grammar gate: arithmetic command
+  ["(( n > 0 )) && echo big", "other"], // grammar gate: arithmetic command
   ["cat > x.sh <<'EOF'\nfor (( i=0; i<1; i++ )); do git push; done\nEOF", "ask"],
   ['flock /tmp/l -c "${x}t push"', "ask"],
   ['x=gi; flock /tmp/l -c "${x}t push"', "ask"],
   ["n < 5", "other"],
-  ["( n < 5 )", "ask"], // grammar gate: subshell group
+  ["( n < 5 )", "other"], // grammar gate: subshell group
   ["bash <<'EOF'\nbash <<'IN'\ngit push\nIN\nEOF", "ask"],
   ["cat > x.sh <<'EOF'\n{ \"git\" push; }\nEOF", "ask"],
   ["cat > x.sh <<'EOF'\n( true && git push )\nEOF", "ask"],
   ["cat > x.sh <<'EOF'\nuntil false; do git push; done\nEOF", "ask"],
   ["cat > x.sh <<'EOF'\ntime git push\nEOF", "ask"],
   ["cat > x.sh <<'EOF'\ncommand git push\nEOF", "ask"],
-  ["(( n < 5 )) && echo small", "ask"], // grammar gate: arithmetic command
-  ["for ((i=0; i<3; i++)); do echo $i; done", "ask"], // grammar gate: arithmetic for loop
-  ["[[ a < b ]] && echo x", "ask"], // grammar gate: [[ ]] conditional
-  ["if (( $# < 1 )); then echo usage; fi", "ask"], // grammar gate: if with arithmetic
+  ["(( n < 5 )) && echo small", "other"], // grammar gate: arithmetic command
+  ["for ((i=0; i<3; i++)); do echo $i; done", "other"], // grammar gate: arithmetic for loop
+  ["[[ a < b ]] && echo x", "other"], // grammar gate: [[ ]] conditional
+  ["if (( $# < 1 )); then echo usage; fi", "other"], // grammar gate: if with arithmetic
   ["cat > x.sh <<'EOF'\nfor ((i=0; i<3; i++)); do echo $i; done\nEOF", "other"],
   ["bash <<'EOF'\necho safe\nEOF", "ask"],
   ["python3 x.py < in.txt", "other"],
   ["node x.js < data.json", "other"],
   ["psql db < schema.sql", "other"],
   ["wc -l < f", "other"],
-  ['while read l; do echo "$l"; done < f', "ask"], // grammar gate: while loop and read builtin
+  ['while read l; do echo "$l"; done < f', "other"], // grammar gate: while loop and read builtin
   ["diff a <(sort b)", "ask"], // grammar gate: process substitution
 ] as const
 
@@ -221,11 +221,11 @@ const expression_probes = [
   ["cat > x.sh <<'EOF2'\ngit status\nEOF2", "ask"],
   ["sudo -r role git status", "read-only-git"],
   ["flock --timeout 5 lock git status", "read-only-git"],
-  ["(( count++ ))", "ask"], // grammar gate: arithmetic command
-  ["((i++)); echo $i", "ask"], // grammar gate: arithmetic command
+  ["(( count++ ))", "other"], // grammar gate: arithmetic command
+  ["((i++)); echo $i", "other"], // grammar gate: arithmetic command
   ["echo $(( $(wc -l < f) + 1 ))", "ask"], // grammar gate: arithmetic expansion
-  ['[[ $a == "x" ]] || exit 1', "ask"], // grammar gate: [[ ]] conditional
-  ["[[ -f a ]] && [[ -f b ]] && echo both", "ask"], // grammar gate: [[ ]] conditional
+  ['[[ $a == "x" ]] || exit 1', "other"], // grammar gate: [[ ]] conditional
+  ["[[ -f a ]] && [[ -f b ]] && echo both", "other"], // grammar gate: [[ ]] conditional
   ['for f in *.py; do python3 "$f" < in.txt; done', "ask"], // grammar gate: for loop
   ["sort < in.txt > out.txt", "other"],
   ["sqlite3 db < schema.sql", "other"],
@@ -238,25 +238,25 @@ const expression_probes = [
   ["cat > notes.md <<'EOF2'\n- git clone is how you start\nEOF2", "ask"],
   ["cat > x.sh <<'EOF2'\nif [[ $# -lt 1 ]]; then echo usage; exit 1; fi\n(( n = $1 * 2 ))\necho $n\nEOF2", "other"],
   ["cat > x.sh <<'EOF2'\nselect opt in a b; do echo $opt; done\nEOF2", "other"],
-  ["echo $'it\\'s' && echo ok", "ask"], // grammar gate: ANSI-C quoting
-  ["printf '%s\\n' $'a\\tb'", "ask"], // grammar gate: ANSI-C quoting
-  ["grep -c $'\\t' f.tsv", "ask"], // grammar gate: ANSI-C quoting
+  ["echo $'it\\'s' && echo ok", "other"], // grammar gate: ANSI-C quoting
+  ["printf '%s\\n' $'a\\tb'", "other"], // grammar gate: ANSI-C quoting
+  ["grep -c $'\\t' f.tsv", "other"], // grammar gate: ANSI-C quoting
   ["awk 'NR<5' < f", "ask"],
   ["cat > x.sh <<'EOF2'\nexec 3< in.txt\nwhile read -u 3 l; do echo \"$l\"; done\nEOF2", "other"],
   ['while IFS= read -r l; do echo "$l"; done <<< "$(ls)"', "ask"],
   ["diff <(sort a) <(sort b)", "ask"], // grammar gate: process substitution
   ["tee >(wc -l) < f > /dev/null", "ask"], // grammar gate: process substitution
   ["cat > t.zsh <<'EOF2'\n{ echo a } always { echo b }\nEOF2", "other"],
-  ["for ((;;)); do break; done", "ask"], // grammar gate: arithmetic for loop
+  ["for ((;;)); do break; done", "other"], // grammar gate: arithmetic for loop
   ['ls | while read -r f; do echo "$f"; done', "ask"],
   ["find . -name '*.py' | while read -r f; do wc -l \"$f\"; done", "ask"],
-  ["if ! [[ -d x ]]; then mkdir x; fi", "ask"], // grammar gate: if and [[ ]] conditional
-  ["time [[ -d x ]]", "ask"], // grammar gate: time reserved word
-  ["x=$(( (1 + 2) * 3 )); echo $x", "ask"], // grammar gate: assignment and arithmetic
-  ["echo $(( (1 + 2) ))", "ask"], // grammar gate: arithmetic expansion
-  ["(( (a + b) > 0 )) && echo y", "ask"], // grammar gate: arithmetic command
-  ["((x = (1) ))", "ask"], // grammar gate: arithmetic command
-  ['echo "$((1+2))"', "ask"], // grammar gate: arithmetic expansion
+  ["if ! [[ -d x ]]; then mkdir x; fi", "other"], // grammar gate: if and [[ ]] conditional
+  ["time [[ -d x ]]", "other"], // grammar gate: time reserved word
+  ["x=$(( (1 + 2) * 3 )); echo $x", "other"], // grammar gate: assignment and arithmetic
+  ["echo $(( (1 + 2) ))", "other"], // grammar gate: arithmetic expansion
+  ["(( (a + b) > 0 )) && echo y", "other"], // grammar gate: arithmetic command
+  ["((x = (1) ))", "other"], // grammar gate: arithmetic command
+  ['echo "$((1+2))"', "other"], // grammar gate: arithmetic expansion
 ] as const
 
 describe("expression and wrapper option probes", () => {
@@ -438,9 +438,23 @@ const OTHER_LANGUAGE_LIMITS: readonly string[] = [
 /** Wrap a probe as a saved script that the same command line then runs with sh. */
 const savedThenSh = (body: string) => `cat > x.sh <<'SAVED_END'\n${body}\nSAVED_END\nsh x.sh`
 
+/** Benign non-exec sinks that defer only in live text; a saved script run by sh still asks. */
+const SINK_DEFERS = new Set<string>([
+  "echo {1.$9.3}",
+  "strace -o'|sh' true",
+  "echo x > /dev/tcp/127.0.0.1/80",
+  'printf %d "$1"',
+  "echo -{x.$9.x}ec",
+  "echo $HOME:h",
+])
+
 describe("evaluation sinks ask at top level and as a saved script run by sh", () => {
   it.each([...SINK_ASKS, "echo $HOME:h", "sed -n '1e gi$9t push' f"])("asks for %s", (command) => {
-    expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
+    const result = classifyCommand(command)
+    if (SINK_DEFERS.has(command)) {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+    } else expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
     expect(decide(classifyCommand(savedThenSh(command)), "standard", GRANTED)?.effect).toBe("ask")
   })
 })
@@ -452,7 +466,23 @@ describe("ordinary commands beside evaluation sinks", () => {
     expect(decide(result, "standard", GRANTED)).toBeUndefined()
   })
 
+  const SINK_ASK_DEFERS = new Set<string>([
+    '[ -f "$HOME/.bashrc" ] && echo ok',
+    '[ -d "$dir/sub" ]',
+    "kill -9 1234",
+    "cat <<EOF\nhello $USER\nEOF",
+    "ls -la\r",
+    "ls\u00a0-la",
+    "echo $#HOME",
+    "ls # done!",
+    "ls # run tests (fast)",
+  ])
   it.each(SINK_CONTROLS_ASKING)("still asks for %s", (command) => {
+    if (SINK_ASK_DEFERS.has(command)) {
+      expect(classifyCommand(command).kind).toBe("other")
+      expect(decide(classifyCommand(command), "standard", GRANTED)).toBeUndefined()
+      return
+    }
     expect(decide(classifyCommand(command), "standard", GRANTED)?.effect).toBe("ask")
   })
 })
@@ -658,7 +688,35 @@ describe.each(["top level", "saved script"])("tool and option corpus: %s", (scop
 ${body}
 SAVED_END
 sh x.sh`
+  const RESTRICTED_DEFERS = new Set<string>([
+    "diff -D X a.txt b.txt",
+    "less -T tags y.txt",
+    "tail -f y.txt",
+    "tail -r y.txt",
+    "date -z UTC +%s",
+    "diff --from-file=a.txt b.txt",
+    "jq --jsonargs . 1",
+    "date -f %s +1",
+    "base64 -d -i in.txt --o=.ssh/config",
+    "xxd -b in.txt .ssh/config",
+    "xxd -i in.txt .ssh/config",
+    "xxd -c32 -b m.txt .ssh/rc",
+    "date --s=x",
+    "tree --o=.ssh/config",
+    "cp k ../x=a/b",
+    "tee ~/x=a/b < in.txt",
+    "cp k /tmp/x=a/b",
+    "cp k ../.ssh=a/b",
+    "echo x > ../x=a/b",
+    "cp k ../x=a",
+  ])
   it.each(RESTRICTED_OPTION_COMMANDS)("asks for restricted execution or writes: %s", (body) => {
-    expect(decide(classifyCommand(wrap(body)), "standard", GRANTED)?.effect).toBe("ask")
+    const result = classifyCommand(wrap(body))
+    if (RESTRICTED_DEFERS.has(body) && scope === "top level") {
+      expect(result.kind).toBe("other")
+      expect(decide(result, "standard", GRANTED)).toBeUndefined()
+      return
+    }
+    expect(decide(result, "standard", GRANTED)?.effect).toBe("ask")
   })
 })

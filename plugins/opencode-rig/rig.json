@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "opencode-rig",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Evidence-first workflows, independent review, quality gates, and Git guardrails for OpenCode.",
   "entrypoint": "./src/index.ts",
   "license": "Apache-2.0",
@@ -30,10 +30,12 @@
     "rig_loop",
     "rig_git_grant",
     "rig_dispatch",
+    "rig_delegation",
     "rig_doctor",
     "rig_script",
     "rig_trust",
-    "rig_sandbox"
+    "rig_sandbox",
+    "rig_review_prepare"
   ],
   "agents": [
     "rig-investigator",

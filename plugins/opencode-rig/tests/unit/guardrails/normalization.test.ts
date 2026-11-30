@@ -88,7 +88,7 @@ describe("executable text boundaries", () => {
     ["echo '$(g=gi; ${g}t status)'", "other"],
     ["cat <<'EOF'\n$(g=gi; ${g}t status)\nEOF\n", "other"],
     // Grammar gate: an expanding heredoc body and the eval builtin are outside the grammar.
-    ["cat <<EOF\n$(printf safe)\nEOF\n", "unparsed-git"],
+    ["cat <<EOF\n$(printf safe)\nEOF\n", "other"],
     ['eval "$(ssh-agent)"', "unparsed-git"],
   ])("retains everyday behavior in %s", (command, kind) => {
     expect(classifyCommand(command).kind).toBe(kind)
