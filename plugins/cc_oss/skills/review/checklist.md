@@ -12,6 +12,7 @@
 
 - Missing input validation on external HTTP input (not MEDIUM)
 - Non-atomic registry/store update: in-memory index + filesystem op without temp-then-rename pattern. Look for: `save_index()` + `shutil.copytree()`, `delete from dict` + `os.remove()`, or any two-phase commit without temp-then-rename
+- Break of the released public API (removed, renamed, moved or incompatibly changed module, function, class, method, parameter, default or return shape in the latest published release) with no transition — no alias or shim warning with a removal version, no documented migration path (blocking, rating no better than 3; SemVer major, minor while 0.x)
 - PR linked to issue but code changes don't address identified root cause — root cause misalignment
 - PR description diverges from linked issue's stated problem — scope divergence (solving different thing than reported)
 

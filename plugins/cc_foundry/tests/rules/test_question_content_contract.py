@@ -47,7 +47,10 @@ def test_approval_questions_keep_scope_and_owner(relative: str) -> None:
     The approval questions are exempt from the six-line target and their wording lives in the git and GitHub rules.
     """
     text = (RULES / relative).read_text(encoding="utf-8")
-    assert "`git-approve`, `git-push`, `gh-write` are exempt from the 6-line target and carry their scope" in text
+    assert (
+        "`git-approve`, `git-push`, `gh-write`, `gh-run`, `gh-api` are exempt from the 6-line target and carry their scope"
+        in text
+    )
     assert "`git-commit.md` / `public-github.md`" in text
 
 

@@ -196,6 +196,25 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _frozen_task_text(path: Path, recorded: object = None) -> str:
+    """Return a frozen task file's text as a spawn message may carry it, with or without its stored CRLF.
+
+    Args:
+        path: Frozen task file.
+        recorded: The spawn message a host recorded; when it equals the stored bytes decoded exactly, those exact
+            bytes win, otherwise the newline-translated text (a host or file may differ only in line endings).
+
+    Examples:
+        >>> import tempfile
+        >>> p = Path(tempfile.mkdtemp()) / "t.md"
+        >>> _ = p.write_bytes(b"a\\r\\nb")
+        >>> _frozen_task_text(p), _frozen_task_text(p, "a\\r\\nb")
+        ('a\\nb', 'a\\r\\nb')
+    """
+    exact = path.read_bytes().decode("utf-8")
+    return exact if recorded == exact else path.read_text(encoding="utf-8")
+
+
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     """Read valid object rows from a Codex rollout log."""
     rows: list[dict[str, Any]] = []
@@ -274,6 +293,25 @@ def _event_payloads(rows: list[dict[str, Any]], event_type: str) -> list[dict[st
     return payloads
 
 
+def _direct_inline_delivery(plan: dict[str, Any]) -> bool:
+    """Return whether a direct plan was issued inline because a pointer could not deliver one of its tasks whole.
+
+    Such a run is accepted only on a plaintext spawn message equal to the frozen task. A version-three plan without the
+    marker predates the fallback and keeps its original receipt rules; any other marker value invalidates the plan.
+
+    Examples:
+        >>> _direct_inline_delivery({"schema_version": 3, "delivery": "inline"})
+        True
+        >>> _direct_inline_delivery({"schema_version": 3})
+        False
+    """
+    if "delivery" not in plan:
+        return False
+    if plan.get("schema_version") != 3 or plan["delivery"] != "inline":
+        raise SystemExit("review-direct-plan-policy-invalid")
+    return True
+
+
 def _validate_direct_review(
     out_dir: Path,
     manifest: dict[str, Any],
@@ -329,6 +367,7 @@ def _validate_direct_review(
         raise SystemExit("review-direct-model-selection-invalid")
     if plan["schema_version"] == 1 and selection is not None:
         raise SystemExit("review-direct-model-selection-invalid")
+    inline_delivery = _direct_inline_delivery(plan)
     if not isinstance(plan.get("routing_sha256"), str) or re.fullmatch(r"[0-9a-f]{64}", plan["routing_sha256"]) is None:
         raise SystemExit("review-direct-routing-hash-invalid")
     for key in ("review_run_id", "parent_thread_id", "review_input_sha256"):
@@ -471,11 +510,6 @@ def _validate_direct_review(
         if attempt.get("attempt") != attempt_number or attempt.get("status") != "completed":
             raise SystemExit(f"review-direct-attempt-invalid:{role}")
         context_path = _resolve_path(out_dir, context["context_path"])
-        message = (
-            review_prepare._direct_task_pointer(out_dir, context)
-            if plan_version == 4
-            else context_path.read_text(encoding="utf-8")
-        )
         if (
             _sha256(context_path) != context["context_sha256"]
             or attempt.get("context_path") != context["context_path"]
@@ -496,6 +530,11 @@ def _validate_direct_review(
         if len(calls) != 1:
             raise SystemExit(f"review-direct-spawn-missing:{role}")
         arguments = json.loads(calls[0]["payload"].get("arguments", "{}"))
+        message = (
+            review_prepare._direct_task_pointer(out_dir, context, recorded_message=arguments.get("message"))
+            if plan_version == 4
+            else _frozen_task_text(context_path, arguments.get("message") if inline_delivery else None)
+        )
         selected_model = role_card["model"] if plan["schema_version"] == 1 else selection.get("model")
         if ("model" in arguments) != (selected_model is not None):
             raise SystemExit(f"review-direct-spawn-model-selection-mismatch:{role}")
@@ -514,6 +553,9 @@ def _validate_direct_review(
             or arguments.get("reasoning_effort") != role_card["model_reasoning_effort"]
         ):
             raise SystemExit(f"review-direct-spawn-mismatch:{role}")
+        if inline_delivery and arguments.get("message") != message:
+            # An opaque token proves which parent delivery a child received, never that it carried the frozen task.
+            raise SystemExit(f"review-direct-inline-delivery-unverified:{role}")
         # Reuse the audited receipt/creation binding after normalizing only the tool namespace.
         receipt_rows = [
             {**row, "payload": {**row["payload"], "name": "spawn_agent"}} if row is calls[0] else row

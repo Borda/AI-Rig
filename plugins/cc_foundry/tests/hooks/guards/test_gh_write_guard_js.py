@@ -176,9 +176,7 @@ class TestWritesBlocked:
             pytest.param("gh repo delete o/r --yes", id="repo-delete"),
             pytest.param("gh repo deploy-key add k.pub", id="repo-deploy-key-add"),
             pytest.param("gh repo autolink create JIRA- https://x/", id="repo-autolink-create"),
-            pytest.param("gh run rerun 1", id="run-rerun"),
-            pytest.param("gh run cancel 1", id="run-cancel"),
-            pytest.param("gh workflow run ci.yml", id="workflow-run"),
+            pytest.param("gh run delete 1", id="run-delete"),
             pytest.param("gh workflow enable ci.yml", id="workflow-enable"),
             pytest.param("gh workflow disable ci.yml", id="workflow-disable"),
             pytest.param("gh label create bug", id="label-create"),
@@ -203,6 +201,50 @@ class TestWritesBlocked:
 
         assert result.returncode == 2, f"{command!r} was not blocked"
         assert "gh write blocked" in result.stderr
+        assert "gh-run" not in result.stderr
+
+    def test_one_word_holding_a_run_command_stays_under_gh_write(self, run_hook) -> None:
+        """A single quoted word that reads like a run action is no run action, so a write around it keeps ``gh-write``.
+
+        Scenario: ``gh --silent api 'workflow run' -X POST`` is an api write whose endpoint word holds a space; joining
+        the positional words would have moved it to the ``gh-run`` gate.
+        """
+        result = run_hook("gh-write-guard.js", _bash("gh --silent api 'workflow run' -X POST"))
+
+        assert result.returncode == 2
+        assert "No gh-write approval covers this call" in result.stderr
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("gh run rerun 1", id="run-rerun"),
+            pytest.param("gh run cancel 1", id="run-cancel"),
+            pytest.param("gh workflow run ci.yml", id="workflow-run"),
+            pytest.param("gh -R o/r workflow run ci.yml -f gpu=A100", id="workflow-run-repo-flag"),
+            pytest.param("GH WORKFLOW RUN ci.yml", id="workflow-run-case"),
+            pytest.param("gh --unknown-flag value workflow run ci.yml", id="unknown-flag-takes-the-next-word"),
+            pytest.param("gh -x y run cancel 1", id="short-flag-takes-the-next-word"),
+            pytest.param("gh --repo=o/r run rerun 1", id="repo-flag-with-equals"),
+            pytest.param("gh workflow --ref enable run ci.yml", id="value-names-a-sibling-write-enable"),
+            pytest.param("gh workflow -r disable run ci.yml", id="short-value-names-a-sibling-write-disable"),
+            pytest.param("gh run --job delete rerun 5", id="value-names-a-sibling-write-delete"),
+            pytest.param("gh run --x delete cancel 5", id="unknown-flag-value-names-delete"),
+        ],
+    )
+    def test_blocks_run_action_naming_the_run_gate(self, run_hook, command: str) -> None:
+        """A CI run action is still a hard deny, but its block names the ``gh-run`` question, not ``gh-write``.
+
+        Scenario: dispatching, re-running or cancelling a run starts or stops CI compute and posts no text, so the
+        message tells the model to ask ``gh-run`` and never mentions a body file.
+        """
+        result = run_hook("gh-write-guard.js", _bash(command))
+
+        assert result.returncode == 2, f"{command!r} was not blocked"
+        assert "gh run action blocked" in result.stderr
+        assert "No gh-run approval covers this call" in result.stderr
+        assert "header `gh-run`" in result.stderr
+        assert "claude-gh-run-approval.json" in result.stderr
+        assert "--body-file" not in result.stderr
 
     @pytest.mark.parametrize(
         "command",
@@ -334,7 +376,7 @@ class TestWritesBlocked:
         decision = json.loads(result.stdout or "{}").get("hookSpecificOutput", {})
         assert decision.get("permissionDecision") == ("ask" if expected_exit == 0 else None)
         assert (result.stdout == "") is (expected_exit == 2)
-        assert result.stderr.startswith("gh write blocked — ") is (expected_exit == 2)
+        assert result.stderr.startswith(("gh write blocked — ", "gh api write blocked — ")) is (expected_exit == 2)
         assert ("AskUserQuestion" in result.stderr) is (expected_exit == 2)
         assert (result.stderr == "") is (expected_exit == 0)
 
@@ -620,7 +662,7 @@ class TestNoExactArgvFailsClosed:
         decision = json.loads(result.stdout or "{}").get("hookSpecificOutput", {})
         assert decision.get("permissionDecision") == ("ask" if expected_exit == 0 else None)
         assert (result.stdout == "") is (expected_exit == 2)
-        assert result.stderr.startswith("gh write blocked — ") is (expected_exit == 2)
+        assert result.stderr.startswith(("gh write blocked — ", "gh api write blocked — ")) is (expected_exit == 2)
         assert ("AskUserQuestion" in result.stderr) is (expected_exit == 2)
         assert ("cannot read this command" in decision.get("permissionDecisionReason", "")) is (expected_exit == 0)
         assert (result.stderr == "") is (expected_exit == 0)
@@ -691,6 +733,10 @@ class TestNoExactArgvFailsClosed:
             pytest.param("gh pr list {1..300}", id="oversized-braces-read"),
             pytest.param("python3 -c \"import subprocess; subprocess.run(['gh', 'pr', 'view', '1'])\"", id="code-read"),
             pytest.param("python3 -c 'print(1)' && gh issue list --label create", id="code-not-naming-gh"),
+            pytest.param('gh "workflow run"', id="one-word-holding-the-run-command"),
+            pytest.param("gh 'run cancel'", id="one-word-holding-the-cancel-command"),
+            pytest.param('gh -- "run rerun"', id="one-word-after-end-of-options"),
+            pytest.param('gh "workflow run" --help', id="one-word-with-help"),
         ],
     )
     def test_passes_command_without_write_word(self, run_hook, command: str) -> None:
@@ -895,6 +941,12 @@ class TestApiFailsClosed:
                 "gh api graphql -f query='query { a } mutation { b }'", "mutation", id="graphql-mutation-later"
             ),
             pytest.param("gh api graphql -F query=@q.graphql", "does not show", id="graphql-query-file"),
+            pytest.param(
+                "gh api graphql -F 'query={branch}{__typename}'", "placeholder", id="graphql-typed-query-branch"
+            ),
+            pytest.param(
+                "gh api graphql --field 'query=query { :owner }'", "placeholder", id="graphql-typed-query-colon"
+            ),
             pytest.param('gh api graphql -f query="$Q"', "query", id="graphql-variable-query"),
             pytest.param(
                 'gh api graphql -f query="query { viewer { $FIELDS } }"',
@@ -1282,6 +1334,30 @@ SPENT_ALLOW = {
         "permissionDecisionReason": "one-time gh-write approval spent",
     }
 }
+RUN_ACTION = "gh workflow run dispatch_gpu-tests.yml --repo o/r -f ref=abc123 -f gpu=A100"
+#: What the guard prints when this call spent the user's ``gh-run`` approval.
+SPENT_RUN_ALLOW = {
+    "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "permissionDecisionReason": "one-time gh-run approval spent",
+    }
+}
+#: What the guard prints when this call spent the user's ``gh-api`` approval.
+SPENT_API_ALLOW = {
+    "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "permissionDecisionReason": "one-time gh-api approval spent",
+    }
+}
+
+
+def _spent_allow(scope_id: str) -> dict:
+    """Return what the guard prints when it spends a token of ``scope_id``, the scope the shared classifier assigns."""
+    return {"gh-api-once": SPENT_API_ALLOW, "gh-run-once": SPENT_RUN_ALLOW}.get(scope_id, SPENT_ALLOW)
+
+
 _skip_node_or_git_unavailable = pytest.mark.skipif(
     shutil.which("node") is None or shutil.which("git") is None, reason="requires node and git to resolve a checkout"
 )
@@ -1357,14 +1433,14 @@ class TestOneTimeApproval:
         ],
     )
     def test_display_flag_write_still_spends_exact_approval(
-        self, guard, gh_write_token, checkout: Path, command: str
+        self, guard, gh_api_token, checkout: Path, command: str
     ) -> None:
-        """The display flag leaves ordinary API writes subject to the same single-use approval."""
+        """The display flag leaves ordinary API writes subject to the same single-use ``gh-api`` approval."""
         command = f"{command} --allow-escape-sequences"
-        token = gh_write_token(checkout, command)
+        token = gh_api_token(checkout, command)
         result = guard(_call(command, checkout))
 
-        assert (result.returncode, json.loads(result.stdout)) == (0, SPENT_ALLOW)
+        assert (result.returncode, json.loads(result.stdout)) == (0, SPENT_API_ALLOW)
         assert not token.exists()
 
     @pytest.mark.parametrize(
@@ -1507,6 +1583,358 @@ class TestOneTimeApproval:
 
 
 @_skip_node_or_git_unavailable
+class TestRunActionApproval:
+    """The user's ``gh-run`` approval lets one CI run action run once; the ``gh-write`` token never covers it."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param(RUN_ACTION, id="workflow-run"),
+            pytest.param("gh run rerun 77 --failed", id="run-rerun"),
+            pytest.param("gh run cancel 77", id="run-cancel"),
+            pytest.param("gh -R o/r workflow run ci.yml", id="repo-flag-before-the-verb"),
+        ],
+    )
+    def test_approved_run_action_spends_the_run_token(self, guard, gh_run_token, checkout: Path, command: str) -> None:
+        """The exact approved run action passes once and consumes the ``gh-run`` token.
+
+        Scenario: the user answered ``gh-run`` for one dispatch, rerun or cancel; running that text allows it with the
+        run reason and the token cannot be replayed.
+        """
+        token = gh_run_token(checkout, command)
+        result = guard(_call(command, checkout))
+
+        assert (result.returncode, json.loads(result.stdout)) == (0, SPENT_RUN_ALLOW)
+        assert not token.exists()
+
+    def test_write_token_does_not_cover_a_run_action(self, guard, gh_write_token, checkout: Path) -> None:
+        """A ``gh-write`` token for the exact run action allows nothing: the guard asks for ``gh-run``.
+
+        Scenario: a token of the wrong scope exists for ``RUN_ACTION``; the call is blocked naming the run gate and
+        the token stays unspent.
+        """
+        token = gh_write_token(checkout, RUN_ACTION)
+        result = guard(_call(RUN_ACTION, checkout))
+
+        assert (result.returncode, "No gh-run approval covers this call" in result.stderr) == (2, True)
+        assert token.exists()
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param(APPROVED, id="pr-create"),
+            pytest.param("gh run delete 77", id="run-delete"),
+            pytest.param("gh workflow disable ci.yml", id="workflow-disable"),
+            pytest.param("gh workflow enable ci.yml", id="workflow-enable"),
+        ],
+    )
+    def test_run_token_does_not_cover_other_writes(self, guard, gh_run_token, checkout: Path, command: str) -> None:
+        """A ``gh-run`` token for the exact text of any other gh write allows nothing: that write needs ``gh-write``.
+
+        Scenario: the run token names a command the guard gates under ``gh-write``; the call is blocked naming that
+        gate and the run token stays unspent.
+        """
+        token = gh_run_token(checkout, command)
+        result = guard(_call(command, checkout))
+
+        assert (result.returncode, "No gh-write approval covers this call" in result.stderr) == (2, True)
+        assert token.exists()
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param(f"{RUN_ACTION} -f extra=1", id="extra-input"),
+            pytest.param(f"{RUN_ACTION}; gh run cancel 1", id="second-command"),
+            pytest.param("gh workflow run other.yml", id="other-workflow"),
+        ],
+    )
+    def test_other_text_is_blocked_and_keeps_the_run_token(
+        self, guard, gh_run_token, checkout: Path, command: str
+    ) -> None:
+        """Any text but the approved run action is blocked and the approval stays usable for the approved text."""
+        token = gh_run_token(checkout, RUN_ACTION)
+        result = guard(_call(command, checkout))
+
+        assert (result.returncode, "approves another command" in result.stderr) == (2, True)
+        assert token.exists()
+
+    def test_spawned_agent_never_spends_a_run_token(self, guard, gh_run_token, checkout: Path) -> None:
+        """A subagent's call is blocked even with the exact approved run action on disk."""
+        token = gh_run_token(checkout, RUN_ACTION)
+        result = guard(_call(RUN_ACTION, checkout, agent_id="agent-7"))
+
+        assert (result.returncode, "spawned agent never spends the user's gh-run approval" in result.stderr) == (
+            2,
+            True,
+        )
+        assert token.exists()
+
+
+API_WRITES = [
+    pytest.param("gh api repos/o/r/issues -f title=x", id="fields-imply-post"),
+    pytest.param("gh api -X POST repos/o/r/actions/workflows/ci.yml/dispatches -f ref=main", id="dispatch-route"),
+    pytest.param("gh api -X POST repos/o/r/actions/runs/7/rerun", id="rerun-route"),
+    pytest.param("gh api graphql -f 'query=mutation { addStar { x } }'", id="graphql-mutation"),
+    pytest.param("gh -R o/r api repos/o/r/issues -X POST", id="repo-flag-before-api"),
+    pytest.param("GH API repos/o/r/issues -X POST", id="case-ignored"),
+]
+
+#: The api writes a token can be recorded for: a program word spelled `GH` is never recorded, for any gh scope.
+API_WRITES_WITH_TOKEN = [case for case in API_WRITES if case.id != "case-ignored"]
+
+
+@_skip_node_or_git_unavailable
+class TestApiWriteApproval:
+    """The user's ``gh-api`` approval lets one ``gh api`` write run once; no other gh token covers it."""
+
+    @pytest.mark.parametrize("command", API_WRITES)
+    def test_api_write_is_blocked_naming_the_api_gate(self, run_hook, command: str) -> None:
+        """A ``gh api`` write is a hard deny whose block names the ``gh-api`` question and its record file.
+
+        Scenario: the write needs the user's approval of that exact command; the message tells the model to ask
+        ``gh-api`` and to show the endpoint, method and every field.
+        """
+        result = run_hook("gh-write-guard.js", _bash(command))
+
+        assert result.returncode == 2, f"{command!r} was not blocked"
+        assert result.stderr.startswith("gh api write blocked — ")
+        assert "No gh-api approval covers this call" in result.stderr
+        assert "header `gh-api`" in result.stderr
+        assert "claude-gh-api-approval.json" in result.stderr
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("gh api repos/o/r/issues", id="plain-get"),
+            pytest.param("gh api -X GET repos/o/r/issues -f state=open", id="explicit-get-fields"),
+            pytest.param("gh api graphql -f 'query=query { viewer { login } }'", id="graphql-query"),
+            pytest.param(
+                "gh api -X GET repos/acme/graphql-tools/issues -f query=plain", id="explicit-get-query-field-rest-path"
+            ),
+            pytest.param("gh api -X GET repos/o/r/contents/a%20b.md -f query=x", id="explicit-get-query-field-encoded"),
+        ],
+    )
+    def test_api_read_stays_free(self, run_hook, command: str) -> None:
+        """A ``gh api`` call that only reads passes with no question, as at ``HEAD``."""
+        result = run_hook("gh-write-guard.js", _bash(command))
+
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+    @pytest.mark.parametrize(
+        ("command", "free"),
+        [
+            pytest.param("gh run watch 123 --repo o/r", True, id="literal-run-id"),
+            pytest.param("gh run watch $r --repo o/r", True, id="variable-run-id"),
+            pytest.param(
+                "for r in 1 2; do gh run watch $r --repo o/r --interval 30 >/dev/null 2>&1; done", True, id="loop"
+            ),
+            pytest.param("env gh run watch $r --repo o/r", True, id="behind-env"),
+            pytest.param("doas gh run watch $r --repo o/r", True, id="behind-modeled-wrapper"),
+            pytest.param("foo gh run watch $r --repo o/r", False, id="behind-unmodeled-program"),
+            pytest.param("gh run view watch $r", False, id="watch-is-an-operand"),
+        ],
+    )
+    def test_gh_run_watch_operands_are_data(self, run_hook, command: str, free: bool) -> None:
+        """``watch`` that gh itself takes as its ``run`` subcommand never reads its operands as shell source.
+
+        A run-id variable after ``gh run watch`` is an ordinary operand, so a polling loop passes with no question. The
+        same word as a wrapper (``watch CMD``), behind a program the guard does not model as a wrapper, or as a later
+        operand keeps the runner reading, and an operand it cannot read still asks.
+        """
+        result = run_hook("gh-write-guard.js", _bash(command))
+
+        if free:
+            assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+        else:
+            # An explicit ask on a clean exit, never a crash that leaves the command unjudged.
+            assert result.returncode == 0
+            assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
+            assert result.stderr == ""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("gh api repos/graphql/graphql-js/issues/1/comments -f body=hi", id="repo-named-graphql"),
+            pytest.param("gh api repos/o/graphql/dispatches -f event_type=deploy", id="dispatch-to-repo-named-graphql"),
+            pytest.param("gh api repos/o/r/issue%73 -f title=x", id="percent-escape-in-path"),
+            pytest.param("gh api repos/o/r/contents/a%20b.md -F message=m", id="percent-space-in-path"),
+            pytest.param("gh api repos/o/my-graphql-app/labels -f name=bug", id="graphql-inside-a-name"),
+            pytest.param("gh api /graphql -f 'query=query { viewer { login } }'", id="leading-slash-graphql-query"),
+            pytest.param("gh api -X PUT repos/o/graphql/contents/a.md --input body.json", id="input-to-rest-path"),
+        ],
+    )
+    def test_rest_write_to_a_path_naming_graphql_keeps_its_api_stop(self, run_hook, command: str) -> None:
+        """A REST write whose path holds ``graphql`` or a percent escape still asks ``gh-api``, as at ``HEAD``.
+
+        Scenario: the over-inclusive GraphQL endpoint match must add the force and placeholder stops, never replace
+        the REST rule that fields without an explicit GET make a POST, or the write would run with no question.
+        """
+        result = run_hook("gh-write-guard.js", _bash(command))
+
+        assert result.returncode == 2, f"{command!r} was not blocked"
+        assert result.stderr.startswith("gh api write blocked — ")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("gh api '{repo}' -F 'query=query { :owner }'", id="bare-segment"),
+            pytest.param("gh api 'https://api.github.com/{repo}' -F 'query=query { :owner }'", id="full-url-brace"),
+            pytest.param("gh api 'https://api.github.com/:repo' -F 'query=query { :owner }'", id="full-url-colon"),
+            pytest.param("gh api 'https://api.github.com/{repo}/' -F 'query=query { :owner }'", id="full-url-slash"),
+            pytest.param("gh api './graphql' -F 'query=query { :owner }'", id="dot-segment"),
+            pytest.param("gh api 'x/../graphql' -F 'query=query { :owner }'", id="parent-segment"),
+            pytest.param("gh api 'https://api.github.com/./graphql' -F 'query=query { :owner }'", id="full-url-dot"),
+            pytest.param("gh api '/../graphql' -F 'query=query { :owner }'", id="parent-above-root"),
+        ],
+    )
+    def test_endpoint_placeholder_that_may_expand_to_graphql_is_banned(self, run_hook, command: str) -> None:
+        """A lone endpoint placeholder gh may expand to ``graphql`` gets the typed-placeholder ban, no approval path."""
+        result = run_hook("gh-write-guard.js", _bash(command))
+
+        assert (result.returncode, "gh force update blocked" in result.stderr) == (2, True)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("gh api graphql -F 'query={branch}{__typename}'", id="bare-branch"),
+            pytest.param("gh api graphql -F 'query=query { :owner }'", id="colon-owner"),
+            pytest.param(
+                'gh api graphql -F \'query=query { repository(owner: "{owner}", name: "{repo}") { id } }\'',
+                id="placeholders-in-strings",
+            ),
+            pytest.param(
+                "gh api graphql -F 'query=mutation { addStar(input: {starrableId: \"{repo}\"}) { clientMutationId } }'",
+                id="mutation-placeholder-in-string",
+            ),
+            pytest.param(
+                "gh api graphql -F 'query=mutation { addStar(input: {starrableId: \"x\"}) { clientMutationId } } # {branch}'",
+                id="mutation-placeholder-in-comment",
+            ),
+        ],
+    )
+    def test_typed_placeholder_query_is_banned_with_no_approval(self, run_hook, command: str) -> None:
+        """A ``-F`` query holding a gh placeholder is a banned force-style stop that names the typed variable.
+
+        Scenario: gh expands the placeholder before it sends, and a branch name may hold quotes or braces, so the
+        force check cannot judge the sent document; no approval path exists, and a typed variable is the way out.
+        """
+        result = run_hook("gh-write-guard.js", _bash(command))
+
+        assert (result.returncode, "gh force update blocked" in result.stderr) == (2, True)
+        assert "typed variable" in result.stderr
+
+    @pytest.mark.parametrize(
+        "endpoint",
+        [
+            pytest.param("/graphql", id="leading-slash"),
+            pytest.param("graphql/", id="trailing-slash"),
+            pytest.param("GraphQL", id="mixed-case"),
+            pytest.param("api/graphql", id="api-prefix"),
+            pytest.param("https://api.github.com/graphql", id="full-url"),
+            pytest.param("%67raphql", id="encoded-letter"),
+        ],
+    )
+    def test_graphql_endpoint_spelling_gets_the_same_force_and_placeholder_stops(self, run_hook, endpoint: str) -> None:
+        """A GraphQL endpoint spelled other than the bare word ``graphql`` is still banned for a force or placeholder.
+
+        Scenario: gh sends a plain ``query`` field of such a spelling as a GraphQL document too, so the typed
+        placeholder query and the force argument must stop with no approval path whatever the spelling.
+        """
+        placeholder = f"gh api {endpoint} -F 'query=query {{ repository(owner: \"{{owner}}\") {{ id }} }}'"
+        force = f"gh api {endpoint} -f 'query=mutation {{ m(input: {{force: true}}) {{ id }} }}'"
+        for command in (placeholder, force):
+            result = run_hook("gh-write-guard.js", _bash(command))
+            assert (result.returncode, "gh force update blocked" in result.stderr) == (2, True), command
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("gh api graphql -F 'query=mutation { m(input: {{branch}: true}) { id } }'", id="braces-name"),
+            pytest.param(
+                "gh api graphql -F 'query=mutation { m(input: {x: 1, :branch: true}) { id } }'", id="colon-name"
+            ),
+        ],
+    )
+    def test_placeholder_in_a_force_argument_name_is_banned(self, run_hook, command: str) -> None:
+        """A placeholder standing where an argument name goes may expand to ``force``, so it gets no approval."""
+        result = run_hook("gh-write-guard.js", _bash(command))
+
+        assert (result.returncode, "gh force update blocked" in result.stderr) == (2, True)
+
+    @pytest.mark.parametrize("command", API_WRITES_WITH_TOKEN)
+    def test_approved_api_write_spends_the_api_token(self, guard, gh_api_token, checkout: Path, command: str) -> None:
+        """The exact approved api write passes once and consumes the ``gh-api`` token."""
+        token = gh_api_token(checkout, command)
+        result = guard(_call(command, checkout))
+
+        assert (result.returncode, json.loads(result.stdout)) == (0, SPENT_API_ALLOW)
+        assert not token.exists()
+
+    @pytest.mark.parametrize("command", API_WRITES_WITH_TOKEN)
+    def test_write_token_does_not_cover_an_api_write(self, guard, gh_write_token, checkout: Path, command: str) -> None:
+        """A ``gh-write`` token for the exact api write allows nothing: the guard asks for ``gh-api``."""
+        token = gh_write_token(checkout, command)
+        result = guard(_call(command, checkout))
+
+        assert (result.returncode, "No gh-api approval covers this call" in result.stderr) == (2, True)
+        assert token.exists()
+
+    def test_run_token_does_not_cover_an_api_write(self, guard, gh_run_token, checkout: Path) -> None:
+        """A ``gh-run`` token for the exact api dispatch route allows nothing: the guard asks for ``gh-api``."""
+        command = "gh api -X POST repos/o/r/actions/workflows/ci.yml/dispatches -f ref=main"
+        token = gh_run_token(checkout, command)
+        result = guard(_call(command, checkout))
+
+        assert (result.returncode, "No gh-api approval covers this call" in result.stderr) == (2, True)
+        assert token.exists()
+
+    @pytest.mark.parametrize(
+        ("command", "gate"),
+        [
+            pytest.param(APPROVED, "gh-write", id="pr-create"),
+            pytest.param("gh run delete 77", "gh-write", id="run-delete"),
+            pytest.param(RUN_ACTION, "gh-run", id="run-action"),
+        ],
+    )
+    def test_api_token_does_not_cover_other_commands(
+        self, guard, gh_api_token, checkout: Path, command: str, gate: str
+    ) -> None:
+        """A ``gh-api`` token for the exact text of any other gh write allows nothing: that write has its own gate."""
+        token = gh_api_token(checkout, command)
+        result = guard(_call(command, checkout))
+
+        assert result.returncode == 2
+        assert (f"No {gate} approval covers this call" in result.stderr, "No gh-api approval" in result.stderr) == (
+            True,
+            False,
+        )
+        assert token.exists()
+
+    def test_ambiguous_word_before_api_keeps_the_gh_write_gate(self, run_hook) -> None:
+        """An unknown flag before ``api`` leaves its scope with ``gh-write``, as at ``HEAD``.
+
+        Scenario: ``gh --silent api …`` reads ``api`` as the command word or as the flag's value, so the guard does not
+        claim it for the api gate and asks ``gh-write``, the question the writer would also record it under.
+        """
+        result = run_hook("gh-write-guard.js", _bash("gh --silent api repos/o/r/issues -X POST"))
+
+        assert result.returncode == 2
+        assert "No gh-write approval covers this call" in result.stderr
+
+    def test_spawned_agent_never_spends_an_api_token(self, guard, gh_api_token, checkout: Path) -> None:
+        """A subagent's call is blocked even with the exact approved api write on disk."""
+        command = "gh api repos/o/r/issues -f title=x"
+        token = gh_api_token(checkout, command)
+        result = guard(_call(command, checkout, agent_id="agent-7"))
+
+        assert (result.returncode, "spawned agent never spends the user's gh-api approval" in result.stderr) == (
+            2,
+            True,
+        )
+        assert token.exists()
+
+
+@_skip_node_or_git_unavailable
 class TestForceUpdateNeverApproved:
     """A gh force update to remote history is blocked even with a token for its exact text (no force to a remote)."""
 
@@ -1528,10 +1956,10 @@ class TestForceUpdateNeverApproved:
             ),
         ],
     )
-    def test_literal_false_force_can_be_approved(self, guard, gh_write_token, checkout: Path, query: str) -> None:
+    def test_literal_false_force_can_be_approved(self, guard, gh_api_token, checkout: Path, query: str) -> None:
         """An inline GraphQL mutation with literal false uses ordinary single-use approval."""
         command = f"gh api graphql -f 'query={query}'"
-        token = gh_write_token(checkout, command)
+        token = gh_api_token(checkout, command)
         result = guard(_call(command, checkout))
         assert result.returncode == 0, result.stderr
         assert not token.exists()
@@ -1596,15 +2024,17 @@ class TestForceUpdateNeverApproved:
             ),
         ],
     )
-    def test_non_force_write_stays_approvable(self, guard, gh_write_token, checkout: Path, command: str) -> None:
+    def test_non_force_write_stays_approvable(
+        self, guard, gh_token, command_scope_id, checkout: Path, command: str
+    ) -> None:
         """The same commands without force are ordinary gh writes: the user's exact-text token lets them run once.
 
         Scenario: the near twins of the banned force updates (plain sync, merge-style branch update, ``force=false``,
         ref creation) prove the force check bans force only and does not over-block neighbouring writes.
         """
-        gh_write_token(checkout, command)
+        gh_token(checkout, command)
         result = guard(_call(command, checkout))
-        assert (result.returncode, json.loads(result.stdout or "{}")) == (0, SPENT_ALLOW)
+        assert (result.returncode, json.loads(result.stdout or "{}")) == (0, _spent_allow(command_scope_id(command)))
 
     @pytest.mark.parametrize(
         "command",
@@ -1743,14 +2173,14 @@ class TestFilesUnchanged:
             pytest.param("gh release upload v1 'c.md#Notes'", "c.md", id="release-asset-label"),
         ],
     )
-    def test_changed_file_is_no_approval(self, guard, gh_write_token, checkout: Path, command: str, name: str) -> None:
+    def test_changed_file_is_no_approval(self, guard, gh_token, checkout: Path, command: str, name: str) -> None:
         """A file rewritten after the approval blocks the call and keeps the token: the user approved other content.
 
         The token binds the command text only through ``command``; without the file digest, the text the user approved
         would post whatever the file holds at run time.
         """
         (checkout / name).write_text("approved body\n", encoding="utf-8")
-        token = gh_write_token(checkout, command)
+        token = gh_token(checkout, command)
         (checkout / name).write_text("secrets the user never saw\n", encoding="utf-8")
         result = guard(_call(command, checkout))
         assert (result.returncode, "changed after the user approved" in result.stderr) == (2, True), result.stderr
@@ -1764,7 +2194,7 @@ class TestFilesUnchanged:
         ],
     )
     def test_unchanged_file_spends_the_token(
-        self, guard, gh_write_token, checkout: Path, command: str, name: str
+        self, guard, gh_token, command_scope_id, checkout: Path, command: str, name: str
     ) -> None:
         """The same file content as at the approval lets the approved command run once.
 
@@ -1772,9 +2202,69 @@ class TestFilesUnchanged:
         digest matches and the one-time allow is printed.
         """
         (checkout / name).write_text("approved body\n", encoding="utf-8")
-        gh_write_token(checkout, command)
+        gh_token(checkout, command)
         result = guard(_call(command, checkout))
-        assert (result.returncode, json.loads(result.stdout or "{}")) == (0, SPENT_ALLOW), result.stderr
+        allow = _spent_allow(command_scope_id(command))
+        assert (result.returncode, json.loads(result.stdout or "{}")) == (0, allow), result.stderr
+
+    @pytest.mark.parametrize(
+        ("command", "name", "allow"),
+        [
+            pytest.param("gh workflow run ci.yml -F cfg=@c.json", "c.json", SPENT_RUN_ALLOW, id="gh-run-field-file"),
+            pytest.param(
+                "gh api -X POST repos/o/r/issues --input c.json", "c.json", SPENT_API_ALLOW, id="gh-api-input"
+            ),
+        ],
+    )
+    def test_each_scope_spends_with_its_file_unchanged(
+        self, guard, gh_token, checkout: Path, command: str, name: str, allow: dict
+    ) -> None:
+        """A ``gh-run`` or ``gh-api`` token spends when the file its command names holds the approved text."""
+        (checkout / name).write_text('{"a": 1}\n', encoding="utf-8")
+        gh_token(checkout, command)
+        result = guard(_call(command, checkout))
+        assert (result.returncode, json.loads(result.stdout or "{}")) == (0, allow), result.stderr
+
+    @pytest.mark.parametrize(
+        ("command", "name"),
+        [
+            pytest.param("gh workflow run ci.yml -F cfg=@c.json", "c.json", id="gh-run-field-file"),
+            pytest.param("gh api -X POST repos/o/r/issues --input c.json", "c.json", id="gh-api-input"),
+        ],
+    )
+    def test_each_scope_blocks_a_changed_file(self, guard, gh_token, checkout: Path, command: str, name: str) -> None:
+        """A file rewritten after the approval blocks a ``gh-run`` or ``gh-api`` command and keeps its token."""
+        (checkout / name).write_text('{"a": 1}\n', encoding="utf-8")
+        token = gh_token(checkout, command)
+        (checkout / name).write_text('{"a": 2}\n', encoding="utf-8")
+        result = guard(_call(command, checkout))
+        assert (result.returncode, "changed after the user approved" in result.stderr) == (2, True), result.stderr
+        assert token.exists()
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires named pipes")
+    @pytest.mark.parametrize(
+        ("command", "name"),
+        [
+            pytest.param("gh issue comment 3 --body-file c.md", "c.md", id="gh-write"),
+            pytest.param("gh workflow run ci.yml -F cfg=@c.json", "c.json", id="gh-run"),
+            pytest.param("gh api -X POST repos/o/r/issues --input c.json", "c.json", id="gh-api"),
+        ],
+    )
+    def test_file_replaced_by_a_pipe_is_no_approval(
+        self, guard, gh_token, checkout: Path, command: str, name: str
+    ) -> None:
+        """A file swapped for a named pipe after the approval blocks the call and keeps the token.
+
+        Scenario: a pipe's bytes are not the bytes the user saw and cannot be bound by a digest, so the spender
+        computes no digest and the token's recorded digest cannot match.
+        """
+        (checkout / name).write_text("approved body\n", encoding="utf-8")
+        token = gh_token(checkout, command)
+        (checkout / name).unlink()
+        os.mkfifo(checkout / name)
+        result = guard(_call(command, checkout))
+        assert result.returncode == 2, result.stderr
+        assert token.exists()
 
     def test_file_created_after_the_approval_is_no_approval(self, guard, gh_write_token, checkout: Path) -> None:
         """A file absent when the user approved must still be absent: its content was never shown."""

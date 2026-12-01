@@ -17,6 +17,9 @@ import {
   readDelegationRecords,
 } from "../../../src/delegation-ledger.ts"
 
+// NTFS has no POSIX owner-only mode; Node reports 0o666 for any writable file there.
+const PRIVATE_MODE = process.platform === "win32" ? 0o666 : 0o600
+
 const dirs: string[] = []
 function root(): string {
   const dir = mkdtempSync(join(tmpdir(), "rig-cal-"))
@@ -244,8 +247,8 @@ describe("calibrate (proposal-only)", () => {
     const first = calibrate({ artifactRoot: r, roster, now })
     expect(first.json_path).toBe(join(r, "delegation", "calibration-20261130T101500Z.json"))
     expect(first.markdown_path).toBe(join(r, "delegation", "calibration-20261130T101500Z.md"))
-    expect(statSync(first.json_path).mode & 0o777).toBe(0o600)
-    expect(statSync(first.markdown_path).mode & 0o777).toBe(0o600)
+    expect(statSync(first.json_path).mode & 0o777).toBe(PRIVATE_MODE)
+    expect(statSync(first.markdown_path).mode & 0o777).toBe(PRIVATE_MODE)
 
     const proposal = JSON.parse(readFileSync(first.json_path, "utf8"))
     expect(proposal).toMatchObject({ schema: 1, generated_at: now, min_samples: 3, skipped: 0, orphaned: 0 })

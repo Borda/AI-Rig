@@ -2,6 +2,10 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.17.0
+
+- `code-review` always runs the `api` axis when a diff removes, renames, moves or incompatibly changes a public symbol (Python names with a `_` segment are private unless a documented subclass hook), and a break of the released public API with no warning alias or migration path is blocking and rated `MAJOR_REVISION` at any repair size. The report states the SemVer major (minor while 0.x) it implies.
+
 ## 0.16.0
 
 - New `rig_delegation` tool runs one bounded task on a roster model and returns a compact acceptance envelope (`pass`, `fail` or `blocked`, with acceptance, evidence and changed paths) instead of the full child answer, so the main thread stays lean. `outcome` corrects a recorded result, `status` summarizes the ledger, and `calibrate` proposes roster changes; the envelope is advisory, and the parent's gates, scope check and independent challenge remain authoritative.

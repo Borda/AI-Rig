@@ -402,6 +402,26 @@ class TestScopeTable:
                 True,
                 15 * 60 * 1000,
             ],
+            [
+                "gh-run-once",
+                "gh-run",
+                ["Approve", "Decline"],
+                "Approve",
+                "claude-gh-run-approval.json",
+                ["question_id", "command", "files_sha256", "expires_at"],
+                True,
+                15 * 60 * 1000,
+            ],
+            [
+                "gh-api-once",
+                "gh-api",
+                ["Approve", "Decline"],
+                "Approve",
+                "claude-gh-api-approval.json",
+                ["question_id", "command", "files_sha256", "expires_at"],
+                True,
+                15 * 60 * 1000,
+            ],
         ]
 
     def test_record_family_and_common_fields(self) -> None:
@@ -427,6 +447,8 @@ class TestScopeTable:
             "push-once",
             "push-run",
             "gh-write-once",
+            "gh-run-once",
+            "gh-api-once",
         ]
 
     def test_only_a_token_deny_revokes(self) -> None:
@@ -440,6 +462,8 @@ class TestScopeTable:
             ["push-once", "Decline"],
             ["push-run", "Decline"],
             ["gh-write-once", "Decline"],
+            ["gh-run-once", "Decline"],
+            ["gh-api-once", "Decline"],
         ]
 
     def test_every_covered_and_never_covered_list_is_non_empty(self) -> None:
@@ -1155,6 +1179,20 @@ class TestSelfGrantGuard:
             pytest.param("Write", {"file_path": "notes/claude-push-approval.json"}, id="push-token"),
             pytest.param("Write", {"file_path": "notes/claude-push-run-approval.json"}, id="push-run-token"),
             pytest.param("Write", {"file_path": "notes/claude-gh-write-approval.json"}, id="gh-write-token"),
+            pytest.param("Write", {"file_path": "notes/claude-gh-run-approval.json"}, id="gh-run-token"),
+            pytest.param("Write", {"file_path": "notes/claude-gh-api-approval.json"}, id="gh-api-token"),
+            pytest.param(
+                "Write", {"file_path": ".git/claude-gh-api-approval.json.slot-0123456789abcdef"}, id="gh-api-slot"
+            ),
+            pytest.param(
+                "Write", {"file_path": ".git/claude-gh-api-approval.json.spent-0123"}, id="gh-api-spent-claim"
+            ),
+            pytest.param(
+                "Write", {"file_path": ".git/claude-gh-run-approval.json.slot-0123456789abcdef"}, id="gh-run-slot"
+            ),
+            pytest.param(
+                "Write", {"file_path": ".git/claude-gh-run-approval.json.spent-0123"}, id="gh-run-spent-claim"
+            ),
             pytest.param("Edit", {"file_path": ".git/claude-push-approval.json.slot-0123456789abcdef"}, id="push-slot"),
             pytest.param(
                 "Write", {"file_path": ".git/claude-gh-write-approval.json.slot-0123456789abcdef"}, id="gh-write-slot"
@@ -1285,6 +1323,12 @@ class TestSelfGrantGuard:
             pytest.param("cp token.json .git/claude-push-approval.json", id="push-token"),
             pytest.param("cp token.json .git/claude-push-run-approval.json", id="push-run-token"),
             pytest.param("cp token.json .git/claude-gh-write-approval.json", id="gh-write-token"),
+            pytest.param("cp token.json .git/claude-gh-run-approval.json", id="gh-run-token"),
+            pytest.param("printf '{}' > .git/claude-gh-run-approval.json", id="gh-run-token-redirect"),
+            pytest.param("cp token.json .git/claude-gh-ru*", id="gh-run-token-glob"),
+            pytest.param("cp token.json .git/claude-gh-api-approval.json", id="gh-api-token"),
+            pytest.param("printf '{}' > .git/claude-gh-api-approval.json", id="gh-api-token-redirect"),
+            pytest.param("cp token.json .git/claude-gh-ap*", id="gh-api-token-glob"),
             pytest.param("printf '{}' > .git/claude-gh-write-approval.json", id="gh-write-token-redirect"),
             pytest.param("cp token.json .git/claude-gh-write-ap*", id="gh-write-token-glob"),
             pytest.param(f"python3 -c \"print('{{}}')\" > .git/{GRANT_NAME}", id="interpreter-output-redirect"),
@@ -1881,6 +1925,34 @@ def _gh_write_token(checkout: Path) -> Path:
     return checkout / ".git" / GH_WRITE_RECORD
 
 
+GH_RUN_RECORD = "claude-gh-run-approval.json"
+GH_RUN_COMMAND = "gh workflow run dispatch_gpu-tests.yml --repo o/r -f ref=abc123 -f gpu=A100"
+
+
+def _gh_run_question(text: str = f"Dispatch the GPU tests on o/r: `{GH_RUN_COMMAND}`?") -> dict:
+    """Build the ``gh-run`` question with question ``text``, which names the run action the user approves."""
+    return _question(header="gh-run", options=PUSH_OPTIONS, text=text)
+
+
+def _gh_run_token(checkout: Path) -> Path:
+    """Return the gh run token path of a main checkout."""
+    return checkout / ".git" / GH_RUN_RECORD
+
+
+GH_API_RECORD = "claude-gh-api-approval.json"
+GH_API_COMMAND = "gh api -X POST repos/o/r/actions/workflows/ci.yml/dispatches -f ref=main"
+
+
+def _gh_api_question(text: str = f"Dispatch CI on o/r through the API: `{GH_API_COMMAND}`?") -> dict:
+    """Build the ``gh-api`` question with question ``text``, which names the api write the user approves."""
+    return _question(header="gh-api", options=PUSH_OPTIONS, text=text)
+
+
+def _gh_api_token(checkout: Path) -> Path:
+    """Return the gh api token path of a main checkout."""
+    return checkout / ".git" / GH_API_RECORD
+
+
 def _sparse(path: Path) -> Path:
     """Create an empty file at ``path`` for a case to extend sparsely with ``os.truncate``, and return the path."""
     path.write_bytes(b"")
@@ -1948,6 +2020,8 @@ TOKEN_KINDS = [
     pytest.param(_push_question, _push_token, id="push"),
     pytest.param(_push_run_question, _push_run_token, id="push-run"),
     pytest.param(_gh_write_question, _gh_write_token, id="gh-write"),
+    pytest.param(_gh_run_question, _gh_run_token, id="gh-run"),
+    pytest.param(_gh_api_question, _gh_api_token, id="gh-api"),
 ]
 
 
@@ -2320,6 +2394,335 @@ class TestPushTokenRecording:
 
 
 @_skip_node_or_git_unavailable
+class TestGhRunTokenRecording:
+    """``gh-run`` answered ``Approve`` writes a single-use token for one CI run action; any other command is refused."""
+
+    def test_approve_writes_the_token(self, run_hook: Callable, answered: Callable, checkout: Path) -> None:
+        """The token holds the named run action under its own scope and file, and expires 15 minutes after creation.
+
+        A run action is covered by this token only, so the record must name the ``gh-run-once`` scope and a file the gh
+        write token never shares.
+        """
+        proc = run_hook(answered(checkout, "Approve", _gh_run_question()))
+        token = _load(_gh_run_token(checkout))
+        assert list(token) == GH_WRITE_FIELDS
+        assert (token["scope"], token["answer"], token["command"]) == ("gh-run-once", "Approve", GH_RUN_COMMAND)
+        assert _instant(token["expires_at"]) - _instant(token["created_at"]) == timedelta(minutes=15)
+        assert not _gh_write_token(checkout).exists()
+        assert "may run once" in _context(proc)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("gh workflow run ci.yml", id="workflow-run"),
+            pytest.param("gh run rerun 77 --failed", id="run-rerun"),
+            pytest.param("gh run cancel 77", id="run-cancel"),
+            pytest.param("gh -R o/r workflow run ci.yml", id="repo-flag-before-the-verb"),
+            pytest.param("gh WORKFLOW RUN ci.yml", id="case-ignored"),
+        ],
+    )
+    def test_run_actions_record(self, run_hook: Callable, answered: Callable, checkout: Path, command: str) -> None:
+        """Each CI run action the guard classifies as a run records under ``gh-run``."""
+        run_hook(answered(checkout, "Approve", _gh_run_question(f"Run it: `{command}`?")))
+        assert _load(_gh_run_token(checkout))["command"] == command
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param(GH_COMMAND, id="pr-create"),
+            pytest.param("gh run delete 77", id="run-delete"),
+            pytest.param("gh workflow disable ci.yml", id="workflow-disable"),
+            pytest.param("gh workflow enable ci.yml", id="workflow-enable"),
+            pytest.param("gh run view 77", id="run-read"),
+            pytest.param("gh workflow -- --ref run", id="verb-after-end-of-options"),
+            pytest.param('gh "workflow run" ci.yml', id="one-word-holding-the-run-command"),
+        ],
+    )
+    def test_any_other_command_records_nothing(
+        self, run_hook: Callable, answered: Callable, checkout: Path, command: str
+    ) -> None:
+        """A ``gh-run`` question naming a command that is no run action records nothing and names the way forward."""
+        proc = run_hook(answered(checkout, "Approve", _gh_run_question(f"Run it: `{command}`?")))
+        assert not _gh_run_token(checkout).exists()
+        assert (
+            "another gh write asks with a `gh-write` question, a read needs no question and a force update has no approval"
+            in _context(proc)
+        )
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("gh --unknown-flag value workflow run ci.yml", id="unknown-flag-takes-the-next-word"),
+            pytest.param("gh -x y run cancel 1", id="short-flag-takes-the-next-word"),
+            pytest.param("gh --repo=o/r run rerun 1", id="repo-flag-with-equals"),
+            pytest.param("gh workflow --ref enable run ci.yml", id="value-names-a-sibling-write-enable"),
+            pytest.param("gh workflow -r disable run ci.yml", id="short-value-names-a-sibling-write-disable"),
+            pytest.param("gh run --job delete rerun 5", id="value-names-a-sibling-write-delete"),
+            pytest.param("gh run --x delete cancel 5", id="unknown-flag-value-names-delete"),
+        ],
+    )
+    def test_writer_and_guard_read_flags_before_the_verb_alike(
+        self, run_hook: Callable, answered: Callable, checkout: Path, command: str
+    ) -> None:
+        """A flag before the verb never makes the writer and the guard disagree on the gate.
+
+        Scenario: gh-write-guard.js reads an unknown flag both as bare and as taking the next word, and gates a command
+        either reading names as a run action under ``gh-run``; the writer reads the same two ways, so the ``gh-run``
+        question records and a ``gh-write`` question for the same text records nothing.
+        """
+        run_hook(answered(checkout, "Approve", _gh_run_question(f"Run it: `{command}`?")))
+        assert _load(_gh_run_token(checkout))["command"] == command
+        proc = run_hook(answered(checkout, "Approve", _gh_write_question(f"Run it: `{command}`?")))
+        assert not _gh_write_token(checkout).exists()
+        assert "ask it with a `gh-run` question" in _context(proc)
+
+    @pytest.mark.parametrize("command", ["gh workflow run ci.yml", "gh run rerun 77", "gh run cancel 77"])
+    def test_gh_write_question_for_a_run_action_records_nothing(
+        self, run_hook: Callable, answered: Callable, checkout: Path, command: str
+    ) -> None:
+        """A ``gh-write`` question naming a run action records nothing: the guard would ask for ``gh-run`` anyway."""
+        proc = run_hook(answered(checkout, "Approve", _gh_write_question(f"Run it: `{command}`?")))
+        assert not _gh_write_token(checkout).exists()
+        assert "ask it with a `gh-run` question" in _context(proc)
+
+
+@_skip_node_or_git_unavailable
+class TestGhApiTokenRecording:
+    """``gh-api`` answered ``Approve`` writes a single-use token for one ``gh api`` command; any other is refused."""
+
+    def test_approve_writes_the_token(self, run_hook: Callable, answered: Callable, checkout: Path) -> None:
+        """The token holds the named api write under its own scope and file, and expires 15 minutes after creation."""
+        proc = run_hook(answered(checkout, "Approve", _gh_api_question()))
+        token = _load(_gh_api_token(checkout))
+        assert list(token) == GH_WRITE_FIELDS
+        assert (token["scope"], token["answer"], token["command"]) == ("gh-api-once", "Approve", GH_API_COMMAND)
+        assert _instant(token["expires_at"]) - _instant(token["created_at"]) == timedelta(minutes=15)
+        assert not _gh_write_token(checkout).exists()
+        assert "may run once" in _context(proc)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("gh api repos/o/r/issues -f title=x", id="fields-imply-post"),
+            pytest.param("gh api graphql -f 'query=mutation { addStar { x } }'", id="graphql-mutation"),
+            pytest.param("gh api repos/{owner}/{repo}/issues -f title=x", id="gh-placeholder-braces"),
+            pytest.param("gh -R o/r api repos/o/r/issues -X POST", id="repo-flag-before-api"),
+            pytest.param("gh API repos/o/r/issues -X POST", id="case-ignored"),
+        ],
+    )
+    def test_api_commands_record(self, run_hook: Callable, answered: Callable, checkout: Path, command: str) -> None:
+        """Each ``gh api`` command records under ``gh-api``, whatever its flags or placeholders."""
+        run_hook(answered(checkout, "Approve", _gh_api_question(f"Call it: `{command}`?")))
+        assert _load(_gh_api_token(checkout))["command"] == command
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param(GH_COMMAND, id="pr-create"),
+            pytest.param("gh run delete 77", id="run-delete"),
+            pytest.param("gh --unknown-flag api repos/o/r/issues -X POST", id="flag-value-hides-the-verb"),
+        ],
+    )
+    def test_other_commands_record_nothing(
+        self, run_hook: Callable, answered: Callable, checkout: Path, command: str
+    ) -> None:
+        """A ``gh-api`` question naming a command that is not plainly ``gh api`` records nothing and says so."""
+        proc = run_hook(answered(checkout, "Approve", _gh_api_question(f"Call it: `{command}`?")))
+        assert not _gh_api_token(checkout).exists()
+        assert "does not start with `gh api` as its command word" in _context(proc)
+
+    def test_run_action_names_the_run_gate(self, run_hook: Callable, answered: Callable, checkout: Path) -> None:
+        """A ``gh-api`` question naming a CI run action records nothing and names ``gh-run``."""
+        proc = run_hook(answered(checkout, "Approve", _gh_api_question(f"Run it: `{GH_RUN_COMMAND}`?")))
+        assert not _gh_api_token(checkout).exists()
+        assert "ask it with a `gh-run` question, not `gh-api`" in _context(proc)
+
+    def test_stdin_field_records_nothing(self, run_hook: Callable, answered: Callable, checkout: Path) -> None:
+        """A field read from standard input has no digest to bind, so the question records nothing."""
+        command = "gh api repos/o/r/issues -F body=@-"
+        proc = run_hook(answered(checkout, "Approve", _gh_api_question(f"Call it: `{command}`?")))
+        assert not _gh_api_token(checkout).exists()
+        assert "standard input" in _context(proc)
+
+    @pytest.mark.parametrize("command", [GH_API_COMMAND, "gh -R o/r api repos/o/r/issues -f title=x"])
+    @pytest.mark.parametrize("asked", [_gh_write_question, _gh_run_question])
+    def test_other_questions_for_an_api_write_record_nothing(
+        self, run_hook: Callable, answered: Callable, checkout: Path, asked: Callable, command: str
+    ) -> None:
+        """A ``gh-write`` or ``gh-run`` question naming a ``gh api`` write records nothing and names ``gh-api``."""
+        proc = run_hook(answered(checkout, "Approve", asked(f"Call it: `{command}`?")))
+        assert not _gh_write_token(checkout).exists()
+        assert not _gh_run_token(checkout).exists()
+        assert "a write asks with a `gh-api` question" in _context(proc)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("gh --silent api repos/o/r/issues -X POST", id="unknown-flag"),
+            pytest.param("gh -X POST api repos/o/r/issues -f title=x", id="api-option-before-api"),
+        ],
+    )
+    def test_flag_before_api_keeps_gh_write(
+        self, run_hook: Callable, answered: Callable, checkout: Path, command: str
+    ) -> None:
+        """A bare flag before ``api`` makes the command word ambiguous, so it stays with ``gh-write`` as before.
+
+        Scenario: ``gh --silent api …`` reads ``api`` as the command word, or as the flag's value; the guard and the
+        writer both treat the command as an ordinary gh write rather than guess, and a ``gh-api`` question for it
+        records nothing.
+        """
+        run_hook(answered(checkout, "Approve", _gh_write_question(f"Call it: `{command}`?")))
+        assert _load(_gh_write_token(checkout))["command"] == command
+        _gh_write_token(checkout).unlink()
+        run_hook(answered(checkout, "Approve", _gh_api_question(f"Call it: `{command}`?")))
+        assert not _gh_api_token(checkout).exists()
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires named pipes")
+    @pytest.mark.parametrize(
+        ("asked", "command", "token_of"),
+        [
+            pytest.param(_gh_write_question, "gh issue comment 3 --body-file pipe.in", _gh_write_token, id="gh-write"),
+            pytest.param(_gh_run_question, "gh workflow run ci.yml -F cfg=@pipe.in", _gh_run_token, id="gh-run"),
+            pytest.param(
+                _gh_api_question, "gh api -X POST repos/o/r/issues --input pipe.in", _gh_api_token, id="gh-api"
+            ),
+            pytest.param(_gh_write_question, "gh release create v1 -d pipe.in", _gh_write_token, id="after-draft-flag"),
+            pytest.param(_gh_write_question, "gh release create v1 -m pipe.in", _gh_write_token, id="after-short-m"),
+            pytest.param(
+                _gh_write_question,
+                "gh release create v1 --target -b pipe.in",
+                _gh_write_token,
+                id="after-value-option-swallowing-body-shorthand",
+            ),
+            pytest.param(
+                _gh_api_question,
+                "gh api repos/o/r/issues -X POST --template '--' --input=pipe.in",
+                _gh_api_token,
+                id="input-after-dashes-taken-as-a-value",
+            ),
+            pytest.param(
+                _gh_write_question,
+                "gh pr review 3 --comment --body-file=pipe.in",
+                _gh_write_token,
+                id="joined-body-file-after-boolean-comment",
+            ),
+            pytest.param(
+                _gh_write_question,
+                "gh pr review 3 --comment -Fpipe.in",
+                _gh_write_token,
+                id="attached-file-after-boolean-comment",
+            ),
+        ],
+    )
+    def test_named_pipe_operand_records_nothing(
+        self, run_hook: Callable, answered: Callable, checkout: Path, asked: Callable, command: str, token_of: Callable
+    ) -> None:
+        """A question naming a pipe as a file operand records nothing, since a pipe's bytes cannot be bound.
+
+        Scenario: ``pipe.in`` is a FIFO, so each read can return other bytes than the user saw; the digest of the
+        operand would be the constant ``other`` and the approved command could read anything.
+        """
+        os.mkfifo(checkout / "pipe.in")
+        proc = run_hook(answered(checkout, "Approve", asked(f"Call it: `{command}`?")))
+        assert not token_of(checkout).exists()
+        assert "no regular file whose content can be bound" in _context(proc)
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires named pipes")
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("gh issue comment 3 --body pipe.in", id="body-option"),
+            pytest.param("gh issue comment 3 --title=pipe.in --body x", id="title-joined"),
+            pytest.param("gh issue comment 3 -bpipe.in", id="body-attached"),
+        ],
+    )
+    def test_prose_option_value_naming_a_pipe_still_records(
+        self, run_hook: Callable, answered: Callable, checkout: Path, command: str
+    ) -> None:
+        """A word that is only the value of a prose option is text, so a pipe of that name does not refuse the question.
+
+        Scenario: ``--body pipe.in`` posts the text ``pipe.in``; the guard need not bind a pipe that gh never opens.
+        """
+        os.mkfifo(checkout / "pipe.in")
+        run_hook(answered(checkout, "Approve", _gh_write_question(f"Post it: `{command}`?")))
+        assert _load(_gh_write_token(checkout))["command"] == command
+
+    @pytest.mark.parametrize(
+        ("command", "name"),
+        [
+            pytest.param("gh api repos/o/r/issues -F 'k[a@b]=@f.txt'", "f.txt", id="field-key-holding-at-sign"),
+            pytest.param("gh gist edit abc123 -af.txt", "f.txt", id="short-option-attached-file"),
+            pytest.param("gh gist edit abc123 -Ff.txt", "f.txt", id="short-option-typed-attached-file"),
+            pytest.param("gh api repos/o/r/issues --field=k=@f.txt", "f.txt", id="long-field-joined"),
+            pytest.param("gh pr review 3 --comment --body-file=f.txt", "f.txt", id="joined-file-after-boolean-comment"),
+            pytest.param("gh pr review 3 --comment -Ff.txt", "f.txt", id="attached-file-after-boolean-comment"),
+            pytest.param("gh issue close 3 --comment -Ff.txt", "f.txt", id="attached-file-after-value-comment"),
+            pytest.param(
+                "gh api repos/o/r/issues -X POST --template '--' --input=f.txt",
+                "f.txt",
+                id="input-after-dashes-taken-as-a-value",
+            ),
+        ],
+    )
+    def test_digest_binds_the_file_the_command_reads(self, tmp_path: Path, command: str, name: str) -> None:
+        """The digest of a command changes when the file gh reads changes, whatever form names that file.
+
+        Scenario: a ``-F`` key holding ``@`` and an attached short option each hid their file from the digest, so
+        the approved command could read other bytes than the user saw.
+        """
+        (tmp_path / name).write_text("approved\n", encoding="utf-8")
+        before = _digest_of(command, tmp_path)
+        (tmp_path / name).write_text("rewritten\n", encoding="utf-8")
+        after = _digest_of(command, tmp_path)
+        assert "digest" in before
+        assert "digest" in after
+        assert before["digest"] != after["digest"]
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires named pipes")
+    def test_operand_swapped_for_a_pipe_after_its_stat_does_not_hang(self, tmp_path: Path) -> None:
+        """A path that is a pipe by the time it is opened is refused at once, never read with a blocking open.
+
+        Scenario: the stat said regular file, then the path became a pipe with no writer. A blocking read would hang
+        the hook past its timeout, and a timed-out hook does not block the gh write. The stat is faked to model it.
+        """
+        os.mkfifo(tmp_path / "pipe.in")
+        (tmp_path / "plain.txt").write_text("x\n", encoding="utf-8")
+        script = (
+            f"const fs = require('fs'); const g = require({json.dumps(str(LIB))});"
+            "const real = fs.statSync; const regular = real(process.argv[1]);"
+            "fs.statSync = (p, ...rest) => (String(p).endsWith('pipe.in') ? regular : real(p, ...rest));"
+            "process.stdout.write(JSON.stringify(g.commandFileDigest(process.argv[2], process.argv[3])));"
+        )
+        proc = subprocess.run(
+            [
+                "node",
+                "-e",
+                script,
+                str(tmp_path / "plain.txt"),
+                "gh issue comment 3 --body-file pipe.in",
+                str(tmp_path),
+            ],
+            capture_output=True,
+            encoding="utf-8",
+            timeout=20,
+            check=True,
+        )
+        assert "changed to no regular file while it was read" in json.loads(proc.stdout)["reason"]
+
+
+def _digest_of(command: str, cwd: Path) -> dict:
+    """Return what ``commandFileDigest`` says for ``command`` run in ``cwd``: ``{"digest": …}`` or ``{"reason": …}``."""
+    script = (
+        f"const g = require({json.dumps(str(LIB))});"
+        "process.stdout.write(JSON.stringify(g.commandFileDigest(process.argv[1], process.argv[2])));"
+    )
+    proc = subprocess.run(
+        ["node", "-e", script, command, str(cwd)], capture_output=True, encoding="utf-8", timeout=20, check=True
+    )
+    return json.loads(proc.stdout)
+
+
+@_skip_node_or_git_unavailable
 class TestGhWriteTokenRecording:
     """``gh-write`` answered ``Approve`` writes a single-use token for the one gh command the question names."""
 
@@ -2362,11 +2765,6 @@ class TestGhWriteTokenRecording:
                 "Upload: `gh release upload v1 'dist/a.whl#Wheel'`?",
                 "gh release upload v1 'dist/a.whl#Wheel'",
                 id="quoted-asset-label",
-            ),
-            pytest.param(
-                "File it: `gh api repos/{owner}/{repo}/issues -f title=x`?",
-                "gh api repos/{owner}/{repo}/issues -f title=x",
-                id="gh-placeholder-braces",
             ),
         ],
     )
@@ -2458,7 +2856,6 @@ class TestGhWriteTokenRecording:
             pytest.param("gh pr comment 1 --body x # note", "glob", id="comment"),
             pytest.param("gh pr comment 1 --body 'open", "unterminated quote", id="unterminated-quote"),
             pytest.param("gh pr comment 1 --body-file -", "standard input", id="stdin-body-file"),
-            pytest.param("gh api repos/o/r/issues -F body=@-", "standard input", id="stdin-field"),
         ],
     )
     def test_command_the_text_does_not_fully_show_records_nothing(
@@ -3628,10 +4025,80 @@ class TestSpendToken:
         after = _node_lib(expr)
         assert before != after or "ambiguous Windows path" in before.get("reason", "")
 
-    @pytest.mark.parametrize("flag", ["--source .", "--source=."])
+    @pytest.mark.parametrize(
+        "flag",
+        [
+            "--source .",
+            "--source=.",
+            "-s .",
+            "-s.",
+            "-s=.",
+            "-cs .",
+            "-d -- --source=.",
+            "--description -- --source .",
+            "--homepage -- -s .",
+        ],
+        ids=[
+            "long-spaced",
+            "long-attached",
+            "short-spaced",
+            "short-joined",
+            "short-equals",
+            "short-after-boolean-clone",
+            "long-after-swallowed-dashes",
+            "spaced-long-after-swallowed-dashes",
+            "short-after-swallowed-dashes",
+        ],
+    )
     def test_unbound_source_checkout_cannot_receive_a_token(self, checkout: Path, flag: str) -> None:
         """A source checkout is refused because a directory's existence cannot bind published refs."""
         command = json.dumps(f"gh repo create demo {flag} --push")
+        digest = _node_lib(f"g.commandFileDigest({command}, {json.dumps(str(checkout))})")
+        assert "Git contents cannot be bound" in digest["reason"]
+
+    @pytest.mark.parametrize(
+        "flag", ["-s .", "-s.", "-cs .", "--source=."], ids=["spaced", "joined", "cluster", "long"]
+    )
+    @pytest.mark.parametrize(
+        "prefix",
+        ["gh repo new", "gh repo NEW", "gh -R o/r repo new", "gh repo create"],
+        ids=["alias", "alias-upper", "alias-after-global-flag", "create"],
+    )
+    def test_source_checkout_refusal_covers_every_repo_subcommand_spelling(
+        self, checkout: Path, prefix: str, flag: str
+    ) -> None:
+        """The short source option is refused for ``repo create`` under gh's alias ``new`` and any other spelling."""
+        command = json.dumps(f"{prefix} demo {flag} --push --public")
+        digest = _node_lib(f"g.commandFileDigest({command}, {json.dumps(str(checkout))})")
+        assert "Git contents cannot be bound" in digest["reason"]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "gh pr merge 5 -s --body-file note.md",
+            "gh pr merge 1 -s --subject repo",
+            "gh pr merge 1 -s --body-file note.md --subject repo",
+            "gh repo sync o/fork -s up/r",
+            "gh -R o/r repo SYNC -s up/r",
+        ],
+        ids=[
+            "squash-merge",
+            "squash-merge-with-repo-as-an-option-value",
+            "squash-merge-with-repo-value-after-a-file",
+            "repo-sync-names-a-remote-source",
+            "repo-sync-after-a-global-flag",
+        ],
+    )
+    def test_short_s_that_is_not_a_source_checkout_stays_admissible(self, checkout: Path, text: str) -> None:
+        """``-s`` of a pull-request merge or of ``repo sync`` names no local checkout, so it still records a digest."""
+        (checkout / "note.md").write_text("done\n", encoding="utf-8")
+        command = json.dumps(text)
+        digest = _node_lib(f"g.commandFileDigest({command}, {json.dumps(str(checkout))})")
+        assert "digest" in digest
+
+    def test_long_source_option_of_repo_sync_stays_refused(self, checkout: Path) -> None:
+        """``--source`` is refused for every command as before, ``repo sync`` included."""
+        command = json.dumps("gh repo sync o/fork --source .")
         digest = _node_lib(f"g.commandFileDigest({command}, {json.dumps(str(checkout))})")
         assert "Git contents cannot be bound" in digest["reason"]
 

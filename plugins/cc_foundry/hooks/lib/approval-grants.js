@@ -3,7 +3,8 @@
 // PURPOSE
 //   A user's answer to an approval question can stand for later operations: the local Git
 //   grant (`git-approve` answered `Approve always`), a push token (`git-push` answered
-//   `Approve`) and a gh write token (`gh-write` answered `Approve`). One scope table
+//   `Approve`), a gh write token (`gh-write` answered `Approve`), a gh run token (`gh-run`
+//   answered `Approve`) and a gh api token (`gh-api` answered `Approve`). One scope table
 //   (SCOPES) drives every part: question header and option labels, the answer that records,
 //   what a record covers and never covers, the fields it must carry, single use and lifetime.
 //   This module holds the table, the record store in the git common dir, the PostToolUse
@@ -14,8 +15,8 @@
 //   shared/native-skill-contract.md §Approval records.
 //
 //   Every row is written (RECORD_BUILDERS). commit-guard.js reads the local Git grant, spends
-//   the push token and wipes both tokens at SessionStart and `/clear`; hooks/gh-write-guard.js
-//   spends the gh write token.
+//   the push tokens and wipes every token at SessionStart and `/clear`; hooks/gh-write-guard.js
+//   spends the gh write, gh run and gh api tokens.
 //
 // PUSH TOKEN — scope `push-once`: one non-force push of the approved branch at this HEAD
 //   The `git-push` question shows the user the push it asks about (the branch, target, what is
@@ -71,7 +72,26 @@
 //   stands beside it. `Decline` cancels only a pending approval for the same question in the same session.
 //   gh-write-guard.js spends the matching one
 //   (`spendToken`) only for a gh write whose whole Bash command, trimmed, equals `command` and whose
-//   files still digest to `files_sha256`.
+//   files still digest to `files_sha256`. A `gh-write` question naming a run command (see GH RUN TOKEN)
+//   records nothing and says to ask `gh-run`; one naming a `gh api` write says to ask `gh-api`.
+//
+// GH RUN TOKEN — scope `gh-run-once`: one dispatch or control of a CI run, `gh workflow run`, `gh run rerun` or
+//   `gh run cancel`. Same record shape, command rules, file binding, single use, 15 min lifetime and transcript
+//   proof as the gh write token, in its own record file and its own pending-approval slots. The split is by what
+//   the command does: a run action starts, repeats or stops CI compute and posts no text, so its question names
+//   the workflow and inputs, never a body. `gh workflow enable|disable` and `gh run delete` change repository
+//   state or history and stay `gh-write`. A `gh-run` question naming any other command records nothing.
+//   gh-write-guard.js picks the scope from the command it found: a run command needs this token, a `gh api` write
+//   the gh api token, every other gh write the gh write token, so no token covers another's commands.
+//
+// GH API TOKEN — scope `gh-api-once`: one `gh api` write. Same record shape, command rules, file binding, single
+//   use, 15 min lifetime and transcript proof as the gh write token, in its own record file and slots. `gh api`
+//   spans reads and writes (a method other than GET, `-f`/`-F` fields without an explicit GET, `--input`, a GraphQL
+//   mutation), so its own question names
+//   the endpoint, method and body; a read needs none and runs free. The scope follows the first command word:
+//   `ghScopeId` is the one classifier the guard and the writer share, `gh-run-once` before `gh-api-once` before
+//   `gh-write-once`. A `gh-write` or `gh-run` question naming an api command, and a `gh-api` question naming any
+//   other command, records nothing and says which question to ask.
 //
 // FILES — what a gh write reads from disk is bound to what the user approved
 //   `commandFileDigest` takes every word that may name a file gh reads, over-inclusive with no
@@ -158,7 +178,7 @@
 //   The guard is a pure function of the payload, so duplicate runs agree.
 //
 // SELF-GRANT GUARD — names, never contents
-//   Bash: a record file (any `*{git,push,gh-write}-approval.json`: Claude's, Codex's
+//   Bash: a record file (any `*{git,push,gh-write,gh-run,gh-api}-approval.json`: Claude's, Codex's
 //   `codex-git-approval.json` and the former `git-approval.json`) blocks only when it is named as
 //   a write target: the target of an output redirection (`>`, `>>`, `>|`, `&>`, `<>`), or an
 //   operand of a segment whose command is not an exact read verb, `rm` (deleting a record only
@@ -259,6 +279,12 @@ const PUSH_TOKEN_TTL_MS = 15 * 60 * 1000;
 // A resolve run asks once at its start and may push hours later (idle windows measured up to 11 h).
 const PUSH_RUN_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const GH_WRITE_TOKEN_TTL_MS = 15 * 60 * 1000;
+const GH_RUN_TOKEN_TTL_MS = 15 * 60 * 1000;
+const GH_API_TOKEN_TTL_MS = 15 * 60 * 1000;
+// Scope ids whose question names one plain gh command (`questionGhCommand`).
+const GH_COMMAND_SCOPES = new Set(["gh-write-once", "gh-run-once", "gh-api-once"]);
+// `<group> <verb>` of the gh commands the `gh-run` scope covers.
+const GH_RUN_COMMANDS = new Set(["workflow run", "run rerun", "run cancel"]);
 
 /**
  * Freeze a scope row and the arrays it holds.
@@ -351,6 +377,8 @@ const SCOPES = Object.freeze([
     ],
     neverCovers: [
       "any other command text",
+      "a CI run action (gh-run)",
+      "a gh api write with an unambiguous command word (gh-api)",
       "a second run",
       "a changed, new or removed file the command names",
       "a spawned agent's call",
@@ -362,6 +390,55 @@ const SCOPES = Object.freeze([
     ttlMs: GH_WRITE_TOKEN_TTL_MS,
     discloseFile: false,
   }),
+  frozenRow({
+    id: "gh-run-once",
+    header: "gh-run",
+    options: ["Approve", "Decline"],
+    recordAnswer: "Approve",
+    file: "claude-gh-run-approval.json",
+    covers: [
+      "one run of the exact gh workflow run, gh run rerun or gh run cancel command the question named — one gh " +
+        "invocation, no shell operator, expansion, glob or redirection — as the whole Bash command, with every file " +
+        "it names unchanged",
+    ],
+    neverCovers: [
+      "any other command text",
+      "any gh command that is not a workflow run, run rerun or run cancel",
+      "a second run",
+      "a changed, new or removed file the command names",
+      "a spawned agent's call",
+      "another project",
+    ],
+    revokeAnswer: "Decline",
+    fields: ["question_id", "command", "files_sha256", "expires_at"],
+    singleUse: true,
+    ttlMs: GH_RUN_TOKEN_TTL_MS,
+    discloseFile: false,
+  }),
+  frozenRow({
+    id: "gh-api-once",
+    header: "gh-api",
+    options: ["Approve", "Decline"],
+    recordAnswer: "Approve",
+    file: "claude-gh-api-approval.json",
+    covers: [
+      "one run of the exact gh api command the question named — one gh invocation, no shell operator, expansion, " +
+        "glob or redirection — as the whole Bash command, with every file it names unchanged",
+    ],
+    neverCovers: [
+      "any other command text",
+      "any gh command that is not gh api",
+      "a second run",
+      "a changed, new or removed file the command names",
+      "a spawned agent's call",
+      "another project",
+    ],
+    revokeAnswer: "Decline",
+    fields: ["question_id", "command", "files_sha256", "expires_at"],
+    singleUse: true,
+    ttlMs: GH_API_TOKEN_TTL_MS,
+    discloseFile: false,
+  }),
 ]);
 
 // Scope-specific fields the writer adds, per scope. Each builder returns `{fields}`, or `{reason}` when the answer
@@ -371,6 +448,8 @@ const RECORD_BUILDERS = Object.freeze({
   "push-once": pushTokenFields,
   "push-run": pushRunTokenFields,
   "gh-write-once": ghWriteTokenFields,
+  "gh-run-once": ghRunTokenFields,
+  "gh-api-once": ghApiTokenFields,
 });
 
 const GIT_TIMEOUT_MS = 5000;
@@ -1036,38 +1115,75 @@ function plainCharProblem(c, quote, wordStart) {
 }
 
 /**
+ * Options whose value is prose, never a path: a device or pipe named there is text, so it needs no binding refusal.
+ * Short letters that are a boolean flag in some subcommand (`-d` draft in `gh release create`, `-m` merge in
+ * `gh pr merge`) stay out: a word after one could be a release asset gh opens. So does `--comment`, boolean in
+ * `gh pr review` and a value only in `gh issue close`. Prose status never hides a derived path (`--body-file=F`),
+ * and a prose spelling right after another option (which may swallow it as a value) proves nothing.
+ */
+const PROSE_OPTIONS = new Set([
+  "--body",
+  "-b",
+  "--title",
+  "-t",
+  "--notes",
+  "-n",
+  "--description",
+  "--message",
+  "--subject",
+]);
+
+/**
  * The words of `args` that may name a file gh reads, over-inclusive: every operand, the value of a `--flag=value`,
- * the rest of a short cluster after `F`/`f` (`-Fbody.md`), the path after `@` in a `key=@path` field and the path
- * before `#` in a release asset `path#label`.
+ * every attached value of a short cluster (`-Fbody.md`, `-a/tmp/x`), the path after `=@` in a `key=@path` field
+ * (the first `=` splits a key that itself holds `@`), the path after any `@`, and the path before `#` in a release
+ * asset `path#label`.
  *
  * Even an option-shaped word may be the separate value of an option. Bind its state too, so newly added gh flags
  * and option values starting with `-` do not need a separate per-subcommand file-operand table.
  *
  * @param {string[]} args Words after `gh`.
- * @returns {string[]}
+ * @returns {{words: string[], prose: Set<string>}} The candidates, and those that occur only as the value of a prose
+ *   option (`--body`, `--title`), which the special-file refusal skips.
  */
 function fileCandidates(args) {
-  const found = new Set();
-  let operandsOnly = false;
+  const found = new Map();
+  const add = (word, prose) => {
+    if (word) found.set(word, found.has(word) ? found.get(word) && prose : prose);
+  };
+  let proseNext = false;
+  // The previous word is an option that may take this word as its value (gh's flag parser hands a value option the
+  // next word whatever it looks like), so this word may be no option and a prose spelling in it proves nothing.
+  // A `--` may end the options or be taken as such a value (`--template '--'`) and the spelling cannot tell the two
+  // apart, so no later word counts as prose and later option-shaped words keep being split into candidates.
+  let swallowable = false;
+  let sawEnd = false;
   for (const arg of args) {
-    const values = [arg];
-    if (!operandsOnly && arg.startsWith("-")) {
-      if (arg === "--") operandsOnly = true;
-      else if (arg.startsWith("--")) {
-        if (arg.includes("=")) values.push(arg.slice(arg.indexOf("=") + 1));
-      } else {
-        const at = arg.slice(1).search(/[Ff]/);
-        if (at >= 0) values.push(arg.slice(at + 2).replace(/^=/, ""));
-      }
+    const afterProseOption = proseNext;
+    proseNext = false;
+    const proseAllowed = !swallowable && !sawEnd;
+    // An option-shaped word is split for derived paths even right after a prose option: it is bound, never text.
+    const values = [[arg, afterProseOption && !arg.startsWith("-")]];
+    if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      if (eq >= 0) values.push([arg.slice(eq + 1), proseAllowed && PROSE_OPTIONS.has(arg.slice(0, eq))]);
+      else proseNext = proseAllowed && PROSE_OPTIONS.has(arg);
+    } else if (arg.startsWith("-")) {
+      const prose = proseAllowed && PROSE_OPTIONS.has(arg.slice(0, 2));
+      for (let i = 2; i < arg.length; i += 1) values.push([arg.slice(i).replace(/^=/, ""), prose && i === 2]);
+      proseNext = arg.length === 2 && prose;
     }
-    for (const value of values) {
-      found.add(value);
-      if (value.includes("@")) found.add(value.slice(value.indexOf("@") + 1));
-      if (value.includes("#")) found.add(value.slice(0, value.indexOf("#")));
+    sawEnd = sawEnd || arg === "--";
+    swallowable = arg.startsWith("-") && !arg.includes("=");
+    for (const [value, prose] of values) {
+      add(value, prose);
+      const eq = value.indexOf("=");
+      if (eq >= 0 && value[eq + 1] === "@") add(value.slice(eq + 2), prose);
+      if (value.includes("@")) add(value.slice(value.indexOf("@") + 1), prose);
+      if (value.includes("#")) add(value.slice(0, value.indexOf("#")), prose);
     }
   }
-  found.delete("");
-  return [...found];
+  return { words: [...found.keys()], prose: new Set([...found].filter(([, prose]) => prose).map(([word]) => word)) };
 }
 
 /**
@@ -1080,8 +1196,10 @@ function fileCandidates(args) {
 function fileSha256(file, budget) {
   const hash = crypto.createHash("sha256");
   const buffer = Buffer.alloc(FILE_HASH_CHUNK_BYTES);
-  const fd = fs.openSync(file, "r");
+  // O_NONBLOCK: a path swapped for a pipe since its stat must not hang the hook, since a timed-out hook does not block.
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
   try {
+    if (!fs.fstatSync(fd).isFile()) throw Object.assign(new Error("not a regular file"), { code: "ENOTREG" });
     let read = fs.readSync(fd, buffer, 0, buffer.length, null);
     while (read > 0) {
       budget.left -= read;
@@ -1139,7 +1257,7 @@ function fileState(found, budget) {
     const hex = fileSha256(found.full, budget);
     return hex === null ? null : `sha256:${hex}`;
   } catch (err) {
-    return `unreadable:${err.code || "error"}`;
+    return err.code === "ENOTREG" ? "swapped" : `unreadable:${err.code || "error"}`;
   }
 }
 
@@ -1159,14 +1277,20 @@ function commandFileDigest(command, cwd) {
   const words = plainCommandWords(text);
   if (words.reason) return words;
   const args = words.words.slice(1);
-  const endOfOptions = args.indexOf("--");
-  const options = endOfOptions < 0 ? args : args.slice(0, endOfOptions);
-  if (options.some((arg) => /^--source(?:=|$)/.test(arg))) {
+  // Every word is scanned, after a `--` too (a value option may have taken it as its value, so gh can still read a
+  // later option), and a `repo` command also reads the short `-s` (alone or after boolean `-c`). The command word is
+  // read from gh's own positional words, under either reading of an unknown flag: a value that spells `repo` is no
+  // command (`gh pr merge 1 -s --subject repo`). `create` has the alias `new`, so no subcommand but `sync` is named:
+  // `gh repo sync -s` takes a source repository on GitHub, not a checkout. `gh pr merge -s` (squash) stays admissible.
+  const repoCommand = ghPositionalReadings(args).some(
+    (positional) => positional[0] === "repo" && positional[1] !== "sync",
+  );
+  if (args.some((arg) => /^--source(?:=|$)/.test(arg) || (repoCommand && /^-c*s/.test(arg)))) {
     return {
       reason: "the approved command names a source checkout whose Git contents cannot be bound; publish separately",
     };
   }
-  const candidates = fileCandidates(args);
+  const { words: candidates, prose } = fileCandidates(args);
   if (candidates.includes(STDIN_OPERAND)) {
     return { reason: "the approved command reads standard input, which the question cannot show; pass a file" };
   }
@@ -1175,12 +1299,25 @@ function commandFileDigest(command, cwd) {
   if (found.some(([, entry]) => entry.state === null)) {
     return { reason: "the approved command contains an ambiguous Windows path; use a fully qualified path" };
   }
+  // A pipe or device yields different bytes at each read, so the digest could not bind what gh reads. A word that
+  // is only the value of a prose option (`--body /dev/null`) is text; it stays bound by its state.
+  const unbindable = found.find(
+    ([word, entry]) => entry.stat && !entry.stat.isFile() && !entry.stat.isDirectory() && !prose.has(word),
+  );
+  if (unbindable) {
+    return {
+      reason: `the approved command names ${unbindable[0]}, which is no regular file whose content can be bound`,
+    };
+  }
   // Sizes first, nothing read yet: hashing past the hook timeout would let the call through (a timed-out
   // PreToolUse hook does not block), so an oversized command is refused before its first byte.
   const bytes = found.reduce((sum, [, entry]) => sum + (entry.stat && entry.stat.isFile() ? entry.stat.size : 0), 0);
   const budget = { left: FILE_DIGEST_MAX_BYTES };
   const lines = bytes > budget.left ? null : found.map(([candidate, entry]) => [candidate, fileState(entry, budget)]);
   if (lines === null || lines.some(([, state]) => state === null)) return { reason: TOO_LARGE_REASON };
+  const swapped = lines.find(([, state]) => state === "swapped");
+  if (swapped)
+    return { reason: `the approved command names ${swapped[0]}, which changed to no regular file while it was read` };
   const states = lines.map(([candidate, state]) => `${candidate}\0${state}\n`).sort();
   return { digest: crypto.createHash("sha256").update(states.join("")).digest("hex") };
 }
@@ -1194,14 +1331,169 @@ function commandFileDigest(command, cwd) {
  * @returns {{fields: object}|{reason: string}}
  */
 function ghWriteTokenFields(data, verdict, { now }) {
+  return ghScopedTokenFields("gh-write-once", GH_WRITE_TOKEN_TTL_MS, data, verdict, now);
+}
+
+/**
+ * The gh run token's own fields for an approved `gh-run` question (a RECORD_BUILDERS entry).
+ *
+ * @param {object} data Parsed hook payload: `tool_use_id` names the approving call, `cwd` resolves file operands.
+ * @param {{question: string}} verdict The write verdict, holding the question text the user answered.
+ * @param {{now: Date}} options Creation time.
+ * @returns {{fields: object}|{reason: string}}
+ */
+function ghRunTokenFields(data, verdict, { now }) {
+  return ghScopedTokenFields("gh-run-once", GH_RUN_TOKEN_TTL_MS, data, verdict, now);
+}
+
+/**
+ * The gh api token's own fields for an approved `gh-api` question (a RECORD_BUILDERS entry).
+ *
+ * @param {object} data Parsed hook payload: `tool_use_id` names the approving call, `cwd` resolves file operands.
+ * @param {{question: string}} verdict The write verdict, holding the question text the user answered.
+ * @param {{now: Date}} options Creation time.
+ * @returns {{fields: object}|{reason: string}}
+ */
+function ghApiTokenFields(data, verdict, { now }) {
+  return ghScopedTokenFields("gh-api-once", GH_API_TOKEN_TTL_MS, data, verdict, now);
+}
+
+// What each refusal tells the model to do, by the scope its question asked and the scope the command belongs to.
+const GH_SCOPE_REFUSALS = Object.freeze({
+  "gh-write-once": {
+    "gh-run-once": "the command runs or stops a CI run; ask it with a `gh-run` question, not `gh-write`",
+    "gh-api-once":
+      "the command is a `gh api` call; a write asks with a `gh-api` question, not `gh-write`, and a read needs no question",
+  },
+  "gh-run-once": {
+    "gh-write-once":
+      "the command is not `gh workflow run`, `gh run rerun` or `gh run cancel`: another gh write asks with a `gh-write` question, a read needs no question and a force update has no approval",
+    "gh-api-once":
+      "the command is a `gh api` call; a write asks with a `gh-api` question, not `gh-run`, and a read needs no question",
+  },
+  "gh-api-once": {
+    "gh-write-once":
+      "the command does not start with `gh api` as its command word (a flag before `api` that may take a value leaves it under `gh-write`; put every flag after `api`): another gh write asks with a `gh-write` question, a read needs no question and a force update has no approval",
+    "gh-run-once": "the command runs or stops a CI run; ask it with a `gh-run` question, not `gh-api`",
+  },
+});
+
+/**
+ * The token fields for a question under scope `scopeId`, refusing a command that belongs to another gh scope.
+ *
+ * @param {string} scopeId One of GH_COMMAND_SCOPES.
+ * @param {number} ttlMs Token lifetime.
+ * @param {object} data Parsed hook payload.
+ * @param {{question: string}} verdict The write verdict.
+ * @param {Date} now Creation time.
+ * @returns {{fields: object}|{reason: string}}
+ */
+function ghScopedTokenFields(scopeId, ttlMs, data, verdict, now) {
   const named = questionGhCommand(verdict.question);
   if (named.reason) return named;
-  const files = commandFileDigest(named.command, data.cwd);
+  const actual = ghCommandScopeId(named.command);
+  if (actual !== scopeId) return { reason: GH_SCOPE_REFUSALS[scopeId][actual] };
+  return ghCommandTokenFields(data, named.command, ttlMs, now);
+}
+
+/**
+ * The fields every gh token holds for one approved command.
+ *
+ * @param {object} data Parsed hook payload.
+ * @param {string} command The one plain gh command the question named.
+ * @param {number} ttlMs Token lifetime.
+ * @param {Date} now Creation time.
+ * @returns {{fields: object}|{reason: string}}
+ */
+function ghCommandTokenFields(data, command, ttlMs, now) {
+  const files = commandFileDigest(command, data.cwd);
   if (files.reason) return files;
-  const expires = new Date(now.getTime() + GH_WRITE_TOKEN_TTL_MS).toISOString();
+  const expires = new Date(now.getTime() + ttlMs).toISOString();
   return {
-    fields: { question_id: data.tool_use_id, command: named.command, files_sha256: files.digest, expires_at: expires },
+    fields: { question_id: data.tool_use_id, command, files_sha256: files.digest, expires_at: expires },
   };
+}
+
+/**
+ * The first two words of a gh invocation that are no flag, lower-cased, under both readings of an unknown flag: it
+ * stands alone, or takes the next word as its value (`-R`/`--repo` always do; gh follows the second reading). Words
+ * after `--` are positional.
+ *
+ * @param {string[]} args The words after the program word.
+ * @returns {string[][]} One list of at most two words per reading, bare reading first.
+ */
+function ghPositionalReadings(args) {
+  return [false, true].map((unknownTakesValue) => {
+    const positional = [];
+    for (let i = 0; i < args.length && positional.length < 2; i += 1) {
+      const arg = args[i];
+      if (arg === "--") {
+        positional.push(...args.slice(i + 1, i + 3 - positional.length).map((word) => word.toLowerCase()));
+        break;
+      }
+      if (arg.length > 1 && arg.startsWith("-")) {
+        // A flag takes the next word only when written alone: `--flag` or `-f`, never `--flag=v` or a cluster.
+        const bare = arg.startsWith("--") ? !arg.includes("=") : arg.length === 2;
+        if (bare && (arg === "-R" || arg === "--repo" || unknownTakesValue)) i += 1;
+      } else {
+        positional.push(arg.toLowerCase());
+      }
+    }
+    return positional;
+  });
+}
+
+/**
+ * The `gh-write-guard.js` reason (`gh workflow run`, `gh run rerun`, `gh run cancel`) of a gh invocation that is a CI
+ * run action, or null. Either reading naming a run action makes the invocation one: gh follows the value-taking
+ * reading, so a flag value equal to a sibling verb must not hide the run action.
+ *
+ * @param {string[]} args The words after the program word.
+ * @returns {string|null}
+ */
+function ghRunReason(args) {
+  for (const positional of ghPositionalReadings(args)) {
+    // Exactly a group word and a verb word: one quoted word holding a space (`gh "workflow run"`) is no command.
+    if (positional.length === 2 && GH_RUN_COMMANDS.has(positional.join(" "))) return `gh ${positional.join(" ")}`;
+  }
+  return null;
+}
+
+/**
+ * The approval scope id (`gh-run-once`, `gh-api-once` or `gh-write-once`) a gh invocation belongs to. The one place
+ * that decides the scope: the guard asks it for the invocation it blocks and the writer for every approved command,
+ * so the two never disagree. A run action wins; `gh api` counts only when both readings of an unknown flag make `api`
+ * the command word, so an ambiguous spelling keeps the scope it had at `HEAD`, `gh-write-once`.
+ *
+ * @param {string[]} args The words after the program word.
+ * @returns {string}
+ */
+function ghScopeId(args) {
+  if (ghRunReason(args) !== null) return "gh-run-once";
+  const readings = ghPositionalReadings(args);
+  return readings.every((positional) => positional[0] === "api") ? "gh-api-once" : "gh-write-once";
+}
+
+/**
+ * The approval scope id of one approved plain gh command by `ghScopeId`; a command whose words cannot be read belongs
+ * to `gh-write-once`.
+ *
+ * @param {string} command One plain gh command, trimmed.
+ * @returns {string}
+ */
+function ghCommandScopeId(command) {
+  const parsed = plainCommandWords(command);
+  return parsed.words ? ghScopeId(parsed.words.slice(1)) : "gh-write-once";
+}
+
+/**
+ * True when an approved plain gh command is a CI run action (`gh workflow run`, `gh run rerun|cancel`).
+ *
+ * @param {string} command One plain gh command, trimmed.
+ * @returns {boolean}
+ */
+function isGhRunCommand(command) {
+  return ghCommandScopeId(command) === "gh-run-once";
 }
 
 // ── Records ───────────────────────────────────────────────────────────────────
@@ -1855,7 +2147,7 @@ function pushOrigin(dir) {
 function recordedMessage(row, record, target) {
   const written = `approval record recorded at ${target} (${RECORD_FAMILY} version ${RECORD_VERSION}, scope ${row.id}). `;
   const never = `never covered: ${row.neverCovers.join(", ")}. Revoke: ${revokeCommand(row)}.`;
-  if (row.id === "gh-write-once") {
+  if (GH_COMMAND_SCOPES.has(row.id)) {
     return (
       `${written}The gh command the question named may run once, until ${record.expires_at}, as the whole Bash ` +
       `command exactly as approved, from this project, while every file it names holds what it holds now; other ` +
@@ -2248,8 +2540,11 @@ function approvalProofProblem(row, record, { transcriptPath, now, checkout }) {
   if (!(at <= now.getTime() + ANSWER_CLOCK_SKEW_MS && now.getTime() - at <= row.ttlMs)) {
     return "the approving answer is older than the approval lifetime, or undated";
   }
-  if (row.id === "gh-write-once" && questionGhCommand(record.question).command !== record.command) {
+  if (GH_COMMAND_SCOPES.has(row.id) && questionGhCommand(record.question).command !== record.command) {
     return "the approving question names another command than the token";
+  }
+  if (GH_COMMAND_SCOPES.has(row.id) && ghCommandScopeId(record.command) !== row.id) {
+    return "the approving question names a command this scope's token does not cover";
   }
   if (row.id === "push-once" && !record.question.includes(record.branch)) {
     return "the approving question does not name the token's branch";
@@ -3655,6 +3950,10 @@ module.exports = {
   gitHead,
   holdsClaim,
   isAncestor,
+  isGhRunCommand,
+  ghCommandScopeId,
+  ghRunReason,
+  ghScopeId,
   questionPushRun,
   questionScope,
   recordAnswers,

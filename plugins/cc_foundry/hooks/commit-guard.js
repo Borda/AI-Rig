@@ -163,10 +163,10 @@
 //   worktree of the project is checked against its own branch and HEAD. The shape checks read text: a repeat or second push
 //   assembled at run time (an alias or function defined elsewhere, `eval "$X"`)
 //   is beyond them, and a commit message naming git push beside a real push
-//   reads as a second push (a false block only). SessionStart wipes pending
-//   tokens per project, not per session: a second session started in the same
-//   project clears the first session's pending push and gh write approvals
-//   (fail closed: that session asks again).
+//   reads as a second push (a false block only). SessionStart wipes the new
+//   session's own pending push, gh write, gh run and gh api tokens in the
+//   project's common dir; a token of another session stays and is spendable only
+//   with that session's transcript proof.
 //
 // HOW IT WORKS
 //   1. PreToolUse(Bash): acts only on commands holding a `git push`,
@@ -176,11 +176,11 @@
 //      lookup); a dry run passes; a push outside the approved branch's push
 //      exits 2 with the by-hand advice; otherwise spends a matching push token
 //      or exits 2 with the git-push question advice.
-//   2. SessionStart: deletes the push token and the gh write token (with their
+//   2. SessionStart: deletes the push, push-run, gh write, gh run and gh api tokens (with their
 //      spent claims, lib/approval-grants.js `removeRecord`), so prior-session
 //      approval never carries over, and this repository's leftover
 //      /tmp/claude-push-auth-<repo-slug>-* sentinels of the former mechanism.
-//   3. UserPromptSubmit: /clear → deletes both tokens with their claims.
+//   3. UserPromptSubmit: /clear → deletes the same five tokens with their claims.
 //
 // EXIT CODES
 //   0  Allow (a matching push token was spent, a dry run, or command isn't a
@@ -237,6 +237,8 @@ const LOCAL_GIT_SCOPE = "local-git-non-destructive";
 const PUSH_SCOPE = "push-once";
 const PUSH_RUN_SCOPE = "push-run";
 const GH_WRITE_SCOPE = "gh-write-once";
+const GH_RUN_SCOPE = "gh-run-once";
+const GH_API_SCOPE = "gh-api-once";
 
 // The lexer's coarse operator split (lib/shell-git.js `coarseSegments`): an operator inside quotes
 // only adds a segment, which can only add a count.
@@ -478,7 +480,7 @@ function wipeLegacySentinels(cwd) {
 /** Clean up the owning session's pending and spent tokens in the common dir. */
 function wipeTokens({ cwd, session_id: sessionId }) {
   const grants = loadGrants();
-  for (const scope of [PUSH_SCOPE, PUSH_RUN_SCOPE, GH_WRITE_SCOPE]) {
+  for (const scope of [PUSH_SCOPE, PUSH_RUN_SCOPE, GH_WRITE_SCOPE, GH_RUN_SCOPE, GH_API_SCOPE]) {
     try {
       if (grants) grants.removeRecord(scope, { cwd, sessionId });
     } catch {}

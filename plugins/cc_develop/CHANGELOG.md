@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.54.0
+
+- `/develop:review` flags a break of the released public API (a removed, renamed, moved or incompatibly changed public module, function, class, method, parameter, default or return shape from the latest published release; single-`_` names are private unless a documented subclass hook) with no warning alias or migration path as HIGH and blocking, rated no better than 3 (Major revision). A removed, renamed or moved export now also fires the architecture reviewer, and the report states the SemVer major (minor while 0.x) it implies.
+
 ## 0.53.0
 
 - `/develop:review` reports confidence from named coverage gaps.

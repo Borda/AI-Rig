@@ -65,6 +65,15 @@ COVERED_READS = [
         '{ repository(owner: $owner, name: "r") { pullRequest(number: $number) { title } } }\'',
         id="graphql-variables",
     ),
+    pytest.param(
+        "gh api graphql -F owner='{owner}' -F name='{repo}' -f query='query($owner: String!, $name: String!) "
+        "{ repository(owner: $owner, name: $name) { id } }'",
+        id="graphql-placeholder-variables",
+    ),
+    pytest.param(
+        'gh api graphql -f query=\'query { repository(owner: "{owner}", name: "{repo}") { id } }\'',
+        id="graphql-raw-field-literal-placeholders",
+    ),
     pytest.param("gh pr view 1 && gh pr diff 1", id="and-list"),
     pytest.param("gh pr view 1\ngh issue view 2", id="newline-list"),
     pytest.param("gh pr view 1 2>/dev/null", id="stderr-null"),
@@ -294,6 +303,17 @@ _NOT_COVERED_GENERAL = [
     pytest.param("gh api graphql -f query='subscription { a }'", "not-a-read", id="graphql-subscription"),
     pytest.param("gh api graphql -f query='{ a }' -f Query='mutation { b }'", "not-a-read", id="graphql-twice"),
     pytest.param("gh api graphql -F query=@q.graphql", "not-a-read", id="graphql-query-file"),
+    pytest.param("gh api graphql -F 'query={branch}{__typename}'", "not-a-read", id="graphql-typed-query-branch"),
+    pytest.param("gh api graphql --field 'query=query { :owner }'", "not-a-read", id="graphql-typed-query-colon"),
+    pytest.param("gh api graphql -F 'query={owner}{__typename}'", "not-a-read", id="graphql-typed-query-owner"),
+    pytest.param("gh api graphql -F 'query={repo}{__typename}'", "not-a-read", id="graphql-typed-query-repo"),
+    pytest.param("gh api graphql -F 'query=query { :repo }'", "not-a-read", id="graphql-typed-query-colon-repo"),
+    pytest.param("gh api graphql -F 'query=query { :branch }'", "not-a-read", id="graphql-typed-query-colon-branch"),
+    pytest.param(
+        'gh api graphql -F \'query=query { repository(owner: "{owner}", name: "x") { id } }\'',
+        "not-a-read",
+        id="graphql-typed-query-placeholder-in-string",
+    ),
     pytest.param("gh api graphql -f query='{ a }' -F n=@-", "not-a-read", id="graphql-field-stdin"),
     pytest.param("gh api graphql -f 'a[]=1' -f query='{ a }'", "not-a-read", id="graphql-nested-key"),
     pytest.param("gh api graphql", "not-a-read", id="graphql-no-query"),

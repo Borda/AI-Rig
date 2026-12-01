@@ -33,7 +33,7 @@ if str(_TESTS_DIR) not in sys.path:
 _BIN_DIR = _TESTS_DIR.parent / "bin"
 _HOOKS_DIR = _TESTS_DIR.parent / "hooks"
 _APPROVAL_LIB = _HOOKS_DIR / "lib" / "approval-grants.js"
-#: Option labels of the single-use token questions (``git-push``, ``gh-write``).
+#: Option labels of the single-use token questions (``git-push``, ``gh-write``, ``gh-run``, ``gh-api``).
 _TOKEN_OPTIONS = ("Approve", "Decline")
 
 from _hook_env import _hook_state_base, _session_transcript  # noqa: E402  (sys.path set above)
@@ -272,22 +272,94 @@ def _gh_write_token() -> Callable[..., Path]:
 
     def _write(repo: Path, approved: str = "gh pr create --title fix --body-file body.md", **overrides: object) -> Path:
         """Write the token approving the command ``approved`` in ``repo`` and return its path."""
-        now = datetime.now(timezone.utc)
-        question = overrides.get("question", f"Open the PR: `{approved}`?")
-        record = {
-            "version": 1,
-            "scope": "gh-write-once",
-            "created_at": _iso(now),
-            "question": question,
-            "answer": "Approve",
-            "question_id": _record_answer(repo, "gh-write", question),
-            "command": approved,
-            "files_sha256": _file_digest(approved, repo),
-            "expires_at": _iso(now + timedelta(minutes=15)),
-            **overrides,
-        }
-        token = repo / ".git" / "claude-gh-write-approval.json"
-        token.write_text(json.dumps(record) + "\n", encoding="utf-8", newline="\n")
-        return token
+        return _write_gh_token(repo, approved, "gh-write", "Open the PR", overrides)
 
     return _write
+
+
+@pytest.fixture(name="gh_run_token")
+def _gh_run_token() -> Callable[..., Path]:
+    """Return a callable writing a gh run token into a main checkout's git common dir, ``<repo>/.git``.
+
+    Shaped as ``approval-guard.js`` records the user's ``Approve`` to the ``gh-run`` question for a CI run action (``gh
+    workflow run``, ``gh run rerun``, ``gh run cancel``): the same fields as the gh write token under scope ``gh-run-
+    once`` in ``claude-gh-run-approval.json``. ``overrides`` replace any field, ``command`` included.
+    """
+
+    def _write(repo: Path, approved: str = "gh workflow run ci.yml", **overrides: object) -> Path:
+        """Write the token approving the run action ``approved`` in ``repo`` and return its path."""
+        return _write_gh_token(repo, approved, "gh-run", "Dispatch the run", overrides)
+
+    return _write
+
+
+@pytest.fixture(name="gh_api_token")
+def _gh_api_token() -> Callable[..., Path]:
+    """Return a callable writing a gh api token into a main checkout's git common dir, ``<repo>/.git``.
+
+    Shaped as ``approval-guard.js`` records the user's ``Approve`` to the ``gh-api`` question for a ``gh api`` write:
+    the same fields as the gh write token under scope ``gh-api-once`` in ``claude-gh-api-approval.json``. ``overrides``
+    replace any field, ``command`` included.
+    """
+
+    def _write(repo: Path, approved: str = "gh api repos/o/r/issues -f title=x", **overrides: object) -> Path:
+        """Write the token approving the api write ``approved`` in ``repo`` and return its path."""
+        return _write_gh_token(repo, approved, "gh-api", "Call the API", overrides)
+
+    return _write
+
+
+@pytest.fixture(name="gh_token")
+def _gh_token(
+    gh_write_token: Callable[..., Path], gh_run_token: Callable[..., Path], gh_api_token: Callable[..., Path]
+) -> Callable[..., Path]:
+    """Return a callable writing the token of the scope a ``gh`` command belongs to, as the shared classifier says.
+
+    For parametrized cases that mix scopes; a case about one scope's boundary uses that scope's own fixture instead.
+    """
+    writers = {"gh-write-once": gh_write_token, "gh-run-once": gh_run_token, "gh-api-once": gh_api_token}
+
+    def _write(repo: Path, approved: str, **overrides: object) -> Path:
+        """Write the token of the scope ``approved`` belongs to in ``repo`` and return its path."""
+        return writers[_command_scope_id(approved)](repo, approved, **overrides)
+
+    return _write
+
+
+@pytest.fixture(name="command_scope_id")
+def _command_scope_id_fixture() -> Callable[[str], str]:
+    """Return the function that names the approval scope id the shared classifier assigns to a gh command."""
+    return _command_scope_id
+
+
+def _command_scope_id(command: str) -> str:
+    """Return the approval scope id the library assigns to the gh ``command``: the classifier both gates share."""
+    script = (
+        f"const g = require({json.dumps(str(_APPROVAL_LIB))});"
+        "process.stdout.write(g.ghCommandScopeId(process.argv[1]));"
+    )
+    proc = subprocess.run(
+        ["node", "-e", script, command], capture_output=True, encoding="utf-8", check=True, timeout=15
+    )
+    return proc.stdout
+
+
+def _write_gh_token(repo: Path, approved: str, header: str, lead: str, overrides: dict) -> Path:
+    """Write the gh token of question ``header`` (``gh-write``, ``gh-run`` or ``gh-api``) approving ``approved``."""
+    now = datetime.now(timezone.utc)
+    question = overrides.get("question", f"{lead}: `{approved}`?")
+    record = {
+        "version": 1,
+        "scope": f"{header}-once",
+        "created_at": _iso(now),
+        "question": question,
+        "answer": "Approve",
+        "question_id": _record_answer(repo, header, question),
+        "command": approved,
+        "files_sha256": _file_digest(approved, repo),
+        "expires_at": _iso(now + timedelta(minutes=15)),
+        **overrides,
+    }
+    token = repo / ".git" / f"claude-{header}-approval.json"
+    token.write_text(json.dumps(record) + "\n", encoding="utf-8", newline="\n")
+    return token

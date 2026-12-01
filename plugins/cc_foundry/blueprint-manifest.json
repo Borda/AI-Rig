@@ -4248,7 +4248,7 @@
     },
     "d50ac0ab1a42a0d7dd276f152022712dcfdfe7f0e0ac2aa93e9e232ea1d3dee8": {
       "kind": "block",
-      "src": "rules/public-github.md:26"
+      "src": "rules/public-github.md:44"
     },
     "d527493285b7670c34ba7116d8a9cac83519a14b76a4a68a48e3d929bb8771d4": {
       "kind": "command",
@@ -5037,6 +5037,6 @@
       "src": "skills/audit/templates/checks-skills-sweep.md:33"
     }
   },
-  "plugin": "cc_foundry@0.86.1",
+  "plugin": "cc_foundry@0.87.0",
   "schema": 2
 }

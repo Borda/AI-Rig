@@ -16,6 +16,9 @@ import {
   type DelegationRecordInput,
 } from "../../../src/delegation-ledger.ts"
 
+// NTFS has no POSIX owner-only mode; Node reports 0o666 for any writable file there.
+const PRIVATE_MODE = process.platform === "win32" ? 0o666 : 0o600
+
 const dirs: string[] = []
 function tempRoot(): string {
   const dir = mkdtempSync(join(tmpdir(), "rig-ledger-"))
@@ -56,7 +59,7 @@ describe("append integrity and privacy", () => {
     appendDelegationRecord(root, record({ delegation_id: "d2" }))
     const second = readFileSync(ledgerPath(root), "utf8")
     expect(second.startsWith(first)).toBe(true)
-    expect(statSync(ledgerPath(root)).mode & 0o777).toBe(0o600)
+    expect(statSync(ledgerPath(root)).mode & 0o777).toBe(PRIVATE_MODE)
   })
 
   it("caps the summary but keeps the report untruncated", () => {
@@ -71,7 +74,7 @@ describe("append integrity and privacy", () => {
     expect(stored.length).toBeGreaterThan(5000)
     expect(stored).toContain("tail-marker")
     expect(stored).not.toContain("ghp_")
-    expect(statSync(path).mode & 0o777).toBe(0o600)
+    expect(statSync(path).mode & 0o777).toBe(PRIVATE_MODE)
   })
 
   it("report write never overwrites (wx) and rejects id traversal", () => {

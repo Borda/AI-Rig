@@ -56,13 +56,14 @@ Anchoring:
         --out FILE
     contributor_run_integrity.py verify --snapshot FILE --expect SHA256
     contributor_run_integrity.py restart-inspected --snapshot FILE --expect SHA256 --inspected-sha256 OBSERVED
-        --out NEW_SIBLING
+        --out NEW_SIBLING [--slot EXCLUSIVE_SLOT --owner RUN_ID]
     contributor_run_integrity.py restart-ref-fast-forward --snapshot FILE --expect SHA256 --branch NAME
         --old-oid ORIGINAL --new-oid VERIFIED_UPSTREAM_TIP --out NEW_SIBLING --slot EXCLUSIVE_SLOT --owner RUN_ID
 
     On eligible ignored-file drift in one checkout, ordinary verification also prints an observed_sha256.
     After inspection, the parent supplies that value to restart-inspected. The helper repeats verification and
     records a new interval only if the same original baseline and inspected fingerprints still match.
+    With a retained exclusive claim it verifies under that claim and reactivates a held claim in place.
 
     Terminal review cleanup alone uses ``verify-cleanup-retry`` when its parent retained the exact witness OID
     immediately before a previous publication was interrupted. It compares all original fingerprints, accounting
@@ -115,6 +116,7 @@ import stat
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
@@ -797,7 +799,7 @@ def _ignored_changes(before: _IgnoredIndex, after: _IgnoredIndex) -> dict[str, o
 
 def verify(snapshot_file: str, expect: str) -> int:
     """Recompute the recorded fingerprints; return 3 with the changed labels when any differ or became unreadable."""
-    return _verify_snapshot(snapshot_file, expect, None)
+    return _print_verification(snapshot_file, expect, None)
 
 
 def _detached_review(body: dict[str, object]) -> bool:
@@ -926,20 +928,55 @@ def _changed_labels(
     return changed, unreadable
 
 
-def _restart_ref_fast_forward(snapshot_file: str, expect: str, advance: _RefAdvance) -> int:
-    """Seal the next interval under the same exclusive claim only after independently checking the old interval."""
+def _recovery_claim(common: Path, slot: Path, owner: str) -> AbstractContextManager[None]:
+    """Load the scheduler only for recovery, including when the CLI runs with Python isolation."""
     sys.pycache_prefix = str(Path(__file__).resolve())
     if str(Path(__file__).resolve().parent) not in sys.path:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
     from review_checkout_slot import recovery_claim
 
+    return recovery_claim(common, slot, owner)
+
+
+def _inspection_common(body: dict[str, object]) -> str:
+    """Identify the repository-wide slot for the inspected observation."""
+    dirs = dict(body["dirs"])  # type: ignore[arg-type]
+    slot_dirs = dirs["repo"] if _detached_review(body) else dirs["main"] or dirs["repo"]
+    return slot_dirs["common"]
+
+
+def _restart_inspected(
+    snapshot_file: str, expect: str, observed: str, out: str, slot: Path | None, owner: str | None
+) -> int:
+    """Verify the inspected observation while preserving any exclusive claim supplied by its owner."""
+    if (slot is None) != (owner is None):
+        raise IntegrityError("inspected restart requires both --slot and --owner together", 2)
+    body = _load(snapshot_file, expect)
+    try:
+        claim = (
+            _recovery_claim(Path(_inspection_common(body)), slot, owner)
+            if slot and owner is not None
+            else nullcontext()
+        )
+        with claim:
+            result = _verify_snapshot(body, snapshot_file, expect, None, restart=(observed, out))
+    except (OSError, ValueError) as exc:
+        raise IntegrityError(f"could not recover exclusive claim: {exc}", 3) from exc
+    if slot is not None:
+        result.update(status="restarted", slot=str(slot), owner=owner)
+    print(json.dumps(result))
+    return 0
+
+
+def _restart_ref_fast_forward(snapshot_file: str, expect: str, advance: _RefAdvance) -> int:
+    """Seal the next interval under the same exclusive claim only after independently checking the old interval."""
     body = _load(snapshot_file, expect)
     dirs = dict(body["dirs"])  # type: ignore[arg-type]
     common = Path(dirs["repo"]["common"])
     if body["schema"] not in (3, 4, SCHEMA) or (dirs["main"] and Path(dirs["main"]["common"]) != common):
         raise IntegrityError("recovery requires a supported baseline in the same repository", 3)
     try:
-        with recovery_claim(common, advance.slot, advance.owner):
+        with _recovery_claim(common, advance.slot, advance.owner):
             details: dict[str, _IgnoredIndex] = {}
             before, after = dict(body["marks"]), fingerprint(body, details)  # type: ignore[arg-type]
             changed, unreadable = _changed_labels(body, before, after)
@@ -969,14 +1006,14 @@ def _restart_ref_fast_forward(snapshot_file: str, expect: str, advance: _RefAdva
 
 
 def _verify_snapshot(
+    body: dict[str, object],
     snapshot_file: str,
     expect: str,
     published_witness: tuple[str, str] | None,
     *,
     restart: tuple[str, str] | None = None,
-) -> int:
-    """Compare against the original external digest, retaining all ordinary checks during cleanup recovery."""
-    body = _load(snapshot_file, expect)
+) -> dict[str, object]:
+    """Measure the original interval and return the verification or newly sealed restart receipt."""
     details: dict[str, _IgnoredIndex] = {}
     before, after = dict(body["marks"]), fingerprint(body, details, published_witness=published_witness)  # type: ignore[arg-type]
     changed, unreadable = _changed_labels(body, before, after)
@@ -1017,16 +1054,13 @@ def _verify_snapshot(
         digest = _canonical(successor)
         observed = _canonical({"original_sha256": expect, "successor_sha256": digest})
         result["observed_sha256"] = observed
-        dirs = dict(body["dirs"])  # type: ignore[arg-type]
-        slot_dirs = dirs["repo"] if _detached_review(body) else dirs["main"] or dirs["repo"]
-        result["git_common_dir"] = slot_dirs["common"]
+        result["git_common_dir"] = _inspection_common(body)
         if restart is not None:
             inspected, out = restart
             if inspected != observed:
                 raise IntegrityError("current fingerprints differ from the inspected observation", 3)
             _write_successor(snapshot_file, out, successor)
-            print(json.dumps({"ok": True, "recorded": len(after), "sha256": digest}))
-            return 0
+            return {"ok": True, "recorded": len(after), "sha256": digest}
     if restart is not None:
         print(json.dumps(result | {"ok": False}))
         raise IntegrityError("restart requires an eligible, readable ignored-file change in exactly one checkout", 3)
@@ -1050,8 +1084,14 @@ def _verify_snapshot(
                 "shared Git state, the invoking checkout and any affected external targets."
             )
         print(message, file=sys.stderr)
+    return result
+
+
+def _print_verification(snapshot_file: str, expect: str, published_witness: tuple[str, str] | None) -> int:
+    """Print an ordinary or terminal cleanup verification and return its status."""
+    result = _verify_snapshot(_load(snapshot_file, expect), snapshot_file, expect, published_witness)
     print(json.dumps(result))
-    return 3 if changed else 0
+    return 0 if result["ok"] else 3
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1072,6 +1112,8 @@ def _parser() -> argparse.ArgumentParser:
     restart = sub.add_parser("restart-inspected", help="Start a new interval from the exact inspected observation.")
     restart.add_argument("--inspected-sha256", required=True)
     restart.add_argument("--out", required=True)
+    restart.add_argument("--slot", type=Path)
+    restart.add_argument("--owner")
     advance = sub.add_parser("restart-ref-fast-forward", help="Recover a verified upstream branch fast-forward.")
     for option in ("branch", "old-oid", "new-oid", "out", "owner"):
         advance.add_argument("--" + option, required=True)
@@ -1093,7 +1135,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             advance = _RefAdvance(args.branch, args.old_oid, args.new_oid, args.out, args.slot, args.owner)
             return _restart_ref_fast_forward(args.snapshot, args.expect, advance)
         if args.mode == "restart-inspected":
-            return _verify_snapshot(args.snapshot, args.expect, None, restart=(args.inspected_sha256, args.out))
+            return _restart_inspected(
+                args.snapshot, args.expect, args.inspected_sha256, args.out, args.slot, args.owner
+            )
         if args.mode == "verify-cleanup-retry":
             # Only the review cleanup caller uses this route. Ordinary contributor execution always calls verify.
             sys.pycache_prefix = str(Path(__file__).resolve())
@@ -1108,7 +1152,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 or not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", args.retry_witness)
             ):
                 raise IntegrityError("invalid cleanup retry identity", 2)
-            return _verify_snapshot(args.snapshot, args.expect, (witness_ref(run), args.retry_witness))
+            return _print_verification(args.snapshot, args.expect, (witness_ref(run), args.retry_witness))
         return verify(args.snapshot, args.expect)
     except IntegrityError as exc:
         print(f"contributor-run-integrity: {exc}", file=sys.stderr)

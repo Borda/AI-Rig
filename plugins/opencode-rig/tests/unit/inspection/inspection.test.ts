@@ -204,13 +204,15 @@ describe("inspection containment", () => {
     project.write("sub/deep/.keep", "")
     project.write("sub/file.txt", "x")
     project.write("root.txt", "x")
-    expect(sequence(`cd ${project.path("sub")} && cat deep/../file.txt`, project.root)).toMatchObject({
+    // Single quotes keep a Windows path's backslashes literal; an unquoted one is a shell escape and is refused.
+    const cd = `cd '${project.path("sub")}'`
+    expect(sequence(`${cd} && cat deep/../file.txt`, project.root)).toMatchObject({
       ok: true,
       directory: project.path("sub"),
     })
     // Leaving the effective directory is an escape even when the target stays inside the project root.
-    expect(sequence(`cd ${project.path("sub")} && cat ../root.txt`, project.root).ok).toBe(false)
-    expect(sequence(`cd ${project.path("sub")} && cat ../../etc/passwd`, project.root).ok).toBe(false)
+    expect(sequence(`${cd} && cat ../root.txt`, project.root).ok).toBe(false)
+    expect(sequence(`${cd} && cat ../../etc/passwd`, project.root).ok).toBe(false)
   })
 
   it("refuses operands that escape the effective directory", () => {

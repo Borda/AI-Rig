@@ -16,6 +16,16 @@ Use `pyDeprecate`, never `warnings.warn`. Import from `deprecate` (not `pyDeprec
 
 <!-- verified: 2026-04-06 against pyDeprecate 0.6.x; re-verify if upgraded past 0.6.x -->
 
+## Public API — what compatibility covers
+
+Deprecation, SemVer and the review's break check protect only the public API (PEP 8 §Public and Internal Interfaces). Anything else may change in any release without notice.
+
+- **Public**: no `_` segment in its path, and documented, listed in `__all__`, or re-exported by the package `__init__`. Commitment to unrelated clients. An undocumented, unexported name without `_` is unclear status: PEP 8 treats it as internal, so underscore it or document it; review flags it MEDIUM, never blocking.
+- **Protected (subclass API)**: a single-`_` member (`_hook`) of a class designed for inheritance and documented as an extension point. Commitment to subclass authors only, so a break is checked like a public one for them. Undocumented, a single-`_` name is private. PEP 8 §Designing for Inheritance.
+- **Private**: `__x` (name-mangled, base-class only); any other `_` name (package, module, class, function, method, attribute, constant); anything inside a private namespace (`pkg._impl.fn`, a method of `_Cls`) even when its own name has no `_`; names only imported into a module, unless the package `__init__` re-exports them as documented API (`os.path`); tests, scripts, examples, benchmarks and tooling; anything the docs mark internal, provisional or experimental. May change or vanish in any release; never a break.
+- **Contract of a public name**: import path (package and module location), name, parameter names, order, defaults and kinds (positional-only, keyword-only), return type and shape, raised exceptions, attributes and methods of public classes, base classes, dunder protocol methods of public classes (`__init__`, `__call__`, `__eq__`), and documented behavior. A change to any of them is a break; move or rename keeps the old name as a warning alias (`DeprecationWarning` or `FutureWarning` naming a removal version, §Deprecation).
+- Declare the surface with `__all__` and underscore every internal name. A project's written policy (CONTRIBUTING, docs, CHANGELOG) overrides this default.
+
 ## Structured Data — never a bare dict
 
 A dict with known, fixed keys is the same failure as a bare string with fixed values: `d["retires"]` raises only at runtime, `d.get("retires")` silently returns `None`, no tool flags a renamed key. Pick by what the data must do:

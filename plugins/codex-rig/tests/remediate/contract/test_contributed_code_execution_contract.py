@@ -123,6 +123,9 @@ class TestInspectedIntegrityRestart:
         assert "Otherwise show the new observation for confirmation" in restart
         assert "restart-inspected --snapshot <original> --expect <original parent-held sha256>" in restart
         assert "--inspected-sha256 <confirmed observation> --out <new sibling snapshot>" in restart
+        assert "--slot <retained exclusive locator> --owner <retained owner>" in restart
+        assert "retain the original exclusive claim, active or held, through recovery" in restart
+        assert "release --inspected" not in restart
         assert "A changed observation requires inspection again" in restart
 
     def test_inspection_confirmation_names_the_owning_workflow(self) -> None:

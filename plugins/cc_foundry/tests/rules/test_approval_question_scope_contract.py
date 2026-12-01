@@ -1,4 +1,4 @@
-"""Pin the ask, decision context and approval scope of the three approval questions.
+"""Pin the ask, decision context and approval scope of the approval questions (git, push, gh-write, gh-run, gh-api).
 
 The Claude rules (``git-commit.md`` and ``public-github.md``, each in its stub and ``_full/`` form) and the Codex native
 skill contract all describe the same approval questions. Each test reads the Markdown line by line, so reflowing a
@@ -76,6 +76,38 @@ _QUESTION_CASES = [
         ],
         id="github-write",
     ),
+    pytest.param(
+        "public-github.md",
+        "gh-run",
+        [
+            "Runs: {action: dispatch, rerun or cancel; workflow or run id; target}",
+            "Inputs: {ref and every -f/-F input, or none}",
+            "Command: `gh {exact arguments}`",
+            "Run this action on {owner/repo}?",
+        ],
+        [
+            "`Approve` = run exactly this command once; token valid 15 minutes; read files re-hashed; "
+            "up to eight pending approvals per scope",
+            "`Decline` = skip this run action and cancel only a pending approval for this same question in this session.",
+        ],
+        id="github-run",
+    ),
+    pytest.param(
+        "public-github.md",
+        "gh-api",
+        [
+            "Writes: {method and endpoint, or the GraphQL mutation; target}",
+            "Body summary: {one-line summary of every field or the request body}",
+            "Command: `gh {exact arguments}`",
+            "Run this API call on {owner/repo}?",
+        ],
+        [
+            "`Approve` = run exactly this command once; token valid 15 minutes; read files re-hashed; "
+            "up to eight pending approvals per scope",
+            "`Decline` = skip this API call and cancel only a pending approval for this same question in this session.",
+        ],
+        id="github-api",
+    ),
 ]
 
 
@@ -115,15 +147,32 @@ def test_approval_question_ends_with_ask_and_carries_scope(
 
 
 @_VARIANTS
-def test_github_write_question_has_one_command_span(variant: str) -> None:
-    """The gh-write question carries exactly one inline code span, its command, and forbids invisible characters.
+@pytest.mark.parametrize("header", ["gh-write", "gh-run", "gh-api"])
+def test_github_question_has_one_command_span(variant: str, header: str) -> None:
+    """The gh-write, gh-run and gh-api questions each carry exactly one inline code span, their command.
 
     A second code span would offer two commands to approve; the span is how the guard recognises what was approved.
     """
-    text, instructions, lines = _question(variant, "public-github.md", "gh-write")
+    text, instructions, lines = _question(variant, "public-github.md", header)
     assert re.findall(r"`([^`]+)`", "\n".join(lines)) == ["gh {exact arguments}"]
-    assert "no invisible or control characters" in text
     assert "with no second command span" in instructions
+    if header == "gh-write":
+        assert "no invisible or control characters" in text
+
+
+@_VARIANTS
+def test_gh_run_rule_shows_a_file_backed_input_and_names_the_rehash(variant: str) -> None:
+    """The gh-run rule keeps the disclosure duty for ``-F key=@file`` and the re-hash the token binds.
+
+    The token digests every file the command names, so the user must see that content before approving, as for ``gh-
+    write``, and the ``Approve`` description says the files are re-hashed.
+    """
+    text, instructions, _ = _question(variant, "public-github.md", "gh-run")
+    opening = "**CI run actions — `gh-run`.**" if variant else "**gh-run approval**"
+    paragraph = next(line for line in text.splitlines() if line.startswith(opening))
+    assert "`-F key=@file`" in paragraph
+    assert "has its full text shown without a fence as the last reply text before the question" in paragraph
+    assert "read files re-hashed" in instructions
 
 
 @_VARIANTS
@@ -194,6 +243,30 @@ def test_local_commit_question_offers_a_named_grant(variant: str) -> None:
         )
         == []
     )
+
+
+@pytest.mark.parametrize(
+    ("scope", "header", "options"),
+    [
+        pytest.param("local-git-non-destructive", "git-approve", "Approve, Approve always, Decline", id="local-git"),
+        pytest.param("push-once", "git-push", "Approve, Decline", id="push"),
+        pytest.param("push-run", "git-push-run", "Approve, Decline", id="push-run"),
+        pytest.param("gh-write-once", "gh-write", "Approve, Decline", id="gh-write"),
+        pytest.param("gh-run-once", "gh-run", "Approve, Decline", id="gh-run"),
+        pytest.param("gh-api-once", "gh-api", "Approve, Decline", id="gh-api"),
+    ],
+)
+def test_codex_scope_table_has_one_row_per_scope(scope: str, header: str, options: str) -> None:
+    """Every Claude approval scope has a row in the Codex mirror with its question header and options.
+
+    The mirror says it follows the scope table, so a scope missing from it, or a row naming other options, leaves Codex
+    readers with a contract that differs from what the Claude hooks enforce.
+    """
+    text = (_PLUGINS / "codex-rig" / "shared" / "native-skill-contract.md").read_text(encoding="utf-8")
+    rows = [line for line in text.splitlines() if line.startswith("| ") and f"(`{scope}`)" in line]
+    assert len(rows) == 1, f"expected one row for {scope}, found {len(rows)}"
+    cells = [cell.strip() for cell in rows[0].split(" | ")]
+    assert cells[1] == f"`{header}`: {options}"
 
 
 def test_codex_local_commit_question_keeps_host_specific_grant() -> None:

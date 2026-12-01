@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.71.0
+
+- `/oss:review` treats a break of the released public API as blocking and rates it no better than 3 (Major revision) at any repair size. The check covers a removed, renamed, moved or incompatibly changed module, function, class, method, parameter, default or return shape that is public (no `_`-prefixed path segment; documented, in `__all__` or re-exported) and exists in the latest published release (a project's written compatibility policy overrides these defaults), and it asks for an alias or shim that warns with a removal version, or a documented migration path. The review also states the SemVer major (minor while 0.x) it implies.
+- `/oss:resolve` and `/oss:review --reply` now hand off the combined GraphQL thread-reply batch for foundry's new `gh-api` approval, so the user's `Approve` records instead of being refused as a `gh-write` question for a `gh api` command.
+
 ## 0.70.1
 
 - `/oss:resolve` run-push approval now offers `Approve` / `Decline` instead of `Approve` / `Hold`, matching foundry's renamed skip option. Declining still skips the push and records `skipped-by-user`.

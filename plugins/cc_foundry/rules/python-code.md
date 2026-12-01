@@ -65,6 +65,12 @@ For multi-OS projects, scripts/hooks/entry points/CI run on every supported OS (
 - Never `__all__` in private module (`_foo.py`) — filename already marks whole module internal; `__all__` there fakes a public surface on something that has none
 - Prefer composition over deep inheritance
 
+## Public API — what compatibility covers
+
+> Before applying, Read `_full/python-code.md` §Public API; binding inline. If it cannot be read, stop and report the missing prerequisite.
+
+Compatibility (deprecation, SemVer, review break check) covers the public API (no `_`-prefixed segment in its path, and documented, in `__all__` or re-exported by the package `__init__`) and a documented subclass API (protected `_x` hooks, for subclass authors only). Any other `_` name, `__x`, imported-only name, test or script may change any time.
+
 ## Structured Data — never a bare dict
 
 > Before applying, Read `_full/python-code.md` §Structured Data — never a bare dict; binding inline. If it cannot be read, stop and report the missing prerequisite.

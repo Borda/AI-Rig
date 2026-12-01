@@ -363,17 +363,17 @@ Aligned with close-without-merge practice in K8s/CPython/Rust/Django contributin
 
 Default `[blocking]` tag per finding category — judgment still required, not automatic:
 
-| Category                                                                   | Default                                        | Nuance                                                                                                                             |
-| -------------------------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| CI red / failing check                                                     | blocking                                       | A failing required check, or any failing check when none is required (the CI gate rule). A flaky failure counts until rerun.       |
-| Missing test coverage for new/changed logic                                | blocking                                       | —                                                                                                                                  |
-| Accidental security bug (careless, not by-design)                          | blocking                                       | By-design version is Stage 1 `REJECT_CONDUCT`, not this.                                                                           |
-| Breaking API change, no deprecation/migration path                         | blocking                                       | —                                                                                                                                  |
-| Missing docs for new/changed public behavior                               | blocking                                       | Missing CHANGELOG entry alone is **not** blocking — can land in a follow-up (`/oss:release`).                                      |
-| Perf regression                                                            | contextual                                     | Bad when a regression vs recent releases has no offsetting reason; not blocking when it is the cost of fixing a correctness bug.   |
-| Merge conflicts                                                            | **not** blocking                               | `/oss:resolve`'s job — review doesn't gate on it.                                                                                  |
-| Incomplete implementation (TODOs in changed paths, missing error handling) | blocking                                       | —                                                                                                                                  |
-| Missing CLA/DCO signature                                                  | blocking, **only if the project requires one** | Check first — CLA-assistant/DCO-check bot status, or a signing mandate in `CONTRIBUTING.md`. No such requirement → not applicable. |
+| Category                                                                   | Default                                        | Nuance                                                                                                                                                                                                      |
+| -------------------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CI red / failing check                                                     | blocking                                       | A failing required check, or any failing check when none is required (the CI gate rule). A flaky failure counts until rerun.                                                                                |
+| Missing test coverage for new/changed logic                                | blocking                                       | —                                                                                                                                                                                                           |
+| Accidental security bug (careless, not by-design)                          | blocking                                       | By-design version is Stage 1 `REJECT_CONDUCT`, not this.                                                                                                                                                    |
+| Breaking API change, no deprecation/migration path                         | blocking                                       | Released public API only (in the latest published release; single-`_` names are private unless a documented subclass hook); rated no better than 3 Major revision; implies a SemVer major (minor while 0.x) |
+| Missing docs for new/changed public behavior                               | blocking                                       | Missing CHANGELOG entry alone is **not** blocking — can land in a follow-up (`/oss:release`).                                                                                                               |
+| Perf regression                                                            | contextual                                     | Bad when a regression vs recent releases has no offsetting reason; not blocking when it is the cost of fixing a correctness bug.                                                                            |
+| Merge conflicts                                                            | **not** blocking                               | `/oss:resolve`'s job — review doesn't gate on it.                                                                                                                                                           |
+| Incomplete implementation (TODOs in changed paths, missing error handling) | blocking                                       | —                                                                                                                                                                                                           |
+| Missing CLA/DCO signature                                                  | blocking, **only if the project requires one** | Check first — CLA-assistant/DCO-check bot status, or a signing mandate in `CONTRIBUTING.md`. No such requirement → not applicable.                                                                          |
 
 **Typical scenarios:**
 
@@ -786,7 +786,7 @@ ______________________________________________________________________
 
 **Model:** sonnet
 
-**Tools:** includes `Skill`, used to invoke the `humanizer` skill; drafts stay draft-only and any GitHub write needs the user's `gh-write` approval.
+**Tools:** includes `Skill`, used to invoke the `humanizer` skill; drafts stay draft-only and any GitHub write needs the user's approval (`gh-write`, `gh-run` or `gh-api`).
 
 **When to use shepherd directly:**
 

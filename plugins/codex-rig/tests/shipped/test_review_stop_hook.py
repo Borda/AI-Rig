@@ -752,7 +752,16 @@ def test_checkout_acquisition_uses_newer_owner_evidence(
 
 @pytest.mark.parametrize("platform", PLATFORM_CASES)
 @pytest.mark.parametrize("proof", ["matched", "different-owner", "different-slot", "unbound-receipt", "failed"])
-def test_fast_forward_restart_resumes_only_matching_inspection_hold(review_state, platform: dict, proof: str) -> None:
+@pytest.mark.parametrize(
+    ("mode", "recovery_args"),
+    [
+        pytest.param("restart-ref-fast-forward", f"--branch main --old-oid {'a' * 40} --new-oid {'b' * 40}", id="ref"),
+        pytest.param("restart-inspected", f"--inspected-sha256 {'b' * 64}", id="ignored"),
+    ],
+)
+def test_integrity_restart_resumes_only_matching_inspection_hold(
+    review_state, platform: dict, proof: str, mode: str, recovery_args: str
+) -> None:
     """Resume a held review only on a successful direct proof for the same exclusive owner and slot."""
     payload, records = review_state
     root, cwd = platform["root"], platform["cwd"]
@@ -766,8 +775,8 @@ def test_fast_forward_restart_resumes_only_matching_inspection_hold(review_state
         claim["slot"] = f"{cwd}/other/.git/codex-review-slot"
     digest = "a" * 64
     proof_command = (
-        f'{launcher} "{root}/shared/contributor_run_integrity.py" restart-ref-fast-forward --snapshot before.json '
-        f"--expect {digest} --branch main --old-oid {'a' * 40} --new-oid {'b' * 40} --out after.json "
+        f'{launcher} "{root}/shared/contributor_run_integrity.py" {mode} --snapshot before.json '
+        f"--expect {digest} {recovery_args} --out after.json "
         f'--slot "{claim["slot"]}" --owner {claim["owner"]}'
     )
     proof_output = {"status": "restarted", "ok": True, "sha256": digest, **claim}

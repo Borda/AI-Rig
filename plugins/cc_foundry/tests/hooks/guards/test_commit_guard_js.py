@@ -549,6 +549,27 @@ class TestCommitGuard:
         assert result.returncode == 0, result.stderr
         assert not token.exists()
 
+    @pytest.mark.parametrize("token_fixture", ["gh_write_token", "gh_run_token", "gh_api_token"])
+    def test_session_start_deletes_gh_tokens(
+        self, request: pytest.FixtureRequest, run_hook: Callable, git_repo: Path, token_fixture: str
+    ) -> None:
+        """SessionStart deletes a pending gh write, gh run or gh api token recorded by the same session.
+
+        Scenario: an approved gh command was never run; the next session must not inherit its approval, whichever of
+        the three gh gates recorded it.
+        """
+        token = request.getfixturevalue(token_fixture)(git_repo, session_id="owner")
+
+        result = _event(
+            run_hook,
+            git_repo,
+            {"hook_event_name": "SessionStart", "session_id": "owner"},
+            CLAUDE_CODE_SESSION_ID="",
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert not token.exists()
+
     def test_session_start_deletes_legacy_sentinel(
         self, run_hook: Callable, git_repo: Path, legacy_sentinel: Path
     ) -> None:
@@ -848,6 +869,8 @@ class TestOnePushPerCommand:
             pytest.param("while true; do git push; done", "repeats", id="while-loop"),
             pytest.param("f() { git push origin main; }; f; f", "repeats", id="function"),
             pytest.param("watch git push origin main", "repeats", id="watch"),
+            pytest.param("foo gh run watch git push origin main", "repeats", id="watch-behind-unmodeled-program"),
+            pytest.param("gh run view watch git push origin main", "repeats", id="watch-as-a-later-operand"),
             pytest.param("git commit -m wip && git push origin main", "git commit", id="commit-before"),
             pytest.param(
                 "git update-ref refs/heads/main HEAD && git push origin main", "git update-ref", id="update-ref"

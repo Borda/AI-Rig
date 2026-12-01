@@ -161,7 +161,9 @@ BUDGETS = (
     # A blocked command can occur outside any skill. Budget its always-on pointer to the shared recovery rule.
     # Raised by 2 bytes: the local Git approval question's skip option is renamed from Hold to Decline (3 bytes
     # longer, 1 byte taken from the headroom). The option text must sit in this file itself, so no lazy home fits.
-    Budget("plugins/codex-rig/assets/AGENTS.md", 44566),
+    # Raised by 494 bytes for the user-required numeric-table unit rule: it governs every terminal table, including the
+    # ordinary session that loads no workflow skill, so no lazily loaded file can carry it.
+    Budget("plugins/codex-rig/assets/AGENTS.md", 45060),
 )
 
 

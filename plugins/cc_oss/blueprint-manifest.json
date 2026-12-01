@@ -516,7 +516,7 @@
     },
     "0d96678fe0b49c2ce0fcd7464802ac007ceecb7ecac2927d0e0087056f0b5708": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:174"
+      "src": "skills/review/SKILL.md:175"
     },
     "0db25338bc835b7bcea958e91b4453fb6d606083a473db43df79e8f0356bc259": {
       "kind": "command",
@@ -1321,7 +1321,7 @@
     },
     "245d2c96eaa60781d4c699afada8b4b48b13fbeb04aefbae3584282e0a09d830": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:158",
+      "src": "skills/review/SKILL.md:159",
       "template": "PLUGIN_ROOT=$(python \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_REVIEW=\"$PLUGIN_ROOT/skills/review\"\npython \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_REVIEW/modes/agent-launch.md\""
     },
     "24676b4cc3f614cd4fc548901e8e0fc3c5e70ee60db9e044a5a941ccd7979aae": {
@@ -1672,7 +1672,7 @@
     },
     "2f40376401d17e29d6ad01848df2f9293f26108454f182a11154de74ba22847e": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:221",
+      "src": "skills/review/SKILL.md:222",
       "template": "PLUGIN_ROOT=$(python \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REVIEW_SKILL_DIR < \"${TMPDIR:-/tmp}/review-skill-dir-${CSID}\" 2>/dev/null || REVIEW_SKILL_DIR=\"\"\npython \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$REVIEW_SKILL_DIR/modes/reply.md\""
     },
     "2f497ee55a6e39fc21e696bb5dfc07d5e0fb1aed6c6acfc3ad836712dc423c58": {
@@ -2710,7 +2710,7 @@
     },
     "4e3d3527be2eeaa2bce70735326426a2f949edc712c8cc2eec27bb7a95199ccf": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:130"
+      "src": "skills/review/SKILL.md:131"
     },
     "4e44fb45faaaacb5f216256bb2abd2dfd8fa27005c24d49f41542dfba76ca32d": {
       "kind": "block",
@@ -2948,7 +2948,7 @@
     },
     "53ea3a057e96562997b1632f4c8bb32bd0eab78d353c89de523a10b81f3844c9": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:174"
+      "src": "skills/review/SKILL.md:175"
     },
     "53f6c99e5d76a87f357112788852c46acf471f1f32787d315b685510f7811243": {
       "kind": "command",
@@ -3169,7 +3169,7 @@
     },
     "5b2df051e4c9c2d098474f2a1dd3bcf751399d6a3b9fb697d4e9b2d37769cf9b": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:206"
+      "src": "skills/review/SKILL.md:207"
     },
     "5b34aa8c0a75aac934b138fade2b944b70c40e60da05ed7068b5c8cceca7371a": {
       "kind": "command",
@@ -3380,7 +3380,7 @@
     },
     "60d44ba87c4f718e16cd2b4698d091d181f8b1173b3b510ed21e3b98ff0b07e3": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:130",
+      "src": "skills/review/SKILL.md:131",
       "template": "PLUGIN_ROOT=$(python \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_REVIEW=\"$PLUGIN_ROOT/skills/review\"\npython \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_REVIEW/modes/preflight.md\""
     },
     "60e78d9e6d82827fd1d3488eed4dc2ff617f81aae7974a2697e1d302f6363aea": {
@@ -3892,7 +3892,7 @@
     },
     "6f4399ddf7a50e278002280f9b06189d504c95e191010770172c2b7551504e93": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:174"
+      "src": "skills/review/SKILL.md:175"
     },
     "6f44c0afb3034e94f7dddc4bfe53b9e0a024d16482d462f59d4336c95989faf9": {
       "kind": "command",
@@ -5090,7 +5090,7 @@
     },
     "8e36624de263350cdce4514f7f95703826ec05872a7c0b5f2d61e91e4c8606e7": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:189"
+      "src": "skills/review/SKILL.md:190"
     },
     "8e37042b9290e4fc0d54e3d0d62273dabd877b848804540716dcbd8bbf2f0edb": {
       "kind": "command",
@@ -5276,7 +5276,7 @@
     },
     "93fa580bf89700babc6877011d9fa4b1f65744a8fadd52f9908624cc65421bb0": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:142",
+      "src": "skills/review/SKILL.md:143",
       "template": "PLUGIN_ROOT=$(python \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_REVIEW=\"$PLUGIN_ROOT/skills/review\"\npython \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_REVIEW/modes/scope-context.md\""
     },
     "9405a114f3d925102da0dfe679b8dbaf3ebcb53e455a6909383b85c9f1aeb9f6": {
@@ -5927,7 +5927,7 @@
     },
     "a5c1130e0370a889992a4dc4525cb9cddb3d9757eae0178a0a712648171c00e9": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:206",
+      "src": "skills/review/SKILL.md:207",
       "template": "PLUGIN_ROOT=$(python \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REVIEW_SKILL_DIR < \"${TMPDIR:-/tmp}/review-skill-dir-${CSID}\" 2>/dev/null || REVIEW_SKILL_DIR=\"\"\npython \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$REVIEW_SKILL_DIR/modes/post-agent.md\""
     },
     "a5deebbb62e27735d9740f044fdfbeb4a4efdf7e121009482555004faacf7d0f": {
@@ -6182,7 +6182,7 @@
     },
     "ac48d3c2fbff199d39166a9f178a4dec68c88f98eb9ffb6635ee823c54fb7111": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:189"
+      "src": "skills/review/SKILL.md:190"
     },
     "ac8a8128d8929030b4b9a93761ea9a81f8737362e5d80798c54c88453d3b68a5": {
       "kind": "command",
@@ -6239,7 +6239,7 @@
     },
     "ae1ac96a74edfa69895d70778854afac5841872fb143bf3904493369d7fe6367": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:189",
+      "src": "skills/review/SKILL.md:190",
       "template": "PLUGIN_ROOT=$(python \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\nIFS= read -r SNAP_DIR < \"${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}\" 2>/dev/null || SNAP_DIR=\"\"\nOSS_SIGNALS=\"${TMPDIR:-/tmp}/oss-review-signals-${CLEAN_ARGS}-${CSID}.json\"\nLATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || echo \"\")\npython \"$PLUGIN_ROOT/bin/check_oss_pr_signals.py\" --clean-args \"$CLEAN_ARGS\" --latest-tag \"$LATEST_TAG\" --diff-file \"$SNAP_DIR/pr.diff\" --output-file \"$OSS_SIGNALS\"\ncat \"$OSS_SIGNALS\" 2>/dev/null"
     },
     "ae3be52a64c5291a61d6b13b95a432b40040601154b1ba6c7edee920fc710207": {
@@ -6608,7 +6608,7 @@
     },
     "b82a4426975b366914ac2dafd096a73d64da486a541d12450c392a5142c7f7ab": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:174"
+      "src": "skills/review/SKILL.md:175"
     },
     "b82f6eebbe34d229ffab855370afb05219458230d99d9de192cefb2f5b6b1b2a": {
       "kind": "command",
@@ -7789,7 +7789,7 @@
     },
     "d8c23230a469f41d54b81a0c85bf6ed90f494850c7d5ab1860ec2ab97a2f8f21": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:174"
+      "src": "skills/review/SKILL.md:175"
     },
     "d8cb3918acf7410458d503a72954a13a81fc40825c8bcd54ae3537d9fd63d914": {
       "kind": "command",
@@ -8257,7 +8257,7 @@
     },
     "e55f3d748309f49bf7a9a7f45369939cc6f6a20687bade734eae449142077c09": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:189"
+      "src": "skills/review/SKILL.md:190"
     },
     "e59b4c2c120ea94eff52e95f302fa9188550a31eeef3f5ac0bf5167392f8ea5e": {
       "kind": "command",
@@ -8584,7 +8584,7 @@
     },
     "ee26cbaf666ecca131ad3848b8dcd0b15fb7ad9126806bf587a72db52d1dd1a7": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:189"
+      "src": "skills/review/SKILL.md:190"
     },
     "ee48706ae40890014668a16c26ab2a753e3a362961368fd8419004c3892da8f0": {
       "kind": "command",
@@ -8720,7 +8720,7 @@
     },
     "f260f1c515913402b92df986caacd347050b23c91aa47b18ad1904b772aeacca": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:174"
+      "src": "skills/review/SKILL.md:175"
     },
     "f261069f2df97c7857bc4e17e608e3f1cc2b51275961b07d7bca8df639319ec8": {
       "kind": "command",
@@ -9251,6 +9251,6 @@
       "src": "skills/resolve/modes/preflight.md:14"
     }
   },
-  "plugin": "cc_oss@0.70.1",
+  "plugin": "cc_oss@0.71.0",
   "schema": 2
 }

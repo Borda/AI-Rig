@@ -10,9 +10,11 @@
 //      `claude-push-approval.json` for one push of the current branch at the current HEAD, and
 //      `gh-write` answered `Approve` the single-use gh write token `claude-gh-write-approval.json`
 //      for the one plain gh command the question names in an inline code span, binding the files it
-//      names. Each token names the answered call (`question_id`); its spend re-reads that call and
-//      answer from the session transcript. `Decline` to `git-push` or `gh-write` removes that pending
-//      token. Every other answer and question writes nothing; a refusal (pre-filled answer, spawned
+//      names. `gh-run` answered `Approve` writes the same kind of token, `claude-gh-run-approval.json`,
+//      for one `gh workflow run`, `gh run rerun` or `gh run cancel`, and `gh-api` the token
+//      `claude-gh-api-approval.json` for one `gh api` write. Each token names the answered
+//      call (`question_id`); its spend re-reads that call and answer from the session transcript.
+//      `Decline` to `git-push`, `gh-write`, `gh-run` or `gh-api` removes that pending token. Every other answer and question writes nothing; a refusal (pre-filled answer, spawned
 //      agent, undisclosed revoke path, rejected location, detached HEAD, no single gh command span, an
 //      invisible or control character, a command that is not one plain gh invocation, stdin) is
 //      reported as additionalContext and writes nothing. Of the copies answering one question, only

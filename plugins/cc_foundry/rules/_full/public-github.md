@@ -1,5 +1,5 @@
 ---
-description: Public GitHub — gh reads run free; every gh write needs the user's one-time gh-write approval of the exact command
+description: Public GitHub — gh reads run free; every gh write needs the user's one-time gh-write approval of the exact command (a CI run action, gh-run; a gh api write, gh-api)
 paths:
   - '**/*'
 ---
@@ -39,7 +39,8 @@ Every write on any repository, public or private, including:
 - `gh release create`, `gh release edit`, `gh release delete`, `gh release upload`
 - `gh repo fork`, `gh repo create`, `gh gist create`, `gh gist edit`, `gh gist delete`
 - `gh api <any-path>` with `-X`/`--method` other than GET, `-f`/`-F` fields without an explicit GET, or `--input`
-- `gh api graphql` mutations (createIssue, createPullRequest, addComment, …)
+- `gh api graphql` mutations (createIssue, createPullRequest, addComment, …) — and every other `gh api` write (a method other than GET, `-f`/`-F` fields without an explicit GET, `--input`), approved through the separate `gh-api` question (see below)
+- `gh workflow run`, `gh run rerun`, `gh run cancel` — CI run actions, approved through the separate `gh-run` question (see below); `gh workflow enable|disable` and `gh run delete` stay `gh-write`
 
 `hooks/gh-write-guard.js` blocks every gh write (exit 2) unless the user approved exactly that command:
 
@@ -53,7 +54,7 @@ Every write on any repository, public or private, including:
 - Collect every gh write the request or run needs first: reply to and resolve review threads, issue or PR comments, closes, across any number of PRs and repos.
 - Fold them into one `gh api graphql -f query='mutation { a1: … a2: … }'` of aliased fields (`addPullRequestReviewThreadReply`, `resolveReviewThread`, `addComment`, …). GraphQL ids are global, so one command spans PRs and repos. Text is inline on one line with no `'` in it; the guard refuses a query file, `--input` or a shell value (`gh-write-guard.js` item 7).
 - The Writes line names every target and the Body summary gives every reply gist. Split a batch that exceeds the 1,500-character cap into the fewest commands. After the GraphQL batch, handle writes that GraphQL cannot carry, such as long text via `--body-file` or `gh pr edit`.
-- In every batch, stack one `gh-write` question per command in AskUserQuestion, at most four per call. Spend or revoke the approved tokens from that call before asking the next batch.
+- In every batch, stack one question per command in AskUserQuestion, at most four per call: `gh-api` for the GraphQL batch and any other `gh api` write, `gh-run` for a run action, `gh-write` for the rest. Spend or revoke the approved tokens from that call before asking the next batch.
 
 **gh-write question text** — Fill these lines in order as multi-line plain text, at most 1,500 characters; exempt from the 6-line target; no table, no fence. Render each bullet as a separate plain line without its bullet marker, with one blank line before the last line, which states the ask. Option descriptions carry what each answer does, one line each, with no second command span: `Approve` = run exactly this command once; token valid 15 minutes; read files re-hashed; up to eight pending approvals per scope; `Decline` = skip this write and cancel only a pending approval for this same question in this session.
 
@@ -62,7 +63,25 @@ Every write on any repository, public or private, including:
 - Command: `gh {exact arguments}`
 - Run this write on {owner/repo}?
 
-Never create, copy, edit or restore the token by any means. Revoke every pending approval in the scope with `rm -f "$(git rev-parse --git-common-dir)"/claude-gh-write-approval.json{,.slot-*}`. A spawned agent never asks the question and never spends a token.
+**CI run actions — `gh-run`.** `gh workflow run`, `gh run rerun` and `gh run cancel` start, repeat or stop CI compute and post no text, so they use their own gate instead of `gh-write`: the same lead-only flow as steps 1–4 above (one plain gh command, one `AskUserQuestion`, a single-use token valid 15 minutes, transcript proof, files re-hashed, a spawned agent never asks or spends), with header `gh-run`, options exactly `Approve` / `Decline`, `multiSelect` false, and the token in `claude-gh-run-approval.json`. There is no body to show; the question names the workflow or run, the ref and every `-f`/`-F` input, and a file-backed input (`-F key=@file`) has its full text shown without a fence as the last reply text before the question, as for `gh-write`, since the token binds that file's content. The guard picks the gate from the command: a run action needs a `gh-run` token, a `gh api` write a `gh-api` token and every other write a `gh-write` token, so no token covers another's commands, and the approval hook records nothing for a `gh-run` question naming any other command or a `gh-write` question naming a run action or a `gh api` write. A run action cannot be folded into the GraphQL batch; stack its `gh-run` question beside the others, at most four per call, and spend or revoke each token before the next call. A command staggered for a rate limit (a second dispatch minutes after the first) is a separate command with its own question and token.
+
+**gh-run question text** — Fill these lines in order as multi-line plain text, at most 1,500 characters; exempt from the 6-line target; no table, no fence. Render each bullet as a separate plain line without its bullet marker, with one blank line before the last line, which states the ask. Option descriptions carry what each answer does, one line each, with no second command span: `Approve` = run exactly this command once; token valid 15 minutes; read files re-hashed; up to eight pending approvals per scope; `Decline` = skip this run action and cancel only a pending approval for this same question in this session.
+
+- Runs: {action: dispatch, rerun or cancel; workflow or run id; target}
+- Inputs: {ref and every -f/-F input, or none}
+- Command: `gh {exact arguments}`
+- Run this action on {owner/repo}?
+
+**`gh api` writes — `gh-api`.** `gh api` spans reads and writes (a method other than GET, `-f`/`-F` fields without an explicit GET, `--input`, a GraphQL mutation), so its writes use their own gate instead of `gh-write`: the same lead-only flow as steps 1–4 above (one plain gh command, one `AskUserQuestion`, a single-use token valid 15 minutes, transcript proof, files re-hashed, a spawned agent never asks or spends), with header `gh-api`, options exactly `Approve` / `Decline`, `multiSelect` false, and the token in `claude-gh-api-approval.json`. A `gh api` call that only reads (a GET, a GraphQL query) needs no question and runs free, as before, except a `-F`/`--field` GraphQL query holding a gh placeholder (`{owner}`, `{repo}`, `{branch}`, `:owner`, `:repo`, `:branch`): gh expands it before it sends, so the sent document is not the shown one, a branch name may hold quotes or braces, and the force check cannot judge it: it is no read and no approvable write, blocked like a force update with a message naming the way out (variables such as `-F owner='{owner}'` and a raw `-f query=` stay free reads). The question names the method and endpoint, shows every `-f`/`-F` field, and shows the full text of any `--input` or `@file` body without a fence as the last reply text before the question while the question text carries a one-line summary, since the token binds that file's content. The guard picks the gate from the command word: a run action needs a `gh-run` token, a `gh api` write a `gh-api` token and every other write a `gh-write` token, so no token covers another's commands, and the approval hook records nothing for a question under another header than the command's own. A `gh api` route that dispatches, reruns or cancels a CI run is still an api write and asks `gh-api`. A flag before the command word can hide it (`gh --x api …`, `gh -X POST api …`): gh may read the flag's next word as its value, so the guard cannot tell the command word and leaves the command with `gh-write`, as before, unless both readings of the flag agree it is `gh api` (`gh -R o/r api …`, `gh --method=POST api …` and `gh -XPOST api …` are `gh-api`); put every flag after `api`. A run action wins over that ambiguity: `gh -X api workflow run …` asks `gh-run`.
+
+**gh-api question text** — Fill these lines in order as multi-line plain text, at most 1,500 characters; exempt from the 6-line target; no table, no fence. Render each bullet as a separate plain line without its bullet marker, with one blank line before the last line, which states the ask. Option descriptions carry what each answer does, one line each, with no second command span: `Approve` = run exactly this command once; token valid 15 minutes; read files re-hashed; up to eight pending approvals per scope; `Decline` = skip this API call and cancel only a pending approval for this same question in this session.
+
+- Writes: {method and endpoint, or the GraphQL mutation; target}
+- Body summary: {one-line summary of every field or the request body}
+- Command: `gh {exact arguments}`
+- Run this API call on {owner/repo}?
+
+Never create, copy, edit or restore a token by any means. Revoke every pending approval in the scope with `rm -f "$(git rev-parse --git-common-dir)"/claude-gh-write-approval.json{,.slot-*}`, for run actions `rm -f "$(git rev-parse --git-common-dir)"/claude-gh-run-approval.json{,.slot-*}`, or for `gh api` writes `rm -f "$(git rev-parse --git-common-dir)"/claude-gh-api-approval.json{,.slot-*}`. A spawned agent never asks the question and never spends a token.
 
 Not covered by any approval:
 

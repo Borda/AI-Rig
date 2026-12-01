@@ -10,8 +10,9 @@
 //   before permission rules are evaluated, so the block holds even where an allow rule matches
 //   (permissions reference, "Extend permissions with hooks"), and an exit 2 routes as `deny`, which
 //   wins over another hook's `allow` (hooks reference: deny > defer > ask > allow). The approval is
-//   the user's `Approve` to the `gh-write` question, a single-use token (lib/approval-grants.js
-//   GH WRITE TOKEN); spending it prints a PreToolUse `allow`. Settings deny rules still apply after
+//   the user's `Approve` to the `gh-write` question (`gh-run` for a CI run action, `gh-api` for a
+//   `gh api` write), a single-use token (lib/approval-grants.js GH WRITE TOKEN, GH RUN TOKEN, GH API
+//   TOKEN); spending it prints a PreToolUse `allow`. Settings deny rules still apply after
 //   a hook `allow` (hooks reference), so the plugins ship no gh write deny entries. Only
 //   /foundry:setup removes the retired ones from user settings. This guard ships in Foundry only.
 //
@@ -40,7 +41,9 @@
 //        --field q=…`, the form `gh api --help` gives for a GET with parameters)
 //      * GraphQL (`gh api graphql`): a `query` field that is not a visible inline read query — a
 //        query file (`-F query=@q.graphql`), a shell value (`query="$Q"`, `$(…)`, backticks), text
-//        with an unreadable operation, or a document containing a mutation or subscription operation
+//        with an unreadable operation, a typed (`-F`) value holding a `{owner}`, `{repo}`, `{branch}` or
+//        `:owner|:repo|:branch` placeholder that gh expands before it sends, or a document containing a
+//        mutation or subscription operation
 //      * an unknown `gh api` option, or more than one endpoint
 //   4. Everything else — reads, `gh pr checkout`, and unknown subcommands, gh aliases and
 //      extensions — passes to normal permission handling, which prompts unless an allow matches.
@@ -68,7 +71,12 @@
 //      every loaded Foundry copy of this hook allows the same call and no other) and the hook prints
 //      `permissionDecision: "allow"`. Other text, a changed file, an expired, unproven or already
 //      spent token, another project's token, a spawned agent's call, a missing
-//      lib/approval-grants.js or a write item 5 found exits 2 and keeps the token.
+//      lib/approval-grants.js or a write item 5 found exits 2 and keeps the token. The scope follows
+//      the command: `gh workflow run`, `gh run rerun` and `gh run cancel` (CI run actions, which post no
+//      text) need the `gh-run-once` token from a `gh-run` answer (claude-gh-run-approval.json); a `gh api`
+//      write needs the `gh-api-once` token from a `gh-api` answer (claude-gh-api-approval.json); every other
+//      gh write needs the `gh-write-once` token. No token covers another's commands; lib/approval-grants.js
+//      `ghScopeId` decides the scope for the guard and the writer alike, and `gh api` reads stay free.
 //   7. A force update to remote history exits 2 before any token is read, and no approval covers
 //      it, the same as the git force-push ban: `gh repo sync --force`, `gh pr update-branch
 //      --rebase`, a `gh api` field whose key has a `force` segment at any nesting (`force=1`,
@@ -128,7 +136,7 @@
 //      0, see LIMITS): normal permission handling continues. Or a gh write whose token this call
 //      spent (item 6): stdout carries the PreToolUse `allow`.
 //   2  a gh write without a matching token, or a command item 5 cannot show is not one: blocked;
-//      stderr names the reason and the `gh-write` question to ask. A force update (item 7): blocked
+//      stderr names the reason and the `gh-write` (for a run action `gh-run`, for a `gh api` write `gh-api`) question to ask. A force update (item 7): blocked
 //      with no question to ask. A PR body without the footer (item 8): blocked with the footer
 //      to append; no approval is asked for or spent until the body carries it.
 
@@ -284,15 +292,26 @@ const RUN_TIME_TEXT = /[$`]/;
 // REST endpoints that move a ref (`repos/o/r/git/refs/heads/x`, `…/git/refs`), where a body may carry `force`.
 const FORCE_REF_ENDPOINT = /(?:^|\/)git\/refs(?:\/|$)/i;
 
-// The single-use approval scope this hook spends (lib/approval-grants.js SCOPES).
-const GH_WRITE_SCOPE = "gh-write-once";
-const SPENT_ALLOW = {
+// The single-use approval scopes this hook spends (lib/approval-grants.js SCOPES): a CI run action needs the
+// `gh-run` token, a `gh api` write the `gh-api` one, every other gh write the `gh-write` one.
+const GH_WRITE_SCOPE = { id: "gh-write-once", header: "gh-write", file: "claude-gh-write-approval.json" };
+const GH_RUN_SCOPE = { id: "gh-run-once", header: "gh-run", file: "claude-gh-run-approval.json" };
+const GH_API_SCOPE = { id: "gh-api-once", header: "gh-api", file: "claude-gh-api-approval.json" };
+const SCOPES_BY_ID = {
+  [GH_WRITE_SCOPE.id]: GH_WRITE_SCOPE,
+  [GH_RUN_SCOPE.id]: GH_RUN_SCOPE,
+  [GH_API_SCOPE.id]: GH_API_SCOPE,
+};
+// The scope of the invocation `found` came from is decided by lib/approval-grants.js `ghScopeId`, the one classifier
+// the approval writer shares; with the library unloadable every write stays blocked and only the message names it.
+const scopeFor = (found) => SCOPES_BY_ID[loadGrants()?.ghScopeId?.((found.tokens || []).slice(1))] || GH_WRITE_SCOPE;
+const spentAllow = (scope) => ({
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
     permissionDecision: "allow",
-    permissionDecisionReason: "one-time gh-write approval spent",
+    permissionDecisionReason: `one-time ${scope.header} approval spent`,
   },
-};
+});
 const UNREADABLE = "gh-write-guard cannot read this command's gh arguments exactly; permission is required";
 // Why no approval covers a write found without an exact argv (HOW IT WORKS item 5).
 const INEXACT =
@@ -469,12 +488,62 @@ function graphqlReadReason(tokens) {
   return query && start ? null : "a query whose read operation cannot be established";
 }
 
-/** Read the GraphQL document only when the shell and gh both receive the shown text. */
+const GH_PLACEHOLDER = /\{(?:owner|repo|branch)\}|:(?:owner|repo|branch)\b/;
+
+/**
+ * Read the GraphQL document only when the shell and gh both receive the shown text.
+ *
+ * gh expands `{owner}`, `{repo}`, `{branch}` and `:owner|:repo|:branch` inside a typed value, so the sent document
+ * differs from the shown one, and a branch name may hold quotes or braces that move string boundaries. Such a query
+ * is no read and no approvable write: the force check cannot judge text it does not see, so it is refused with
+ * advice to pass the value as a typed variable (`-F owner='{owner}'`, which stays a free read).
+ */
 function visibleQuery(field) {
   const value = field.spec.slice(field.spec.indexOf("=") + 1);
   if (field.typed && value.startsWith("@")) return "a query the command text does not show (file or stdin)";
+  if (field.typed && GH_PLACEHOLDER.test(value)) {
+    return "a query holding a gh placeholder gh expands (pass the value as a typed variable, `-F owner='{owner}'`)";
+  }
   if (!field.literal) return "a query the command text does not show";
   return graphqlTokens(value) ?? "a query whose tokens cannot be read";
+}
+
+const GRAPHQL_ENDPOINT = /^(?:https?:\/\/[^/?#]+)?\/*(?:api\/)?graphql\/*(?:[?#].*)?$/i;
+// One endpoint segment holding a gh placeholder (`{repo}`): gh may expand it to `graphql` in a repository so named.
+const PLACEHOLDER_ENDPOINT = /^\/*(?:api\/)?[^/]*(?:\{(?:owner|repo|branch)\}|:(?:owner|repo|branch))[^/]*\/*$/i;
+
+/**
+ * True when the endpoint may be GitHub's GraphQL endpoint under another spelling than the bare word: `/graphql`,
+ * `GraphQL`, `api/graphql`, a full URL, a percent-encoded letter, or a lone placeholder segment. It only adds the
+ * force and placeholder stops (`apiForce`); the REST write rules in `apiWrite` keep judging every endpoint but the
+ * exact word `graphql`, so no spelling loses a stop it had at `HEAD`. A REST path that merely contains the word
+ * (`repos/o/graphql/issues`) is no GraphQL endpoint.
+ */
+function isGraphqlEndpoint(endpoint) {
+  let text = endpoint ?? "";
+  try {
+    text = decodeURIComponent(text);
+  } catch {
+    return /graphql/i.test(text); // a malformed escape cannot be read: stay over-inclusive
+  }
+  // Whether a server folds `/./graphql` into the endpoint is unverified: a dot-segment spelling is judged like the bare
+  // one, so the force and placeholder stops cover it either way.
+  const folded = withoutDotSegments(text);
+  // A full URL puts the placeholder in its last path segment: judge that path as the bare endpoint.
+  const path = folded.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, "");
+  return GRAPHQL_ENDPOINT.test(text) || GRAPHQL_ENDPOINT.test(folded) || PLACEHOLDER_ENDPOINT.test(path);
+}
+
+/** The endpoint with its `.` and `..` path segments resolved, as a URL parser reads them; query and fragment kept. */
+function withoutDotSegments(text) {
+  const [, origin = "", path = "", tail = ""] = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)?([^?#]*)(.*)$/is.exec(text) ?? [];
+  const kept = [];
+  for (const segment of path.split("/")) {
+    if (segment === ".") continue;
+    if (segment !== "..") kept.push(segment);
+    else if (kept.length && kept.at(-1) !== "") kept.pop();
+  }
+  return origin + kept.join("/") + tail;
 }
 
 function isQueryField(field) {
@@ -541,9 +610,12 @@ function apiForce(api, coarse) {
   if (api.input && api.endpoints.some((endpoint) => FORCE_REF_ENDPOINT.test(endpoint))) {
     return "gh api --input to a git ref endpoint: a body the command text does not show may force the update";
   }
-  if (api.endpoints[0] !== "graphql") return null;
+  const exact = api.endpoints[0] === "graphql";
+  if (!exact && !isGraphqlEndpoint(api.endpoints[0])) return null;
   if (api.input) return "gh api graphql --input: a body the command text does not show may force a ref update";
   if (coarse) return null; // A partial query from whitespace splitting cannot establish an actual force argument.
+  // Under an explicit GET every field is a query parameter and no operation runs, so another spelling stays free.
+  if (!exact && api.methods.length && api.methods.every((method) => method.toUpperCase() === READ_METHOD)) return null;
   for (const field of api.fields.filter(isQueryField)) {
     const tokens = visibleQuery(field);
     if (typeof tokens === "string") return `gh api graphql with ${tokens}: it may force a ref update`;
@@ -761,6 +833,9 @@ function footerProblem(found, cwd) {
 /** Why one gh invocation (words from the program word on, redirections already dropped) writes, or null. */
 function writeReason(tokens, literals) {
   const args = tokens.slice(1);
+  // A run action under either reading of an unknown flag is one, as the approval writer decides it.
+  const runReason = loadGrants()?.ghRunReason?.(args);
+  if (runReason) return runReason;
   for (const unknownTakesValue of [false, true]) {
     const indexes = positionalIndexes(args, unknownTakesValue);
     if (!indexes.length) continue;
@@ -828,20 +903,20 @@ function loadGrants() {
 }
 
 /**
- * Null after this call spent the user's gh-write approval of exactly this command, else why none applies.
+ * Null after this call spent the user's `scope` approval of exactly this command, else why none applies.
  *
  * The token must hold this command and the digest of the files it names as they are now (a body file rewritten after
  * the approval is other content), and the session transcript must prove the user's answer (`spendToken`).
  */
-function spendApproval(command, data) {
+function spendApproval(command, data, scope) {
   const grants = loadGrants();
-  if (!grants) return "gh-write-guard cannot load hooks/lib/approval-grants.js to read a gh-write approval";
-  if (data.agent_id) return "a spawned agent never spends the user's gh-write approval";
+  if (!grants) return `gh-write-guard cannot load hooks/lib/approval-grants.js to read a ${scope.header} approval`;
+  if (data.agent_id) return `a spawned agent never spends the user's ${scope.header} approval`;
   try {
     const approved = command.trim();
     // Text the writer never records has no digest; `command` then mismatches first and names the real reason.
     const files = grants.commandFileDigest(approved, data.cwd);
-    const spent = grants.spendToken(GH_WRITE_SCOPE, {
+    const spent = grants.spendToken(scope.id, {
       cwd: data.cwd,
       callId: data.tool_use_id,
       transcriptPath: data.transcript_path,
@@ -849,23 +924,41 @@ function spendApproval(command, data) {
     });
     return spent.ok ? null : spent.reason;
   } catch (error) {
-    return `the gh-write approval could not be read (${error.message})`;
+    return `the ${scope.header} approval could not be read (${error.message})`;
   }
 }
 
-function block(reason, approvalProblem) {
+const BLOCK_KIND = {
+  [GH_WRITE_SCOPE.id]: { noun: "write", every: "write" },
+  [GH_RUN_SCOPE.id]: { noun: "run action", every: "run action (gh workflow run, gh run rerun, gh run cancel)" },
+  [GH_API_SCOPE.id]: {
+    noun: "api write",
+    every: "api write (a method other than GET, -f/-F fields without an explicit GET, --input or a GraphQL mutation)",
+  },
+};
+
+const BLOCK_ADVICE = {
+  [GH_WRITE_SCOPE.id]: "quotes — pass long text with --body-file and show that text in the question). ",
+  [GH_RUN_SCOPE.id]: "quotes — name the workflow, the ref and every input in the question). ",
+  [GH_API_SCOPE.id]:
+    "quotes — name the endpoint and method, and show every -f/-F field and any --input file text in the question). ",
+};
+
+function block(reason, approvalProblem, scope) {
+  const kind = BLOCK_KIND[scope.id];
   process.stderr.write(
-    `gh write blocked — ${reason}.\n` +
-      `No gh-write approval covers this call: ${approvalProblem}.\n` +
-      "Every gh write needs the user's explicit approval of that exact command. Draft it, then invoke one " +
-      "AskUserQuestion with header `gh-write` and options exactly `Approve` / `Decline`, whose question names the " +
+    `gh ${kind.noun} blocked — ${reason}.\n` +
+      `No ${scope.header} approval covers this call: ${approvalProblem}.\n` +
+      `Every gh ${kind.every} needs the user's ` +
+      "explicit approval of that exact command. Draft it, then invoke one " +
+      `AskUserQuestion with header \`${scope.header}\` and options exactly \`Approve\` / \`Decline\`, whose question names the ` +
       "exact command once as an inline code span (`gh …`; wrap it in double backticks when it holds a backtick; no " +
       "fenced block, one line, one plain gh command: no `;`, `&&`, `|`, redirection, `$`, backtick or glob outside " +
-      "quotes — pass long text with --body-file and show that text in the question). The user's `Approve` records a " +
-      "single-use token (claude-gh-write-approval.json in the git common dir, 15 min) for that command text and the " +
-      "files it names as they are then; run it exactly as approved, as the whole Bash command, without changing those " +
-      "files. Never create, copy or edit the token yourself. Outside a git repository no token can be recorded: give " +
-      "the user the command to run.\n",
+      BLOCK_ADVICE[scope.id] +
+      `The user's \`Approve\` records a single-use token (${scope.file} in the git common dir, 15 min) for that ` +
+      "command text and the files it names as they are then; run it exactly as approved, as the whole Bash command, " +
+      "without changing those files. Never create, copy or edit the token yourself. Outside a git repository no token " +
+      "can be recorded: give the user the command to run.\n",
   );
   process.exit(2);
 }
@@ -953,11 +1046,12 @@ process.stdin.on("end", () => {
     // the approval below still applies.
   }
   if (noFooter) blockFooter(noFooter);
-  const problem = found.exact ? spendApproval(command, data) : INEXACT;
+  const scope = scopeFor(found);
+  const problem = found.exact ? spendApproval(command, data, scope) : INEXACT;
   if (problem === null) {
     if (found.unreadable) blockSyntax(UNREADABLE);
-    process.stdout.write(JSON.stringify(SPENT_ALLOW));
+    process.stdout.write(JSON.stringify(spentAllow(scope)));
     process.exit(0);
   }
-  block(found.reason, problem);
+  block(found.reason, problem, scope);
 });

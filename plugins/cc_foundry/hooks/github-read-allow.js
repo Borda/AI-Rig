@@ -87,7 +87,8 @@
 //     `?per_page=100`, `-X GET … -f q=…` and a variable path are how agents page and search; each
 //     prompted though it reads (round 9b live lane F3, review GH-READ-GET).
 //   * `gh api graphql`: one `query` field given inline with `-f/--raw-field` or with `-F/--field`
-//     (never `@file` or `@-`: `-F` reads those from disk or stdin), opening with `query` or `{`, no
+//     (never `@file` or `@-`: `-F` reads those from disk or stdin, nor a `-F` query holding a gh placeholder
+//     `{owner}`, `{repo}`, `{branch}` or `:owner|:repo|:branch`, which gh expands), opening with `query` or `{`, no
 //     `mutation` or `subscription` word anywhere; other fields are plain variables. Only the `gh api`
 //     options listed in API_OPTIONS, spelled `--name=value`, `--name value` or `-x value`.
 //   * `gh api --allow-escape-sequences` is intentionally outside API_OPTIONS: displaying terminal
@@ -445,6 +446,8 @@ const READ_HEADERS = new Set(["accept", "x-github-api-version"]);
 const FIELD_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const READ_QUERY = /^\s*(?:query\b|\{)/;
 const WRITE_OPERATION = /\b(?:mutation|subscription)\b/i;
+// A placeholder gh fills inside a typed (`-F/--field`) value: `{owner}`, `{repo}`, `{branch}`, `:owner`, `:repo`, `:branch`.
+const GH_PLACEHOLDER = /\{(?:owner|repo|branch)\}|:(?:owner|repo|branch)\b/;
 // A REST endpoint path: optional leading `/`, then a path character or a `{owner}`-style placeholder.
 const API_PATH = /^\/?[A-Za-z0-9_{][^\s]*$/;
 // A URL rather than a path: a scheme, or a network-path reference.
@@ -480,7 +483,7 @@ function valueProblem(kind, value, request) {
     const key = eq < 0 ? value : value.slice(0, eq);
     if (eq < 0 || !FIELD_KEY.test(key)) return "a field that is not a plain key=value";
     if (kind === "typed-field" && value.slice(eq + 1).startsWith("@")) return "a field read from a file or stdin";
-    request.fields.push({ key, value: value.slice(eq + 1) });
+    request.fields.push({ key, value: value.slice(eq + 1), typed: kind === "typed-field" });
   }
   return null;
 }
@@ -597,6 +600,8 @@ function graphqlProblem(fields) {
   const queries = fields.filter((field) => field.key.toLowerCase() === "query");
   if (queries.length !== 1) return "graphql without exactly one inline query field";
   const query = queries[0].value;
+  // gh expands a placeholder inside a typed value, so the document it sends is not the text shown here.
+  if (queries[0].typed && GH_PLACEHOLDER.test(query)) return "graphql query holding a gh placeholder gh expands";
   if (WRITE_OPERATION.test(query)) return "graphql naming mutation or subscription";
   return READ_QUERY.test(query) ? null : "graphql query not opening with `query` or `{`";
 }

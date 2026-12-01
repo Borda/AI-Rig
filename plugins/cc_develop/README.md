@@ -573,7 +573,7 @@ Reviews assess material improvement claims against revision-bound tests or measu
    - `foundry:perf-optimizer`: algorithmic complexity, loops that should be NumPy/torch ops, unnecessary I/O, ML DataLoader config (skipped for FIX diffs)
    - `foundry:doc-scribe`: public APIs without docstrings, Google-style section gaps, CHANGELOG entries, deprecated stdlib usage
    - `foundry:linting-expert`: ruff violations, mypy errors, type annotation gaps on public API, suppressed violations
-   - `foundry:solution-architect`: API design quality, coupling, backward compatibility (only for public API boundary changes; skipped for REFACTOR and FIX)
+   - `foundry:solution-architect`: API design quality, coupling, backward compatibility (only for public API boundary changes, including a removed, renamed or moved export; skipped for REFACTOR and FIX unless the change touches the exported surface)
 4. **Cross-validate** critical + blocking findings using same agent type that raised each finding.
 5. **Consolidate** (`foundry:sw-engineer`): reads all findings, deduplicates, ranks by impact, writes full report to `.reports/develop-review/<timestamp>/review-report.md`. Signal-to-noise gate: small modules not padded with low-severity findings.
 6. **Codex-eligible findings** (optional): mechanical tasks — docstrings, missing tests for concrete scenarios, consistent renames — are listed under Recommended Next Steps as Codex candidates. The review names them and never edits code itself; implementation stays with the fix workflow or the user.
@@ -584,6 +584,7 @@ Reviews assess material improvement claims against revision-bound tests or measu
 - Verdict rules:
   - Minor changes include bounded, low-impact correctness, test and compatibility fixes with localized repair and verification.
   - Major revision requires evidenced material behavioral impact or substantial repair, even if a serious defect needs only a small patch.
+  - A confirmed break of the released public API (public or documented subclass API; private names are exempt) with no warning alias or migration path is blocking and rates Major revision at any repair size.
   - The verdict cites final finding IDs, impact and repair scope; finding counts, CI status and reviewer votes do not set it automatically.
   - Required fixes remain actionable under Minor, and no unresolved required source change normally means source approval with readiness reported separately.
   - Documentation-only corrections and missing or additional tests normally remain Minor unless concrete material consequences or a substantially incomplete required deliverable justify more; missing tests alone do not establish a production bug.

@@ -102,7 +102,7 @@ class Baseline:
         changed = json.loads(result.stdout)["changed"] if result.stdout.strip() else []
         return result.returncode, changed
 
-    def restart(self, observed: str, out: Path) -> subprocess.CompletedProcess[str]:
+    def restart(self, observed: str, out: Path, *claim: str) -> subprocess.CompletedProcess[str]:
         """Request a distinct baseline for the ignored state identified by a failed verification."""
         return _helper(
             "restart-inspected",
@@ -114,6 +114,7 @@ class Baseline:
             observed,
             "--out",
             str(out),
+            *claim,
         )
 
 
@@ -1502,6 +1503,62 @@ class TestRefFastForwardRestart:
 @pytest.mark.installed_plugin
 class TestInspectedIntegrityRestart:
     """A new baseline can cover an inspected interval while the original evidence remains reproducible."""
+
+    def test_restart_reactivates_the_same_held_claim(
+        self, checkout: Path, baseline: Baseline, ignored_observation: str, tmp_path: Path
+    ) -> None:
+        """Recover under the exclusive marker while a peer still sees the original owner."""
+        slot = _slot("acquire", "--checkout", str(checkout), "--owner", "remediation")["slot"]
+        _slot("hold", "--slot", slot, "--owner", "remediation")
+        peer = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(HELPER.with_name("review_checkout_slot.py")),
+                "acquire",
+                "--slot",
+                slot,
+                "--owner",
+                "peer",
+            ],
+            env=_ENV,
+            capture_output=True,
+            check=False,
+        )
+        assert peer.returncode == 1
+        assert json.loads(peer.stdout) == {"status": "inspection-required", "owner": "remediation", "slot": slot}
+        fresh = Baseline(tmp_path / "successor.json")
+        denied = baseline.restart(ignored_observation, fresh.file, "--slot", slot, "--owner", "peer")
+        assert denied.returncode == 3, denied.stderr
+        assert not fresh.file.exists()
+        started = baseline.restart(ignored_observation, fresh.file, "--slot", slot, "--owner", "remediation")
+        assert started.returncode == 0, started.stderr
+        receipt = json.loads(started.stdout)
+        assert (receipt["status"], receipt["slot"], receipt["owner"]) == ("restarted", slot, "remediation")
+        fresh.expect = receipt["sha256"]
+        assert _slot("status", "--slot", slot) == {"status": "busy", "owner": "remediation", "slot": slot}
+        assert fresh.verify() == (0, [])
+        assert baseline.verify() == (3, ["main-checkout:ignored"])
+
+    def test_restart_rejects_worktree_registration_added_after_inspection(
+        self, checkout: Path, baseline: Baseline, ignored_observation: str, tmp_path: Path
+    ) -> None:
+        """A separate Git process can still change shared state, and recovery must preserve the hold."""
+        slot = _slot("acquire", "--checkout", str(checkout), "--owner", "remediation")["slot"]
+        _slot("hold", "--slot", slot, "--owner", "remediation")
+        _git(checkout, "worktree", "add", "-qb", "sibling", str(tmp_path / "sibling"))
+        out = tmp_path / "successor.json"
+        started = baseline.restart(ignored_observation, out, "--slot", slot, "--owner", "remediation")
+        assert started.returncode == 3, started.stderr
+        assert {"admin:sibling/HEAD", "common:refs", "main-checkout:ignored"} <= set(
+            json.loads(started.stdout)["changed"]
+        )
+        assert _slot("status", "--slot", slot) == {
+            "status": "inspection-required",
+            "owner": "remediation",
+            "slot": slot,
+        }
+        assert not out.exists()
 
     def test_restart_keeps_failed_interval_and_watches_new_changes(
         self, checkout: Path, baseline: Baseline, ignored_observation: str, tmp_path: Path

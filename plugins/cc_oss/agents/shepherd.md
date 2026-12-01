@@ -302,7 +302,7 @@ Use `gh issue view`, `gh issue list`, `gh pr checks` and `gh release list` for r
 
 <!-- Downstream symbol search — see <ecosystem-ci> for full CHANGED_SYMBOLS loop -->
 
-**Draft-only constraint**: every GitHub write needs the user's `gh-write` approval (`public-github.md`), which shepherd never asks or spends. For contributor reply, issue comment, or PR comment: draft markdown, print to terminal, state ready for user to post. Never invoke `AskUserQuestion` for posting confirmation.
+**Draft-only constraint**: every GitHub write needs the user's approval (`gh-write`, `gh-run` or `gh-api`; `public-github.md`), which shepherd never asks or spends. For contributor reply, issue comment, or PR comment: draft markdown, print to terminal, state ready for user to post. Never invoke `AskUserQuestion` for posting confirmation.
 
 </tool-usage>
 

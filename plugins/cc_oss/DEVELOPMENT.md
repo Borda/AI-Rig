@@ -515,7 +515,7 @@ Only links this plugin provably owns are replaced or removed: the existing targe
 ### oss:shepherd
 
 - **Role:** Public voice of project. Owns all external-facing communication — PR replies, issue responses, release notes, changelog entries, migration guides. Never writes implementation code. When severity tiers overlap, picks the lower tier and names the trigger that would raise it.
-- **Tools:** includes `Skill`, used to invoke the `humanizer` skill; drafts stay draft-only and any GitHub write needs the user's `gh-write` approval.
+- **Tools:** includes `Skill`, used to invoke the `humanizer` skill; drafts stay draft-only and any GitHub write needs the user's approval (`gh-write`, `gh-run` or `gh-api`).
 
 ### oss:cicd-steward
 
@@ -753,7 +753,7 @@ Default `[blocking]` tag per finding category — judgment still required, not a
 | CI red / failing check | blocking | A failing required check, or any failing check when the project marks none required: the rule the Step 5 CI gate applies. A failure only in a non-required check is noted, not blocking. A flaky-looking failure still counts until a user-triggered rerun on the reviewed commit replaces it. |
 | Missing test coverage for new/changed logic | blocking | — |
 | Accidental security bug (careless, not by-design) | blocking | By-design version is Stage 1 `REJECT_CONDUCT`, not this. |
-| Breaking API change, no deprecation/migration path | blocking | — |
+| Breaking API change, no deprecation/migration path | blocking | Released public API only (in the latest published release; single-`_` names are private unless a documented subclass hook); rated no better than 3 Major revision; implies a SemVer major (minor while 0.x) |
 | Missing docs for new/changed public behavior | blocking | Missing CHANGELOG entry alone is **not** blocking — can land in a follow-up (`/oss:release`). |
 | Perf regression | contextual | A regression vs recent releases with no offsetting reason is bad; not blocking when the prior speed only existed because of a correctness bug and the "regression" is the cost of fixing it right. |
 | Merge conflicts | **not** blocking | `/oss:resolve`'s job — review doesn't gate on it. |

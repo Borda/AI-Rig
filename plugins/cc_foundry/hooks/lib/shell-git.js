@@ -391,6 +391,21 @@ const NON_CODE_OPTION_WORDS = new Map([
     },
   ],
   ["rtk", { words: new Set(), pattern: RTK_OWN_FLAG }],
+  // sed reads and prints. Only the output-selection options clear, and only with a literal line-range print, delete,
+  // quit or line-number script (`440,455p`, `$p`) or a plain `s/text/text/` with no `e`/`w` flag: any other script may
+  // hold `e` (runs a command) or `w` (writes a file), and `-e`, `-f`, `-i` and `--expression` stay unlisted. The script is
+  // the first word that is no option, judged whether or not an option is present. getopt reads a one-dash word letter by
+  // letter (`-silent` is `-s -i lent`, `-regexp-extended` is `-r -e gexp-extended`), so `exact` keeps the long names
+  // two-dash only and a one-dash word clears only as a cluster of the listed short letters.
+  [
+    "sed",
+    {
+      exact: true,
+      words: new Set("-n -s -E -r -z --quiet --silent --separate --regexp-extended --null-data".split(" ")),
+      pattern: /^-[nsErz]+$/,
+      script: /^(?:(?:\d+|\$)(?:,(?:\d+|\$))?!?[pdq=]|s\/[\w .,:@-]*\/[\w .,:@-]*\/[gpI]*)$/,
+    },
+  ],
   // `pre-commit run` options select files, hooks or output: none takes code. The hooks it runs come from the project's
   // own config, which is not command text; `--files $(git diff --name-only)` only hands it the output of a read.
   [
@@ -422,7 +437,7 @@ function optionsRead(own) {
 function optionCleared(key, arg, own) {
   const entry = NON_CODE_OPTION_WORDS.get(key);
   return (
-    Boolean(entry?.words.has(foldDash(arg)) || entry?.pattern?.test(arg)) &&
+    Boolean(entry?.words.has(entry.exact ? arg : foldDash(arg)) || entry?.pattern?.test(arg)) &&
     (!entry.requires || optionsRead(own).some((word) => foldDash(word) === entry.requires))
   );
 }
@@ -1896,6 +1911,21 @@ function programName(word) {
 }
 
 /**
+ * Whether the word at `j` is `watch` in a `gh run watch` that gh itself runs: a literal `gh` at command position, then
+ * `run`, then `watch`. gh takes it as its own subcommand and never hands its operands to a shell, so they are data (a
+ * `$run_id` operand is no source). Any other `watch` keeps the runner reading, `foo gh run watch …` included.
+ */
+function isGhRunWatch(words, j) {
+  return (
+    programName(words[j]) === "watch" &&
+    j >= 2 &&
+    unmarkGlobs(words[j - 1]) === "run" &&
+    programName(words[j - 2]) === "gh" &&
+    executablePrograms(words).includes(j - 2)
+  );
+}
+
+/**
  * Push one invocation per word naming `target.name` in `words`, plus those in shell source a runner
  * word receives and those an interpreter's code names. Stdin source is selected separately by its consuming
  * command and pipeline; the presence of a runner alone never makes every heredoc on the line executable.
@@ -1912,7 +1942,8 @@ function collectWords(words, found, depth, target, scripts = new Set(), facts = 
     else if (
       SOURCE_RUNNERS.has(name) &&
       (name !== "." || j === commandStart(words)) &&
-      (name !== "eval" || executablePrograms(words).includes(j))
+      (name !== "eval" || executablePrograms(words).includes(j)) &&
+      !isGhRunWatch(words, j)
     )
       runners.push(j);
     else if (interpreter < 0 && INTERPRETERS.test(name)) interpreter = j;
@@ -1970,6 +2001,12 @@ function collectWords(words, found, depth, target, scripts = new Set(), facts = 
       ...(targetAt < 0 ? operands : operands.slice(0, targetAt)),
     ];
     const judged = new Set(args);
+    // A table program with a script form (sed) clears only a literal script word of that form; the first word that is no
+    // option is the script, an option or not. A word with run-time text (`$p` unquoted) is never the cleared script.
+    const scriptForm = NON_CODE_OPTION_WORDS.get(key)?.script;
+    const scriptAt = scriptForm ? all.findIndex((word) => !word.startsWith("-")) : -1;
+    const scriptCleared =
+      scriptAt >= 0 && Boolean(facts?.[at + 1 + scriptAt] & WORD_LITERAL) && scriptForm.test(all[scriptAt]);
     // The candidate's own word is part of the text it is judged by: an attached option value (`ssh -oProxyCommand=git …`)
     // lives in it. An unmodeled shell runs its positional argument too (`powershell 'git …'`), so every word counts.
     const text = [...(OPTION_WORD.test(words[at]) ? [words[at]] : []), ...all].join(" ");
@@ -1977,9 +2014,11 @@ function collectWords(words, found, depth, target, scripts = new Set(), facts = 
       (unmodeledShell ||
         args.some((arg) => CODE_WORD.test(arg) || (OPTION_WORD.test(arg) && !optionCleared(key, arg, all))) ||
         requiredOptionMissing(key, all) ||
+        (scriptForm && !scriptCleared) ||
         all.some(
           (word, i) =>
             judged.has(word) &&
+            !(scriptCleared && i === scriptAt) &&
             RUNTIME_WORD.test(word) &&
             namesProgram(all.filter((_, j) => j !== i).join(" "), target.name),
         )) &&

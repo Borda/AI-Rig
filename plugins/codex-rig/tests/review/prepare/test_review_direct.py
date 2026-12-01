@@ -54,6 +54,17 @@ def _direct_evidence(
     run = _review_inputs(tmp_path, source_name=source_name)
     prepared = _direct_prepare(run)
     assert prepared.returncode == 0, prepared.stderr
+    return run, _native_direct_evidence(run, tmp_path, source_name=source_name, quoted_coverage=quoted_coverage)
+
+
+def _native_direct_evidence(
+    run: Path, tmp_path: Path, *, source_name: str = "widget.py", quoted_coverage: bool = False
+) -> Path:
+    """Retain native lifecycle records for every role of an already prepared direct run and return the Codex home.
+
+    Each child receives exactly the generated spawn arguments, so the records match whatever dispatch the producer
+    issued, pointer or inline.
+    """
     dispatch = read_json(run / "dispatch.json")
     plan = read_json(run / "direct-plan.json")
     home = tmp_path / "codex-home"
@@ -169,7 +180,7 @@ def _direct_evidence(
         json.dumps({call["role"]: {"confidence": 0.95, "blocking_findings": 0} for call in dispatch["calls"]}),
         encoding="utf-8",
     )
-    return run, home
+    return home
 
 
 def _assemble_direct(run: Path, home: Path) -> subprocess.CompletedProcess[str]:

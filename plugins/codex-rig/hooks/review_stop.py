@@ -1302,16 +1302,19 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             runs[checked_run] = owner = "code-remediate"
             continue
         if helper == _coordinate("shared/contributor_run_integrity.py", plugin_root):
+            restart_options = {
+                "restart-ref-fast-forward": {"--branch", "--old-oid", "--new-oid"},
+                "restart-inspected": {"--inspected-sha256"},
+            }.get(args[2] if len(args) > 2 else "")
             if (
                 exit_code == 0
                 and checkout is not None
                 and checkout.state == "stop"
                 and checkout.holder == checkout.requester
                 and not (WRITER_SLOT.fullmatch(checkout.slot) or TARGET_SLOT.fullmatch(checkout.slot))
-                and args[2:3] == ["restart-ref-fast-forward"]
-                and len(args) == 19
-                and set(args[3::2])
-                == {"--snapshot", "--expect", "--branch", "--old-oid", "--new-oid", "--out", "--slot", "--owner"}
+                and restart_options is not None
+                and len(args) == 3 + 2 * (5 + len(restart_options))
+                and set(args[3::2]) == {"--snapshot", "--expect", "--out", "--slot", "--owner"} | restart_options
             ):
                 options = dict(zip(args[3::2], args[4::2]))
                 try:
