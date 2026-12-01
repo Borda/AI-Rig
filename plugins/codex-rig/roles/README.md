@@ -46,6 +46,8 @@ Role selection follows [task routing](../shared/specialist-orchestration.md#dele
 | `oss-shepherd`       | read-only       | Open-source lifecycle specialist for issue triage, semantic versioning, and release readiness.                              |
 | `web-explorer`       | read-only       | External-evidence specialist for official documentation, release notes, and version verification.                           |
 
+Manage uses curator for a bounded, read-only result review of material instruction or routing changes. The parent owns maintenance edits and executable acceptance.
+
 ## 🤖 Role-card contract
 
 <details open>

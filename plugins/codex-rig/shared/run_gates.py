@@ -862,6 +862,43 @@ class _GateLaunchFailure(NamedTuple):
     duration: float
 
 
+_REPORT_OPTION = "-p run_gates "
+_REPORT_IMPORT = "CODEX_RIG_PYTEST_REPORT_IMPORT"
+_REPORT_DIR = "CODEX_RIG_PYTEST_REPORT_DIR"
+
+
+def _folded_key(name: str) -> str:
+    """Return an environment key as the platform compares names: case-insensitively on Windows."""
+    return name.upper() if os.name == "nt" else name
+
+
+def _without_report_option(options: str) -> str | None:
+    """Return pytest options without the gate's reporting option, or None when they do not carry it."""
+    if options.startswith(_REPORT_OPTION):
+        return options.removeprefix(_REPORT_OPTION)
+    try:
+        arguments = shlex.split(options)
+    except ValueError:
+        return None
+    for index, argument in enumerate(arguments):
+        # A wrapper may have prepended its own options, so the option sits anywhere, spelled as one or two arguments.
+        if argument == "-prun_gates" or (argument == "-p" and arguments[index + 1 : index + 2] == ["run_gates"]):
+            del arguments[index : index + (1 if argument == "-prun_gates" else 2)]
+            return shlex.join(arguments)
+    return None
+
+
+def _pytest_report_environment(environment: dict[str, str], directory: str) -> None:
+    """Expose the evidence plugin to the gate's pytest controller or local worker."""
+    shared = str(Path(__file__).resolve().parent)
+    paths = environment.get("PYTHONPATH", "")
+    if shared not in paths.split(os.pathsep):
+        environment["PYTHONPATH"] = os.pathsep.join((paths, shared)) if paths else shared
+        environment[_REPORT_IMPORT] = shared
+    environment[_REPORT_DIR] = directory
+    environment["PYTEST_ADDOPTS"] = _REPORT_OPTION + environment.get("PYTEST_ADDOPTS", "")
+
+
 def execute_command(
     command: str | list[str],
     timeout: int,
@@ -893,9 +930,7 @@ def execute_command(
     )
     if pytest_report_dir is not None:
         pytest_report_dir.mkdir(mode=0o700)
-        child_environment["CODEX_RIG_PYTEST_REPORT_DIR"] = str(pytest_report_dir.resolve())
-        child_environment["PYTEST_ADDOPTS"] = "-p run_gates " + child_environment["PYTEST_ADDOPTS"]
-        child_environment["PYTHONPATH"] += os.pathsep + str(Path(__file__).resolve().parent)
+        _pytest_report_environment(child_environment, str(pytest_report_dir.resolve()))
     try:
         process = subprocess.Popen(  # noqa: S603 - argv list, no shell
             argv,
@@ -1274,7 +1309,7 @@ _COLLECT_ONLY_REASON = "pytest collect-only cannot satisfy the tests gate"
 def pytest_addoption(pluginmanager: Any) -> None:
     """Install an observer before pytest imports the initial conftests."""
     raw = os.environ.get("CODEX_RIG_PYTEST_SOURCE_PROOF")
-    directory = os.environ.get("CODEX_RIG_PYTEST_REPORT_DIR")
+    directory = os.environ.get(_REPORT_DIR)
     if raw is None and directory is None:
         return
     import pytest
@@ -1297,8 +1332,24 @@ def pytest_addoption(pluginmanager: Any) -> None:
             path.write_text(json.dumps(evidence.receipt(0)), encoding="utf-8")
 
         @pytest.hookimpl(hookwrapper=True)
-        def pytest_load_initial_conftests(self):
-            """Preserve the typed cause of pytest's conftest loading error."""
+        def pytest_load_initial_conftests(self, early_config: Any):
+            """Keep the reporter local to this session and retain typed startup failures."""
+            if directory is not None:
+                # Pytest already parsed the reporter option. Nested test processes need the caller's options.
+                bootstrap = {
+                    key: os.environ[key]
+                    for key in (_REPORT_DIR, _REPORT_IMPORT, "PYTEST_ADDOPTS", "PYTHONPATH")
+                    if key in os.environ
+                }
+                early_config.add_cleanup(lambda: os.environ.update(bootstrap))
+                # All or nothing: the import path and report directory go only with the option that needs them.
+                stripped = _without_report_option(os.environ.get("PYTEST_ADDOPTS", ""))
+                if stripped is not None:
+                    os.environ["PYTEST_ADDOPTS"] = stripped
+                    os.environ.pop(_REPORT_DIR, None)
+                    if added := os.environ.pop(_REPORT_IMPORT, None):
+                        paths = os.environ.get("PYTHONPATH", "").split(os.pathsep)
+                        os.environ["PYTHONPATH"] = os.pathsep.join(path for path in paths if path != added)
             outcome = yield
             if outcome.excinfo is not None and isinstance(outcome.excinfo[1], ConftestImportFailure):
                 self.publish(outcome.excinfo[1].cause)
@@ -1306,6 +1357,25 @@ def pytest_addoption(pluginmanager: Any) -> None:
         def pytest_internalerror(self, excinfo: Any) -> None:
             """Observe tool errors even when pytest never entered its session."""
             self.publish(excinfo.value)
+
+        def pytest_configure(self, config: Any) -> None:
+            """Bind the shell gate observer to the controller or executing worker."""
+            if raw is None and directory is not None:
+                _register_pytest_evidence(config, None, directory)
+
+        @pytest.hookimpl(optionalhook=True)
+        def pytest_xdist_setupnodes(self, specs: list[Any]) -> None:
+            """Restore gate reporting only for the local workers owned by this controller."""
+            if directory is not None:
+                for spec in specs:
+                    if spec.popen:
+                        # The per-spec value overrides the controller's under the platform's key rules.
+                        environment = {_folded_key(key): value for key, value in {**os.environ, **spec.env}.items()}
+                        _pytest_report_environment(environment, directory)
+                        bootstrap = (_REPORT_DIR, _REPORT_IMPORT, "PYTEST_ADDOPTS", "PYTHONPATH")
+                        for stale in [key for key in spec.env if _folded_key(key) in bootstrap]:
+                            del spec.env[stale]
+                        spec.env.update({key: environment[key] for key in bootstrap if key in environment})
 
     pluginmanager.register(StartupEvidence())
 
@@ -1368,8 +1438,6 @@ def pytest_configure(config: Any) -> None:
     """Attach source proof to pytest controllers and workers in opt-in gate mode."""
     raw = os.environ.get("CODEX_RIG_PYTEST_SOURCE_PROOF")
     if raw is None:
-        if report_dir := os.environ.get("CODEX_RIG_PYTEST_REPORT_DIR"):
-            _register_pytest_evidence(config, None, report_dir)
         return
     # Pytest remains optional for all other gate modes and normal module imports.
     import pytest

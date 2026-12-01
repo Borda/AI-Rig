@@ -67,10 +67,10 @@
       "success": "drift summary and gate status are present"
     },
     {
-      "goal": "Apply controlled config updates",
+      "goal": "Apply controlled consumer config or maintained plugin-harness source updates",
       "id": "manage-001",
       "skill": "manage",
-      "success": "change summary and gate status are present; every proposed or created commit uses the shared template with complete Changes, Impact, Verification, and Residual limits sections"
+      "success": "a setup or routing source edit selects Manage at entry, resolves the verified checkout, rejects the immutable installed payload and verifies plugin-source edits with the checkout's gate runner, calibration and contract, and uses one scoped curator result pass or explicit independence limit for material instruction changes; a resumed attempt reuses applicable checks and exposes its first unmet acceptance criterion; a changelog delivery draft, when used, becomes a verified impact entry at handoff; change summary and gate status are present; every proposed or created commit uses the shared template with complete Changes, Impact, Verification, and Residual limits sections"
     },
     {
       "goal": "Produce scoped analysis with confidence",

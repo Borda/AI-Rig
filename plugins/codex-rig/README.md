@@ -191,6 +191,8 @@ Implementation validates its result candidate before the completion-commit decis
 
 - **Lightweight path:** small understood reversible local implementation and management tasks get a concise plan, a brief self-challenge, bounded owners or indivisible parent execution, then one bounded independent result challenge and relevant verification. Broad work and requested structured reviews retain the detailed workflow.
 
+- **Plugin maintenance:** Select [Manage](skills/manage/SKILL.md) for role, skill, rule, configuration, setup and agent-harness edits in a verified source checkout. Manage retains parent-owned edits and verification and uses [curator](roles/curator/ROLE.md) for its bounded result review of material instruction or routing changes. Recover interrupted work from its first unmet acceptance check and retain complete gate logs where the workflow provides them. Installed plugin payloads remain immutable.
+
 - **Medium/large work** follows the [proportional execution sequence](shared/native-skill-contract.md#proportional-execution): define and independently challenge one scoped plan, approve it within existing authority, delegate useful bounded disjoint execution or retain indivisible parent execution, implement, then consolidate and verify against every accepted criterion.
 
 - **Authorized execution:** shipped helpers, local preparation, selected edits, and configured checks use current effective grants per [Authorized Workflow Execution](shared/native-skill-contract.md#authorized-workflow-execution). Missing prerequisites are reported as unavailable checks rather than code failures. These contracts neither bypass a runtime denial nor authorize arbitrary unsandboxed interpreters or gate runners.
@@ -664,6 +666,8 @@ codex-rig/
 The installed cache is immutable input. Workflows never edit their own plugin root or manually patch Codex plugin configuration. Per-script documentation lives in [scripts/README.md](scripts/README.md); helper CLI conventions are in [Helper CLI Contract](shared/helper-cli-contract.md).
 
 ## 🧪 Development and verification
+
+When running a gate to verify Codex Rig itself, use the checkout's `shared/run_gates.py`. This binds the runner and the tested sandbox and pytest helpers to the same source version.
 
 From repository root:
 

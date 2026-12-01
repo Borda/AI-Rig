@@ -259,6 +259,7 @@ The reverse bridge keeps detailed provider output in a workspace-relative transc
 | Symptom or failing CI with unknown cause                       | `investigate`, then `implement` after root-cause evidence exists |
 | Requirements or change scope need analysis, not implementation | `assess`                                                         |
 | Implement a bounded verified change                            | `implement`                                                      |
+| Edit plugin setup or agent-harness source                      | `manage`, with curator for material instruction or routing edits |
 | Review a local diff                                            | `code-review`                                                    |
 | Review a GitHub PR                                             | `code-review #123`                                               |
 | Apply selected findings from the latest matching PR review     | `code-remediate #123 +review`                                    |

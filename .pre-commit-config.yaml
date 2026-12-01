@@ -552,6 +552,12 @@ repos:
         pass_filenames: false
         always_run: true
 
+      - id: check-changelog-todo
+        name: "📝 no TODO draft under a released changelog heading"
+        language: system
+        entry: python3 scripts/check_changelog_todo.py
+        files: ^plugins/[^/]+/CHANGELOG\.md$
+
       - id: check-codex-roster
         name: "🧾 Codex Rig roster, calibration and route-table parity"
         language: system

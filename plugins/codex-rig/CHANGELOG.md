@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.54.1
+
+- Manage owns plugin setup and agent-harness maintenance in verified source checkouts and uses a bounded curator result review for material instruction and routing changes. Its guidance keeps interrupted work tied to its first unmet acceptance check, reuses valid check evidence, and lets an existing Unreleased entry serve as a delivery draft before recording verified changes (unmeasured).
+- The test gate keeps its diagnostic plugin inside the pytest controller and its workers. Nested package tests retain their own plugin options, and independently launched inner gates use their own selection history and artifact scope, recognised wherever their pytest plugin option sits. Local parallel workers keep their own per-worker pytest options on Windows, where environment variable names ignore case.
+
 ## 0.54.0
 
 - `code-review` treats a break of the released public API without a transition as blocking and rates it no better than `MAJOR_REVISION` at any repair size, instead of `MINOR_EDITS`. It covers a removed, renamed, moved or incompatibly changed public module, function, class, method, parameter, default or return shape from the latest release (Python names with a `_` segment are private unless a documented subclass hook), and states the SemVer major (minor while 0.x) it implies.

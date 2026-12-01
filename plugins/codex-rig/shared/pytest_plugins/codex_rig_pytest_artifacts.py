@@ -56,6 +56,25 @@ _PLUGIN_OPTION = "-p codex_rig_pytest_artifacts"
 _CHILD_BOOTSTRAP_KEYS = ("PYTHONPATH", "PYTEST_ADDOPTS", "CODEX_RIG_PYTEST_ARTIFACTS", "PYTHONDONTWRITEBYTECODE")
 
 
+def _folded(name: str) -> str:
+    """Return an environment key as the platform compares names: case-insensitively on Windows."""
+    return name.upper() if os.name == "nt" else name
+
+
+def _loads_this_plugin(options: str) -> bool:
+    """Tell whether pytest options already load this plugin, wherever the option sits in them."""
+    try:
+        tokens = shlex.split(options)
+    except ValueError:
+        # Windows paths can break POSIX quoting; the producers in this repository append the option last.
+        return options.endswith(_PLUGIN_OPTION)
+    name = _PLUGIN_OPTION.removeprefix("-p ")
+    return any(
+        argument == f"-p{name}" or (argument == "-p" and following == name)
+        for argument, following in zip(tokens, [*tokens[1:], ""], strict=True)
+    )
+
+
 def _protect_pytest_children(config: pytest.Config, root: Path) -> None:
     """Bind direct nested pytest launches to separate evidence while preserving the child's own project options."""
     plugin_path = str(Path(__file__).resolve().parent)
@@ -103,6 +122,10 @@ def _protect_pytest_children(config: pytest.Config, root: Path) -> None:
                 return original(process, args, *positional, **keywords)
 
         options = environment.get("PYTEST_ADDOPTS", "")
+        # A nested gate with its own artifact scope has already supplied the full pytest bootstrap.
+        artifact_scope = environment.get("CODEX_RIG_PYTEST_ARTIFACTS")
+        if artifact_scope and artifact_scope != str(root) and _loads_this_plugin(options):
+            return original(process, args, *positional, **keywords)
         previous_path = environment.get("PYTHONPATH")
         paths = previous_path.split(os.pathsep) if previous_path else []
         environment.update(
@@ -197,8 +220,10 @@ def pytest_xdist_setupnodes(specs: list[XSpec]) -> None:
     """Protect each local worker even when xdist replays a command-line cache override."""
     for spec in specs:
         if spec.popen:
-            options = spec.env.get("PYTEST_ADDOPTS", os.environ.get("PYTEST_ADDOPTS", ""))
-            spec.env["PYTEST_ADDOPTS"] = f"{options} {_PLUGIN_OPTION}".strip()
+            # Windows treats a per-spec `pytest_addopts` as the same variable, so reuse its spelling.
+            key = next((name for name in spec.env if _folded(name) == "PYTEST_ADDOPTS"), "PYTEST_ADDOPTS")
+            options = spec.env.get(key, os.environ.get("PYTEST_ADDOPTS", ""))
+            spec.env[key] = f"{options} {_PLUGIN_OPTION}".strip()
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:

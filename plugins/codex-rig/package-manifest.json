@@ -27,12 +27,12 @@
     {
       "mode": "0644",
       "path": ".codex-plugin/plugin.json",
-      "sha256": "3f060976fdc8b566c55a1d3b21fb68bfeec81a57478239d54942cd9b394855ec"
+      "sha256": "de596bde19715e4ed709b414d0d3d205d4edb59f83fa4938a9b6adadc01864a8"
     },
     {
       "mode": "0644",
       "path": "CHANGELOG.md",
-      "sha256": "48c1eba5371f0cb255610f05cc6617e57e6708f9f4501ae82fa2c19a506411e1"
+      "sha256": "d4bf00c9d9f15f1bb16b5c97009bcfef626fdc434c15b38067aa749dadca7c9e"
     },
     {
       "mode": "0644",
@@ -52,7 +52,7 @@
     {
       "mode": "0644",
       "path": "README.md",
-      "sha256": "284e7d7485e3f91763a929bc36fc2f167444d90ded6ef4e32ab5b7b0cd037224"
+      "sha256": "50c0c1afe2e336154aba315f9f8e442edb5a102cc14c48eba284a7e1bbdbbaf6"
     },
     {
       "mode": "0644",
@@ -112,7 +112,7 @@
     {
       "mode": "0644",
       "path": "roles/README.md",
-      "sha256": "19540b5a850314decc6a7647c534e64db828a0fbe0d365d8c14a1fb08d40e33a"
+      "sha256": "90284b6b5c95d15968adc7d1786d9794af8556f05ea5f1dfdd2231e76d062f0f"
     },
     {
       "mode": "0644",
@@ -127,7 +127,7 @@
     {
       "mode": "0644",
       "path": "roles/curator/ROLE.md",
-      "sha256": "91e09dfac9e04d53a4ea2003f8ae0e52f31dc652dee58d3f3d17c179690b527d"
+      "sha256": "87571270f949546527853260d4e254f766273a5715efd4ab83a149a1b1a444cb"
     },
     {
       "mode": "0644",
@@ -277,7 +277,7 @@
     {
       "mode": "0644",
       "path": "runtime/calibration/tasks.json",
-      "sha256": "4a94bd4103d4cbd18c6a0d38432b88f240a26185c7f9f258745539130015bb3a"
+      "sha256": "252bc14a2d70b44f08f90ca8c2f76e1919628c041736023d2b6e4c9847985087"
     },
     {
       "mode": "0644",
@@ -567,7 +567,7 @@
     {
       "mode": "0644",
       "path": "shared/pytest_plugins/codex_rig_pytest_artifacts.py",
-      "sha256": "fad2ab68e82817d2aba49731436d131276bf82fc924644b702b8a76f7578db43"
+      "sha256": "18de2d4870c6b1421972e1af4b92da17cd13de0efaf48df4e2f9583cee1a5073"
     },
     {
       "mode": "0644",
@@ -642,7 +642,7 @@
     {
       "mode": "0755",
       "path": "shared/run_gates.py",
-      "sha256": "aeb21c4fa7259814805c26e454f033674171443f340898f09f776e6912df2b26"
+      "sha256": "6d2efc157bdbc5485f93237327a395763aa7260f97a8dd8fabd93d3ae9dba6e5"
     },
     {
       "mode": "0644",
@@ -1002,7 +1002,7 @@
     {
       "mode": "0644",
       "path": "skills/manage/SKILL.md",
-      "sha256": "b92a417672f4ebd2a1ae239dbec093e42a25ebc210bc2ca7114deecf29a056b9"
+      "sha256": "e6e97edfe997b8ed0d82b1c7d6a2dde3923d011646396a14f851eb1de3183f79"
     },
     {
       "mode": "0644",
@@ -1906,6 +1906,11 @@
     },
     {
       "mode": "0644",
+      "path": "tests/review/gate/test_pytest_report_bootstrap.py",
+      "sha256": "544396482fc8de59f63bb74587f5c7902c31da19a4ddf463e118f1e0bf6b34a6"
+    },
+    {
+      "mode": "0644",
       "path": "tests/review/gate/test_pytest_shards.py",
       "sha256": "0ff1f9f10f2cc1c2782f8389381f10ee3d3e878073c71e1b42bc08b548243398"
     },
@@ -2406,7 +2411,7 @@
         "model_reasoning_effort": "high",
         "sandbox_mode": "workspace-write"
       },
-      "sha256": "91e09dfac9e04d53a4ea2003f8ae0e52f31dc652dee58d3f3d17c179690b527d"
+      "sha256": "87571270f949546527853260d4e254f766273a5715efd4ab83a149a1b1a444cb"
     },
     {
       "id": "data-steward",
@@ -2596,5 +2601,5 @@
       "path": "skills/sync/SKILL.md"
     }
   ],
-  "version": "0.54.0"
+  "version": "0.54.1"
 }

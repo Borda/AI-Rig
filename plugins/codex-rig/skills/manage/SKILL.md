@@ -1,15 +1,25 @@
 ---
 name: manage
-description: 'Manage Codex agents, skills, or config entries: create, update, or remove with guardrails.'
+description: Maintain agent roles, skills, rules, configuration, and plugin setup or harness source. Owns maintenance edits and routes material instruction changes to curator.
 ---
 
 > Before asking, read [User Questions](../../shared/codex-user-questions.md).
 
 # Manage
 
-Guarded Codex config management for agents, skills, rules, and local config.
+Own agent-harness maintenance from target resolution through verified delivery. This covers roles, skills, rules, local configuration, and the setup, hooks, or helpers that implement an agent workflow in a maintained plugin checkout. If the cause of an observed failure is unknown, take the confirmed diagnosis from Investigate before editing. General application changes use Implement. Audit-only requests, installation or sync, generated agent links, release, and operation of a plugin's workflow retain their own routes.
 
-The installed plugin tree is immutable input. Resolve requested targets against consuming project or explicit user-approved external scope; never edit this skill's plugin cache, packaged role cards, shared helpers, runtime assets, or package manifests. Codex Rig agent links are managed only by bundled `agent-shims` workflow, not by this general-purpose skill.
+### Resolve the maintenance target
+
+- For consumer configuration, resolve against the consuming project or explicit user-approved external scope. For plugin maintenance, verify the Git source checkout and owning plugin manifest and resolve the target and affected consumers in that checkout. Follow its maintenance instructions and applicable source counterparts even if the installed skill predates them. Use compatible installed workflow helpers under the [helper CLI contract](../../shared/helper-cli-contract.md) and the checkout's declared tools for source verification.
+- The installed plugin tree is immutable input. Never edit this skill's plugin cache or follow a target symlink into any installed plugin payload. Check canonical paths before writing. The bundled `agent-shims` workflow owns generated `codex-rig-*.toml` agent links. Existing protected-state decisions and runtime permissions apply to both source and consumer targets.
+
+### Bound the maintenance run
+
+- Keep the requested outcome, owned paths, current checkpoint and acceptance evidence in the existing plan or run notes. On resume or interruption, inspect current source and retained checks, then continue from the first unmet criterion. Record any undelivered result and its blocker before yielding when the host still permits a handoff.
+- When the change already needs an Unreleased changelog entry, a `- TODO: …` bullet can hold the delivery plan. At handoff, remove the `TODO:` prefix and describe the verified changes and their impact. Keep any open criteria in the existing plan or run notes.
+- Name what a check will decide. Run targeted checks during iteration and run the required broad suite once on the stable result. Diagnose a failed gate before rerunning, and reuse still-valid source-bound evidence. Keep complete logs in existing check artifacts where applicable and bring back the summary and relevant failure excerpt. Apply the project's required verification even when a narrower check passes.
+- For material changes to instructions, role boundaries or routing, use curator for the existing bounded independent result challenge where an eligible route exists. Provide the affected hunks, direct policy counterparts and acceptance criteria. Give any other specialist a distinct unresolved question. Manage retains parent-serial mutations, executable verification and delivery. If no eligible route exists, apply the curator card inline and disclose unmet independence.
 
 ## Input Schema
 
@@ -67,11 +77,11 @@ Unknown intent => fail before edit.
 
 ### 03: Resolve owned files and blast radius
 
-Require `rg` (ripgrep) on PATH for inventory and reference scans; if unavailable, report the missing prerequisite before scanning. Run `rg --files` with the `AGENTS.md`, `.codex/**`, and `.agents/**` globs as argv command; sort its lines and write them to `<run-directory>/inventory.txt`. Run `rg -n` for exact target over `.codex`, `.agents`, and `AGENTS.md`, write results to `<run-directory>/references.txt`, and record unavailable inputs or command failure explicitly.
+Require `rg` (ripgrep) on PATH for inventory and reference scans; if unavailable, report the missing prerequisite before scanning. For consumer targets, scope the scan to `AGENTS.md`, `.codex/**` and `.agents/**`. For plugin-source targets, scope it to the owned source paths and affected consumers identified at entry. Run `rg --files` as an argv command, sort its lines and write them to `<run-directory>/inventory.txt`. Run `rg -n` for the target in that scope and write results to `<run-directory>/references.txt`. Record unavailable inputs or command failure explicitly.
 
 Write `<run-directory>/ownership.md` with the validator-required `Intent`, `Owned Files`, `Verification`, and `Residual Limits` sections: `Owned Files` lists exact edited and intentionally untouched files; complete `Verification` and `Residual Limits` after Step 07.
 
-Resolve the current skill path and reject any target whose canonical path is inside the same installed plugin root. Reject generated `codex-rig-*.toml` targets here even when they are outside the cache; report the bundled `agent-shims` workflow as the only permitted owner.
+Resolve the installed skill path separately from the verified source checkout and reject any target whose canonical path is inside the same installed plugin root. Reject generated `codex-rig-*.toml` targets here even when they are outside the cache. Report the bundled `agent-shims` workflow as the only permitted owner.
 
 ### 04: Run safety gates before editing
 
@@ -88,7 +98,7 @@ Deletion safety required for `delete` and `rename`.
 
 The parent applies this edit itself; it stays provisional until Step 07 gates pass and the parent accepts it.
 
-Use Codex's native scope: `.agents/skills/` for repository skills, `AGENTS.md` for repository guidance, and `.codex/config.toml` for project runtime settings. Use custom agent-config paths only when active Codex contract and user request require them. Never infer that source repository is present from installed cache layout.
+For consumer edits, use Codex's native scope: `.agents/skills/` for repository skills, `AGENTS.md` for repository guidance, and `.codex/config.toml` for project runtime settings. Use custom agent-config paths only when active Codex contract and user request require them. For plugin-source edits, use the verified checkout's canonical sources and its declared generation and verification steps.
 
 ### 06: Propagate references
 
@@ -98,7 +108,9 @@ For broad changes with separable config, docs, calibration, or verification work
 
 ### 07: Run shared quality gates
 
-Inspect `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/run_gates.py --help`. Supply real affected-surface commands and explicit reasons for every inapplicable gate; never use `true` as skip reason. Review includes `git diff --check -- <Owned Files paths>`, limited to files listed in `ownership.md` so unrelated caller edits never decide the result.
+After consolidating the edits, run the bounded result challenge defined at entry. Retain the findings and independence limits in the existing run evidence. A qualifying curator pass covers this checkpoint.
+
+Inspect `PLUGIN_ROOT/bin/python <run_gates.py> --help`, where `<run_gates.py>` is the verified checkout's `shared/run_gates.py` for plugin-source targets and `PLUGIN_ROOT/shared/run_gates.py` for consumer targets. Supply real affected-surface commands and explicit reasons for every inapplicable gate; never use `true` as skip reason. Review includes `git diff --check -- <Owned Files paths>`, limited to files listed in `ownership.md` so unrelated caller edits never decide the result.
 
 ### 08: Write mandatory result artifact
 
@@ -135,7 +147,7 @@ Conditional:
 
 ## Calibration Hooks
 
-Behavior-changing management edits update or explicitly review owning project's configuration, tests, documentation, routing, and calibration fixtures. Codex Rig maintainers use `PLUGIN_ROOT/runtime/calibration/` and `PLUGIN_ROOT/shared/native-skill-contract.md`; installed plugin cache remains immutable.
+Behavior-changing management edits update or explicitly review owning project's configuration, tests, documentation, routing, and calibration fixtures. Codex Rig maintainers use the verified checkout's `runtime/calibration/` and `shared/native-skill-contract.md`; installed plugin cache remains immutable.
 
 Calibration must reject premature portable read-only runtime opt-in, generic write authorization, mutable or unjoined scan packs, delegated management mutations, and quality-gate parallelism without executable resource-isolation evidence.
 

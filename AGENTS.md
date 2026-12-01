@@ -13,6 +13,13 @@
 - Lower-scope instruction files inherit it and must add only narrower rules or explicit exceptions, never repeat the same policy; when a top-level policy changes, review lower layers for conflicts or obsolete duplication rather than copying the new text into them.
 - **This file is for maintaining this repository only and is never shipped** — plugin users never see it. Anything general, meant for every project or every install, must be distributed in the plugin that ships it (the Codex Rig global template [plugins/codex-rig/assets/AGENTS.md](plugins/codex-rig/assets/AGENTS.md) or `plugins/codex-rig/shared/`; foundry rules for Claude), never added here. This file holds only this repository's own conventions and restates none of the shipped baseline.
 
+## Plugin Maintenance Routing
+
+<!-- policy-sibling-sync: no CLAUDE.md counterpart needed. Foundry's manage skill is user-invoked only (disable-model-invocation), so Claude instructions cannot route to it; CLAUDE.md and plugins/CLAUDE.md keep their own plugin-edit rules. -->
+
+- Before editing plugin setup or agent-harness source in this checkout, follow the [checkout's Manage workflow](plugins/codex-rig/skills/manage/SKILL.md). This includes skills, role cards, routing rules, hooks, and helpers that implement those contracts. Give Manage the verified source-checkout path. For a symptom with an unknown cause, investigate first, then return to Manage for the fix.
+- Manage owns the maintenance outcome and routes material instruction or routing changes through the [curator](plugins/codex-rig/roles/curator/ROLE.md). Use the specialized workflow for live installation, synchronization, generated links, release, or operating a plugin's user workflow.
+
 ## Plugin Design Principles
 
 Apply these repository product principles to every plugin built here:
