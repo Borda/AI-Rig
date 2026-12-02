@@ -1,5 +1,5 @@
 /** Sandbox invocation: runtime detection, container shape and bounded input. */
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
@@ -93,6 +93,16 @@ describe("sandbox runtime", () => {
       rmSync(copied, { recursive: true, force: true })
       rmSync(linkedCopy, { recursive: true, force: true })
     }
+  })
+
+  it("keeps a relative symlink relative to the copied tree", () => {
+    const project = new Project()
+    const temporary = new Project()
+    project.write("target.txt", "fixture\n")
+    symlinkSync("target.txt", project.path("link.txt"), "file")
+    const copied = copyWorktree(project.root, temporary.path("copy"))
+    expect(readlinkSync(join(copied, "link.txt"))).toBe("target.txt")
+    expect(readFileSync(join(copied, "link.txt"), "utf8")).toBe("fixture\n")
   })
 
   it("rejects an empty command, an unpinned image and a bad timeout before spawning", () => {

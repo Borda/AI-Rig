@@ -26,8 +26,9 @@ _SKILL_MD = sorted(_OSS_ROOT.joinpath("skills").rglob("*.md"))
 # `qname`. Calling one with flags only exits 2 before the index is ever read.
 _TARGET_REQUIRED = frozenset({"deps", "rdeps", "symbol", "fn-rdeps", "fn-blast", "test-impact"})
 
-# Args of one `codemap-py query` call: everything up to a pipe, redirect or newline.
-_QUERY_CALL_RE = re.compile(r"codemap-py query\b([^\n|>]*)")
+# Args of one `codemap-py query` call, or of the review block's `query_reviewed_index` wrapper that forwards its
+# arguments to it: everything up to a pipe, redirect, closing parenthesis or newline.
+_QUERY_CALL_RE = re.compile(r"(?:codemap-py query|\bquery_reviewed_index)\b(?!\(\))([^\n|>)]*)")
 
 # A line deriving the index's project name: assigns a PROJ-ish variable, or takes the
 # basename of the repo root. Unrelated slug sanitization (a GitHub `owner/name` pair)

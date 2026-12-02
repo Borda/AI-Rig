@@ -41,7 +41,7 @@ Read the literal `AXIS_GROUP` from the prompt. It only selects which fixed block
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # loads: oss-shared-resolver.md
 # intentional dup — also in shepherd.md
-_OSS_SHARED=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
+_OSS_SHARED=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
 [ -z "$_OSS_SHARED" ] && _OSS_SHARED="plugins/cc_oss/skills/_shared"
 echo "$_OSS_SHARED" > "${TMPDIR:-/tmp}/warden-oss-shared-${CSID}"  # persist (Check 41)
 # written by /oss:analyse vitality Step 1; shared read-only by the 3 parallel wardens
@@ -102,7 +102,7 @@ Group A:
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r DATA_FILE < "${TMPDIR:-/tmp}/vitality-data-file-${CSID}" 2>/dev/null || DATA_FILE=""
-python "${CLAUDE_PLUGIN_ROOT}/bin/vitality_extract.py" --data-file "$DATA_FILE" --group A  # timeout: 30000
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/vitality_extract.py" --data-file "$DATA_FILE" --group A  # timeout: 30000
 ```
 
 Group B:
@@ -110,7 +110,7 @@ Group B:
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r DATA_FILE < "${TMPDIR:-/tmp}/vitality-data-file-${CSID}" 2>/dev/null || DATA_FILE=""
-python "${CLAUDE_PLUGIN_ROOT}/bin/vitality_extract.py" --data-file "$DATA_FILE" --group B  # timeout: 30000
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/vitality_extract.py" --data-file "$DATA_FILE" --group B  # timeout: 30000
 ```
 
 Group C:
@@ -118,7 +118,7 @@ Group C:
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r DATA_FILE < "${TMPDIR:-/tmp}/vitality-data-file-${CSID}" 2>/dev/null || DATA_FILE=""
-python "${CLAUDE_PLUGIN_ROOT}/bin/vitality_extract.py" --data-file "$DATA_FILE" --group C  # timeout: 30000
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/vitality_extract.py" --data-file "$DATA_FILE" --group C  # timeout: 30000
 ```
 
 Output: `{"group","analysis_now","datasets":{"used","missing","not_present","optional_absent","partial"},"axes":{"<N>":{...}}}`. Score only from it.

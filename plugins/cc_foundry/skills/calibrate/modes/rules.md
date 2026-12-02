@@ -66,8 +66,8 @@ esac
 Load rules pipeline template via Bash (not Read tool — Bash grant is version-proof):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/load_mode.py" calibrate templates rules-pipeline-prompt.md --fallback-source  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/load_mode.py" calibrate templates rules-pipeline-prompt.md --fallback-source  # timeout: 5000
 ```
 
 For each rule file, substitute `<RULE_BASENAME>`, `<RULE_PATH>`, and `<RULE_DIR>` from the values derived above, `<RULE_CONTENT>` with that file's full text, `<TIMESTAMP>`, `<MODE>`, `<N>`, and `<CHILD_BATCH>` with `1`, then spawn **single** `general-purpose` pipeline subagent with `model="sonnet"` within SKILL.md's session-wide spawn budget.

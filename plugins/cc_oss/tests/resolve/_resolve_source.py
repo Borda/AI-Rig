@@ -26,7 +26,7 @@ def read_resolve_source(path: Path) -> str:
     if path.name != "SKILL.md":
         return text
     for name in _RELOCATED:
-        marker = f'python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/{name}.md"'
+        marker = f'python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/{name}.md"'
         position = text.index(marker)
         begin = text.rindex("```bash\n", 0, position)
         end = text.index("```", position) + len("```")

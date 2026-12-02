@@ -16,6 +16,7 @@ from typing import Any
 from xml.etree import ElementTree
 
 import pytest
+from _contract_text import h2_section
 from _modules import load_module, load_module_scoped
 from _skill_text import missing_phrases
 
@@ -1111,15 +1112,21 @@ class TestCommitContract:
         assert "finish authorized staging separately" not in commit_contract
 
     @pytest.mark.parametrize(
-        "contract_path",
+        ("contract_path", "heading"),
         [
-            pytest.param(PLUGIN_ROOT / "shared" / "native-skill-contract.md", id="native-skill-contract"),
-            pytest.param(PLUGIN_ROOT / "assets" / "AGENTS.md", id="agent-contract"),
+            pytest.param(
+                PLUGIN_ROOT / "shared" / "native-skill-contract.md", "Approval Brief", id="native-skill-contract"
+            ),
+            pytest.param(
+                PLUGIN_ROOT / "shared" / "global-baseline-details.md", "Approval", id="global-approval-details"
+            ),
         ],
     )
-    def test_approval_contract_keeps_runtime_reason_short_and_prefix_safe(self, contract_path: Path) -> None:
+    def test_approval_contract_keeps_runtime_reason_short_and_prefix_safe(
+        self, contract_path: Path, heading: str
+    ) -> None:
         """Neither approval contract duplicates commands or detailed pre-briefs in the approval question."""
-        contract = _normalized_text(contract_path).lower()
+        contract = h2_section(contract_path.read_text(encoding="utf-8"), heading).lower()
 
         assert (
             missing_phrases(
@@ -1135,6 +1142,13 @@ class TestCommitContract:
             )
             == []
         )
+
+    def test_approval_contract_loads_before_requesting_approval(self) -> None:
+        """The global instructions require loading the approval rules before an approval request."""
+        instructions = (PLUGIN_ROOT / "assets" / "AGENTS.md").read_text(encoding="utf-8").splitlines()
+        trigger = '- Before an intentional approval request, read `shared/global-baseline-details.md` §"Approval".'
+
+        assert trigger in instructions
 
 
 class TestFileFreeCommit:

@@ -16,9 +16,9 @@ Run Step 1 scope analysis inline (same as solo Step 1, including its Source Veri
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" preflight-helpers.md
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" preflight-helpers.md
 ```
 
 §Team Spawn Template to get spawn prompt template. Replace `[ROLE_PHRASE]` with feature description, `[FILE_SLUG]` with `feature`. Drop the template's `Your hypothesis: …` line — writer teammates investigate no root cause.
@@ -26,9 +26,9 @@ python "$PLUGIN_ROOT/bin/dev_load_shared.py" preflight-helpers.md
 Compute run directory:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_setup_worktree_wrap.py" feature  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_setup_worktree_wrap.py" feature  # timeout: 5000
 ```
 
 **IMPORTANT**: in spawn prompts below, substitute `$_SPAWN_TS` and `$_SPAWN_TEAM_DIR` with actual computed values from bash block above — literal resolved strings, not shell variable references. Bare `$TS`/`$TEAM_DIR` inside a quoted Agent prompt string will NOT expand; spawned agent receives literal dollar-sign text — path mismatches, false health-monitoring timeouts.
@@ -63,7 +63,7 @@ Spawn teammates in **two serialized waves** — qa-specialist and doc-scribe can
 Spawn prompts: load full prompt text per teammate via `cat` (not the Read tool — `Bash(cat:*)` grant is version-proof):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 cat "$PLUGIN_ROOT/skills/feature/templates/team-spawn-prompts.md"  # timeout: 5000
 ```
 

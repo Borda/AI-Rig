@@ -121,13 +121,18 @@ export interface ChildPrompt {
   text: string
 }
 
+interface ShellInput {
+  readonly command: string
+  readonly workdir?: string
+}
+
 export interface Harness {
   ctx: any
   readonly tools: Map<string, any>
   readonly skills: any[]
   readonly commands: any[]
   readonly assertions: Array<{ action: string; resources: string[] }>
-  readonly permissionHooks: Map<string, (event: any) => unknown>
+  readonly permissionHooks: Map<string, (event: any, shellInput?: ShellInput) => unknown>
   readonly toolHooks: Map<string, Array<(event: any) => unknown>>
   readonly sessionHooks: Map<string, Array<(event: any) => unknown>>
   readonly childPrompts: ChildPrompt[]
@@ -136,6 +141,41 @@ export interface Harness {
   childReply: string
   call(name: string, input: unknown): Promise<ToolCall>
   dispose(): Promise<void>
+}
+
+/** Deliver shell tool input separately from the permission event's host-extracted resources. */
+export function withHostShellCall(
+  callback: (event: any) => unknown,
+  toolHooks: Harness["toolHooks"],
+  sessionID = "session-1",
+) {
+  let nextCall = 0
+  return async (event: any, shellInput?: ShellInput) => {
+    // Explicit sources pass through intact, including a missing or unmatched source.
+    if (event?.action !== "shell" || "source" in event) return callback(event)
+    if (!shellInput) throw new Error("Shell permission events require explicit shell input in the test harness.")
+    const call = {
+      sessionID: event.sessionID ?? sessionID,
+      agent: event.agent ?? "build",
+      messageID: "message-shell",
+      id: `call-shell-${++nextCall}`,
+      tool: "shell",
+      input: shellInput,
+    }
+    Object.assign(event, {
+      sessionID: call.sessionID,
+      agent: call.agent,
+      source: { type: "tool", messageID: call.messageID, id: call.id },
+    })
+    for (const before of toolHooks.get("execute.before") ?? []) await before(call)
+    try {
+      return await callback(event)
+    } finally {
+      for (const after of toolHooks.get("execute.after") ?? []) {
+        await after({ ...call, status: "completed", result: { content: [] } })
+      }
+    }
+  }
 }
 
 /**
@@ -151,7 +191,7 @@ export async function createHarness(
   const skills: any[] = []
   const commands: any[] = []
   const assertions: Array<{ action: string; resources: string[] }> = []
-  const permissionHooks = new Map<string, (event: any) => unknown>()
+  const permissionHooks: Harness["permissionHooks"] = new Map()
   const toolHooks = new Map<string, Array<(event: any) => unknown>>()
   const sessionHooks = new Map<string, Array<(event: any) => unknown>>()
   const childPrompts: ChildPrompt[] = []
@@ -247,7 +287,7 @@ export async function createHarness(
     },
     permission: {
       hook: async (name: string, callback: (event: any) => unknown) => {
-        permissionHooks.set(name, callback)
+        permissionHooks.set(name, name === "evaluate" ? withHostShellCall(callback, toolHooks, sessionID) : callback)
         return registration
       },
       assert: async (input: { action: string; resources: string[] }) => {

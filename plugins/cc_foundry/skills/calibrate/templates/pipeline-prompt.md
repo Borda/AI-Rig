@@ -54,10 +54,10 @@ Phase 4 overwrites this line with full results when it runs.
 Check Codex availability once at pipeline start, set `CODEX_AVAILABLE` for all phases:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 RUN_DIR='.reports/calibrate/<TIMESTAMP>/<RUN_SLUG>'
 mkdir -p "$RUN_DIR"
-python "$PLUGIN_ROOT/bin/check_bridge.py" --status > "$RUN_DIR/bridge-status" 2>/dev/null || printf '%s\n' absent > "$RUN_DIR/bridge-status"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "$RUN_DIR/bridge-status" 2>/dev/null || printf '%s\n' absent > "$RUN_DIR/bridge-status"  # timeout: 5000
 [ -s "${RUN_DIR%/*}/codex-blocked.txt" ] && printf '%s\n' codex-blocked:quota > "$RUN_DIR/bridge-status"  # sibling pipeline of this run hit the quota stop
 IFS= read -r CODEX_STATUS < "$RUN_DIR/bridge-status" || CODEX_STATUS=absent
 if [ "$CODEX_STATUS" = "available" ]; then CODEX_AVAILABLE=true; else CODEX_AVAILABLE=false; fi
@@ -241,8 +241,8 @@ Claude generates all `<N>` in-scope problems (fast: low, medium, high; full: two
 Run the deterministic validator over every `problems-*.json` in the run dir (`<FLOORS_ARG>` = the validator flags the domain entry implies, else empty: `--floors high=<H>,extreme=<E>` from `scale_chars:`, `--derived-gt` from `derived_gt: true`, `--open-shape` from `open_shape: true`, `--boundary` from `boundary: true`):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/calibrate_validate_problems.py" --run-dir ".reports/calibrate/<TIMESTAMP>/<RUN_SLUG>" <FLOORS_ARG>  # timeout: 15000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/calibrate_validate_problems.py" --run-dir ".reports/calibrate/<TIMESTAMP>/<RUN_SLUG>" <FLOORS_ARG>  # timeout: 15000
 ```
 
 It checks:
@@ -338,7 +338,7 @@ For **skill targets** (target starts with `/`): spawn `general-purpose` subagent
 
 1. The complete SKILL.md — never frontmatter only: routing, out-of-scope rules and `<notes>` are part of the behaviour under test.
    - When `LOCAL_MODE=true` and `TARGET_FILE` set, read it from `TARGET_FILE` (frontmatter `model:` handled as for agent targets; a domain entry's `solver_model:` overrides it, in both modes, as the spawn's `model=`).
-   - Otherwise try project-local `.claude/` first, then the validated installed root returned by `python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name <PLUGIN>`, then Step 1's resolved source-plugin root.
+   - Otherwise try project-local `.claude/` first, then the validated installed root returned by `python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name <PLUGIN>`, then Step 1's resolved source-plugin root.
    - At each tier use its manifest-declared skills directory (`skills/` when absent; `claude-skills/` where declared).
    - The resolver prefers the active install record and excludes orphaned versions; never pick a cache version by mtime.
 2. The mode file named by the domain entry's `mode:` key (from the same skill directory's `modes/`), when present.
@@ -582,7 +582,7 @@ When `LOCAL_MODE=true` and `TARGET_FILE` set: use `TARGET_FILE` directly.
 
 Otherwise resolve (first match wins):
 
-- Agent: `.claude/agents/<NAME>.md` → the manifest-declared agents directory under the validated root returned by `python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name <PLUGIN>` → Step 1's resolved source agent path
+- Agent: `.claude/agents/<NAME>.md` → the manifest-declared agents directory under the validated root returned by `python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name <PLUGIN>` → Step 1's resolved source agent path
 - Skill: `.claude/skills/<NAME>/SKILL.md` → the manifest-declared skills directory under that same validated installed root → Step 1's resolved source skill path; use `claude-skills/` where declared, never a latest-mtime wildcard
 
 (`<PLUGIN>` and `<NAME>` parsed from `<TARGET>` as in pre-flight: strip `/`, split on `:`)

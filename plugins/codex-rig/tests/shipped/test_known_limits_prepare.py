@@ -39,6 +39,20 @@ def _prepare(run: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _limit_lines(result: subprocess.CompletedProcess[str]) -> list[str]:
+    """Return registry announcements and their errors from the prepare output."""
+    return [line for line in result.stdout.splitlines() if not line.startswith("GAP_ABSENCE_EVIDENCE=")]
+
+
+def test_prepare_instructs_reporter_to_attach_structured_probe(review_run: Path) -> None:
+    """The normal scoring entry point explains the closure evidence field."""
+    output = _prepare(review_run).stdout
+    assert "metadata.confidence_gap_closures" in output
+    assert all(
+        field in output for field in ("resource_class", "requested_count", "found_count", "probe_kind", "cause_class")
+    )
+
+
 def _write_limits(root: Path, *, repo: str = REPO, os_name: str | None = None, empty: bool = False) -> Path:
     """Write one repository's known-limits fixture for the selected host."""
     path = root / ".notes" / "known-limits.json"
@@ -70,7 +84,7 @@ def test_prepare_prints_the_invoking_checkouts_matching_limit(review_run: Path, 
 
     result = _prepare(review_run)
 
-    assert (result.returncode, result.stdout.splitlines(), result.stderr) == (0, [LIMIT_LINE], "")
+    assert (result.returncode, _limit_lines(result), result.stderr) == (0, [LIMIT_LINE], "")
 
 
 def test_prepare_omits_another_hosts_limit(review_run: Path, tmp_path: Path) -> None:
@@ -79,14 +93,14 @@ def test_prepare_omits_another_hosts_limit(review_run: Path, tmp_path: Path) -> 
 
     result = _prepare(review_run)
 
-    assert (result.returncode, result.stdout.splitlines(), result.stderr) == (0, ["GAP_KNOWN_LIMITS=none"], "")
+    assert (result.returncode, _limit_lines(result), result.stderr) == (0, ["GAP_KNOWN_LIMITS=none"], "")
 
 
 def test_prepare_reports_no_limits_when_file_is_missing(review_run: Path) -> None:
     """Report no known limits when the checkout does not contain a limits file."""
     result = _prepare(review_run)
 
-    assert (result.returncode, result.stdout.splitlines(), result.stderr) == (0, ["GAP_KNOWN_LIMITS=none"], "")
+    assert (result.returncode, _limit_lines(result), result.stderr) == (0, ["GAP_KNOWN_LIMITS=none"], "")
 
 
 def test_prepare_reports_no_limits_for_an_empty_list(review_run: Path, tmp_path: Path) -> None:
@@ -95,7 +109,7 @@ def test_prepare_reports_no_limits_for_an_empty_list(review_run: Path, tmp_path:
 
     result = _prepare(review_run)
 
-    assert (result.returncode, result.stdout.splitlines(), result.stderr) == (0, ["GAP_KNOWN_LIMITS=none"], "")
+    assert (result.returncode, _limit_lines(result), result.stderr) == (0, ["GAP_KNOWN_LIMITS=none"], "")
 
 
 def test_prepare_warns_and_prints_no_limit_for_invalid_json(review_run: Path, tmp_path: Path) -> None:
@@ -107,23 +121,21 @@ def test_prepare_warns_and_prints_no_limit_for_invalid_json(review_run: Path, tm
 
     assert result.returncode == 0
     assert result.stderr == ""
-    assert result.stdout.splitlines() == [f"⚠ known-limits file ignored ({path}): not valid JSON"]
+    assert _limit_lines(result) == [f"⚠ known-limits file ignored ({path}): not valid JSON"]
 
 
-def test_prepare_ignores_a_limit_with_a_compound_host_reason(review_run: Path, tmp_path: Path) -> None:
-    """A registry with extra assertions in its reason does not announce a waiver."""
+def test_prepare_ignores_a_limit_with_multiline_display_text(review_run: Path, tmp_path: Path) -> None:
+    """An invalid multiline registry reason never reaches the scoring announcement."""
     path = _write_limits(tmp_path)
     payload = json.loads(path.read_text(encoding="utf-8"))
-    payload["limits"][0]["reason"] = "This host provides TensorRT remotely and lacks a local CUDA GPU."
+    payload["limits"][0]["reason"] = "Line one\nline two"
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     result = _prepare(review_run)
 
     assert result.returncode == 0
     assert result.stderr == ""
-    assert result.stdout.splitlines() == [
-        f"⚠ known-limits file ignored ({path}): limit 1: reason must directly state a device absence matching hardware_class"
-    ]
+    assert _limit_lines(result) == [f"⚠ known-limits file ignored ({path}): limit 1: reason must be one line"]
 
 
 def test_prepare_warns_and_prints_no_limit_for_another_repository(review_run: Path, tmp_path: Path) -> None:
@@ -137,7 +149,7 @@ def test_prepare_warns_and_prints_no_limit_for_another_repository(review_run: Pa
 
     assert result.returncode == 0
     assert result.stderr == ""
-    assert result.stdout.splitlines() == [
+    assert _limit_lines(result) == [
         f"⚠ known-limits file ignored ({path}): known-limits repository octo/other differs from {REPO}"
     ]
 
@@ -152,11 +164,11 @@ def test_prepare_captures_limits_once_without_rewriting_inputs(review_run: Path,
     after = {path: (path.stat().st_mtime_ns, path.read_bytes()) for path in tmp_path.rglob("*") if path.is_file()}
     snapshot = review_run / "gap-known-limits.json"
     captured = after.pop(snapshot)
-    assert (result.returncode, result.stdout.splitlines()) == (0, [LIMIT_LINE])
+    assert (result.returncode, _limit_lines(result)) == (0, [LIMIT_LINE])
     assert after == before
     registry.unlink()
     repeated = _prepare(review_run)
-    assert (repeated.returncode, repeated.stdout.splitlines()) == (0, [LIMIT_LINE])
+    assert (repeated.returncode, _limit_lines(repeated)) == (0, [LIMIT_LINE])
     assert (snapshot.stat().st_mtime_ns, snapshot.read_bytes()) == captured
 
 
@@ -187,6 +199,7 @@ def test_confidence_instructions_apply_known_limits_before_scoring(instruction: 
     assert "GAP_KNOWN_LIMIT=" in prepare
     assert "exact reason" in prepare
     assert "(-0.00) <id>: <reason> (known limit)" in prepare
+    assert "structured `absence` object described by `GAP_ABSENCE_EVIDENCE`" in prepare
     assert "once" in prepare
     assert "Omit limits whose absence the current evidence no longer shows." in prepare
     assert "If the file is ignored, deduct and name each hardware gap once." in prepare
@@ -195,13 +208,24 @@ def test_confidence_instructions_apply_known_limits_before_scoring(instruction: 
 def test_open_zero_deduction_gap_becomes_a_known_hardware_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Use the printed ID to retain the hardware class when the exact reason names another accelerator."""
+    """The structured resource determines the hardware class and matches the printed registry entry."""
     _write_limits(tmp_path)
     records = load_module_scoped("run_gap_records", HELPER, monkeypatch)
     metadata = {
         "confidence_gaps": [GAP],
         "confidence_gap_closures": [
-            {"gap": GAP, "status": "unresolved", "rationale": "The same absence was observed."}
+            {
+                "gap": GAP,
+                "status": "unresolved",
+                "rationale": "The same absence was observed.",
+                "absence": {
+                    "resource_class": "cuda",
+                    "requested_count": 1,
+                    "found_count": 0,
+                    "probe_kind": "pci-listing",
+                    "cause_class": "physical-absence",
+                },
+            }
         ],
     }
 

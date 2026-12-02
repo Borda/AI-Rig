@@ -13,12 +13,15 @@ No-ops when there are no changed files to stage. Extracted from oss:resolve
 lint-qa-gate Step 9 auto-fix commit block.
 
 Usage:
-    commit_lint_fixes.py
+    commit_lint_fixes.py [--observed-paths-stdin]
+
+With ``--observed-paths-stdin``, read the JSON list recorded by the lint attempt and limit the commit to that list.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -26,7 +29,12 @@ import tempfile
 from pathlib import Path
 from shutil import which
 
-from resolve_commit_hooks import commit_with_hooks
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from resolve_commit_hooks import commit_with_hooks  # noqa: E402
 
 #: Fixed commit message, including the co-author trailer, for the lint auto-fix commit.
 _COMMIT_MESSAGE = "lint: auto-fix violations after resolve cycle\n\n---\nCo-authored-by: claude[bot] <209825114+claude[bot]@users.noreply.github.com>"
@@ -187,6 +195,18 @@ def _commit_scoped(git: str, files: list[str]) -> int:
         raise _CommitAbort(f"git commit timed out after {exc.timeout} s — no commit created") from exc
 
 
+def _observed_lint_changes(git: str, changed: list[str]) -> tuple[list[str], set[str]]:
+    """Include new files only when Git sees them and the attempt observed them."""
+    observed = json.load(sys.stdin)
+    if not isinstance(observed, list) or not all(isinstance(path, str) for path in observed):
+        raise _CommitAbort("invalid observed lint paths")
+    selected = set(observed)
+    untracked = _parse_z(_git_output(git, "ls-files", "-z", "--others", "--exclude-standard", "--"))
+    added = _parse_z(_git_output(git, "diff", "-z", "--name-only", "--diff-filter=A", "--no-renames", "HEAD", "--"))
+    new = selected.intersection(set(untracked) | set(added))
+    return sorted(selected.intersection(changed) | new), new
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point — mirrors ``commit_lint_fixes.sh`` behaviour.
 
@@ -201,23 +221,27 @@ def main(argv: list[str] | None = None) -> int:
     Examples:
         No doctest — requires subprocess; covered by pytest with monkeypatch.
     """
-    # Honour only ``-h/--help`` via argparse; the script otherwise takes no arguments and
-    # ignores argv entirely (legacy zero-arg contract — the sole call site passes none).
-    # A broad parse_args would reject any stray token with exit 2; keep argv ignored.
-    if list(sys.argv[1:] if argv is None else argv) in (["-h"], ["--help"]):
-        argparse.ArgumentParser(
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args in (["-h"], ["--help"]):
+        parser = argparse.ArgumentParser(
             prog="commit_lint_fixes.py",
             description="Commit the lint auto-fixes, limited to the files this branch changed.",
-        ).parse_args(["-h"])
+        )
+        parser.add_argument(
+            "--observed-paths-stdin", action="store_true", help="limit the commit to observed lint edits"
+        )
+        parser.parse_args(["-h"])
 
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     git = _resolve("git")
     try:
         changed = _parse_z(_git_output(git, "diff", "-z", "--name-only", "--no-renames", "HEAD"))
+        new: set[str] = set()
+        if args == ["--observed-paths-stdin"]:
+            changed, new = _observed_lint_changes(git, changed)
         if not changed:
             print("[lint] no changed files to commit")
             return 0
-        scope = _lint_scope(git)
+        scope = _lint_scope(git) | new
         files = [f for f in changed if f in scope]
         if len(files) < len(changed):
             print(
@@ -231,7 +255,13 @@ def main(argv: list[str] | None = None) -> int:
     except _CommitAbort as exc:
         print(f"[lint] {exc}", file=sys.stderr)
         return exc.returncode
+    except (OSError, ValueError) as exc:
+        print(f"[lint] cannot read observed lint paths: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

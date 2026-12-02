@@ -12,9 +12,9 @@ Triggered when the first normalized argument token is `prune`. Locate, evaluate,
 
 ```bash
 # timeout: 15000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 FOUND=$(find "$HOME/.claude/projects" -maxdepth 3 -name "MEMORY.md" -path "*/memory/MEMORY.md" 2>/dev/null | sort)
-CUR_MEM=$(python "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)
+CUR_MEM=$(python -I "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)
 if [ -z "$FOUND" ]; then
     echo "PRUNE_ABORT"
     echo "PRUNE_ABORT_REASON: no memory files found under ~/.claude/projects/"
@@ -61,7 +61,7 @@ KEEP: <memory-file path>
 CONFIDENCE: 0.N
 ```
 
-In the spawn response Write `.temp/distill/prune/agent-watch-analysis.tsv` — one row per project, `<slug>\t-\t600` (envelope-only) — then end the turn; never `ScheduleWakeup`, `ListAgents`, `Monitor`, a filler call, a "waiting" line, or a sleep (`_shared/agent-spawn-protocol.md` §Deadlines). On each notification run `python "${CLAUDE_PLUGIN_ROOT}/bin/agent_watch.py" --state-dir ".temp/distill/prune"` once; a project whose notification carried no analysis is ⏱ `timed_out` — list it as not analysed. Once every row is settled, merge into consolidated proposal list keyed by slug, labeling each section with its project slug.
+In the spawn response Write `.temp/distill/prune/agent-watch-analysis.tsv` — one row per project, `<slug>\t-\t600` (envelope-only) — then end the turn; never `ScheduleWakeup`, `ListAgents`, `Monitor`, a filler call, a "waiting" line, or a sleep (`_shared/agent-spawn-protocol.md` §Deadlines). On each notification run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/agent_watch.py" --state-dir ".temp/distill/prune"` once; a project whose notification carried no analysis is ⏱ `timed_out` — list it as not analysed. Once every row is settled, merge into consolidated proposal list keyed by slug, labeling each section with its project slug.
 
 **Prune open items** — manual-review items (missing files, malformed frontmatter, ambiguous links, legacy inline index facts) + timed-out projects (not analysed). Every prune report's Open decisions lists them.
 

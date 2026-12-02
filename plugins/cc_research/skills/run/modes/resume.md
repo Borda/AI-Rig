@@ -14,7 +14,7 @@ Both forms consider only runs with `status: running` — `initializing` (failed 
 **Restore session identity** — R1 never ran in this session, so its sentinels are missing (Phase 8 flush and `codex-copilot.md` exit BLOCKED without the run-id). Substitute the selected run's directory name for `<run-id>`:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 RESUME_RUN_ID="<run-id>"
 case "$RESUME_RUN_ID" in *'<'*'>'*|""|*/*) echo "! BLOCKED — resume: run-id not substituted"; exit 1;; esac
@@ -34,11 +34,11 @@ echo "RUN_ID=$RESUME_RUN_ID RUN_DIR=.experiments/$RESUME_RUN_ID"
 - Code cannot tell another skill's or agent's resume from the user's: a skill or agent never passes `--codex` to a resume on the user's behalf.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
 [ -n "$RUN_ID" ] || { echo "! BLOCKED — resume: run-id sentinel missing"; exit 1; }
-python "$PLUGIN_ROOT/bin/codex_state.py" unblock --state ".experiments/state/${RUN_ID}/codex-state"  # timeout: 5000 — lifts only a stop stored before this session's typed --codex; refusal prints why, file untouched; counters kept
+python -I "$PLUGIN_ROOT/bin/codex_state.py" unblock --state ".experiments/state/${RUN_ID}/codex-state"  # timeout: 5000 — lifts only a stop stored before this session's typed --codex; refusal prints why, file untouched; counters kept
 ```
 
 1. Read `state.json`. Restore `clarification_prompt`, `colab_hw`, `sandbox_mode`, and the `flags` object R1 persisted (`--team`, `--compute`, `--codex`, `--researcher`, `--architect`, `--journal`, `--hypothesis`, `--scientist`). `flags` absent (run started before R1 persisted it) → no stored flags. Precedence: flags passed with this `--resume` invocation override stored ones. `team_mode` present → team run: restore `RUN_DIR` = `team_mode.run_dir`, but defer dispatch until the recovery and precondition steps below finish.
@@ -60,7 +60,7 @@ python "$PLUGIN_ROOT/bin/codex_state.py" unblock --state ".experiments/state/${R
      Reload the run-id and derive the interrupted iteration from persisted state, delete those six staged files, then use the existing guarded revert only for an unreverted experiment commit and verify the resulting HEAD:
 
      ```bash
-     PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+     PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
      export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
      command -v jq >/dev/null 2>&1 || { echo "! MISSING — jq not on PATH; install jq and retry"; exit 1; }
      IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
@@ -77,7 +77,7 @@ python "$PLUGIN_ROOT/bin/codex_state.py" unblock --state ".experiments/state/${R
      rm -f ".experiments/state/$RUN_ID/experiments.jsonl.rec" ".experiments/state/$RUN_ID/diary.md.rec" ".experiments/state/$RUN_ID/metric-runs.jsonl.rec" "$RUN_DIR/checkpoint.jsonl.rec" "$RUN_DIR/journal.md.rec" "$RUN_DIR/team-results.jsonl.rec" || exit 1
      case "$HEAD_SUBJECT" in
          "experiment(optimize/i$I):"*)
-             python "$PLUGIN_ROOT/bin/revert_iteration_commit.py" --iteration "$I" --phase 5 || exit 1  # timeout: 15000
+             python -I "$PLUGIN_ROOT/bin/revert_iteration_commit.py" --iteration "$I" --phase 5 || exit 1  # timeout: 15000
              ;;
      esac
      HEAD_SUBJECT=$(git log -1 --format=%s) || { echo "! BLOCKED — resume: HEAD unreadable"; exit 1; }

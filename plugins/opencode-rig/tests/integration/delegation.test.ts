@@ -18,7 +18,7 @@ function envelopeText(status = "pass"): string {
 describe("rig_delegation integration", () => {
   it("passes a roster model to session.create as a Model.Ref, including variant", async () => {
     const project = changedProject()
-    const harness = await createHarness(project, { delegationRoster: ["opencode-go/beam-free#high"] })
+    const harness = await createHarness(project, { delegationRoster: ["opencode/hy4-flash-free#high"] })
     const creates: any[] = []
     harness.ctx.session.create = async (input: any) => {
       creates.push(input)
@@ -31,11 +31,11 @@ describe("rig_delegation integration", () => {
       task: "Inspect",
       task_class: "mechanical",
       acceptance_check: "tests green",
-      model: "opencode-go/beam-free#high",
+      model: "opencode/hy4-flash-free#high",
       read_only: true,
       paths: ["src"],
     })
-    expect(creates[0]).toMatchObject({ model: { providerID: "opencode-go", id: "beam-free", variant: "high" } })
+    expect(creates[0]).toMatchObject({ model: { providerID: "opencode", id: "hy4-flash-free", variant: "high" } })
   })
 
   it("creates the child without a model field when the roster is empty (inherit)", async () => {
@@ -199,7 +199,7 @@ describe("rig_delegation integration", () => {
       delegation_id: "d1",
       run_id: "r1",
       role: "rig-builder",
-      model: "opencode-go/beam-free",
+      model: "opencode/hy4-flash-free",
       task_class: "mechanical",
       task_summary: "t",
       owned_paths: ["src/a.ts"],

@@ -418,7 +418,7 @@ def test_availability_preserves_diagnostics_and_exit_reason(
 ) -> None:
     """Resolver refusal is visible rather than being silently collapsed into an uninstalled plugin."""
     script = (
-        f'python() {{ if [ "$3" = foundry ]; then "{Path(sys.executable).as_posix()}" "$@"; '
+        f'python() {{ if [ "$4" = foundry ]; then "{Path(sys.executable).as_posix()}" "$@"; '
         f"else printf 'resolver diagnostic\\n' >&2; return {status}; fi; }}\n"
     )
     script += _block("SKILL.md", 'if [ "$LOCAL_MODE"')

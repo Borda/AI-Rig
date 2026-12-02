@@ -79,11 +79,11 @@ Rules:
 - **Python `bin/` scripts with subprocess**: pass an enforced timeout to every blocking `subprocess.*` call; expose `--timeout SECS` only when callers need an override.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 [ "$LOCAL_MODE" = "true" ] && _ROOT="plugins" || _ROOT=".claude"
-python "$PLUGIN_ROOT/bin/check_skill_contracts.py" --check 23b --root "$_ROOT"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/check_skill_contracts.py" --check 23b --root "$_ROOT"  # timeout: 30000
 ```
 
 After scan, apply model reasoning — exclude Bash tool call sites whose tool timeout uses the annotation, and lines inside illustration/example code blocks (marked `# ✗`, surrounded by explanatory prose, or not reachable as actual tool-call commands). The helper's shell-wrapper hint is not portable guidance; apply the execution-path rules above. Flag only live non-tool paths without enforcement or Python blocking calls without internal enforcement. Severity: **medium** — a deadline is silently ignored on that execution path.
@@ -125,7 +125,7 @@ Block rebinds what a command name runs: `hash`, `builtin`, `alias`, `enable`/`di
 # timeout: 10000
 printf "=== Check 23e: command-name rebind ===\n"
 TICK=$(awk 'BEGIN {printf "%c", 96}')  # backtick built live: a literal one stored in CMD reads as stored code to the danger gate
-CMD='(:[0-9]+:|[;&|({'"$TICK"'!]|\$\()[[:space:]]*((then|do|else|[[:alpha:]_][[:alnum:]_]*=[^[:space:]]*|[0-9]*&?[<>][^[:space:]]*|command|noglob|nocorrect|exec|env|sudo|doas|nohup|time|nice|timeout[[:space:]]+[^[:space:]]+|-[^[:space:]vV]*([[:space:]]+[^-[:space:]][^[:space:]]*)?)[[:space:]]+)*'
+CMD='(:[0-9]+:|[;&|({'"$TICK"'!]|\$\()[[:space:]]*((then|do|else|[[:alpha:]_][[:alnum:]_]*=[^[:space:]]*|[0-9]*&?[<>][^[:space:]]*|(command|noglob|nocorrect|exec|env|sudo|doas|nohup|time|nice|timeout[[:space:]]+[^[:space:]]+)([[:space:]]+-[^[:space:]vV]*([[:space:]]+[^-[:space:]][^[:space:]]*)?)*)[[:space:]]+)*'
 REB='([h]ash|[b]uiltin|[a]lias|[u]nalias|[e]nable|[d]isable|[f]unctions|[a]utoload|[z]modload|[e]mulate|[m]apfile|[r]eadarray|[v]ared|[z]parseopts|[g]etln)([[:space:]]|$)'
 { find plugins -mindepth 4 -maxdepth 4 -path 'plugins/*/skills/*/SKILL.md' -type f -print0
   find plugins -mindepth 4 -maxdepth 4 -path 'plugins/*/skills/_shared/*.md' -type f -print0

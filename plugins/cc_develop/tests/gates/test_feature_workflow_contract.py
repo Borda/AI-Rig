@@ -110,7 +110,7 @@ def test_final_drift_check_reads_the_recorded_fallback_session(tmp_path: Path) -
     plan.write_text("original", encoding="utf-8")
     recorded = _run(
         'export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"\n'
-        'python "$CLAUDE_PLUGIN_ROOT/bin/plan_hash.py" record plan.md\n',
+        'python -I "$CLAUDE_PLUGIN_ROOT/bin/plan_hash.py" record plan.md\n',
         tmp_path,
         session="",
     )

@@ -34,7 +34,7 @@ function record(overrides: Partial<DelegationRecordInput> = {}): DelegationRecor
     delegation_id: "d1",
     run_id: "r1",
     role: "rig-builder",
-    model: "opencode-go/beam-free",
+    model: "opencode/hy4-flash-free",
     task_class: "mechanical",
     task_summary: "do a thing",
     owned_paths: ["src/a.ts"],

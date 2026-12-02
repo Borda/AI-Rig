@@ -605,8 +605,6 @@ def main(argv: list[str] | None = None) -> int:
             description="Pre-release readiness data gathering for /oss:release audit.",
         ).parse_args(["-h"])
 
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
-
     repo = ""
     tag = ""
     range_arg = ""
@@ -651,4 +649,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

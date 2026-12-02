@@ -1,6 +1,5 @@
 {
   "normalize": [
-    { "in": "git status --porcelain\r\n", "out": "git status --porcelain" },
     { "in": "git status  --porcelain   # note", "out": "git status  --porcelain" },
     { "in": "echo '# keep' # drop", "out": "echo '# keep'" },
     { "in": "a\n\n\n\nb", "out": "a\n\nb" }
@@ -11,6 +10,7 @@
     { "in": "git diff --stat", "out": ["git diff --stat"] }
   ],
   "unsafe": [
+    { "in": "git status --porcelain\r\n", "reason": "non-ASCII whitespace or control character" },
     { "in": "cat <<'E'\nx\nE\n", "reason": "heredoc" },
     { "in": "echo 'unterminated", "reason": "unterminated quote" },
     { "in": "echo \\\n x", "reason": "line continuation" },

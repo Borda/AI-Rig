@@ -60,6 +60,7 @@ function reviewRepo(): { root: string; commit: string } {
   run("config", "user.name", "Rig Test")
   run("config", "commit.gpgsign", "false")
   writeFileSync(join(root, "probe.txt"), "third-party\n")
+  writeFileSync(join(root, ".env"), "filtered\n")
   run("add", "-A")
   run("commit", "-qm", "third-party")
   return { root, commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim() }
@@ -161,7 +162,6 @@ describe("rig_sandbox", () => {
       { scenario: "host review worktree", options: { execution: "host" }, root: "review", trust: true },
       { scenario: "all-sandbox review worktree", options: { execution: "all-sandbox" }, root: "review", trust: false },
       { scenario: "project root", options: {}, root: "project", trust: false },
-      { scenario: "review directory without a commit", options: {}, root: "empty-review", trust: false },
       { scenario: "inspection disabled", options: { inspection: false }, root: "review", trust: false },
       { scenario: "guardrails disabled", options: { guardrails: "off" }, root: "review", trust: false },
       { scenario: "unmodeled command", options: {}, root: "review", trust: false, argv: ["true"] },
@@ -299,17 +299,33 @@ describe("rig_sandbox", () => {
     expect(spawn).not.toHaveBeenCalled()
   })
 
-  it("records a setup failure when the authorized path cannot be copied as a directory", async () => {
+  it("refuses an empty review directory before authorization even without an image", async () => {
     const project = Project.withCommit()
     const harness = await createHarness(project)
     const worktree = sandboxWorktree(project, "empty-review")
-    rmSync(worktree, { recursive: true })
-    writeFileSync(worktree, "file in place of directory")
+    await expect(harness.call("rig_sandbox", { worktree, argv: ["npm", "test"] })).rejects.toThrow(
+      /review worktree HEAD/,
+    )
+    expect(harness.assertions).toEqual([])
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it("records a setup failure when Git cannot archive the authorized commit", async () => {
+    const project = Project.withCommit()
+    const harness = await createHarness(project)
+    const worktree = sandboxWorktree(project, "review")
     stubEngine(true)
+    const probe = vi.mocked(spawnSync).getMockImplementation()!
+    vi.mocked(spawnSync).mockImplementation((program, args, options) => {
+      if (program === "git" && args?.includes("archive")) {
+        return { status: 1, pid: 0, signal: null, output: [], stdout: "", stderr: "" }
+      }
+      return probe(program, args, options)
+    })
     const { content, metadata } = await harness.call("rig_sandbox", { worktree, argv: ["npm", "test"], image: pinned })
     expect(JSON.parse(content)).toMatchObject({
       disposition: "not-run:setup",
-      reason: expect.stringContaining("real directory"),
+      reason: expect.stringContaining("could not archive the authorized review commit"),
       next_action: { kind: "mark-incomplete" },
     })
     expect(JSON.parse(readFileSync(metadata.receipt_path, "utf8"))).toEqual(JSON.parse(content))
@@ -359,6 +375,135 @@ describe("rig_sandbox", () => {
     })
     expect(JSON.parse(readFileSync(metadata.receipt_path, "utf8"))).toEqual(JSON.parse(content))
   }, 3_000)
+})
+
+describe("rig_sandbox authorized source", () => {
+  /** Run `change` while the permission prompt is pending, as a parallel agent could. */
+  async function sandboxDuringPrompt(change: (root: string) => void, onRun?: (args: readonly string[]) => void) {
+    const project = Project.withCommit()
+    const review = reviewRepo()
+    track(() => actualFs.rmSync(review.root, { recursive: true, force: true }))
+    const harness = await createHarness(project)
+    const assertPermission = harness.ctx.permission.assert
+    harness.ctx.permission.assert = async (input: any) => {
+      await assertPermission(input)
+      change(review.root)
+    }
+    stubEngine(true, "process.exit(0)", onRun)
+    const { content } = await harness.call("rig_sandbox", {
+      worktree: review.root,
+      argv: ["npm", "test"],
+      image: pinned,
+    })
+    return { review, receipt: JSON.parse(content) }
+  }
+
+  it("records the authorized commit in the receipt", async () => {
+    const { review, receipt } = await sandboxDuringPrompt(() => {})
+    expect(receipt, receipt.reason).toMatchObject({ disposition: "ran-passed", commit: review.commit })
+    const tarCall = vi.mocked(spawnSync).mock.calls.find(([program]) => program === "tar")
+    expect(tarCall?.slice(1)).toEqual([
+      ["-xf", "source.tar", "-C", "work"],
+      expect.objectContaining({ cwd: expect.any(String) }),
+    ])
+  })
+
+  it("mounts committed review content after tracked and untracked files change during approval", async () => {
+    let mounted: { tracked: string; untracked: boolean; filtered: boolean } | undefined
+    const { review, receipt } = await sandboxDuringPrompt(
+      (root) => {
+        writeFileSync(join(root, "probe.txt"), "changed during approval\n")
+        writeFileSync(join(root, "untracked.txt"), "created during approval\n")
+      },
+      (args) => {
+        const source = args[args.indexOf("-v") + 1]!.slice(0, -":/work".length)
+        mounted = {
+          tracked: readFileSync(join(source, "probe.txt"), "utf8"),
+          untracked: existsSync(join(source, "untracked.txt")),
+          filtered: !existsSync(join(source, ".env")),
+        }
+      },
+    )
+    expect(receipt, receipt.reason).toMatchObject({ disposition: "ran-passed", commit: review.commit })
+    expect(mounted).toEqual({ tracked: "third-party\n", untracked: false, filtered: true })
+  })
+
+  it("mounts committed bytes when the user's Git converts line endings on output", async () => {
+    let tracked: string | undefined
+    const { review, receipt } = await sandboxDuringPrompt(
+      (root) => execFileSync("git", ["config", "core.autocrlf", "true"], { cwd: root }),
+      (args) => {
+        const source = args[args.indexOf("-v") + 1]!.slice(0, -":/work".length)
+        tracked = readFileSync(join(source, "probe.txt"), "utf8")
+      },
+    )
+    expect(receipt, receipt.reason).toMatchObject({ disposition: "ran-passed", commit: review.commit })
+    expect(tracked).toBe("third-party\n")
+  })
+
+  it("refuses authorization before the prompt when the review HEAD read times out", async () => {
+    const project = Project.withCommit()
+    const harness = await createHarness(project)
+    const worktree = sandboxWorktree(project, "review")
+    let timedOut = false
+    vi.mocked(spawnSync).mockImplementation((program, args, options) => {
+      if (program === "git" && args?.includes("rev-parse") && (options as { timeout?: number })?.timeout === 10_000) {
+        timedOut = true
+        return {
+          error: Object.assign(new Error("git HEAD read timed out"), { code: "ETIMEDOUT" }),
+          status: null,
+          pid: 0,
+          signal: "SIGTERM",
+          output: [],
+          stdout: "",
+          stderr: "",
+        }
+      }
+      return actualProcess.spawnSync(program, args, options)
+    })
+    await expect(harness.call("rig_sandbox", { worktree, argv: ["npm", "test"], image: pinned })).rejects.toThrow(
+      /review worktree HEAD/,
+    )
+    expect(timedOut).toBe(true)
+    expect(harness.assertions).toEqual([])
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it("reads the authorized commit with its own longer Git timeout", async () => {
+    await sandboxDuringPrompt(() => {})
+    const headReads = vi
+      .mocked(spawnSync)
+      .mock.calls.filter(([program, args]) => program === "git" && args?.includes("rev-parse"))
+      .map(([, , options]) => (options as { timeout?: number } | undefined)?.timeout)
+    // Authorization, before the copy and after it; trust checks elsewhere keep their 1 s bound.
+    expect(headReads.filter((timeout) => timeout === 10_000).length).toBeGreaterThanOrEqual(3)
+    expect(headReads.every((timeout) => timeout === 10_000 || timeout === 1_000)).toBe(true)
+  })
+
+  it("refuses the copy when the worktree moves to another commit while the prompt is pending", async () => {
+    const { review, receipt } = await sandboxDuringPrompt((root) => {
+      execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "swapped"], { cwd: root, stdio: "ignore" })
+    })
+    expect(receipt).toMatchObject({
+      disposition: "not-run:setup",
+      commit: review.commit,
+      reason: expect.stringContaining("changed after authorization"),
+    })
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it("refuses the copy when another directory takes the authorized path while the prompt is pending", async () => {
+    const { receipt } = await sandboxDuringPrompt((root) => {
+      actualFs.rmSync(root, { recursive: true, force: true })
+      mkdirSync(root)
+      writeFileSync(join(root, "probe.txt"), "other content\n")
+    })
+    expect(receipt).toMatchObject({
+      disposition: "not-run:setup",
+      reason: expect.stringContaining("changed after authorization"),
+    })
+    expect(spawn).not.toHaveBeenCalled()
+  })
 })
 
 /** Arrange the checkout, a committed review worktree, or an empty directory with the same shape. */

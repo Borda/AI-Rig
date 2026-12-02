@@ -15,14 +15,25 @@ import subprocess
 import sys
 from pathlib import Path
 
+import _fence_harness
 import pytest
 import review_impact_tier as rit
+from _fence_harness import BASH, SESSION, FenceHarness, fence_containing, needs_shell_tools
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _MODES = _PLUGIN / "skills/review/modes"
 _SCRIPT = _PLUGIN / "bin/review_impact_tier.py"
-_VIZ = {"changed_modules": [{"path": "src/pkg/viz/draw.py", "changed_symbols": ["pkg.viz.draw::box"]}]}
-_CORE = {"changed_modules": [{"path": "src/pkg/core.py", "changed_symbols": ["pkg.core::run"]}]}
+_COMPLETE = {"index": {"query_complete": True}}
+_VIZ_MODULE = {"path": "src/pkg/viz/draw.py", "changed_symbols": ["pkg.viz.draw::box"], "rdep_count": 0}
+_VIZ = {"changed_modules": [_VIZ_MODULE], "unmapped_files": [], **_COMPLETE}
+_CORE = {
+    "changed_modules": [{"path": "src/pkg/core.py", "changed_symbols": ["pkg.core::run"], "rdep_count": 0}],
+    "unmapped_files": [],
+    **_COMPLETE,
+}
+_HEAD = "a" * 40
+_OTHER_HEAD = "b" * 40
+_ZSH = shutil.which("zsh")
 
 #: Provider cause slugs that name an unavailable record (``codemap-py`` structural-context contract), minus
 #: ``non-python-scope``, which is ``not-applicable`` rather than unknown impact.
@@ -45,12 +56,21 @@ _PROVIDER_UNAVAILABLE_CAUSES = (
 
 def _record(status: str, **fields: object) -> dict:
     """Build a structural-context record with the schema id and the given status and fields."""
-    return {"schema": rit.CONTEXT_SCHEMA, "schema_version": 1, "status": status, **fields}
+    return {
+        "schema": rit.CONTEXT_SCHEMA,
+        "schema_version": 1,
+        "status": status,
+        "query_complete": True,
+        "degraded_reasons": [],
+        "root": "/work/wt",
+        "index": {"path": "/tmp/index.json"},
+        **fields,
+    }
 
 
 def _no_callers(_qname: str) -> dict:
     """Answer fn-blast with an empty caller set, so the payload alone decides."""
-    return {"blast_radius": []}
+    return {"blast_radius": [], **_COMPLETE}
 
 
 def _block_lines(name: str) -> list[str]:
@@ -96,6 +116,68 @@ class TestClassifyContext:
         """A complete answer in which every change stays in leaf modules is LIGHT."""
         tier, _ = rit.classify_context(_record("available", diff_impact=_VIZ), _no_callers)
         assert tier == "LIGHT"
+
+    @pytest.mark.parametrize(
+        ("diff_fields", "root", "index", "reason"),
+        [
+            pytest.param({}, "/repo", {"path": "/index"}, "unmapped_files", id="no-unmapped-key"),
+            pytest.param({"unmapped_files": []}, None, [], "root", id="root-null-index-list"),
+        ],
+    )
+    def test_context_requires_coverage_and_index_provenance(
+        self, diff_fields: dict, root: object, index: object, reason: str
+    ) -> None:
+        """Keep full depth when a test-only diff lacks coverage or index provenance."""
+        module = {"path": "tests/test_draw.py", "changed_symbols": [], "rdep_count": 0}
+        record = _record(
+            "available",
+            root=root,
+            index=index,
+            diff_impact={"changed_modules": [module], **_COMPLETE, **diff_fields},
+        )
+        tier, detail = rit.classify_context(record, _no_callers)
+        assert tier == "FULL"
+        assert reason in detail
+
+    @pytest.mark.parametrize(
+        "record",
+        [
+            pytest.param(_record("available", diff_impact=_VIZ, degraded_reasons=["partial"]), id="degraded-available"),
+            pytest.param(_record("available", diff_impact=_VIZ, query_complete=1), id="non-boolean-record-coverage"),
+            pytest.param(
+                {
+                    key: value
+                    for key, value in _record("available", diff_impact=_VIZ).items()
+                    if key != "query_complete"
+                },
+                id="missing-record-coverage",
+            ),
+            pytest.param(_record("available", diff_impact={"changed_modules": [_VIZ_MODULE]}), id="missing-diff-index"),
+            pytest.param(_record("available", diff_impact=_VIZ | {"index": {}}), id="missing-diff-coverage"),
+            *(
+                pytest.param(
+                    _record(
+                        "available",
+                        diff_impact=_VIZ | {"changed_modules": [{k: v for k, v in _VIZ_MODULE.items() if k != field}]},
+                    ),
+                    id=f"missing-{field}",
+                )
+                for field in ("rdep_count", "changed_symbols")
+            ),
+        ],
+    )
+    def test_incomplete_available_record_keeps_full_depth(self, record: dict) -> None:
+        """Require complete and consistent evidence at each layer of an available record."""
+        assert rit.classify_context(record, _no_callers)[0] == "FULL"
+
+    @pytest.mark.parametrize(
+        ("caller", "tier"),
+        [pytest.param("run", "FULL", id="unqualified"), pytest.param("pkg.viz.draw::run", "LIGHT", id="qualified")],
+    )
+    def test_only_qualified_callers_can_trim_review(self, caller: str, tier: str) -> None:
+        """Require caller identity even when its path is a leaf module."""
+        answer = {"blast_radius": [{"caller": caller, "path": _VIZ_MODULE["path"]}], **_COMPLETE}
+        assert rit.classify_context(_record("available", diff_impact=_VIZ), lambda _: answer)[0] == tier
 
     def test_available_record_reaching_main_path_is_full(self) -> None:
         """A public main-path symbol keeps the review at full depth."""
@@ -143,11 +225,13 @@ class TestClassifyContext:
         def _fake_blast(qname: str, index_args: tuple[str, ...] = ()) -> dict:
             """Record the query and answer with no callers."""
             calls.append((qname, index_args))
-            return {"blast_radius": []}
+            return {"blast_radius": [], **_COMPLETE}
 
         monkeypatch.setattr(rit, "run_fn_blast", _fake_blast)
         index = {"path": "/tmp/ctx/abc/proj.json", "dir": "/tmp/ctx/abc", "action": "built"}
-        diff_impact = {"changed_modules": [{"path": "src/pkg/core.py", "changed_symbols": ["pkg.core::_prep"]}]}
+        diff_impact = _CORE | {
+            "changed_modules": [_CORE["changed_modules"][0] | {"changed_symbols": ["pkg.core::_prep"]}]
+        }
         record = _record("available", diff_impact=diff_impact, index=index, root="/work/wt")
         assert rit.classify_context(record)[0] == "LIGHT"
         assert calls == [("pkg.core::_prep", ("--index", "/tmp/ctx/abc/proj.json", "--root", "/work/wt", "--no-heal"))]
@@ -155,9 +239,12 @@ class TestClassifyContext:
     def test_record_without_index_never_queries_another_index(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A record naming no index cannot be paired with callers from elsewhere: the symbol stays unknown."""
         monkeypatch.setattr(rit, "run_fn_blast", lambda *_a, **_k: pytest.fail("queried an index the record lacks"))
-        diff_impact = {"changed_modules": [{"path": "src/pkg/core.py", "changed_symbols": ["pkg.core::_prep"]}]}
+        diff_impact = _CORE | {
+            "changed_modules": [_CORE["changed_modules"][0] | {"changed_symbols": ["pkg.core::_prep"]}]
+        }
         tier, reason = rit.classify_context(_record("available", diff_impact=diff_impact, index=None))
-        assert (tier, rit.cause_of(reason)) == ("FULL", rit.ImpactCause.FN_BLAST_FAILED)
+        assert (tier, rit.cause_of(reason)) == ("FULL", rit.ImpactCause.UNREADABLE_OUTPUT)
+        assert "index.path" in reason
 
 
 class TestContextRecordCli:
@@ -167,20 +254,27 @@ class TestContextRecordCli:
     def _run(*args: str) -> subprocess.CompletedProcess[str]:
         """Run the shipped script with ``args`` and no stdin."""
         return subprocess.run(
-            [sys.executable, str(_SCRIPT), *args], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL
+            [sys.executable, str(_SCRIPT), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+            stdin=subprocess.DEVNULL,
         )
 
     def test_unavailable_record_file(self, tmp_path: Path) -> None:
         """An unavailable record prints its cause phrase and exits 0."""
         path = tmp_path / "record.json"
-        path.write_text(json.dumps(_record("unavailable", cause="head-mismatch", detail="")), encoding="utf-8")
+        path.write_text(
+            json.dumps(_record("unavailable", cause="head-mismatch", detail="")), encoding="utf-8", newline="\n"
+        )
         proc = self._run("--context-record", str(path))
         assert (proc.returncode, proc.stdout) == (0, "FULL · impact unknown: checkout not at the reviewed head\n")
 
     def test_missing_record_file(self, tmp_path: Path) -> None:
         """A record file that is absent or empty still prints a named unknown-impact line, never a crash."""
         empty = tmp_path / "empty.json"
-        empty.write_text("", encoding="utf-8")
+        empty.write_text("", encoding="utf-8", newline="\n")
         for path in (tmp_path / "absent.json", empty):
             proc = self._run("--context-record", str(path))
             assert proc.returncode == 0
@@ -216,9 +310,201 @@ class TestContextRecordCli:
         proc = self._run("--unknown", "index-stale", "--context-record", str(tmp_path / "r.json"))
         assert proc.returncode == 2
 
+    @pytest.mark.parametrize(
+        ("head", "requested", "reviewed", "tier"),
+        [
+            pytest.param(_HEAD, _HEAD, _HEAD, "LIGHT", id="record-bound-to-reviewed-head"),
+            pytest.param(_OTHER_HEAD, _HEAD, _HEAD, "FULL", id="record-from-another-head"),
+            pytest.param(_HEAD, None, _HEAD, "FULL", id="provider-did-not-verify-head"),
+            pytest.param("abc1234", "abc1234", "abc1234", "FULL", id="abbreviated-head"),
+        ],
+    )
+    def test_record_can_trim_review_only_at_verified_head(
+        self, tmp_path: Path, head: str, requested: str | None, reviewed: str, tier: str
+    ) -> None:
+        """The provider must identify the reviewed commit and confirm it was asked to verify that commit."""
+        path = tmp_path / "record.json"
+        diff = _VIZ | {"changed_modules": [_VIZ_MODULE | {"changed_symbols": []}]}
+        record = _record("available", head=head, expected_head=requested, diff_impact=diff)
+        path.write_text(json.dumps(record), encoding="utf-8", newline="\n")
+
+        proc = self._run("--context-record", str(path), "--expect-head", reviewed)
+
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.startswith(f"{tier} · ")
+        assert rit.cause_of(proc.stdout.strip()) is (rit.ImpactCause.HEAD_MISMATCH if tier == "FULL" else None)
+
 
 class TestCodemapBlock:
     """The review's Step 1 codemap block asks for the per-head record and tiers from it."""
+
+    @pytest.mark.parametrize("family", [pytest.param("qa", id="qa"), pytest.param("docs", id="docs")])
+    def test_supplements_require_the_reviewed_index(self, family: str) -> None:
+        """Bind module selection, batch queries and fallback queries to the same reviewed record."""
+        mode = _MODES / "codemap-context.md"
+        block = fence_containing(mode, f'codemap_batch.py" build {family} ')
+        assert ".head == $head and .expected_head == $head" in block
+        assert ".diff_impact.changed_modules" in block
+        assert 'CODEMAP_INDEX_DIR="$_REVIEWED_INDEX_DIR"' in block
+        assert '--index "$_REVIEWED_INDEX" --root "$_REVIEWED_ROOT" --no-heal' in block
+        assert "QA/docs evidence unavailable: checkout not at reviewed head" in block
+
+    @needs_shell_tools
+    @pytest.mark.parametrize(
+        "shell",
+        [
+            pytest.param(BASH, id="bash"),
+            pytest.param(_ZSH, marks=pytest.mark.skipif(_ZSH is None, reason="zsh is unavailable"), id="zsh"),
+        ],
+    )
+    @pytest.mark.parametrize("family", [pytest.param("qa", id="qa"), pytest.param("docs", id="docs")])
+    def test_supplement_fence_queries_only_the_reviewed_record(
+        self, tmp_path: Path, shell: str, family: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Verify missing and mismatched records are refused, then exercise a batch and its retry."""
+        harness = FenceHarness(tmp_path, crlf_jq=True)
+        monkeypatch.setattr(_fence_harness, "BASH", shell)
+        stage, snap, calls = (tmp_path / name for name in ("staged", "snapshot", "calls"))
+        stage.touch()
+        snap.mkdir()
+        (snap / "pr-meta.json").write_text(json.dumps({"headRefOid": _HEAD}), encoding="utf-8", newline="\n")
+        harness.sentinel("oss-review-snap-dir", snap)
+        harness.sentinel("review-codemap-enabled", "true")
+        harness.sentinel("oss-review-pr-tag", "pr")
+        harness.sentinel("oss-review-codemap-context-stage-pr", stage)
+        record_path = harness.tmpdir / f"oss-review-codemap-structural-pr-{SESSION}.json"
+        index_dir = (tmp_path / "reviewed index").as_posix()
+        root = (tmp_path / "reviewed root").as_posix()
+        record = _record(
+            "available",
+            expected_head=_HEAD,
+            root=root,
+            index={"path": f"{index_dir}/index", "dir": index_dir},
+            diff_impact={"changed_modules": [{"module": "pkg.reviewed"}]},
+        )
+        shutil.copy2(_PLUGIN / "bin/codemap_batch.py", harness.root / "bin")
+        harness.env["CALLS"] = calls.as_posix()
+        provider = """codemap-py() {
+    printf '%s|%s|%s|%s|%s\n' "$CODEMAP_INDEX_DIR" "$3" "$5" "$6" "$8" >> "$CALLS"
+    jq -bc 'if length == 1 then {batch: [{result: {retried: .[0].args[-1]}}]} else
+        {batch: [{result: {initial: .[0].args[-1]}}]} end'
+}
+"""
+        block = fence_containing(_MODES / "codemap-context.md", f'codemap_batch.py" build {family} ')
+        for head in (None, _OTHER_HEAD, _HEAD):
+            if head:
+                record_path.write_text(json.dumps(record | {"head": head}), encoding="utf-8", newline="\n")
+            done = harness.run(provider + block)
+            assert done.returncode == 0, done.stdout + done.stderr
+            if head != _HEAD:
+                assert "QA/docs evidence unavailable: checkout not at reviewed head" in stage.read_text(
+                    encoding="utf-8"
+                )
+                assert not calls.exists()
+        output = stage.read_text(encoding="utf-8")
+        assert '"initial": "pkg.reviewed"' in output
+        assert '"retried": "pkg.reviewed"' in output
+        assert calls.read_text(encoding="utf-8").splitlines() == [
+            f"{index_dir}|{index_dir}/index|{root}|--no-heal|{timeout}" for timeout in (10, 5)
+        ]
+
+    def test_checkout_queries_are_always_read_only(self) -> None:
+        """Every legacy or baseline checkout query explicitly refuses index healing."""
+        lines = _block_lines("codemap-context.md")
+        checkout_queries = [line for line in lines if "codemap-py query" in line and " --index " not in line]
+        assert any(" central " in line for line in checkout_queries)
+        assert all("--no-heal" in line for line in checkout_queries)
+
+    def test_caller_refusal_names_missing_record_and_failed_target(self) -> None:
+        """Distinguish a missing record from a failed caller query for a specific target."""
+        lines = _block_lines("codemap-context.md")
+        assert any("caller evidence unavailable: no structural-context record" in line for line in lines)
+        assert any("reviewed index stale or query failed" in line and '"$4"' in line for line in lines)
+
+    @needs_shell_tools
+    @pytest.mark.parametrize(
+        "shell",
+        [
+            "bash",
+            pytest.param("zsh", marks=pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh is unavailable")),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("record_head", "caller_answer", "expected"),
+        [
+            pytest.param(_HEAD, '{"count": 1}', ("fn-rdeps", "fn-blast", "rdeps"), id="verified-record"),
+            pytest.param(_OTHER_HEAD, '{"count": 1}', (), id="record-from-another-head"),
+            pytest.param(_HEAD, '{"count": 1, "index": {"stale": true}}', ("fn-rdeps", "rdeps"), id="stale-index"),
+        ],
+    )
+    def test_staged_callers_and_importers_require_reviewed_index(
+        self, tmp_path: Path, shell: str, record_head: str, caller_answer: str, expected: tuple[str, ...]
+    ) -> None:
+        """Run the shipped fence and check query provenance and stale-answer handling."""
+        harness = FenceHarness(tmp_path, crlf_jq=True)
+        harness.sentinel("review-codemap-enabled", "true")
+        harness.sentinel("review-codemap-currency", "current")
+        snap = tmp_path / "snapshot"
+        snap.mkdir()
+        harness.sentinel("oss-review-snap-dir", snap)
+        (snap / "pr-meta.json").write_text(json.dumps({"headRefOid": _HEAD}), encoding="utf-8", newline="\n")
+        shutil.copy2(_PLUGIN / "bin/extract_diff_impact_qnames.py", harness.root / "bin")
+        shutil.copy2(_SCRIPT, harness.root / "bin")
+        index_dir = (tmp_path / "external index").as_posix()
+        index, root = f"{index_dir}/review root.json", (tmp_path / "review root").as_posix()
+        diff = _VIZ | {"changed_modules": [_VIZ_MODULE | {"module": "pkg.viz.draw"}]}
+        payload = _record(
+            "available",
+            head=record_head,
+            expected_head=_HEAD,
+            index={"path": index, "dir": index_dir},
+            root=root,
+            diff_impact=diff,
+        )
+        (snap / "record.json").write_text(json.dumps(payload), encoding="utf-8", newline="\n")
+        stub = """codemap-py() {
+    if [ "$1" = context ]; then
+        while [ "$1" != --out ]; do shift; done
+        cp "$RECORD_STUB" "$2"
+        return
+    fi
+    case " $* " in
+        *" fn-rdeps "*|*" fn-blast "*|*" rdeps "*)
+            printf '%s|%s|%s|%s|%s|%s|%s\\n' "${CODEMAP_INDEX_DIR:-}" "$2" "$3" "$4" "$5" "$6" "$9" >> "$CALLS"
+            printf '%s\\n' "$CALLER_ANSWER"
+            ;;
+        *) echo '{}' ;;
+    esac
+}
+"""
+        calls = tmp_path / "calls"
+        calls.touch()
+        env = harness.env | {
+            "CLEAN_ARGS": "pr",
+            "RECORD_STUB": (snap / "record.json").as_posix(),
+            "CALLS": calls.as_posix(),
+            "CALLER_ANSWER": caller_answer,
+            "SCAN_NO_AUTOBUILD": "0",
+            "CODEMAP_INDEX_DIR": (tmp_path / "invoking index").as_posix(),
+        }
+        block = fence_containing(_MODES / "codemap-context.md", "codemap-py context --root")
+        # The fence is over 8 KB: Git Bash on Windows truncates a `-c` argument near that size, so run it from a file.
+        script = tmp_path / "codemap-context-fence.sh"
+        script.write_text(stub + block, encoding="utf-8", newline="\n")
+        proc = subprocess.run(
+            [str(BASH if shell == "bash" else shutil.which(shell)), script.as_posix()],
+            env=env,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+        staged = (harness.tmpdir / f"oss-review-codemap-context-pr-{SESSION}.md").read_text(encoding="utf-8")
+        queries = calls.read_text(encoding="utf-8").splitlines()
+        assert queries == [f"{index_dir}|--index|{index}|--root|{root}|--no-heal|{cmd}" for cmd in expected]
+        assert ("caller evidence unavailable: checkout not at reviewed head" in staged) is (not expected)
+        assert ("reviewed index stale or query failed" in staged) is (bool(expected) and "fn-blast" not in expected)
+        assert (caller_answer in staged) is ("fn-blast" in expected)
 
     def test_context_call_verifies_the_reviewed_head(self) -> None:
         """The call names the checkout root, the snapshot diff, the snapshot head and a record file."""
@@ -244,7 +530,10 @@ class TestCodemapBlock:
     @pytest.mark.parametrize(
         "fragment",
         [
-            pytest.param('review_impact_tier.py" --context-record "$_CONTEXT_JSON"', id="tier-from-record"),
+            pytest.param(
+                'review_impact_tier.py" --context-record "$_CONTEXT_JSON" --expect-head "$_PR_HEAD_SHA"',
+                id="tier-from-reviewed-head-record",
+            ),
             pytest.param('review_impact_tier.py" --unknown codemap-interpreter-unsupported', id="launcher-127"),
             pytest.param("diff-impact --diff-file", id="older-provider-keeps-query"),
             pytest.param("#### Text-search fallback (method: text-search, confidence: low", id="fallback-as-evidence"),
@@ -260,6 +549,8 @@ class TestCodemapBlock:
         [
             pytest.param(2, "codemap-py: unknown command 'context'\nusage: codemap-py {index,query,doctor,integrate}",
                          ("abc1234", "abc1234"), True, "", id="legacy-query-at-reviewed-head"),
+            pytest.param(2, "codemap-py: unknown command 'context'", (_HEAD, _HEAD, "1"), False,
+                         "query-failed", id="failed-legacy-query-discards-json"),
             pytest.param(2, "codemap-py: unknown command 'context'", ("abc1234", "abc1235"), False,
                          "head-mismatch", id="legacy-query-refused-on-other-head"),
             pytest.param(2, "invalid choice: 'context'", ("", ""), False,
@@ -274,7 +565,7 @@ class TestCodemapBlock:
         ],
     )  # fmt: skip
     def test_only_a_launcher_without_context_falls_back_to_this_checkout(
-        self, tmp_path: Path, rc: int, stderr: str, heads: tuple[str, str], legacy: bool, unknown: str
+        self, tmp_path: Path, rc: int, stderr: str, heads: tuple[str, ...], legacy: bool, unknown: str
     ) -> None:
         """A missing record runs the legacy query on this checkout only when the launcher has no ``context`` command.
 
@@ -286,7 +577,8 @@ class TestCodemapBlock:
         end = next(i for i in range(start, len(lines)) if lines[i] == "        fi")
         stubs = (
             'codemap-py() { if [ "$1" = context ]; then printf \'%s\\n\' "$STUB_ERR" >&2; return "$STUB_RC"; fi; '
-            'echo "LEGACY-QUERY $*"; }\n'
+            'echo \'{"changed_modules":[{"path":"src/pkg/viz.py"}],"marker":"LEGACY-QUERY"}\'; '
+            'return "$STUB_QUERY_RC"; }\n'
             'git() { if [ "$2" = --show-toplevel ]; then echo /repo; '
             'else [ -n "$STUB_HEAD" ] && echo "$STUB_HEAD"; fi; }\n'
             'jq() { echo "$STUB_PR_HEAD"; }\npython() { echo "PY $*"; }\n'
@@ -294,8 +586,16 @@ class TestCodemapBlock:
         script = stubs + "\n".join(lines[start : end + 1]) + "\n"
         env = os.environ | {"TMPDIR": str(tmp_path), "CLEAN_ARGS": "t", "CSID": "s", "PLUGIN_ROOT": "/p",
                             "_SNAP_DIR": "/snap", "_INHERITED_FREEZE": "0", "STUB_RC": str(rc), "STUB_ERR": stderr,
-                            "STUB_PR_HEAD": heads[0], "STUB_HEAD": heads[1]}  # fmt: skip
-        done = subprocess.run([shutil.which("bash"), "-c", script], env=env, capture_output=True, text=True, timeout=30)
+                            "STUB_PR_HEAD": heads[0], "STUB_HEAD": heads[1],
+                            "STUB_QUERY_RC": heads[2] if len(heads) > 2 else "0"}  # fmt: skip
+        done = subprocess.run(
+            [shutil.which("bash"), "-c", script],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
         impact = tmp_path / "oss-review-impact-t-s"
         tier = impact.read_text(encoding="utf-8") if impact.is_file() else ""
         assert ("LEGACY-QUERY" in done.stdout, f"--unknown {unknown}" in tier if unknown else True) == (legacy, True)

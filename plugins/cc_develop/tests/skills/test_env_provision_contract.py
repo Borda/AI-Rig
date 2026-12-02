@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parents[2] / "skills"
-LOAD = 'python "$PLUGIN_ROOT/bin/dev_load_shared.py" env-provision.md'
+LOAD = 'python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" env-provision.md'
 
 
 @pytest.mark.parametrize("skill", ["fix", "feature", "refactor"])

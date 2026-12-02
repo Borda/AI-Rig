@@ -268,6 +268,14 @@ class TestCheck23e:
                 # `command -v` lookup.
                 id="operands-read-past-redirections",
             ),
+            pytest.param(
+                '```bash\nR=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR") || exit $?\n'
+                'R=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir $RUN_DIR) || exit $?\n```\n',
+                [],
+                # An interpreter option and its script path before a `read` subcommand are data of the interpreter, not
+                # a wrapper prefix: only a precommand word carries options, so `read` here is never a builtin call.
+                id="interpreter-option-before-read-subcommand",
+            ),
         ],
     )
     def test_flags_rebind_lines(

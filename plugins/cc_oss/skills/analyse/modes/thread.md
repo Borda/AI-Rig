@@ -85,11 +85,11 @@ gh api "repos/{owner}/{repo}/pulls/$NUMBER/comments" --paginate --jq '.[] | {id,
 `TYPE=discussion` — use `bin/fetch_discussion.py` to fetch and merge top-level comments and each parent's reply pages. It deduplicates IDs and caps the entire thread at 200 comments and 200 total replies, including initial nested pages. A cap with unseen content, failed page, missing/repeated cursor or malformed response is explicitly incomplete. Null discussion: print `⚠ Discussions not enabled or #N not found`, stop.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r NUMBER < "${TMPDIR:-/tmp}/analyse-clean-args-${CSID}" 2>/dev/null || NUMBER=""
 GH_SLUG=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) || { echo "⚠ repository lookup failed — analysis incomplete"; exit 1; }  # timeout: 10000
-python "$PLUGIN_ROOT/bin/fetch_discussion.py" --repo "$GH_SLUG" --number "$NUMBER" --output "${TMPDIR:-/tmp}/analyse-item-${CSID}"  # timeout: 120000
+python -I "$PLUGIN_ROOT/bin/fetch_discussion.py" --repo "$GH_SLUG" --number "$NUMBER" --output "${TMPDIR:-/tmp}/analyse-item-${CSID}"  # timeout: 120000
 FETCH_RC=$?
 : > "${TMPDIR:-/tmp}/analyse-comments-${CSID}"
 [ "$FETCH_RC" = 0 ] || echo "⚠ discussion fetch incomplete — read retained evidence and report every _fetch.errors entry; do not cache as complete"
@@ -160,10 +160,10 @@ Main question for a PR: is its intent and idea still aligned with the codebase a
 Measure drift first, once per run — age of the last commit, how far the base moved, and which touched files the base changed, renamed or removed since the merge base:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r NUMBER < "${TMPDIR:-/tmp}/analyse-clean-args-${CSID}" 2>/dev/null || NUMBER=""
-python "$PLUGIN_ROOT/bin/pr_drift.py" --number "$NUMBER"  # timeout: 90000
+python -I "$PLUGIN_ROOT/bin/pr_drift.py" --number "$NUMBER"  # timeout: 90000
 ```
 
 Output JSON: `state`, `staleness` (`fresh|aging|stale|unknown|n/a`, from the last commit's age only), `drift` (`none|light|heavy|unknown|n/a`, kept separate), `last_commit_days`, `behind_by`, `source` (`compare|per-file`), `drifted_files` (`kind` `changed|renamed|removed|absent`, `renamed_to`, `weight`), `drifted_share`, `recent_base_commits` (`path`, `sha`, `date`, `subject`), `mergeable`, `linked_issues` (URLs), `incomplete`. Rules:
@@ -280,12 +280,12 @@ Skip for PRs (their diffs already name live files). Optional structural signal �
 > loads: codemap-signals.md
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload _OSS_ANALYSE (Check 41; cold-resolved once by parent analyse/SKILL.md)
 IFS= read -r _OSS_ANALYSE < "${TMPDIR:-/tmp}/analyse-oss-analyse-${CSID}" 2>/dev/null || _OSS_ANALYSE=""
 [ -z "$_OSS_ANALYSE" ] && _OSS_ANALYSE="plugins/cc_oss/skills/analyse"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_ANALYSE/modes/codemap-signals.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_ANALYSE/modes/codemap-signals.md"  # timeout: 5000
 ```
 
 Run its **Detect** block, then **Signal A** (loaded above). From thread body + comments, extract candidate identifiers (dotted modules + backtick/import/traceback symbols, project-internal only, cap 8), write them one-per-line to `${TMPDIR:-/tmp}/analyse-triage-candidates-${CSID}.txt` before running Signal A's batch fence. Run existence-check, set `STALE_ISSUE`. When `STALE_ISSUE=true`: list missing identifiers + suggested renames under `### Analysis`, add `stale-symbols` to `### Suggested Labels`. When `CM_ENABLED=false`: emit one-line inline flag from codemap-signals.md into report (don't block).
@@ -413,13 +413,13 @@ _Legend: ✅ present · ⚠️ partial · ❌ missing · 🔵 N/A_
 ````
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload NUMBER/TODAY (Check 41)
 IFS= read -r NUMBER < "${TMPDIR:-/tmp}/analyse-clean-args-${CSID}" 2>/dev/null || NUMBER=""
 IFS= read -r TODAY < "${TMPDIR:-/tmp}/analyse-today-${CSID}" 2>/dev/null || TODAY=$(date +%Y-%m-%d)
 # builder owns the path (Step 2 fast path probes the same string); sentinel rewritten before report exists — feeds SKILL.md Step 6a's Stop check (enforce-analyse-header.js)
-python "$PLUGIN_ROOT/bin/build_analyse_paths.py" --mode report-file --clean-args "$NUMBER" --today "$TODAY"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/build_analyse_paths.py" --mode report-file --clean-args "$NUMBER" --today "$TODAY"  # timeout: 15000
 ```
 
 Write full report to `$REPORT_FILE` (the path echoed above, `.reports/analyse/thread/output-analyse-thread-<repo-slug>-<N>-<date>.md`) using Write tool — **do not print full analysis to terminal**.

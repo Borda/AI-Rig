@@ -31,10 +31,22 @@ export const STOP_REASONS = [
 
 export type StopReason = (typeof STOP_REASONS)[number]
 
+/**
+ * Schema written by new assessed rounds. Schema 1 rounds (no finding entries)
+ * stay readable and keep their original schema when finalized.
+ */
+export const LOOP_SCHEMA = 2
+
 export interface LoopFinding {
   readonly signature: string
   readonly severity: Severity
   readonly status: "open" | "fixed" | "rejected"
+  /** What the reviewer found. Required on every finding unless it repeats its previous occurrence exactly. */
+  readonly found?: string
+  /** Evidence the reviewer read or ran, or that proves the closure. Required under the same condition as `found`. */
+  readonly evidence?: string
+  /** Why the finding matters at its tier. Required under the same condition as `found`. */
+  readonly why?: string
 }
 
 export interface LoopRecord {
@@ -85,6 +97,52 @@ export function score(findings: readonly LoopFinding[]): Residue {
   return { weighted, open, security, critical }
 }
 
+const ENTRY_FIELDS = ["found", "evidence", "why"] as const
+
+/** Treat Unicode White_Space and the byte order mark as blank entry text. */
+function isBlankFindingEntry(value: string): boolean {
+  return /^[\p{White_Space}\uFEFF]*$/u.test(value)
+}
+
+/**
+ * Whether a finding repeats its previous occurrence exactly: same status,
+ * same severity and the same three entries, each compared as recorded.
+ */
+function repeatsUnchanged(finding: LoopFinding, before: LoopFinding): boolean {
+  return (
+    before.status === finding.status &&
+    before.severity === finding.severity &&
+    ENTRY_FIELDS.every((field) => before[field] === finding[field])
+  )
+}
+
+/**
+ * Require the finding entries on every finding the round records, whatever its status.
+ *
+ * Every finding, open, fixed or rejected, needs non-blank `found`,
+ * `evidence` and `why`. The one exemption is an occurrence that repeats the
+ * previous round's occurrence of its signature exactly (same status,
+ * severity and entries), so a loop started before closed findings needed
+ * entries can keep carrying an older finding unchanged. A finding that is
+ * new, reopened, closed, re-tiered, or whose entries changed or were dropped
+ * carries all three. `previous` is the latest earlier record, or undefined
+ * for the baseline. Throws `finding-missing-<field>: <signature>` for the
+ * first gap.
+ */
+export function validateFindingEntries(findings: readonly LoopFinding[], previous: LoopRecord | undefined): void {
+  const earlier = new Map<string, LoopFinding>()
+  for (const finding of previous?.findings ?? []) earlier.set(finding.signature, finding)
+  for (const finding of findings) {
+    const before = earlier.get(finding.signature)
+    if (before && repeatsUnchanged(finding, before)) continue
+    for (const field of ENTRY_FIELDS) {
+      const value: unknown = finding[field]
+      if (typeof value !== "string" || isBlankFindingEntry(value))
+        throw new Error(`finding-missing-${field}: ${finding.signature}`)
+    }
+  }
+}
+
 /**
  * The latest record for each round. Finalization appends a terminal marker with
  * the same round number, so a later record supersedes an earlier one without
@@ -96,8 +154,27 @@ export function latestPerRound(records: readonly LoopRecord[]): LoopRecord[] {
   return [...byRound.values()].sort((left, right) => left.round - right.round)
 }
 
+/** Replay the entry rule over the effective history before a caller uses it. */
+function validatedLoopRounds(records: readonly LoopRecord[]): LoopRecord[] {
+  // Check stored order before a replacement row can hide the schema it replaced.
+  let seenModernSchema = false
+  for (const record of records) {
+    if (record.schema !== 1) seenModernSchema = true
+    else if (seenModernSchema) throw new Error("loop-schema-downgrade")
+  }
+  const rounds = latestPerRound(records)
+  let previous: LoopRecord | undefined
+  for (const record of rounds) {
+    if (record.schema !== 1) validateFindingEntries(record.findings, previous)
+    else if (previous !== undefined && previous.schema !== 1) throw new Error("loop-schema-downgrade")
+    previous = record
+  }
+  return rounds
+}
+
+/** Return the latest round only after its effective history passes entry validation. */
 export function latestRecord(records: readonly LoopRecord[]): LoopRecord | undefined {
-  return latestPerRound(records).at(-1)
+  return validatedLoopRounds(records).at(-1)
 }
 
 export function appendLoopRecord(path: string, record: LoopRecord): void {
@@ -133,7 +210,7 @@ function isSeverityRecord(record: LoopRecord): boolean {
 export function progress(records: readonly LoopRecord[]): RoundScore[] {
   const seen = new Set<string>()
   const rows: RoundScore[] = []
-  for (const record of latestPerRound(records)) {
+  for (const record of validatedLoopRounds(records)) {
     const bySeverity = Object.fromEntries(SEVERITIES.map((severity) => [severity, { old: 0, new: 0 }])) as Record<
       Severity,
       { old: number; new: number }

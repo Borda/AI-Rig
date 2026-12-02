@@ -1,6 +1,6 @@
 ---
 name: resolve
-description: "OSS maintainer fast-close workflow for GitHub PRs. Three phases: (1) PR intelligence — reads full thread, linked issues, PR body to synthesize contribution motivation and classify every comment into action items; (2) conflict resolution — checks out PR branch (fork-aware via gh pr checkout), merges BASE into it, resolves conflicts semantically using contributor's intent as priority lens; (3) implements each action item via specialist agents (Codex for eligible mechanical items) and commits per the chosen commit mode — one attributed commit per item by default — then pushes back to contributor's fork. Supports three source modes: pr (live GitHub comments only), report (latest /review report findings as action items, no GitHub re-fetch), and pr + report (both sources aggregated and deduplicated in one pass). Also accepts bare comment text for single-comment dispatch. NOT for reply drafting to /oss:analyse findings (use /oss:analyse --reply). NOT for code diff review of PR changes (use /oss:review). NOT for release preparation (use /oss:release). NOT for fixing local bugs unrelated to a PR (use /develop:fix; requires develop plugin). TRIGGER when: PR is ready to close and has open comments, conflicts, or review findings to address; user says 'close this PR', 'resolve comments on PR #N', or 'implement review findings'."
+description: "OSS maintainer fast-close workflow for GitHub PRs. Three phases: (1) PR intelligence — reads full thread, linked issues, PR body to synthesize contribution motivation and classify every comment into action items; (2) conflict resolution — checks out PR branch (fork-aware via gh pr checkout), merges BASE into it, resolves conflicts semantically using contributor's intent as priority lens; (3) implements each action item via specialist agents (Codex for eligible mechanical items) and applies the chosen commit mode with review-comment attribution, then pushes back to contributor's fork. Supports three source modes: pr (live GitHub comments only), report (latest /review report findings as action items, no GitHub re-fetch), and pr + report (both sources aggregated and deduplicated in one pass). Also accepts bare comment text for single-comment dispatch. NOT for reply drafting to /oss:analyse findings (use /oss:analyse --reply). NOT for code diff review of PR changes (use /oss:review). NOT for release preparation (use /oss:release). NOT for fixing local bugs unrelated to a PR (use /develop:fix; requires develop plugin). TRIGGER when: PR is ready to close and has open comments, conflicts, or review findings to address; user says 'close this PR', 'resolve comments on PR #N', or 'implement review findings'."
 argument-hint: <PR number or URL> [report] | report | <review comment text> [--no-challenge] [--sandbox] [--agent <name>] [--codemap] [--no-codemap] [--worktree] [--keep "<items>"]
 disable-model-invocation: true
 allowed-tools: Read, Edit, Write, Bash, Agent, Skill, TaskCreate, TaskUpdate, TaskList, AskUserQuestion, EnterWorktree, ExitWorktree
@@ -13,11 +13,11 @@ OSS maintainer fast-close workflow. PR number → three phases fire automaticall
 
 1. **PR intelligence** — synthesize motivation from PR body, linked issues, thread; classify comments into action items
 2. **Conflict resolution** — checkout PR branch (fork-aware), merge `BASE_REF`, resolve conflicts with contributor intent as priority lens
-3. **Action item implementation** — implement each item (specialists first, Codex for eligible mechanical items), committed per `COMMIT_MODE` — default one commit per item, attributed to its review comment — then push to contributor's fork
+3. **Action item implementation** — implement each item (specialists first, Codex for eligible mechanical items), apply the chosen `COMMIT_MODE` with review-comment attribution, then push to the contributor's fork when approved.
 
 Result: conflict-free PR branch pushed to fork, ready to merge — no GitHub UI.
 
-**Core invariant — transparent, reversible**: every action = visible named git object. Use `git merge` (new commit, two parents), never `git rebase` (rewrites SHA, kills revert/cherry-pick). Default commit mode `each`: every action item = own commit — granular revert always possible. The Step 3d modes `grouped`, `all` and `stage` trade that granularity for fewer commits (or none); every one still leaves named git objects, never rewritten history.
+**Core invariant — transparent, reversible**: every action = visible named git object. Use `git merge` (new commit, two parents), never `git rebase` (rewrites SHA, kills revert/cherry-pick). Choosing `each` creates one commit per item for granular reverts. The Step 3d modes `grouped`, `all` and `stage` trade that granularity for fewer commits.
 
 Bare comment text → skip to Codex dispatch (Step 12).
 
@@ -68,13 +68,17 @@ AGENT_DEADLINE_S=900     # conflict, specialist, QA/lint agents need editing + v
 - Preserve at boundary 1: PR#, `IMPL_DIR`, `challenge-log.txt`, `skipped-items.txt`, `item-tasks.tsv` paths, recorded Step 3d push answer.
 - Preserve at boundary 2: PR#, implemented/remaining item state, `IMPL_DIR`, `challenge-log.txt`, `item-tasks.tsv` paths, recorded Step 3d push and post-PR answers, push status.
 - Preserve at boundary 3: final report path, PR#, `IMPL_DIR`, `challenge-log.txt`, `item-tasks.tsv` paths, recorded push status, `push-unblock.txt` path.
-- State that must survive a compaction lives in files under `$IMPL_DIR`, never only in-context: challenge verdicts (`challenge-log.txt`), item→task map (`item-tasks.tsv`), `IMPL_DIR` itself via the `resolve-impl-dir-${CSID}` sentinel written at `mktemp` time.
+- State that must survive a compaction lives in files under `$IMPL_DIR`, never only in-context: challenge verdicts (`challenge-log.txt`), item→task map (`item-tasks.tsv`), `IMPL_DIR` itself via the `resolve-impl-dir-${CSID}` sentinel written at `mktemp` time, run state (frozen head, scope, roles spawned/returned, decisions) in the run record `$IMPL_DIR/run-record.json`.
+- Run record: written by `bin/run_record.py` through the normal Bash permission flow. Boundary 0 (`item-selection.md`) runs `init` once; each later state change adds a `set` beside its sentinel or file write, never instead of it — hooks, prompts and other readers still read the files.
+- Resume rule — after a compaction, spawn failure or restart: `check` the record; pass → `read` the sections the step needs, never infer state from report text, branch names, fences or conversation; fail → stop with the named reason (`run-record-missing`, `-unreadable`, `-version-unsupported`, `-stale-head`, `-wrong-skill`), offer a fresh start, never guess. `item-selection.md`, `dispatch-prelude.md`, `dispatch-phase2.md`, `dispatch-closeout.md` each carry their own resume block.
 
 </compaction>
 
 <workflow>
 
 > Read each mode when its load block is reached, follow it in order, then resume here.
+
+**Terminal stops after the push answer:** For every stop once the `git-push-run` question has been answered, including a failing fence or helper in Step 3d or 3e, run **Retire the run approval** in `modes/push.md` before reporting the stop. Run it even if the outcome or push intent cannot be read. If retirement refuses, report that failure and halt. Any Step 11 entry also begins with that fence.
 
 <!-- Symbol legend: ⚠ = warning/skipped (non-blocking, proceed with caution) · `! BLOCKED —` = blocked/stop (halt workflow, do not proceed; communication.md form) · ⛔ = the same stop as emitted on stderr by bin/ scripts only -->
 
@@ -97,9 +101,9 @@ Agent waits: follow `modes/run-coordination.md` §Agent wait discipline for ever
 <!-- loads: modes/run-coordination.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 _OSS_RESOLVE="$PLUGIN_ROOT/skills/resolve"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/run-coordination.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/run-coordination.md"  # timeout: 5000
 ```
 
 ## State checks — one call
@@ -107,10 +111,10 @@ python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/run-coordin
 Any ad-hoc look at repository state — branch, HEAD, upstream, ahead/behind, merge-base against the base branch, staged/unstaged/untracked/unmerged files, an in-progress merge, remotes, worktrees — is **one** call to the snapshot below, never a run of separate `git status` / `branch` / `log` / `rev-parse` / `remote` / `worktree list` calls. The guard fences inside steps keep their own git commands: they gate on exact exit codes and are already single calls. Writes (`add`, `commit`, `push`, `merge`) are never replaced.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
-python "$PLUGIN_ROOT/bin/git_state_snapshot.py" --base-ref "$BASE_REF"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/git_state_snapshot.py" --base-ref "$BASE_REF"  # timeout: 15000
 ```
 
 ## Step 1: Pre-flight
@@ -118,9 +122,9 @@ python "$PLUGIN_ROOT/bin/git_state_snapshot.py" --base-ref "$BASE_REF"  # timeou
 <!-- loads: modes/preflight.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 _OSS_RESOLVE="$PLUGIN_ROOT/skills/resolve"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/preflight.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/preflight.md"  # timeout: 5000
 ```
 
 ## Step 2: Gather action items
@@ -132,10 +136,10 @@ python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/preflight.m
 <!-- loads: report-intelligence.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_RESOLVE < "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" 2>/dev/null || _OSS_RESOLVE=""  # reload (Check 43)
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/report-intelligence.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/report-intelligence.md"  # timeout: 5000
 ```
 
 Execute its steps (loaded above).
@@ -145,13 +149,13 @@ Execute its steps (loaded above).
 <!-- loads: pr-intelligence.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_RESOLVE < "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" 2>/dev/null || _OSS_RESOLVE=""  # reload (Check 43)
 IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/resolve-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""  # reload (Check 43)
 echo "_OSS_SHARED=$_OSS_SHARED"  # printed (not just written to a file) — pr-intelligence.md's
                                  # spawn prompt substitutes <_OSS_SHARED> with this literal value
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/pr-intelligence.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/pr-intelligence.md"  # timeout: 5000
 ```
 
 Execute its steps (loaded above). Substitute `<_OSS_SHARED>` in the Agent() prompt with the literal value printed above.
@@ -169,10 +173,10 @@ A `>20 conflicted files` abort inside Step 5 now fires while `INTEL_AGENT` is st
 Load and execute in `pr + report` mode only; any other mode skips it.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_RESOLVE < "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" 2>/dev/null || _OSS_RESOLVE=""  # reload (Check 43)
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/report-merge.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/report-merge.md"  # timeout: 5000
 ```
 
 Execute its blocks (loaded above).
@@ -188,10 +192,10 @@ Gather is complete here (3a, 3b, or 3c done). Report mode also enters this step 
 Load and execute at Step 3d for user item selection.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_RESOLVE < "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" 2>/dev/null || _OSS_RESOLVE=""  # reload (Check 43)
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/item-selection.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/item-selection.md"  # timeout: 5000
 ```
 
 Execute its blocks (loaded above).
@@ -199,10 +203,10 @@ Execute its blocks (loaded above).
 `pr` and `pr+report` modes also load `exec-approval.md` **before the first selection call** and re-run its Decide block (idempotent: a recorded decision stays recorded, and it settles anything Step 4 could not). Any approval that still needs the user rides last in the Step 3d calls (slot table in `item-selection.md`). `report` mode skips it.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_RESOLVE < "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" 2>/dev/null || _OSS_RESOLVE=""  # reload (Check 43)
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/exec-approval.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/exec-approval.md"  # timeout: 5000
 ```
 
 ## Step 7b join: dispatch and collect conflict resolutions — Run 2 coordination
@@ -210,9 +214,9 @@ python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/exec-approv
 <!-- loads: modes/dispatch-coordination.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 _OSS_RESOLVE="$PLUGIN_ROOT/skills/resolve"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/dispatch-coordination.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/dispatch-coordination.md"  # timeout: 5000
 ```
 
 ## Step 4: Checkout PR branch
@@ -220,17 +224,17 @@ python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/dispatch-co
 <!-- loads: modes/checkout.md, modes/exec-approval.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 _OSS_RESOLVE="$PLUGIN_ROOT/skills/resolve"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/checkout.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/checkout.md"  # timeout: 5000
 ```
 
 After checkout, before any merge or action-item commit (every mode that checks out a PR: `pr`, `pr+report`, and `report` with a PR number in its header), load `exec-approval.md` and run its Decide block. It asks nothing; Step 3d asks what is left, and `report` mode, which reaches Step 3d before this checkout, leaves its questions in `exec-plan.txt` for the Step 8 prelude to ask from the saved inspection.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 _OSS_RESOLVE="$PLUGIN_ROOT/skills/resolve"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/exec-approval.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/exec-approval.md"  # timeout: 5000
 ```
 
 ## Steps 5–7: Conflict detection, context, and resolution
@@ -242,10 +246,10 @@ python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/exec-approv
 > **Split across three dispatch points, one loaded file.** Step 5 runs in Run 1 immediately after Step 4, beside the intel agent. Steps 6–7a are dispatched in Run 2's fan, beside the Phase 1 early challenge wave (Step 7b join section) — never before the Step 3d picker; 7b is collected at the same join. Load the file once here and execute the parts at their own points — re-`cat` it only if a compaction dropped it from context.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_RESOLVE < "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" 2>/dev/null || _OSS_RESOLVE=""  # reload (Check 43)
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/conflict-resolution.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/conflict-resolution.md"  # timeout: 5000
 ```
 
 Execute its steps (loaded above) at their dispatch points.
@@ -255,9 +259,9 @@ Execute its steps (loaded above) at their dispatch points.
 <!-- loads: modes/dispatch-closeout.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 _OSS_RESOLVE="$PLUGIN_ROOT/skills/resolve"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/dispatch-closeout.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/dispatch-closeout.md"  # timeout: 5000
 ```
 
 ## Step 9: Lint and QA gate
@@ -267,7 +271,7 @@ python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/dispatch-cl
 Implementation envelopes and commit ledgers must be persisted before this refresh.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # boundary2: post-impl loop, pre-lint gate (compaction-contract.md §Lifecycle)
 IFS= read -r _PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || _PR_NUMBER="n/a"
@@ -276,11 +280,11 @@ IFS= read -r _PUSH_AUTH < "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" 2>/dev/nul
 IFS= read -r _POST_PR < "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}" 2>/dev/null || _POST_PR="skip"
 IFS= read -r _PUSH_STATUS < "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" 2>/dev/null || _PUSH_STATUS="none"
 _PRESERVE="pr=${_PR_NUMBER}, items-implemented, impl-dir=${_IMPL_DIR}, challenge-log=${_IMPL_DIR}/challenge-log.txt, item-tasks=${_IMPL_DIR}/item-tasks.tsv, push-auth=${_PUSH_AUTH} (Step 3d answer), post-pr=${_POST_PR}, push-status=${_PUSH_STATUS} (file resolve-push-status, Step 10 overwrites); next: lint/push/report"
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel resolve-keep-items "oss:resolve" "lint-qa (after implementation loop)" "$_IMPL_DIR" "${_PRESERVE}; phase-reports=${_IMPL_DIR}/phase2-envelope-*.json, commits=${_IMPL_DIR}/phase2-commits.jsonl, c1-summaries=${_IMPL_DIR}/c1-item-summary.tsv" "resume: re-cat own agent-resolution.md and modes/lint-qa-gate.md; lint/QA gate (Step 9) → push intent recorded at Step 3d; Step 10 still asks the git-push confirmation (modes/push.md), unless the recorded intent is don't push → final report (Step 11)" -- calls_ahead=30 "drop=implementation summaries"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel resolve-keep-items "oss:resolve" "lint-qa (after implementation loop)" "$_IMPL_DIR" "${_PRESERVE}; phase-reports=${_IMPL_DIR}/phase2-envelope-*.json, commits=${_IMPL_DIR}/phase2-commits.jsonl, c1-summaries=${_IMPL_DIR}/c1-item-summary.tsv" "resume: re-cat own agent-resolution.md and modes/lint-qa-gate.md; lint/QA gate (Step 9) → push intent recorded at Step 3d; Step 10 still asks the git-push confirmation (modes/push.md), unless the recorded intent is don't push → final report (Step 11)" -- calls_ahead=30 "drop=implementation summaries"  # timeout: 5000
 IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/resolve-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""
-python "$PLUGIN_ROOT/bin/compaction_boundary.py" "$_OSS_SHARED"
+python -I "$PLUGIN_ROOT/bin/compaction_boundary.py" "$_OSS_SHARED"
 IFS= read -r _OSS_RESOLVE < "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" 2>/dev/null || _OSS_RESOLVE=""  # reload (Check 43)
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/lint-qa-gate.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/lint-qa-gate.md"  # timeout: 5000
 ```
 
 Follow the Boundary step printed above before executing the lint/QA gate; reports are the implementation envelopes and ledgers in the preserved impl-dir.
@@ -298,10 +302,10 @@ When skipping: `TaskUpdate(task_id=TASK_CLOSE, status="deleted")`. Otherwise: `T
 Load and execute at Step 10 unless report mode has no PR number.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_RESOLVE < "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" 2>/dev/null || _OSS_RESOLVE=""  # reload (Check 43)
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/push.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/push.md"  # timeout: 5000
 ```
 
 Execute its blocks (loaded above).
@@ -313,10 +317,10 @@ Execute its blocks (loaded above).
 Load and execute at Step 11 for the final report.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_RESOLVE < "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" 2>/dev/null || _OSS_RESOLVE=""  # reload (Check 43)
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/final-report.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/final-report.md"  # timeout: 5000
 ```
 
 Execute its blocks (loaded above).
@@ -324,10 +328,10 @@ Execute its blocks (loaded above).
 ## Step 12: Comment dispatch + Codex review loop
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_RESOLVE < "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" 2>/dev/null || _OSS_RESOLVE=""  # reload (Check 43)
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/comment-dispatch.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/comment-dispatch.md"  # timeout: 5000
 ```
 
 Execute its steps (loaded above).
@@ -358,7 +362,7 @@ Non-calibratable — multi-gate interactive workflow dispatching sub-agents, wit
 - **Merge-push sequencing + escape hatch** — not atomic; concurrent push → non-fast-forward rejection; Step 10 never retries it unattended — the user retries the push only (don't re-run full merge). Target-branch races are the other half: a target commit landing between Step 5 and the push leaves the PR behind and conflicting without any push error — caught by the Step 9.0 and Step 10 `check_base_fresh.py` checks, never by the push itself. `git merge --abort` = undo conflict state; `git push --force-with-lease` on explicit user request only.
 - **Impl agent health + effort**: C1 bridge implementation calls (C1 candidates: `medium` or `high` effort with a Codex-fit `change` — `code`·`test`·`docs`·`style`·`config`·`ci` — and one file) use `bridge:implement` on the default or explicit bridge route, one item from a clean worktree per call, passing the item's own effort; Git-derived changed paths must match the reply before per-item records. Explicit `--agent foundry:*` sends C1 candidates through Phase 1+2 with the selected specialist. Dirty or non-candidate bridge items use the change-to-specialist table. Effort is never `low`, minimum `medium`, typo/doc `medium`, multi-file/new-feature `xhigh`, default `high`. Effort also picks the Phase 2 tier: a `foundry:sw-engineer` group whose max effort is `high` or `medium` — no `xhigh` item — spawns with `model="sonnet"` (`CAP_SONNET` pool); `medium`-only groups are included on purpose, a deliberate widening of a `high`-only rule, since C1 fall-through work is smaller, never harder; any `xhigh` item keeps its opus frontmatter (`dispatch-phase2.md` §Spawn wave cap). A `high`/`medium` `foundry:sw-engineer` group also passes `effort=` its max effort, because the agent's frontmatter pins `xhigh`; an `xhigh` group passes none.
 - **Two-phase challenge**: evidence = problem exists?; suggestion = fix quality?; evidence reject → skip; suggestion reject → self-resolved via `alternative` field; all in `CHALLENGE_LOG` + Step 11 report.
-- **COMMIT_MODE**: values, default `each`, `stage` restore caveat, `grouped`→`each` fallback and the distinct-menu rule — Step 3d commit-mode menu. Skipped/discarded only when bulk action = (d) skip-all.
+- **COMMIT_MODE** is chosen in Step 3d. A dismissed menu records `unset`. Merge-only runs reach Step 9 with that value and ask only when QA fixes need an answer. Selected-item dispatch requires a concrete answer.
 - **GROUP_STRATEGY**: values, default `domain`, typed labels → `$IMPL_DIR/group-labels.tsv` — Step 3d topic-group question. Read only when `COMMIT_MODE=grouped`; no strategy adds a user round-trip at Step 8.
 - **DISPATCH_MODE**: values, default `auto`, the 5→8 per-spawn widening and the never-widened correctness guards — Step 3d dispatch-granularity question. Read by Phase 2 for sub-group splitting and wave width only. Distinct from `GROUP_STRATEGY=specialist`, a commit-grouping strategy on its own sentinel. `preview` resolves at the Phase 1 → Phase 2 gate (`dispatch-phase2.md`) to one of the other three.
 - **AskUserQuestion usage**: the normal action-item path, after successful source resolution and without diagnostic or conflict recovery, takes at most 3 calls at Step 3d (10-18 pending: two checkbox pages + the commit-mode/topic-group/dispatch/push-intent follow-up; every other nonempty band takes 2, while zero pending with no closed items and a PR takes 1 push-intent call) plus 1 Step 10 push confirmation unless the push intent was an explicit "don't push" or a Step 3d run approval (`git-push-run` `Approve`, which is itself the push authorization) — plus 1 Step 10 drift question first when `BASE_FRESH=no`. Picking topic-group (d) without typing labels adds one Step 3d call for the topic-label question.

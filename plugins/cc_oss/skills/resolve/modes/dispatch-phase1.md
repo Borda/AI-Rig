@@ -24,6 +24,24 @@ Route by domain to foreground challenge agent:
 
 An empty set skips its wave; Phase 2 starts after the late wave.
 
+**Resume.** After a compaction, spawn failure or restart mid-phase, run this block before the next spawn. Passes → it prints the recorded decisions: `skipped-items` holds the ids dropped at the double-timeout gate (never challenge or implement them), `c1-quota-blocked` the Codex quota marker (end every later `foundry:challenger` prompt with `--no-codex`); never rebuild either from conversation or verdict-file prose. Fails → stop with the printed reason (`run-record-missing`, `run-record-unreadable`, `run-record-version-unsupported`, `run-record-stale-head`, `run-record-wrong-skill`), offer a fresh start, never guess.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; the run record cannot be located"; exit 1; }
+_PIN_SHA=""
+if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
+    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
+fi
+python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above): start the run fresh, never guess"; exit 1; }  # timeout: 5000
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
+_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
+[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]'  # timeout: 5000
+```
+
 Set `DOMAIN_CHALLENGER` from routing table: architecture/API/coupling/default → `foundry:challenger`; code logic/correctness/edge-cases → `foundry:sw-engineer`; test coverage/assertions/regressions → `foundry:qa-specialist`. Use agent-resolution.md fallback if foundry absent.
 
 Group items by `DOMAIN_CHALLENGER`, preserving each item's original priority-order position within its group (stable partition — needed later so Phase 3's merge plan also respects each specialist's internal commit order).
@@ -47,7 +65,7 @@ Before building item lines, re-check every carried verifier verdict and parent-c
 The review confirmed findings at its recorded head. The selected block drops independent verifier and parent-confirmation shortcuts when the wave's source no longer matches, retaining evidence pointers for changed-gap investigation. Report mode without a PR uses checkout HEAD. The following block is for the early wave only:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 IFS= read -r REPORT_FILE < "${TMPDIR:-/tmp}/resolve-report-file-${CSID}" 2>/dev/null || REPORT_FILE=""
@@ -57,7 +75,7 @@ IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null
 # no-PR report mode never runs Step 4, so a PR head oid left from an earlier run must not be compared
 case "$PR_NUMBER" in ''|n/a|*[!0-9]*) PR_HEAD_OID="" ;; esac
 if [ -f "$REPORT_FILE" ]; then
-    python "$PLUGIN_ROOT/bin/merge_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --recheck-verdicts --review-dir "$(dirname "$REPORT_FILE")" --current-head "$PR_HEAD_OID" || exit 1  # timeout: 15000
+    python -I "$PLUGIN_ROOT/bin/merge_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --recheck-verdicts --review-dir "$(dirname "$REPORT_FILE")" --current-head "$PR_HEAD_OID" || exit 1  # timeout: 15000
 else
     echo "→ no review report consumed — no verdicts to re-check"
 fi
@@ -107,7 +125,7 @@ Return ONLY compact JSON as your FINAL message (nothing after it):
 - More chunks than a tier's pool (`claude-config.md` §Parallel Spawn Ceilings: `CAP_OPUS=5` for `foundry:challenger`/`foundry:sw-engineer`, `CAP_SONNET=8` for `foundry:qa-specialist`) → fire the first wave up to each pool, the next wave as earlier chunks return.
 - In that same response, arm the deadlines (SKILL.md §Agent wait discipline): write `$IMPL_DIR/agent-watch-challenge.tsv` with one row per fired chunk, `challenge-<domain><TAB><IMPL_DIR>/challenge-domain-<domain>.md<TAB>300` (`CHALLENGE_TIMEOUT_S`); a later wave rewrites the file with its own rows.
 - Never poll for verdicts — no `ScheduleWakeup`, `ListAgents` or `Monitor` loop; run the watch check at each wake-up.
-- A chunk `timed_out`, or one whose notification arrived without its JSON reply → ⏱ now, and every item in it is treated `UNCERTAIN` per the verdict rules below (one single-item retry each, armed in `agent-watch-challenge-retry.tsv`).
+- A chunk `timed_out`, or one whose notification arrived without its JSON reply → ⏱ now, and every item in it is treated `UNCERTAIN` per the verdict rules below. Launch one retry per item at attempt 1 using **Single-item challenge output** below.
 - **No item is ever dropped or implemented by a timeout alone** — the first retry is automatic; what happens after a second timeout is the user's decision.
 
 **Challenge double-timeout gate** — fires only when a single-item retry also times out (a missing verdict blocked the run before this gate existed; the decision now goes to the user instead).
@@ -129,23 +147,35 @@ Long wait? `/compact` now — state persisted in <IMPL_DIR>, resume lossless."
 
 - (a) → for each id, write `$IMPL_DIR/challenge-verdicts-<domain>-retry-<id>.json` with the Write tool as `{"items":[{"id":<id>,"evidence":"VALID","evidence_rationale":"⏱ challenge timed out twice — implemented unchallenged (user choice)","suggestion":"VALID","suggestion_rationale":"⏱ challenge timed out — fix not evaluated","alternative":null}]}`, then run the shared append block with one `<id> as-suggested <domain>` line per id — implemented as with `--no-challenge`, ⏱ visible in the Challenge Log and the Step 11 report.
 - (b) → run the drop block below with the chosen ids and exclude them from `SURVIVING_ITEMS`; Phase 3's skipped-item close-out and the Step 11 report then show them as skipped.
-- (c) → one more single-item retry each (re-armed in `agent-watch-challenge-retry.tsv`); items that time out again come back to this same gate.
-- (d) or unanswered → stop: spawn nothing, run the stop-path release fence in `dispatch-prelude.md` to release the branch mutex, report every selected item as pending, jump to Step 11. Never a silent default. In the early wave Step 7a may still be running: collect it and complete 7b (commit the merge) first, or Step 11 reports `merge uncommitted — finish with git commit, or git merge --abort`.
+- (c) → one more single-item retry each. Keep the watch role `challenge-<domain>-item-<id>` and advance that role's attempt. Use **Single-item challenge output** below for the new `<CHALLENGE_ATTEMPT_OUT>` and watch file. Items that time out again come back to this same gate.
+- (d) or unanswered → stop: spawn nothing, run **Retire the run approval** in `push.md`, then the stop-path release fence in `dispatch-prelude.md` to release the branch mutex, report every selected item as pending, jump to Step 11. Never a silent default. In the early wave Step 7a may still be running: collect it and complete 7b (commit the merge) first, or Step 11 reports `merge uncommitted — finish with git commit, or git merge --abort`.
 
-Drop block — (b) only; the ids are runtime values, so the block aborts unsubstituted:
+Drop block — (b) only. Use Write to save the space-separated item IDs to `$IMPL_DIR/challenge-drop-items.txt`, with a trailing newline, then run this block:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
-_DROP_IDS="<space-separated item ids the user chose to drop>"
-case "$_DROP_IDS" in *'<'*'>'*|"") echo "! BLOCKED — drop ids not substituted"; exit 1 ;; esac
+IFS= read -r _DROP_IDS < "$IMPL_DIR/challenge-drop-items.txt" && [ -n "$_DROP_IDS" ] || { echo "! BLOCKED — no drop IDs saved"; exit 1; }
 for _id in $(printf '%s\n' "$_DROP_IDS"); do  # cmd-substitution splits under zsh too, a bare $VAR does not
     case "$_id" in *[!0-9]*) echo "! BLOCKED — drop id '$_id' is not numeric"; exit 1 ;; esac
-    printf '%s\tchallenge timed out twice — dropped by user\n' "$_id" >> "$IMPL_DIR/skipped-items.txt"
 done
+_DECISIONS=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR" --section decisions) || exit $?
+_SKIPPED=$(jq -bce --arg ids "$_DROP_IDS" '((."skipped-items".value // []) + [$ids | scan("[0-9]+")]) | unique' <<< "$_DECISIONS") || exit $?
+for _id in $(printf '%s\n' "$_DROP_IDS"); do
+    _ROW=$(printf '%s\tchallenge timed out twice — dropped by user' "$_id")
+    if [ -f "$IMPL_DIR/skipped-items.txt" ]; then
+        grep -Fqx "$_ROW" "$IMPL_DIR/skipped-items.txt" && continue
+        [ "$?" -eq 1 ] || exit 1
+    fi
+    printf '%s\n' "$_ROW" >> "$IMPL_DIR/skipped-items.txt" || exit $?
+done
+python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision skipped-items --step dispatch-phase1 --value-stdin <<< "$_SKIPPED" || exit $?  # timeout: 5000
 echo "dropped: $_DROP_IDS"  # timeout: 3000
 ```
+
+The block validates all IDs, writes the compatibility rows, then records the drop in the `skipped-items` decision. If a write fails, rerun the block after correcting the error. It reuses any rows already written.
 
 Immediately after each call returns, persist its raw JSON reply verbatim via the Write tool to `$IMPL_DIR/challenge-verdicts-<domain>.json` (same `<domain>` slug as the spawn) — the verdict-processing steps below and the challenge-log append (`dispatch-prelude.md`) both read it via `jq`, never by re-typing the reply's rationale/alternative text.
 
@@ -157,15 +187,28 @@ Immediately after each call returns, persist its raw JSON reply verbatim via the
 - `CHALLENGER_QUOTA=none` → nothing changes. `CODEX_AVAILABLE` stays unchanged either way.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
 # challenger signal only (envelope field or anchored Cross-Check line), never prose; helper globs, so zsh never aborts
-_CH_FAULT=$(python "$PLUGIN_ROOT/bin/bridge_quota_check.py" --challenger "$IMPL_DIR" 'challenge-verdicts-*.json') || _CH_FAULT=none  # timeout: 15000
+_CH_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" --challenger "$IMPL_DIR" 'challenge-verdicts-*.json') || _CH_FAULT=none  # timeout: 15000
 # a C1 marker keeps its item id: the partial-edit handoff reads it
 if [ "$_CH_FAULT" = quota-exhausted ] && [ ! -e "$IMPL_DIR/c1-quota-blocked.txt" ]; then echo "codex-blocked:quota source=challenger" > "$IMPL_DIR/c1-quota-blocked.txt"; fi
 if [ -e "$IMPL_DIR/c1-quota-blocked.txt" ]; then echo "CHALLENGER_CODEX=off — codex-blocked:quota this run: end every later foundry:challenger prompt with --no-codex; no C1 call"; else echo "CHALLENGER_QUOTA=none"; fi
+```
+
+Right after it, in order, mirror the marker's text into the run record as the `c1-quota-blocked` decision; no marker → nothing recorded. The marker file stays what C1 briefs and challenger prompts read.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
+[ -e "$IMPL_DIR/c1-quota-blocked.txt" ] || { echo "→ no Codex quota stop to record"; exit 0; }
+IFS= read -r _MARK < "$IMPL_DIR/c1-quota-blocked.txt" || [ -n "$_MARK" ] || _MARK=""
+jq -bcn --arg v "$_MARK" '$v' |
+    python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision c1-quota-blocked --step dispatch-phase1 --value-stdin || { echo "! BLOCKED — run record not updated (reason above); the quota stop stays in c1-quota-blocked.txt only"; exit 1; }  # timeout: 5000
 ```
 
 **Structural prep — fire in this same turn, concurrently with the challenge agents.**
@@ -175,7 +218,7 @@ if [ -e "$IMPL_DIR/c1-quota-blocked.txt" ]; then echo "CHALLENGER_CODEX=off — 
 - Resolve each file to its canonical module name + build the whole-repo centrality map (`resolve_centrality.py`), then capture each module's **forward imports** (`deps`, fan-*out*, naturally small — never the 20-cap that truncates reverse `rdeps`):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/resolve-codemap-currency-${CSID}" || CODEMAP_CURRENCY="no_index"
 if [ "$CODEMAP_CURRENCY" = "stale" ]; then export SCAN_NO_AUTOBUILD=1; fi
@@ -191,19 +234,19 @@ if command -v codemap-py >/dev/null 2>&1 && [ -f "$IMPL_DIR/action-items.jsonl" 
     done | paste -sd, -)  # timeout: 5000
     _ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$PWD"
     _IDX_FILE="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}/$(basename "$_ROOT").json"
-    _MAP_STAMP=$(python -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); s=p.stat(); sys.stdout.write(f"{p.resolve().as_posix()}:{s.st_size}:{s.st_mtime_ns}")' "$_IDX_FILE" 2>/dev/null)
+    _MAP_STAMP=$(python -I -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); s=p.stat(); sys.stdout.write(f"{p.resolve().as_posix()}:{s.st_size}:{s.st_mtime_ns}")' "$_IDX_FILE" 2>/dev/null)
     _SAVED_STAMP=""
     [ -f "$IMPL_DIR/codemap-maps.stamp" ] && IFS= read -r _SAVED_STAMP < "$IMPL_DIR/codemap-maps.stamp"
-    if [ -z "$_MAP_STAMP" ] || [ "$_MAP_STAMP" != "$_SAVED_STAMP" ] || ! python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not set(filter(None,sys.argv[2].split(","))).issubset(d["file_module"]))' "$CODEMAP_MAPS" "$_FILES" 2>/dev/null; then
+    if [ -z "$_MAP_STAMP" ] || [ "$_MAP_STAMP" != "$_SAVED_STAMP" ] || ! python -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not set(filter(None,sys.argv[2].split(","))).issubset(d["file_module"]))' "$CODEMAP_MAPS" "$_FILES" 2>/dev/null; then
         codemap-py query central --top 100000 2>/dev/null \
-            | python "$PLUGIN_ROOT/bin/resolve_centrality.py" --files "$_FILES" > "$CODEMAP_MAPS" 2>/dev/null \
+            | python -I "$PLUGIN_ROOT/bin/resolve_centrality.py" --files "$_FILES" > "$CODEMAP_MAPS" 2>/dev/null \
             || : > "$CODEMAP_MAPS"
         printf '%s\n' "$_MAP_STAMP" > "$IMPL_DIR/codemap-maps.stamp"
     fi
     if [ -s "$CODEMAP_MAPS" ]; then
-        for _m in $(python -c 'import json,sys; sys.stdout.write(" ".join(sorted({v for v in json.load(open(sys.argv[1]))["file_module"].values() if v})))' "$CODEMAP_MAPS"); do
+        for _m in $(python -I -c 'import json,sys; sys.stdout.write(" ".join(sorted({v for v in json.load(open(sys.argv[1]))["file_module"].values() if v})))' "$CODEMAP_MAPS"); do
             codemap-py query deps "$_m" 2>/dev/null \
-                | python -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps({d["module"]: d.get("direct_imports", [])}))' >> "$DEPS_MAP"  # timeout: 5000
+                | python -I -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps({d["module"]: d.get("direct_imports", [])}))' >> "$DEPS_MAP"  # timeout: 5000
         done
     fi
 fi
@@ -212,7 +255,7 @@ fi
 Parse each group's per-item verdict array — same granularity as a single-item challenge, never relaxed by grouping:
 
 - Missing item id, or a present element with empty/null `evidence_rationale` or `suggestion_rationale` → treat as UNCERTAIN.
-  - Re-dispatch it alone (single-item challenge call, same domain, `name="challenge-<domain>-retry-<id>"` so a cost report can tell retries from chunks); persist that reply via the Write tool to a **separate** file, `$IMPL_DIR/challenge-verdicts-<domain>-retry-<id>.json` — never overwrite the group's own `challenge-verdicts-<domain>.json`, which still holds every sibling item's verdict this pass hasn't appended yet.
+  - Re-dispatch it alone as a single-item challenge (same domain, `name="challenge-<domain>-retry-<id>"` on the first attempt). Use the name and output from **Single-item challenge output** for the first dispatch and every later attempt. Promote the validated verdict to `$IMPL_DIR/challenge-verdicts-<domain>-retry-<id>.json` before quota checking or verdict processing. Keep the group's verdict file for sibling items.
   - The retry prompt carries the item's `evidence=`/`verify=` markers like the group call.
   - The shared append block (`dispatch-prelude.md`) prefers the retry file for that id when present, and its `// "challenge agent returned no rationale after retry"` fallback covers the still-empty case exactly once, after the real retry — never before it.
 - **Ask the spotter** — the retry is still UNCERTAIN (empty rationale again) and the item carries a `finding_id` and its `author` names a real agent type (not an `@login`, not `codex`; on a GitHub item annotated by the merge, the agent type after `+`):
@@ -230,3 +273,88 @@ Parse each group's per-item verdict array — same granularity as a single-item 
 - Batch the lines: one `challenge-log-now.txt` holding every settled item of a reply, then one run of the append block — never one run per item.
 
 Items with `evidence=VALID` (appended via the shared append block as `as-suggested` or `self-resolved`) form `SURVIVING_ITEMS`. UNVERIFIED obligations remain pending with owner/next check; ALREADY_FIXED is historical closure, not refutation. Both remain visible in the final report and resolution ledger. Unknown statuses block, never default to REJECT or implementation.
+
+**Single-item challenge output.** Pass `ROLE_CANONICAL` as `$IMPL_DIR/challenge-verdicts-<domain>-retry-<id>.json`, `ROLE_ATTEMPT` as this role's dispatch number, and `CHALLENGE_ROLE` as `challenge-<domain>-item-<id>`. Run with `WATCH_EVENT=allocate`. Use the first field of `WATCH_ROW` as the background Agent's `name`. It is `challenge-<domain>-retry-<id>` on attempt 1 and ends in `-attempt-<N>` on later attempts, with `<N>` from `ROLE_ATTEMPT`. Put the literal `<CHALLENGE_ATTEMPT_OUT>` in the retry prompt: `Write the compact JSON verdict to <CHALLENGE_ATTEMPT_OUT> before returning.` The agent writes only its attempt path.
+
+This block supplies the watch and recorder required by **Agent wait discipline** for single-item retries. In the spawn response, Write the printed row to `WATCH_PATH` and run this block again with `WATCH_EVENT=spawn` and the same role, canonical path and attempt. The watch lives in `$IMPL_DIR/challenge-retry-watches` so the shared recorders can keep using row names as role keys for other agents. Keep every earlier watch file and deliverable. The watch file's modification time is the spawn time, so never append or rewrite it. If that attempt's watch file already exists, recover it and record its spawn if missing.
+
+At each wake-up, including resume, use this recorder for each active single-item retry with `WATCH_EVENT=return` and the active `ROLE_ATTEMPT`. Pass the notification's exact agent name as `CHALLENGE_NOTIFICATION`, or leave it unset on a deadline-only check. Only a name equal to the first field of the active attempt's watch row can settle that attempt on notification. An earlier name leaves a pending row in flight. A fresh deliverable or an elapsed deadline can settle the active row regardless of the notification. Use `CHALLENGE_STATUS` to route the attempt. The recorder keeps `CHALLENGE_ROLE` as the stable key in the run record.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[[ -n "$IMPL_DIR" && -n "${ROLE_CANONICAL:-}" && "${CHALLENGE_ROLE:-}" =~ ^challenge-[a-z0-9-]+-item-[0-9]+$ && "${ROLE_ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]] || exit 1
+_ROLE_TAIL=${CHALLENGE_ROLE#challenge-}
+_AGENT="challenge-${_ROLE_TAIL%-item-*}-retry-${_ROLE_TAIL##*-item-}"
+_BATCH="challenge-retry-$_ROLE_TAIL"
+[[ "${ROLE_CANONICAL%/*}" -ef "$IMPL_DIR" && "${ROLE_CANONICAL##*/}" = "challenge-verdicts-${_AGENT#challenge-}.json" ]] || exit 1
+if [ "$ROLE_ATTEMPT" -gt 1 ]; then _AGENT="$_AGENT-attempt-$ROLE_ATTEMPT"; _BATCH="$_BATCH.attempt-$ROLE_ATTEMPT"; fi
+_WATCH_DIR="$IMPL_DIR/challenge-retry-watches"
+_WATCH_PATH="$_WATCH_DIR/agent-watch-$_BATCH.tsv"
+CHALLENGE_ATTEMPT_OUT=$(python -I "$PLUGIN_ROOT/bin/run_record.py" role-output path --canonical "$ROLE_CANONICAL" --attempt "$ROLE_ATTEMPT") || exit $?
+# Single-item challenge recorder — watch the actual agent and record its stable item role.
+case "${WATCH_EVENT:-allocate}" in
+    allocate)
+        [ ! -e "$_WATCH_PATH" ] && [ ! -L "$_WATCH_PATH" ] && [ ! -e "$CHALLENGE_ATTEMPT_OUT" ] && [ ! -L "$CHALLENGE_ATTEMPT_OUT" ] || { echo "! BLOCKED — recover the existing challenge attempt"; exit 1; }
+        mkdir -p "$_WATCH_DIR" || exit $?
+        printf 'CHALLENGE_ATTEMPT_OUT=%s\nWATCH_ROW=%s\t%s\t300\nWATCH_PATH=%s\n' "$CHALLENGE_ATTEMPT_OUT" "$_AGENT" "$CHALLENGE_ATTEMPT_OUT" "$_WATCH_PATH"
+        exit 0 ;;
+    spawn) _SECTION=roles_spawned; _STATUS=spawned ;;
+    return) _SECTION=roles_returned ;;
+    *) exit 1 ;;
+esac
+_WATCH=$(python -I "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "$_WATCH_DIR") || exit $?
+_WATCH_STATUS=$(jq -bre --arg batch "$_BATCH" --arg agent "$_AGENT" --arg output "$CHALLENGE_ATTEMPT_OUT" '
+    [.agents[] | select(.batch == $batch)] | select(length == 1) | .[0] | select(.name == $agent and .deliverable == $output) | .status' <<< "$_WATCH") || { echo "! BLOCKED — expected the exact challenge attempt watch row"; exit 1; }
+if [ "$_SECTION" = roles_returned ]; then
+    _RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || exit $?
+    _SAVED=$(jq -bre --arg role "$CHALLENGE_ROLE" --argjson attempt "$ROLE_ATTEMPT" '
+        select(.skill == "resolve" and any(.roles_spawned[]; .role == $role and .attempt == $attempt))
+        | (first(.roles_returned[] | select(.role == $role and .attempt == $attempt) | .status) // "pending")' <<< "$_RECORD") || exit $?
+    if [ "$_SAVED" != pending ]; then printf 'CHALLENGE_STATUS=%s\n' "$_SAVED"; exit 0; fi
+    case "$_WATCH_STATUS" in
+        done) _STATUS=returned ;;
+        timed_out) _STATUS=timed_out ;;
+        pending)
+            if [ "${CHALLENGE_NOTIFICATION:-}" != "$_AGENT" ]; then printf 'CHALLENGE_STATUS=pending\n'; exit 0; fi
+            _STATUS=timed_out ;;
+        *) exit 1 ;;
+    esac
+fi
+_ENTRY=$(jq -bcn --arg role "$CHALLENGE_ROLE" --argjson attempt "$ROLE_ATTEMPT" --arg status "$_STATUS" '{role: $role, attempt: $attempt, status: $status}') || exit $?
+printf '%s\n' "$_ENTRY" | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section "$_SECTION" --value-stdin || exit $?
+printf 'CHALLENGE_STATUS=%s\n' "$_STATUS"
+```
+
+After the single-item recorder reports `returned`, run the block below. Pass the same `ROLE_CANONICAL` and `CHALLENGE_ROLE`, the settled `ROLE_ATTEMPT` and its numeric `CHALLENGE_ITEM_ID`. Quota and verdict processing read the canonical copy only after this check. A timeout uses the double-timeout gate without publishing an attempt verdict.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+IMPL_DIR=${IMPL_DIR%$'\r'}
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
+_CHALLENGE_DIMENSION=${CHALLENGE_ROLE:-}
+_CHALLENGE_DIMENSION=${_CHALLENGE_DIMENSION#challenge-}
+_CHALLENGE_DIMENSION=${_CHALLENGE_DIMENSION%-item-*}
+case "$_CHALLENGE_DIMENSION" in *[!a-z0-9-]*) _CHALLENGE_DIMENSION="" ;; esac
+case "${CHALLENGE_ITEM_ID:-}" in ''|*[!0-9]*) _CHALLENGE_DIMENSION="" ;; esac
+[ -n "$_CHALLENGE_DIMENSION" ] &&
+    [ "${CHALLENGE_ROLE:-}" = "challenge-${_CHALLENGE_DIMENSION}-item-$CHALLENGE_ITEM_ID" ] &&
+    [[ "${ROLE_CANONICAL%/*}" -ef "$IMPL_DIR" ]] &&
+    [ "${ROLE_CANONICAL##*/}" = "challenge-verdicts-${_CHALLENGE_DIMENSION}-retry-$CHALLENGE_ITEM_ID.json" ] ||
+    { echo "! BLOCKED — challenge role and verdict path must match the selected item and run"; exit 1; }
+VERDICT_OUT="$IMPL_DIR/${ROLE_CANONICAL##*/}"
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || exit $?
+jq -be --arg role "$CHALLENGE_ROLE" --arg attempt "${ROLE_ATTEMPT:-}" '.skill == "resolve" and any(.roles_spawned[]; .role == $role and (.attempt | tostring) == $attempt) and any(.roles_returned[]; .role == $role and (.attempt | tostring) == $attempt and (.status == "returned" or .status == "done"))' <<< "$_RECORD" >/dev/null ||
+    { echo "! BLOCKED — challenge attempt is not the current successful return"; exit 1; }
+CHALLENGE_ATTEMPT_OUT=$(python -I "$PLUGIN_ROOT/bin/run_record.py" role-output path --canonical "$VERDICT_OUT" --attempt "$ROLE_ATTEMPT") || exit $?
+[ -f "$CHALLENGE_ATTEMPT_OUT" ] && [ ! -L "$CHALLENGE_ATTEMPT_OUT" ] &&
+    jq -bse --argjson id "$CHALLENGE_ITEM_ID" 'length == 1 and (.[0].items | length == 1 and .[0].id == $id)' "$CHALLENGE_ATTEMPT_OUT" >/dev/null ||
+    { echo "! BLOCKED — expected a verdict for the current challenge attempt and item"; exit 1; }
+# Promotion writes the supplied handoff path and uses the normal Bash permission flow.
+python -I "$PLUGIN_ROOT/bin/run_record.py" role-output promote --canonical "$VERDICT_OUT" --attempt "$ROLE_ATTEMPT" || exit $?
+```
+
+If promotion is refused because the verdict is malformed or names the wrong item, keep the attempt file. Spawn the next attempt with **Single-item challenge output** only within the existing single-item retry allowance, including **Retry the challenge once more** when the user has chosen it. Otherwise block the item with its owner and next check, leave it pending, and exclude it from `SURVIVING_ITEMS`.

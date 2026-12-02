@@ -140,7 +140,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("base_dir", nargs="*", help="Parent directory to create the timestamped run dir under.")
     args = parser.parse_args(argv)
 
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if len(args.base_dir) != 1:
         print("usage: make_run_dir.py <base-dir>", file=sys.stderr)
         return 1
@@ -153,4 +152,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

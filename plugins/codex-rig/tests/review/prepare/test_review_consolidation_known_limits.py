@@ -16,6 +16,13 @@ _REPO = "octo/demo"
 _REASON = "The test host lacks a local CUDA GPU."
 _ACCOUNTING_ERROR = "review-consolidation-confidence-accounting-invalid"
 _GAP_RECORDS_HELPER = Path(__file__).resolve().parents[3] / "shared" / "run_gap_records.py"
+_INVENTORY = {
+    "resource_class": "cuda",
+    "requested_count": 1,
+    "found_count": 0,
+    "probe_kind": "pci-listing",
+    "cause_class": "physical-absence",
+}
 
 
 @pytest.fixture
@@ -72,6 +79,7 @@ def _validate_limit(
     historical: int = 0,
     confidence: float = 0.99,
     source_only: bool = False,
+    absence: dict[str, str | int] | None = _INVENTORY,
 ) -> None:
     """Validate a scoped waiver alongside one admitted cause that still contributes a deduction."""
     gap = f"{gap_id}: {reason}"
@@ -107,6 +115,8 @@ def _validate_limit(
             "evidence_path": output.name,
         },
     ]
+    if absence is not None:
+        closures[0]["absence"] = absence
     metadata = {
         "confidence_gaps": labels,
         "confidence_gap_closures": closures,
@@ -155,6 +165,23 @@ def test_consolidation_rejects_an_unlisted_limit(review_run: Path) -> None:
         _validate_limit(review_run)
 
 
+@pytest.mark.parametrize(
+    "absence",
+    [
+        pytest.param(None, id="prose-only"),
+        pytest.param({**_INVENTORY, "cause_class": "provisionable"}, id="software-inventory"),
+        pytest.param({**_INVENTORY, "resource_class": "rocm"}, id="different-resource"),
+    ],
+)
+def test_consolidation_requires_matching_physical_inventory(
+    review_run: Path, absence: dict[str, str | int] | None
+) -> None:
+    """An exact registry reason grants no waiver without valid inventory for the same resource."""
+    _write_limits(review_run)
+    with pytest.raises(SystemExit, match=f"^{_ACCOUNTING_ERROR}$"):
+        _validate_limit(review_run, absence=absence)
+
+
 def test_consolidation_keeps_a_waiver_captured_before_registry_removal(review_run: Path) -> None:
     """A concurrent removal leaves the run's captured waiver eligible during validation."""
     live_registry = _write_limits(review_run)
@@ -193,12 +220,10 @@ def test_consolidation_accepts_a_mixed_case_registry_repository(review_run: Path
     _validate_limit(review_run, historical=5)
 
 
-@pytest.mark.parametrize("reason", ["No TPU on this host.", "No GPU on this host."])
-def test_consolidation_rejects_a_reason_without_the_listed_device(review_run: Path, reason: str) -> None:
-    """The reported reason must name the class the registry would waive."""
+def test_consolidation_accepts_neutral_display_text(review_run: Path) -> None:
+    """The inventory identifies the resource even when the display text contains no device name."""
     _write_limits(review_run)
-    with pytest.raises(SystemExit, match=f"^{_ACCOUNTING_ERROR}$"):
-        _validate_limit(review_run, reason=reason)
+    _validate_limit(review_run, reason="PCI inventory checked.")
 
 
 def test_consolidation_rejects_a_limit_from_an_invalid_file(review_run: Path) -> None:

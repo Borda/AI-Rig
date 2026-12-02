@@ -284,6 +284,26 @@ class TestRenderedTemplates:
         rendered = template.replace("${CLAUDE_PLUGIN_ROOT}", plugin_root.as_posix())
         assert run_blueprint(rendered, manifest=bbm.encode_manifest(manifest)) == {}
 
+    @pytest.mark.parametrize("interpreter", ["python", "python -I"])
+    def test_foreign_plugin_bootstrap_is_not_indexed(
+        self, plugin_root: Path, run_blueprint: Callable[..., dict], interpreter: str
+    ) -> None:
+        """A template whose bootstrap names another plugin never becomes an entry, isolated or not."""
+        template = BOOTSTRAP.replace("python ", f"{interpreter} ", 1).replace(
+            "--plugin-name foundry", "--plugin-name oss"
+        )
+        template += "\necho safe"
+        rendered = template.replace("${CLAUDE_PLUGIN_ROOT}", plugin_root.as_posix())
+        assert run_blueprint(rendered, manifest=_rendered_manifest(plugin_root, template)) == {}
+
+    def test_isolated_bootstrap_of_the_owning_plugin_is_indexed(
+        self, plugin_root: Path, run_blueprint: Callable[..., dict]
+    ) -> None:
+        """The owning plugin's own isolated bootstrap still renders to an allowed entry."""
+        template = BOOTSTRAP.replace("python ", "python -I ", 1) + "\necho safe"
+        rendered = template.replace("${CLAUDE_PLUGIN_ROOT}", plugin_root.as_posix())
+        assert is_allowed(run_blueprint(rendered, manifest=_rendered_manifest(plugin_root, template)))
+
     def test_rendered_danger_still_refused(self, plugin_root: Path, run_blueprint: Callable[..., dict]) -> None:
         """A valid rendered digest cannot bypass the existing danger check."""
         template = BOOTSTRAP + "\nrm -rf payload"

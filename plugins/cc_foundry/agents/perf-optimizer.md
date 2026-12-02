@@ -171,7 +171,7 @@ if command -v codemap-py >/dev/null 2>&1 && [ -f "${_IDX}/${PROJ}.json" ]; then
         [ -n "$TARGET_FN" ] && codemap-py query fn-blast "${TARGET_MODULE}::${TARGET_FN}" 2>/dev/null
     else
         # module names from index `name` field, never sed: `pkg/__init__.py` → `pkg`, not `pkg.__init__`. Unindexed files resolve to nothing, never a guessed name.
-        for _MOD in $(python "${CLAUDE_PLUGIN_ROOT}/bin/codemap_changed_modules.py"); do
+        for _MOD in $(python -I "${CLAUDE_PLUGIN_ROOT}/bin/codemap_changed_modules.py"); do
             codemap-py query subprocess-deps "$_MOD" 2>/dev/null
         done
     fi

@@ -86,7 +86,7 @@ _ASKS = [
     ),
     pytest.param(
         "skills/verify/SKILL.md",
-        'python "$PLUGIN_ROOT/bin/write_skill_contract.py"',
+        'python -I "$PLUGIN_ROOT/bin/write_skill_contract.py"',
         id="verify-2",
     ),
     pytest.param(

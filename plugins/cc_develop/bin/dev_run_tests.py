@@ -46,9 +46,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from shutil import which
 
-from dev_run_dir import read_sentinel, write_sentinel
-from dev_run_repro import failure_reported, run_tail
-from run_pytest_short import _PYTEST_ALLOWLIST, _validate_target_in_cwd, within_run_directory
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from dev_run_dir import read_sentinel, write_sentinel  # noqa: E402
+from dev_run_repro import failure_reported, run_tail  # noqa: E402
+from run_pytest_short import _PYTEST_ALLOWLIST, _validate_target_in_cwd, within_run_directory  # noqa: E402
 
 #: Status for "no test command ran" (sysexits ``EX_USAGE``), distinct from every status a test runner returns.
 EXIT_NO_RUN = 64
@@ -245,7 +250,9 @@ def _launch(child_argv: list[str], tail: int | None, *, provisioned: bool) -> tu
 
 def _run(argv: list[str]) -> int:
     """Resolve the allowlisted command, run it, and map the outcome to the documented status."""
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     try:
         options, extra = _parse_args(argv)
     except _UsageError:

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+import os
+from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 
 import find_review_report as frr
 import pytest
@@ -29,6 +31,15 @@ def _run_dir(root: Path, index: int) -> Path:
     return root / ".reports" / "review" / "pr-7" / f"run-{index:03}"
 
 
+def _confirmed_at_head(identifier: str, severity: str) -> tuple[dict, dict]:
+    """Bind the candidate and its checks to the fixture's frozen head."""
+    candidate, row = confirmed(identifier, severity)
+    candidate["revision"] = _HEAD
+    for check in candidate["checks"]:
+        check["revision"] = _HEAD
+    return candidate, row
+
+
 @pytest.mark.parametrize("suffix", ["z", "Z", "0" * 34])
 def test_reject_gate_does_not_extract_a_prefix_of_an_invalid_commit_id(suffix: str) -> None:
     """A malformed recorded revision cannot authorize lifting a rejection."""
@@ -42,6 +53,56 @@ def test_reject_gate_reads_the_entire_sha256_commit_id() -> None:
 
 
 @pytest.mark.parametrize(
+    ("row_overrides", "expected"),
+    [
+        pytest.param({}, 0, id="mergeable-row"),
+        pytest.param({"author": ""}, 1, id="row-missing-required-author"),
+    ],
+)
+def test_intake_publishes_only_mergeable_findings(tmp_path: Path, row_overrides: dict, expected: int) -> None:
+    """The primary intake gate cannot hand a row the merge will refuse to resolve."""
+    candidate, row = _confirmed_at_head("candidate", "medium")
+    report = Publication(
+        "REVIEW_V1_PASS",
+        "MINOR_EDITS",
+        "complete",
+        [judged(_ROLE, "MINOR_EDITS")],
+        candidates=[candidate],
+        findings=[row | row_overrides],
+    ).write(tmp_path)
+    report.with_name("head-sha.txt").write_text(_HEAD + "\n", encoding="utf-8")
+    selected = tmp_path / "selected.txt"
+
+    assert frr.main(["--report", str(report), "--path-out", str(selected)]) == expected
+    assert selected.read_text(encoding="utf-8").strip() == (report.as_posix() if expected == 0 else "")
+
+
+def test_head_movement_does_not_make_unmergeable_rows_consumable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clearing a versioned rejection still requires a valid finding set."""
+    directory = _run_dir(tmp_path, 1)
+    directory.mkdir(parents=True)
+    candidate, row = _confirmed_at_head("candidate", "medium")
+    report = Publication(
+        f"REVIEW_V1_REJECT_SCOPE @{_HEAD}",
+        "REJECT",
+        "complete",
+        [judged("Parent", "REJECT")],
+        candidates=[candidate],
+        findings=[row | {"author": ""}],
+    ).write(directory)
+    report.with_name("head-sha.txt").write_text(_HEAD + "\n", encoding="utf-8")
+    report.with_name("review-publication.published").touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(frr, "current_head_sha", lambda _pr, _timeout: "b" * 40)
+    selected = tmp_path / "selected.txt"
+
+    assert frr.main(["--pr", "7", "--path-out", str(selected)]) == 1
+    assert selected.read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.parametrize(
     "overrides",
     [
         pytest.param({"author": ""}, id="empty-required-field"),
@@ -52,7 +113,7 @@ def test_reject_gate_reads_the_entire_sha256_commit_id() -> None:
 )
 def test_assessment_refuses_confirmed_rows_resolve_cannot_merge(tmp_path: Path, overrides: dict) -> None:
     """Passing envelope checks still leave a critical gap when a confirmed row fails merge validation."""
-    candidate, row = confirmed("candidate", "medium")
+    candidate, row = _confirmed_at_head("candidate", "medium")
     report = Publication(
         "REVIEW_V1_PASS",
         "MINOR_EDITS",
@@ -61,6 +122,7 @@ def test_assessment_refuses_confirmed_rows_resolve_cannot_merge(tmp_path: Path, 
         candidates=[candidate],
         findings=[row | overrides],
     ).write(tmp_path)
+    report.with_name("head-sha.txt").write_text(_HEAD + "\n", encoding="utf-8")
     result = frr.assess_report(report)
     assert result.gate == ""
     assert [(gap.rule, gap.subject) for gap in result.gaps] == [("finding-unmergeable", "candidate")]
@@ -69,8 +131,8 @@ def test_assessment_refuses_confirmed_rows_resolve_cannot_merge(tmp_path: Path, 
 
 def test_assessment_refuses_duplicate_finding_ids(tmp_path: Path) -> None:
     """Distinct confirmed candidates cannot publish rows with the same finding identifier."""
-    first, first_row = confirmed("first", "medium")
-    second, second_row = confirmed("second", "medium")
+    first, first_row = _confirmed_at_head("first", "medium")
+    second, second_row = _confirmed_at_head("second", "medium")
     report = Publication(
         "REVIEW_V1_PASS",
         "MINOR_EDITS",
@@ -79,6 +141,7 @@ def test_assessment_refuses_duplicate_finding_ids(tmp_path: Path) -> None:
         candidates=[first, second],
         findings=[first_row, second_row | {"id": first_row["id"]}],
     ).write(tmp_path)
+    report.with_name("head-sha.txt").write_text(_HEAD + "\n", encoding="utf-8")
     result = frr.assess_report(report)
     assert result.critical
     assert [(gap.rule, gap.subject) for gap in result.gaps] == [("finding-unmergeable", "second")]
@@ -183,6 +246,51 @@ def test_fresh_release_requires_the_allocation_head(
     assert pending.is_file() is not accepted
     assert report.with_name("review-publication.published").is_file() is accepted
     assert bool(frr.gate_line(report)) is accepted
+
+
+@pytest.mark.parametrize(
+    ("sentinel", "matches", "diagnostic"),
+    [
+        pytest.param("/c/Users/me/repo/.temp/review/ts", True, "[gate] Gate: PASS", id="legacy-git-bash"),
+        pytest.param("C:/Users/me/repo/.temp/review/ts", True, "[gate] Gate: PASS", id="drive-qualified"),
+        pytest.param(
+            "/c/Users/me/repo/.temp/review/ts", False, "selected report directory disagrees", id="different-report"
+        ),
+    ],
+)
+def test_windows_publication_reads_the_run_dir_sentinel(
+    tmp_sentinels: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    sentinel: str,
+    matches: bool,
+    diagnostic: str,
+) -> None:
+    """Resolve Windows run-directory text before checking the real release artifacts and report identity."""
+    report = _write_publication(_run_dir(tmp_sentinels, 1))
+    run = tmp_sentinels / "launch"
+    run.mkdir()
+    selected = report.parent if matches else _run_dir(tmp_sentinels, 2)
+    (run / "report-dir.txt").write_text(f"{selected}\n", encoding="utf-8")
+    (run / "head-sha.txt").write_text(f"{_HEAD}\n", encoding="utf-8")
+    (run / "review-mode.txt").write_text("fresh\n", encoding="utf-8")
+    (tmp_sentinels / "oss-review-run-dir-shared").write_bytes(f"{sentinel}\r\n".encode())
+    pending = report.with_name("review-publication.pending")
+    pending.touch()
+    report.with_name("lineup.launch.md").write_bytes(report.with_name("lineup.md").read_bytes())
+
+    def native_path(raw: str) -> Path:
+        """Map only the simulated Windows allocation to the real fixture directory."""
+        if PureWindowsPath(raw) == PureWindowsPath("C:/Users/me/repo/.temp/review/ts"):
+            return run
+        return Path(raw)
+
+    monkeypatch.setattr(frr, "os", SimpleNamespace(name="nt", environ=os.environ))
+    monkeypatch.setattr(frr, "Path", native_path)
+    assert frr.main(["--report", str(report), "--producer", "--publish"]) == (0 if matches else 1)
+    assert diagnostic in capsys.readouterr().out
+    assert pending.is_file() is not matches
+    assert report.with_name("review-publication.published").is_file() is matches
 
 
 @pytest.mark.parametrize("draft", ["empty", "pending", "markerless", "parked"])

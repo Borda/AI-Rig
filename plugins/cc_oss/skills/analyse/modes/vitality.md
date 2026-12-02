@@ -90,7 +90,7 @@ echo "$SCORING_FILE" > "${TMPDIR:-/tmp}/vitality-scoring-file-${CSID}"  # persis
 ```
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload vars (Check 41)
 IFS= read -r PARTIAL_A < "${TMPDIR:-/tmp}/vitality-partial-a-${CSID}" 2>/dev/null || PARTIAL_A=""
@@ -98,18 +98,18 @@ IFS= read -r PARTIAL_B < "${TMPDIR:-/tmp}/vitality-partial-b-${CSID}" 2>/dev/nul
 IFS= read -r PARTIAL_C < "${TMPDIR:-/tmp}/vitality-partial-c-${CSID}" 2>/dev/null || PARTIAL_C=""
 IFS= read -r SCORING_FILE < "${TMPDIR:-/tmp}/vitality-scoring-file-${CSID}" 2>/dev/null || SCORING_FILE=""
 IFS= read -r SCORES_FILE < "${TMPDIR:-/tmp}/vitality-scores-file-${CSID}" 2>/dev/null || SCORES_FILE=""
-python "$PLUGIN_ROOT/bin/assemble_vitality_scores.py" \
+python -I "$PLUGIN_ROOT/bin/assemble_vitality_scores.py" \
     "$PARTIAL_A" "$PARTIAL_B" "$PARTIAL_C" "$SCORING_FILE" "$SCORES_FILE"  # timeout: 15000
 ```
 
 Extract variables from `$SCORES_FILE` for use in Steps 4–7:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload SCORES_FILE (Check 41)
 IFS= read -r SCORES_FILE < "${TMPDIR:-/tmp}/vitality-scores-file-${CSID}" 2>/dev/null || SCORES_FILE=""
-python "$PLUGIN_ROOT/bin/extract_vitality_vars.py" --keep-state vitality-vars "$SCORES_FILE" || exit $?  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/extract_vitality_vars.py" --keep-state vitality-vars "$SCORES_FILE" || exit $?  # timeout: 5000
 IFS= read -r ANALYSIS_NOW < "${TMPDIR:-/tmp}/vitality-vars-analysis-now-${CSID}" 2>/dev/null || ANALYSIS_NOW=""
 IFS= read -r OVERALL_CONFIDENCE < "${TMPDIR:-/tmp}/vitality-vars-overall-confidence-${CSID}" 2>/dev/null || OVERALL_CONFIDENCE=""
 IFS= read -r HEALTH_SCORE_PCT < "${TMPDIR:-/tmp}/vitality-vars-health-score-pct-${CSID}" 2>/dev/null || HEALTH_SCORE_PCT=""
@@ -171,14 +171,14 @@ TaskUpdate "Step 3 Assemble Scores" completed.
 ## Step 4 — Report Generation
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload GH_OWNER/GH_REPO (Check 41) — empty pair names an unfindable report
 IFS= read -r GH_OWNER < "${TMPDIR:-/tmp}/vitality-gh-owner-${CSID}" 2>/dev/null || GH_OWNER=""
 IFS= read -r GH_REPO < "${TMPDIR:-/tmp}/vitality-gh-repo-${CSID}" 2>/dev/null || GH_REPO=""
 # --quick: reload from Step1 flag parse (Check 41) — skips Steps 5+6 (codex review, adversarial loop)
 IFS= read -r QUICK_MODE < "${TMPDIR:-/tmp}/analyse-quick-mode-${CSID}" 2>/dev/null || QUICK_MODE="false"
-python "$PLUGIN_ROOT/bin/build_vitality_paths.py" --owner "$GH_OWNER" --repo "$GH_REPO" --quick "$QUICK_MODE"  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/build_vitality_paths.py" --owner "$GH_OWNER" --repo "$GH_REPO" --quick "$QUICK_MODE"  # timeout: 10000
 ```
 
 > `--quick` note: in quick mode the single-pass scorecard is un-reviewed — confidence carries a −0.10 review Gap (Confidence anchor below) and the report's Adversarial Review section records "skipped (--quick)". Rerun without `--quick` for a merge/release-grade assessment.
@@ -196,12 +196,12 @@ REPORT_TPL="$_OSS_ANALYSE/templates/vitality-report.md"
 **Structural signals (optional, codemap)** — populate the template's `### Structural Constraints` block from index-wide data:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload _OSS_ANALYSE (Check 41)
 IFS= read -r _OSS_ANALYSE < "${TMPDIR:-/tmp}/analyse-oss-analyse-${CSID}" 2>/dev/null || _OSS_ANALYSE=""
 [ -z "$_OSS_ANALYSE" ] && _OSS_ANALYSE="plugins/cc_oss/skills/analyse"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_ANALYSE/modes/codemap-signals.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_ANALYSE/modes/codemap-signals.md"  # timeout: 5000
 ```
 
 Run its **Detect** block (loaded above), then **Signal B** (open-PR conflict/duplicate candidates) and **Signal C** (Structural Constraints).
@@ -242,7 +242,7 @@ IFS= read -r QUICK_MODE < "${TMPDIR:-/tmp}/analyse-quick-mode-${CSID}" 2>/dev/nu
 **Otherwise**:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload _OSS_ANALYSE (Check 41)
 IFS= read -r _OSS_ANALYSE < "${TMPDIR:-/tmp}/analyse-oss-analyse-${CSID}" 2>/dev/null || _OSS_ANALYSE=""
@@ -255,24 +255,24 @@ IFS= read -r RUN_TS < "${TMPDIR:-/tmp}/vitality-run-ts-${CSID}" 2>/dev/null || R
 REVIEW_DIR=".reports/analyse/vitality/${GH_OWNER}-${GH_REPO}/${RUN_TS}-review"
 REWORK_ITER=0
 REWORK_MAX=2
-CODEX_STATUS=$(python "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo "absent")  # timeout: 5000
+CODEX_STATUS=$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo "absent")  # timeout: 5000
 [ "$CODEX_STATUS" = "available" ] && CODEX_AVAILABLE=1 || CODEX_AVAILABLE=0
 echo "$REVIEW_DIR" > "${TMPDIR:-/tmp}/vitality-review-dir-${CSID}"
 echo "$REWORK_ITER" > "${TMPDIR:-/tmp}/vitality-rework-iter-${CSID}"
 echo "$REWORK_MAX" > "${TMPDIR:-/tmp}/vitality-rework-max-${CSID}"
 echo "$CODEX_AVAILABLE" > "${TMPDIR:-/tmp}/vitality-codex-available-${CSID}"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_ANALYSE/modes/vitality-codex-review.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_ANALYSE/modes/vitality-codex-review.md"  # timeout: 5000
 ```
 
 Execute its steps (Step 5), then:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload _OSS_ANALYSE (Check 41)
 IFS= read -r _OSS_ANALYSE < "${TMPDIR:-/tmp}/analyse-oss-analyse-${CSID}" 2>/dev/null || _OSS_ANALYSE=""
 [ -z "$_OSS_ANALYSE" ] && _OSS_ANALYSE="plugins/cc_oss/skills/analyse"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_ANALYSE/modes/vitality-adversarial-rework.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_ANALYSE/modes/vitality-adversarial-rework.md"  # timeout: 5000
 ```
 
 Execute its steps (Step 6) — each returns here to the next in sequence.

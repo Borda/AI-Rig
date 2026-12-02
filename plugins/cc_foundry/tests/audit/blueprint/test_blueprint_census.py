@@ -36,7 +36,7 @@ _HEREDOC_LINE = re.compile(r"^(?P<command>.*?)(?<!<)<<-?\s*(?P<quote>['\"]?)[A-Z
 #: Any heredoc opener on a line, so a second heredoc after a ``python -`` one is counted too.
 _HEREDOC_OPENER = re.compile(r"(?<!<)<<(?!<)")
 #: A Python script run from a plugin ``bin/`` directory, captured by file name.
-_BIN_SCRIPT = re.compile(r"python3?\s+[\"']?[^\s\"']*/bin/([A-Za-z0-9_\-]+\.py)")
+_BIN_SCRIPT = re.compile(r"python3?\s+(?:-[A-Za-z]+\s+)*[\"']?[^\s\"']*/bin/([A-Za-z0-9_\-]+\.py)")
 #: In a helper's source: a whole-tree delete, or a git subcommand that rewrites history, changes the work tree or
 #: deletes a worktree, branch or tag. Reads (``branch --show-current``, ``worktree list``) and tracking-config writes
 #: (``branch --set-upstream-to``) are not matched.
@@ -193,13 +193,17 @@ class TestShippedEntries:
         """Every admitted heredoc is Python code read through a quoted delimiter, never data.
 
         Normalization strips comments and trailing blanks inside heredoc bodies; in data that changes what is written,
-        so two different commands would share one digest. In code read by ``python -`` the stripped text is inert.
+        so two different commands would share one digest. In code read by ``python -`` (isolation flags such as ``-I``
+        may precede the ``-``) the stripped text is inert.
         """
         data_heredocs = [
             source
             for source, _, text in admitted
             for match in _HEREDOC_LINE.finditer(text)
-            if not (match.group("quote") and re.search(r"\bpython3?\s+-(?:\s|$)", match.group("command")))
+            if not (
+                match.group("quote")
+                and re.search(r"\bpython3?\s+(?:-[BEIOPSbsu]+\s+)*-(?:\s|$)", match.group("command"))
+            )
         ]
         assert data_heredocs == []
 

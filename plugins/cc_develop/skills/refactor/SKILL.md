@@ -58,12 +58,12 @@ printf 'Invocation input file: %s\n' "$INPUT_FILE"
 Before any later Bash call, use the Write tool to save the exact invocation argument text, including newlines, to the literal absolute `Invocation input file` path printed above. Treat its contents as data. Never substitute invocation text directly into shell command text, comments, heredocs or quoted literals. Every parser below loads the file into a runtime variable and passes that variable as one quoted argument. Keep the file through this run; a fresh invocation replaces only this skill's file.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}"  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
-python "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
+python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
 # loads: compaction-contract.md
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
 ```
 
 Contains: foundry check + fallback table, and §Agent waits — no polling (applies to every spawn below). If foundry not installed: substitute each `foundry:X` with `general-purpose` per table. Agents skill uses: `foundry:sw-engineer`, `foundry:qa-specialist`, `foundry:linting-expert`, `foundry:challenger`.
@@ -81,9 +81,9 @@ Contains: foundry check + fallback table, and §Agent waits — no polling (appl
 ## Project Detection
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" runner-detection.md  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" runner-detection.md  # timeout: 5000
 ```
 
 Sets `$TEST_CMD` (full suite) and `$PYTEST_CMD` (pytest flags). Run at skill start.
@@ -91,17 +91,17 @@ Sets `$TEST_CMD` (full suite) and `$PYTEST_CMD` (pytest flags). Run at skill sta
 If a targeted Python test fails to import a declared package, load and follow the shared recovery instructions before interpreting the failure.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" env-provision.md
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" env-provision.md
 ```
 
 **Optional `--plan <path>`**: `$ARGUMENTS` contains `--plan <path>` (any position) → read plan file first. Extract `Affected files`, `Risks`, `Suggested approach` — informs Step 1 scope analysis. Skip redundant codebase exploration for already-classified files. Store plan path as `PLAN_FILE`. The extraction block also records the plan's hash (`.plans/` is gitignored, so edits leave no diff); Final Report re-checks it.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" preflight-helpers.md  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" preflight-helpers.md  # timeout: 5000
 ```
 
 Execute --plan path extraction; sets `$PLAN_FILE`.
@@ -110,9 +110,9 @@ Execute --plan path extraction; sets `$PLAN_FILE`.
 
 ```bash
 # persist DEV_DIR for compaction recovery — bash resets between calls
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-DEV_DIR=$(python "$PLUGIN_ROOT/bin/dev_run_dir.py" --persist refactor)  # timeout: 5000 — also writes the dev-refactor-dev-dir sentinel
+DEV_DIR=$(python -I "$PLUGIN_ROOT/bin/dev_run_dir.py" --persist refactor)  # timeout: 5000 — also writes the dev-refactor-dev-dir sentinel
 : > "${TMPDIR:-/tmp}/dev-start-time-${CSID}"  # fresh wall clock per run; Step 4 init keeps it across Step 5→4 returns
 ```
 
@@ -121,24 +121,24 @@ DEV_DIR=$(python "$PLUGIN_ROOT/bin/dev_run_dir.py" --persist refactor)  # timeou
 Parse flags into shell variables (not prose) so downstream blocks see correct values. Persist to temp files for cross-block access (bash resets between calls):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 INPUT_FILE="${TMPDIR:-/tmp}/dev-refactor-arguments-${CSID}.txt"
 [ -f "$INPUT_FILE" ] && [ ! -L "$INPUT_FILE" ] && [ -O "$INPUT_FILE" ] || { echo "! BLOCKED — invocation input missing or untrusted; Write the arguments to the printed Invocation input file first"; exit 1; }
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
-python "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-refactor "$ARGUMENT_BLOB"  # timeout: 5000 — parses --keep, clears stale contract
+python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-refactor "$ARGUMENT_BLOB"  # timeout: 5000 — parses --keep, clears stale contract
 ```
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 INPUT_FILE="${TMPDIR:-/tmp}/dev-refactor-arguments-${CSID}.txt"
 [ -f "$INPUT_FILE" ] && [ ! -L "$INPUT_FILE" ] && [ -O "$INPUT_FILE" ] || { echo "! BLOCKED — invocation input missing or untrusted; Write the arguments to the printed Invocation input file first"; exit 1; }
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
 # timeout: 10000
-python "$PLUGIN_ROOT/bin/dev_parse_args.py" \
+python -I "$PLUGIN_ROOT/bin/dev_parse_args.py" \
     --skill refactor --write-files "$ARGUMENT_BLOB"
 ```
 
@@ -156,11 +156,11 @@ Downstream blocks read back, e.g. `IFS= read -r TEAM_MODE < "${TMPDIR:-/tmp}/dev
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-refactor-worktree-${CSID}" 2>/dev/null; [ "$WORKTREE_ENABLED" = "true" ] || WORKTREE_ENABLED=false
 printf '%s\n' refactor > "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}"
-if [ "$WORKTREE_ENABLED" = "true" ]; then python "$PLUGIN_ROOT/bin/dev_load_shared.py" worktree-isolation.md; fi
+if [ "$WORKTREE_ENABLED" = "true" ]; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" worktree-isolation.md; fi
 ```
 
 `WORKTREE_ENABLED=true` → follow §Enter (call `EnterWorktree`, warm-start codemap). Else skip — run in main tree (doc not loaded). Remember the branch for §Exit at Final Report.
@@ -179,9 +179,9 @@ fi
 Guard fires: stop, report branch name, ask user create feature branch.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" semver-rules.md  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" semver-rules.md  # timeout: 5000
 ```
 
 Before any public-surface edit, including teammate edits, apply `semver-rules.md`'s Breaking Change Escalation Protocol. A surprise incompatibility requires `AskUserQuestion` and explicit intentional-change confirmation before editing; state what worked before, what breaks and why. One question per atomic breaking change. The team lead owns this gate before dispatch.
@@ -190,11 +190,11 @@ Before any public-surface edit, including teammate edits, apply `semver-rules.md
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-CODEMAP_ENABLED=$(python "$PLUGIN_ROOT/bin/dev_codemap_gate.py" refactor) || exit 1
+CODEMAP_ENABLED=$(python -I "$PLUGIN_ROOT/bin/dev_codemap_gate.py" refactor) || exit 1
 # codemap: integrated-via-shared
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" codemap-gates.md
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" codemap-gates.md
 ```
 
 > loads: codemap-gates.md
@@ -216,10 +216,10 @@ find <target> -name '*.py' -exec wc -l {} + 2>/dev/null | tail -1
 **If `CODEMAP_ENABLED=true`**:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CODEMAP_ENABLED  2>/dev/null < "${TMPDIR:-/tmp}/dev-refactor-codemap-enabled-${CSID}" || CODEMAP_ENABLED="false"
-if [ "$CODEMAP_ENABLED" = "true" ]; then python "$PLUGIN_ROOT/bin/dev_load_shared.py" codemap-context.md; fi  # timeout: 5000
+if [ "$CODEMAP_ENABLED" = "true" ]; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" codemap-context.md; fi  # timeout: 5000
 ```
 
 Follow the codemap block. Flag false → nothing loaded; skip.
@@ -227,7 +227,7 @@ Follow the codemap block. Flag false → nothing loaded; skip.
 **Multi-file / API-change scope — extended codemap scan** (only when `CODEMAP_ENABLED=true`): target is directory, spans multiple files, or goal mentions renaming/restructuring public API (i.e. refactoring NOT limited to internals of a single function/class with unchanged public interface):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/dev-codemap-currency-${CSID}" || CODEMAP_CURRENCY="no_index"
 if [ "$CODEMAP_CURRENCY" = "stale" ]; then export SCAN_NO_AUTOBUILD=1; fi
@@ -242,7 +242,7 @@ if command -v codemap-py >/dev/null 2>&1 && [ -f "${_IDX}/${PROJ}.json" ]; then
     IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
     [ -n "$DEV_DIR" ] || { echo "! BLOCKED — refactor run directory missing; re-run Checkpoint init"; exit 1; }
     _BATCH_REQ="$DEV_DIR/codemap-rdeps-batch.json"
-    AFFECTED_MODULES=$(python "$PLUGIN_ROOT/bin/build_codemap_batch.py" "$_BATCH_REQ" --files "$REFACTOR_FILES" --repository "$_ROOT" --queries rdeps) || exit $?
+    AFFECTED_MODULES=$(python -I "$PLUGIN_ROOT/bin/build_codemap_batch.py" "$_BATCH_REQ" --files "$REFACTOR_FILES" --repository "$_ROOT" --queries rdeps) || exit $?
     if [ -n "$AFFECTED_MODULES" ]; then codemap-py query batch "$_BATCH_REQ" 2>/dev/null; fi
     # whole ranking, then in-scope filter: a top-N cut first would hide a lower-ranked in-scope module
     codemap-py query --format tsv coupled --top 1000000 2>/dev/null | awk -F'\t' -v scope=" $AFFECTED_MODULES " 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; print; next } { split($0, f, "\t") } index(scope, " " f[col["name"]] " ") && f[col["internal_dep_count"]] >= 20'
@@ -265,11 +265,11 @@ Spawn **foundry:sw-engineer** agent to analyze code and identify — Arm batch `
 **Special-case no-edit rule** — governs every edit after Step 1, every actor: Step 4, Step 5 fixes, challenger fixes, Codex delegation, Progressive Review, final-gate fixes, team teammates. Code at a `special-case` anchor in `SCOPE_FINDINGS` is never edited or removed; removal → Follow-up `/develop:fix`. Fix needing such an edit → stop that fix, Follow-up. Stated at every actor this skill briefs. Limit: propagated foundry quality-stack spawn briefs (linting-expert, Progressive Review fixers) cannot carry it; backstop there = pinned characterization tests (Step 3) + the full suite at the final gate.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" premise-grounding.md  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" premise-grounding.md  # timeout: 5000
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
-python "$PLUGIN_ROOT/bin/dev_scope_findings.py" reset "$DEV_DIR"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" reset "$DEV_DIR"  # timeout: 5000
 ```
 
 §Premise Grounding Gate. Apply using **refactor** context from Skill contexts table.
@@ -281,11 +281,11 @@ python "$PLUGIN_ROOT/bin/dev_scope_findings.py" reset "$DEV_DIR"  # timeout: 500
 Both gates evaluate after the same sw-engineer analysis — when BOTH fire, invoke `AskUserQuestion` ONCE with both questions in the same call (menus stay distinct verbatim; a second sequential window costs another human-idle round trip). Only one fires → single-question call as usual.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
-python "$PLUGIN_ROOT/bin/dev_scope_findings.py" check "$DEV_DIR" || exit 1  # timeout: 5000
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" plan-inline.md  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" check "$DEV_DIR" || exit 1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" plan-inline.md  # timeout: 5000
 ```
 
 §Inline Plan Generation Protocol. Apply using **refactor** context from Skill contexts table. On proceed: set `PLAN_FILE=<path>`; continue through the challenger gate before Step 2. On small complexity or `ACCEPT_NO_PLAN=true`: skip the standalone artifact, retain a concise plan, and continue through the proportional challenger gate before Step 2.
@@ -308,11 +308,11 @@ Parse result:
 **Authorized plan revisions**: The hash commands below apply only when a plan artifact exists; a concise inline plan does not require creating one. Before editing a recorded plan, run `plan_hash.py check` and stop for unexplained drift; verify the intended edits are limited to authorized findings. After those revisions and before implementation, record the revised plan's hash using the block below. Never re-record an unexplained or unauthorized change: retain the drift evidence and resolve it first. No plan revision → do not re-record.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLAN_FILE < "${TMPDIR:-/tmp}/dev-plan-file-${CSID}" 2>/dev/null || PLAN_FILE=""
 [ -f "$PLAN_FILE" ] || { echo "! BLOCKED — revised plan missing"; exit 1; }
-python "$PLUGIN_ROOT/bin/plan_hash.py" record "$PLAN_FILE"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/plan_hash.py" record "$PLAN_FILE"  # timeout: 5000
 ```
 
 ## Step 2: Audit test coverage
@@ -327,24 +327,24 @@ Use Glob tool (pattern `**/test_*.py` or `**/*_test.py`), then Grep tool (patter
 
 ```bash
 # timeout: 600000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PYTEST_CMD < "${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}" 2>/dev/null || PYTEST_CMD=""
 [ -n "$PYTEST_CMD" ] || { echo "! BLOCKED — PYTEST_CMD unresolved; re-run Project Detection (an empty runner would classify every function uncovered)"; exit 1; }
 # ONE collection pass feeds head-5 sanity print, cov-plugin probe, and module grep — three separate --co runs re-collect the whole suite each time
-_CO_OUT=$(python "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --co -q --cov=. 2>&1)
+_CO_OUT=$(python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --co -q --cov=. 2>&1)
 [ $? -ne 64 ] || { echo "! BLOCKED — test runner refused to start (exit 64): $_CO_OUT"; exit 1; }  # 64 = no test command ran, never "No tests found"
 SKIP_COV=0
 if echo "$_CO_OUT" | grep -q "ModuleNotFoundError\|No module named.*cov\|unrecognized arguments.*--cov"; then
     echo "⚠ coverage tool not found — coverage gate skipped"
     SKIP_COV=1
-    _CO_OUT=$(python "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --co -q 2>&1)   # cov-less re-collect — the probe run errored before listing tests
+    _CO_OUT=$(python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --co -q 2>&1)   # cov-less re-collect — the probe run errored before listing tests
     [ $? -ne 64 ] || { echo "! BLOCKED — test runner refused to start (exit 64): $_CO_OUT"; exit 1; }
 fi
 echo "$_CO_OUT" | head -5
 echo "$_CO_OUT" | grep -i "<module_name>" || echo "No tests found for <module_name>"
 
-[ "${SKIP_COV}" -eq 0 ] && { python "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --cov=<target_module> -q --cov-report=term-missing || true; }
+[ "${SKIP_COV}" -eq 0 ] && { python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --cov=<target_module> -q --cov-report=term-missing || true; }
 ```
 
 `SKIP_COV=1` → skip coverage classification entirely — don't classify any function as UNCOVERED; note "coverage tool absent — coverage audit skipped" in audit output. **Step 3 qa-specialist spawn behavior when `SKIP_COV=1`**: spawn qa-specialist with all public functions listed as `coverage: unknown`, instructed to write characterization tests for every public function (can't prioritize uncovered functions when coverage unknown — test all for safety net). Proceed to Step 3 with unknown coverage state.
@@ -374,29 +374,29 @@ Audit incomplete → re-examine before Step 3. Gaps found mid-refactoring (Step 
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r TEAM_MODE < "${TMPDIR:-/tmp}/dev-team-mode-${CSID}" 2>/dev/null || TEAM_MODE=false
-[ "$TEAM_MODE" = "true" ] && python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/refactor/modes/team-mode.md"
+[ "$TEAM_MODE" = "true" ] && python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/refactor/modes/team-mode.md"
 ```
 
 Continue to Step 3 only when `TEAM_MODE=false`.
 
 ```bash
 # boundary 1: after coverage audit, before characterization tests (compaction-contract.md)
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || _DEV_DIR=""
 IFS= read -r _PLAN_FILE < "${TMPDIR:-/tmp}/dev-plan-file-${CSID}" 2>/dev/null || _PLAN_FILE=""
 IFS= read -r _PYTEST_CMD < "${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}" 2>/dev/null || _PYTEST_CMD=""
-python "$PLUGIN_ROOT/bin/dev_scope_findings.py" check "$_DEV_DIR" || exit 1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" check "$_DEV_DIR" || exit 1  # timeout: 5000
 # first Step 3 entry: no map or acceptance from an earlier pass carries over
-python "$PLUGIN_ROOT/bin/dev_scope_findings.py" reset "$_DEV_DIR" || exit 1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" reset "$_DEV_DIR" || exit 1  # timeout: 5000
 _PRESERVE="dev-dir=$_DEV_DIR, plan-file=${_PLAN_FILE:-none}, pytest-cmd=$_PYTEST_CMD, scope-findings=$_DEV_DIR/scope-findings.md"
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel dev-refactor-keep-items "develop:refactor" "characterize+edit (after coverage audit)" "$_DEV_DIR" "$_PRESERVE" "add characterization tests (Step 3) → refactor with safety net (Step 4)" -- calls_ahead=30 "drop=scope exploration and coverage analysis"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel dev-refactor-keep-items "develop:refactor" "characterize+edit (after coverage audit)" "$_DEV_DIR" "$_PRESERVE" "add characterization tests (Step 3) → refactor with safety net (Step 4)" -- calls_ahead=30 "drop=scope exploration and coverage analysis"  # timeout: 5000
 IFS= read -r _DEV_SHARED < "${TMPDIR:-/tmp}/dev-shared-${CSID}" 2>/dev/null || _DEV_SHARED=""
 [ -z "$_DEV_SHARED" ] && _DEV_SHARED="plugins/cc_develop/skills/_shared"
-python "$PLUGIN_ROOT/bin/compaction_boundary.py" "$_DEV_SHARED"
+python -I "$PLUGIN_ROOT/bin/compaction_boundary.py" "$_DEV_SHARED"
 ```
 
 ## Step 3: Add characterization tests (if needed)
@@ -419,13 +419,13 @@ Spawn with context:
 
 ```bash
 # timeout: 600000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- <test_file> -v; GATE_EXIT=$?
+python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- <test_file> -v; GATE_EXIT=$?
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
 # pin runs after a red run too, so (b) shows the unpinned labels; only a runner fault skips it
 PIN_EXIT=0
-if [ "$GATE_EXIT" -le 5 ]; then python "$PLUGIN_ROOT/bin/dev_scope_findings.py" pin "$DEV_DIR"; PIN_EXIT=$?; fi
+if [ "$GATE_EXIT" -le 5 ]; then python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" pin "$DEV_DIR"; PIN_EXIT=$?; fi
 [ "$GATE_EXIT" -eq 0 ] && GATE_EXIT=$PIN_EXIT
 echo "$GATE_EXIT" > ${TMPDIR:-/tmp}/dev-refactor-gate-exit-${CSID}
 # Gate: all characterization tests must pass before proceeding — verdict in the same call as the run
@@ -452,45 +452,47 @@ On any accepted (b) run the block below in the same response: it re-runs no test
 
 ```bash
 # accepted risk: record unpinned special cases
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
-python "$PLUGIN_ROOT/bin/dev_scope_findings.py" accept-unpinned "$DEV_DIR"  # timeout: 600000
+python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" accept-unpinned "$DEV_DIR"  # timeout: 600000
 ```
 
 On accepted (b) after a red or exit-5 characterization run, use the Write tool to save its exact repository-relative test path as one line in `$DEV_DIR/accepted-red-characterization.txt`. This file records only that explicitly accepted failing or empty characterization file; exclude it from the Pre-edit baseline and Gate T2, and retain the missing safety net in the Final Report. A runner error is not a red characterization run; recover the runner first.
 
 ## Step 4: Refactor with safety net
 
+**Reuse inventory**: before writing a new helper, check project code, the standard library and declared dependencies; replace hand-rolled code with an existing equivalent where one is found, and note the result in the Changes Made section.
+
 **Pre-edit baseline** — after characterization tests and before the first source edit, run the Step 4 selector once against the Python files identified in Step 1. Team mode's parent runs this same block after T1 and before spawning the implementation teammate. Replace the entire `'<scoped_python_files>'` token with the explicit, individually shell-quoted repository-relative paths from that scope, not the current dirty diff. Include newly added characterization test paths so an initially untested module has a runnable baseline; the accepted-red file and any accepted-unpinned special-case nodes (not their whole file), when recorded above, are filtered out of the selected tests before execution. A coverage run is not this baseline. A nonempty completed green run of the remaining scoped tests is required for both solo and team mode:
 
 ```bash
 # timeout: 600000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
 [ -n "$DEV_DIR" ] || { echo "! BLOCKED — refactor run directory missing; re-run Checkpoint init"; exit 1; }
 set -- '<scoped_python_files>'
 case "$*" in *'<'*'>'*|"") echo "! BLOCKED — scoped file list contains an unresolved placeholder; substitute the Step 1 paths before running the baseline"; exit 1 ;; esac
 # Step 4 entry: a current Step 3 verdict, PIN OK or fully accepted, for these findings and this map
-python "$PLUGIN_ROOT/bin/dev_scope_findings.py" verify "$DEV_DIR" || exit 1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" verify "$DEV_DIR" || exit 1  # timeout: 5000
 IFS= read -r CODEMAP_CURRENCY < "${TMPDIR:-/tmp}/dev-codemap-currency-${CSID}" 2>/dev/null || CODEMAP_CURRENCY="no_index"
 if [ "$CODEMAP_CURRENCY" = "stale" ]; then export SCAN_NO_AUTOBUILD=1; fi
 IFS= read -r ACCEPTED_RED_CHAR 2>/dev/null < "$DEV_DIR/accepted-red-characterization.txt" || ACCEPTED_RED_CHAR=""
 ACCEPTED_RED_CHAR=${ACCEPTED_RED_CHAR%$'\r'}
 if [ -n "$ACCEPTED_RED_CHAR" ] || [ -s "$DEV_DIR/accepted-unpinned.json" ]; then
     [ -n "$ACCEPTED_RED_CHAR" ] && echo "BASELINE: accepted-red characterization test excluded: $ACCEPTED_RED_CHAR; remaining source tests must pass"
-    python "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --files "$@" > "$DEV_DIR/baseline-selection.json" || { echo "! BLOCKED — baseline selection failed; recover the runner before editing"; exit 1; }
+    python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --files "$@" > "$DEV_DIR/baseline-selection.json" || { echo "! BLOCKED — baseline selection failed; recover the runner before editing"; exit 1; }
     # leaves out the accepted red file and only accepted special-case nodes, never their whole file
-    python "$PLUGIN_ROOT/bin/dev_scope_findings.py" baseline-filter "$DEV_DIR" "$DEV_DIR/baseline-selection.json" "$DEV_DIR/baseline-tests.json" "$ACCEPTED_RED_CHAR" || { echo "! BLOCKED — baseline filtering failed; recover test selection before editing"; exit 1; }
-    python "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --tests-from "$DEV_DIR/baseline-tests.json" --record-dir "$DEV_DIR" --run
+    python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" baseline-filter "$DEV_DIR" "$DEV_DIR/baseline-selection.json" "$DEV_DIR/baseline-tests.json" "$ACCEPTED_RED_CHAR" || { echo "! BLOCKED — baseline filtering failed; recover test selection before editing"; exit 1; }
+    python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --tests-from "$DEV_DIR/baseline-tests.json" --record-dir "$DEV_DIR" --run
 else
-    python "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --files "$@" --record-dir "$DEV_DIR" --run
+    python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --files "$@" --record-dir "$DEV_DIR" --run
 fi
 BASELINE_EXIT=$?
 case "$BASELINE_EXIT" in
-    0) python "$PLUGIN_ROOT/bin/dev_test_targets.py" --check-record "$DEV_DIR/test-targets.jsonl" --expect-exit 0 || { echo "! BLOCKED — no completed nonempty baseline; resolve test selection before editing"; exit 1; } ;;
-    1) python "$PLUGIN_ROOT/bin/dev_test_targets.py" --check-record "$DEV_DIR/test-targets.jsonl" --expect-exit 1 || { echo "! BLOCKED — baseline runner failed without a completed red run; recover the runner before editing"; exit 1; }
+    0) python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --check-record "$DEV_DIR/test-targets.jsonl" --expect-exit 0 || { echo "! BLOCKED — no completed nonempty baseline; resolve test selection before editing"; exit 1; } ;;
+    1) python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --check-record "$DEV_DIR/test-targets.jsonl" --expect-exit 1 || { echo "! BLOCKED — baseline runner failed without a completed red run; recover the runner before editing"; exit 1; }
        echo "! BLOCKED — pre-existing test failure in the remaining scoped tests; stop refactoring and recommend /develop:fix before any source edit"; exit 1 ;;
     *) echo "! BLOCKED — baseline runner or collection failed (exit $BASELINE_EXIT); recover the runner before editing"; exit "$BASELINE_EXIT" ;;
 esac
@@ -506,9 +508,9 @@ If the baseline selector fails to import a declared package, follow the shared r
 **Batch mode gate** — default on, `--no-batch` opts out; groups non-overlapping change-test edits into fewer test runs (`_shared/batch-mode.md` §Batch mode: non-overlap predicate, per-edit snapshot/bisect design, cap accounting):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-if python "$PLUGIN_ROOT/bin/dev_batch_gate.py" refactor; then python "$PLUGIN_ROOT/bin/dev_load_shared.py" batch-mode.md; fi  # timeout: 5000 — batch mode on: writes dev-batch-skill, which batch-mode.md's own fences read back (never a literal <skill> placeholder); off: prints the verdict, loads nothing — gate exits 1, `if` keeps the call at 0 so the opt-out never renders as an error
+if python -I "$PLUGIN_ROOT/bin/dev_batch_gate.py" refactor; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" batch-mode.md; fi  # timeout: 5000 — batch mode on: writes dev-batch-skill, which batch-mode.md's own fences read back (never a literal <skill> placeholder); off: prints the verdict, loads nothing — gate exits 1, `if` keeps the call at 0 so the opt-out never renders as an error
 echo "0"             > ${TMPDIR:-/tmp}/dev-inner-cycle-${CSID}
 [ -s "${TMPDIR:-/tmp}/dev-start-time-${CSID}" ] || echo "$(date +%s)"   > ${TMPDIR:-/tmp}/dev-start-time-${CSID}  # once per run (Flag parsing truncates); cycle count resets per Step 4 pass
 echo 5    > ${TMPDIR:-/tmp}/dev-max-inner-cycles-${CSID}
@@ -523,11 +525,11 @@ For each change (or, in batch mode, per non-overlapping batch member):
 2. Run the tests this change touches — targeted only (Test-run policy):
    ```bash
    # timeout: 600000
-   PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+   PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
    export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
    IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/dev-codemap-currency-${CSID}" || CODEMAP_CURRENCY="no_index"
    if [ "$CODEMAP_CURRENCY" = "stale" ]; then export SCAN_NO_AUTOBUILD=1; fi
-   python "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --run
+   python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --run
    ```
    - Selects per changed module via `codemap-py query test-impact` when available, path heuristics otherwise (name-matched tests plus tests importing the module); Step 3's characterization tests are selected as changed files. The first output line is the selection JSON — surface any `codemap.partial`/`codemap.fell_back` count and every `not_covered` entry (`⚠ not_covered — some changed code has no mapped test`) as a coverage caveat; the selection and full log are recorded under `$DEV_DIR/test-targets.jsonl`.
    - Empty selection (`note` set) → nothing ran; say so (Test-run policy).
@@ -576,16 +578,16 @@ The block above is the only increment site — run it once per change-test pair 
 
 ```bash
 # boundary 2: after refactor edits, before review stack (compaction-contract.md)
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || _DEV_DIR=""
 IFS= read -r _PYTEST_CMD < "${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}" 2>/dev/null || _PYTEST_CMD=""
 _CHANGED=$({ git diff --name-only HEAD 2>/dev/null; git ls-files --others --exclude-standard; } | sort -u | tr '\n' ' ' | sed 's/ *$//')
-python "$PLUGIN_ROOT/bin/dev_scope_findings.py" check "$_DEV_DIR" || exit 1  # timeout: 5000
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" "develop:refactor" "review+quality (after refactor edits applied)" "$_DEV_DIR" "dev-dir=$_DEV_DIR, changed-files=$_CHANGED, pytest-cmd=$_PYTEST_CMD, scope-findings=$_DEV_DIR/scope-findings.md" "review and close gaps (Step 5) → Final Report" -- calls_ahead=40 "drop=refactor exploration and intermediate test output"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" check "$_DEV_DIR" || exit 1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" "develop:refactor" "review+quality (after refactor edits applied)" "$_DEV_DIR" "dev-dir=$_DEV_DIR, changed-files=$_CHANGED, pytest-cmd=$_PYTEST_CMD, scope-findings=$_DEV_DIR/scope-findings.md" "review and close gaps (Step 5) → Final Report" -- calls_ahead=40 "drop=refactor exploration and intermediate test output"  # timeout: 5000
 IFS= read -r _DEV_SHARED < "${TMPDIR:-/tmp}/dev-shared-${CSID}" 2>/dev/null || _DEV_SHARED=""
 [ -z "$_DEV_SHARED" ] && _DEV_SHARED="plugins/cc_develop/skills/_shared"
-python "$PLUGIN_ROOT/bin/compaction_boundary.py" "$_DEV_SHARED"
+python -I "$PLUGIN_ROOT/bin/compaction_boundary.py" "$_DEV_SHARED"
 ```
 
 ## Step 5: Review and close gaps
@@ -610,11 +612,11 @@ A request to repeat review and fix until a reviewer reports no findings or no se
 
    ```bash
    # timeout: 600000
-   PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+   PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
    export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
    IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/dev-codemap-currency-${CSID}" || CODEMAP_CURRENCY="no_index"
    if [ "$CODEMAP_CURRENCY" = "stale" ]; then export SCAN_NO_AUTOBUILD=1; fi
-   python "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --run
+   python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --run
    ```
 
 4. **Objective convergence check**: findings this cycle identical to previous (same locations, same issues) → declare convergence, exit — further cycles won't resolve; surface to user.
@@ -629,9 +631,9 @@ A request to repeat review and fix until a reviewer reports no findings or no se
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" --qs-dir foundry--quality-stack.md  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" --qs-dir foundry--quality-stack.md  # timeout: 5000
 ```
 
 **Bounded independent implementation challenge**: After implementation and before the final gate, unless the user explicitly passed `--no-challenge`, dispatch one independent reviewer through the permitted `foundry:challenger` or available `bridge:review` route; never fork the implementation conversation. Supply only the current scoped diff, task acceptance and relevant evidence, allowing targeted source inspection. Reuse still-valid independent coverage for this exact result instead of dispatching again. Validate findings, apply feasible authorized fixes (Special-case no-edit rule binds; a finding needing such an edit → Follow-up `/develop:fix`), rerun affected checks and report unresolved findings or missing independent coverage. Do not start another challenge or convergence loop automatically; after fixes, honestly report that the revised result lacks independent coverage. If no independent route is available, report the gap and do not claim the challenge passed.
@@ -642,9 +644,9 @@ Execute Branch Safety Guard, Quality Stack, the bounded implementation challenge
 
 ```bash
 # timeout: 600000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_run_tests.py" suite
+python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" suite
 ```
 
 ## Final Report
@@ -652,18 +654,18 @@ python "$PLUGIN_ROOT/bin/dev_run_tests.py" suite
 **Plan drift check** — run first; any output means lead the report with that `! BLOCKED` line and let the user decide (detection only, never auto-revert):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/plan_hash.py" check  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/plan_hash.py" check  # timeout: 5000
 ```
 
 **Findings read** — same response as the drift check; source of every `Resolves` cell. `! BLOCKED` → lead the report with it, `Resolves` cells `unverified`:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
-python "$PLUGIN_ROOT/bin/dev_scope_findings.py" check "$DEV_DIR"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" check "$DEV_DIR"  # timeout: 5000
 ```
 
 ```markdown

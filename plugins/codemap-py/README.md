@@ -680,7 +680,7 @@ SCAN_NO_AUTOBUILD=1 codemap-py query --index <matching-index> rdeps mypackage.au
 Use a host-substituted or loader-rendered copy of this block. For an ordinary shell, first emit the installed README through the installed `render_plugin_root.py`, selected by its absolute path; the shell does not receive the bootstrap token automatically.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 [ -f ~/.claude/settings.json ] || printf '{}\n' > ~/.claude/settings.json
 cp ~/.claude/settings.json ~/.claude/settings.json.bak
 jq --slurpfile perms "$PLUGIN_ROOT/.claude-plugin/permissions-allow.json" \

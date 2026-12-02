@@ -76,8 +76,8 @@ def test_compaction_boundary_gate_has_no_placeholder() -> None:
     assert gate == (
         '_RS="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/bin/resolve_shared_path.py}"\n'
         '[ -n "$_RS" ] || _RS=$(ls plugins/cc_*/bin/resolve_shared_path.py 2>/dev/null | head -1)\n'
-        '[ -f "$_RS" ] && _GD=$(python "$_RS" foundry bin 2>/dev/null) && [ -f "$_GD/compact_gate.py" ] '
-        '&& python "$_GD/compact_gate.py" || echo "compact-gate: continue (foundry gate unavailable)"'
+        '[ -f "$_RS" ] && _GD=$(python -I "$_RS" foundry bin 2>/dev/null) && [ -f "$_GD/compact_gate.py" ] '
+        '&& python -I "$_GD/compact_gate.py" || echo "compact-gate: continue (foundry gate unavailable)"'
     )
 
 
@@ -91,7 +91,7 @@ def test_compaction_boundary_gate_has_no_placeholder() -> None:
             lambda gate: gate.replace('[ -f "$_GD/compact_gate.py" ] && ', ""), 3, id="unguarded-gate-flagged"
         ),
         pytest.param(
-            lambda gate: gate.replace('python "$_GD/compact_gate.py"', 'python "$_GD/other.py"'),
+            lambda gate: gate.replace('python -I "$_GD/compact_gate.py"', 'python -I "$_GD/other.py"'),
             3,
             id="guard-with-different-script-flagged",
         ),

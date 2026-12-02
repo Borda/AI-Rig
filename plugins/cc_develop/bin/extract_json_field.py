@@ -147,7 +147,6 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         0 on success, 1 if no object was recovered, 2 if the field is absent, or 3 on usage error.
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     raw = list(sys.argv[1:] if argv is None else argv)
 
     # Handle ``-h/--help`` via argparse, then treat positionals opaquely. The <json-or-text>
@@ -198,4 +197,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

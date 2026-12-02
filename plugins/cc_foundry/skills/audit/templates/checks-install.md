@@ -7,8 +7,8 @@ Checks validate post-install state in `~/.claude/`. Operate on home dir, not pro
 Verify foundry plugin installed, cache dir accessible.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/check_install_state.py" --check I1  # timeout: 10000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/check_install_state.py" --check I1  # timeout: 10000
 ```
 
 **Severity**: missing/broken cache → **high** (plugin non-functional).
@@ -18,8 +18,8 @@ python "$PLUGIN_ROOT/bin/check_install_state.py" --check I1  # timeout: 10000
 Verify `foundry:setup` ran: `~/.claude/settings.json` has required entries, no stale hooks block.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/check_install_state.py" --check I2  # timeout: 10000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/check_install_state.py" --check I2  # timeout: 10000
 ```
 
 **Severity**: missing entry or stale hooks block → **medium** per sub-check (non-blocking, degrades functionality). Fix: re-run `/foundry:setup` — idempotent.
@@ -32,8 +32,8 @@ Two distinct expectations, both asserted here:
 - `~/.claude/rules/` and `~/.claude/TEAM_PROTOCOL.md` **are** symlinked, so checked for staleness — they break silently when a version upgrade moves the cache path.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/check_install_state.py" --check I3  # timeout: 10000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/check_install_state.py" --check I3  # timeout: 10000
 ```
 
 **Severity**: both → **high**. A foundry symlink under `agents/` or `skills/` shadows namespaced dispatch; a broken `rules/` symlink silently drops a rule file. Fix for either: re-run `/foundry:setup` (no `link` subcommand exists — `argument-hint` is `[--approve]`).
@@ -45,14 +45,14 @@ Root cause guard for `adversarial.md` / `upgrade.md` silent-deletion bug class. 
 **What it checks**: for every computed-path reference in `plugins/*/skills/*/SKILL.md`, `plugins/*/skills/*/modes/*.md`, `plugins/*/agents/*.md` — verify resolved target exists both locally (`plugins/<plugin>/...`) and in installed cache (`~/.claude/plugins/cache/borda-ai-rig/<plugin>/*/<path>`). Skip if `LOCAL_MODE != true` (no plugin source tree to scan).
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 printf "=== Checks R1–R3: computed paths, grep-visible refs, bin/ scripts ===\n"
 if [ "$LOCAL_MODE" != "true" ]; then
     printf "✓: Checks R1–R3 skipped in non-local mode (no plugin source tree)\n"
 else
-    python "$PLUGIN_ROOT/bin/check_routing_links.py" \
+    python -I "$PLUGIN_ROOT/bin/check_routing_links.py" \
         --plugins-dir plugins \
         --installed-plugins-json ~/.claude/plugins/installed_plugins.json  # timeout: 20000
 fi
@@ -115,10 +115,10 @@ Fix: create missing script locally (FAIL) or re-install plugin to sync (WARN).
 For every `plugins/<plugin>/bin/<script>.py`, verify corresponding `plugins/<plugin>/tests/test_<script>.py` exists and non-empty. Skip if `LOCAL_MODE != true`.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
-python "$PLUGIN_ROOT/bin/check_bin_test_coverage.py" $( [ "$LOCAL_MODE" = "true" ] && echo "--local" )  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/check_bin_test_coverage.py" $( [ "$LOCAL_MODE" = "true" ] && echo "--local" )  # timeout: 30000
 ```
 
 **Severity**:

@@ -15,18 +15,18 @@ describe("delegationRoster option", () => {
   it("defaults to the free-first five-model roster", () => {
     expect(parseOptions({}).delegationRoster).toEqual(DEFAULT_DELEGATION_ROSTER)
     expect(DEFAULT_DELEGATION_ROSTER).toEqual([
-      "opencode-go/beam-free",
-      "opencode-go/hy4-flash-free",
+      "opencode/hy4-flash-free",
+      "opencode/deepseek-v4.1-flash-free",
       "opencode-go/deepseek-v4.1-flash",
       "opencode-go/claude-haiku-5-5",
-      "opencode-go/qwen4-max",
+      "opencode-go/deepseek-v4-pro",
     ])
   })
 
   it("accepts an empty roster (inherit parent) and a custom roster", () => {
     expect(parseOptions({ delegationRoster: [] }).delegationRoster).toEqual([])
-    expect(parseOptions({ delegationRoster: ["opencode-go/beam-free"] }).delegationRoster).toEqual([
-      "opencode-go/beam-free",
+    expect(parseOptions({ delegationRoster: ["opencode/hy4-flash-free"] }).delegationRoster).toEqual([
+      "opencode/hy4-flash-free",
     ])
   })
 
@@ -71,7 +71,7 @@ describe("parseModelRef", () => {
       id: "org/model",
       variant: "high",
     })
-    expect(parseModelRef("opencode-go/beam-free")).toEqual({ providerID: "opencode-go", id: "beam-free" })
+    expect(parseModelRef("opencode/hy4-flash-free")).toEqual({ providerID: "opencode", id: "hy4-flash-free" })
   })
 
   it.each(["", "noslash", "/m", "p/", "p/m#", "p/m x", "pro#vider/m", "p/m#a#b"])(
@@ -85,12 +85,12 @@ describe("parseModelRef", () => {
 describe("resolveRouting (free-first)", () => {
   const roster = DEFAULT_DELEGATION_ROSTER
 
-  it("maps mechanical/verifiable/bulk to free models and risky/complex to strong", () => {
-    expect(TASK_CLASS_MODEL.mechanical).toBe("opencode-go/beam-free")
-    expect(TASK_CLASS_MODEL.verifiable).toBe("opencode-go/hy4-flash-free")
-    expect(TASK_CLASS_MODEL.bulk).toBe("opencode-go/beam-free")
-    expect(TASK_CLASS_MODEL.risky).toBe("opencode-go/qwen4-max")
-    expect(TASK_CLASS_MODEL.complex).toBe("opencode-go/qwen4-max")
+  it("maps mechanical/bulk to free Hy4, verifiable to free DeepSeek, risky to the paid default, and complex to the stronger fallback", () => {
+    expect(TASK_CLASS_MODEL.mechanical).toBe("opencode/hy4-flash-free")
+    expect(TASK_CLASS_MODEL.verifiable).toBe("opencode/deepseek-v4.1-flash-free")
+    expect(TASK_CLASS_MODEL.bulk).toBe("opencode/hy4-flash-free")
+    expect(TASK_CLASS_MODEL.risky).toBe("opencode-go/deepseek-v4.1-flash")
+    expect(TASK_CLASS_MODEL.complex).toBe("opencode-go/deepseek-v4-pro")
     for (const taskClass of TASK_CLASSES) {
       const routing = resolveRouting(roster, undefined, taskClass)
       expect(routing.kind).toBe("roster")
@@ -100,7 +100,7 @@ describe("resolveRouting (free-first)", () => {
 
   it("empty roster inherits with no model, and refuses an explicit model", () => {
     expect(resolveRouting([], undefined, "mechanical").kind).toBe("inherit")
-    expect(resolveRouting([], "opencode-go/beam-free", "mechanical").kind).toBe("refused")
+    expect(resolveRouting([], "opencode/hy4-flash-free", "mechanical").kind).toBe("refused")
   })
 
   it("empty-roster refusal precedes the non-roster check", () => {
@@ -110,9 +110,9 @@ describe("resolveRouting (free-first)", () => {
   })
 
   it("honors an explicit roster model and refuses a non-roster model", () => {
-    expect(resolveRouting(roster, "opencode-go/qwen4-max", "mechanical")).toMatchObject({
+    expect(resolveRouting(roster, "opencode-go/deepseek-v4-pro", "mechanical")).toMatchObject({
       kind: "roster",
-      model: "opencode-go/qwen4-max",
+      model: "opencode-go/deepseek-v4-pro",
     })
     expect(resolveRouting(roster, "opencode-go/unknown", "mechanical").kind).toBe("refused")
   })

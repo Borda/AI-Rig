@@ -232,7 +232,7 @@ def _retried_sw_engineer_wave(
     joined = json.loads(json.dumps(original_join).replace(failed["agent_path"], selected["agent_path"]))
     parent.extend([call, receipt, joined])
     _write_jsonl(parent_path, parent)
-    selected_starts = {"qa-specialist": 1, "doc-scribe": 3, "data-steward": 5, "challenger": 7, "sw-engineer": 9}
+    selected_starts = {"qa-specialist": 1, "doc-scribe": 3, "challenger": 5, "data-steward": 7, "sw-engineer": 9}
     for index, entry in enumerate(manifest["passes"]):
         attempt = entry["attempts"][entry["selected_attempt"] - 1]
         path = selected_path if entry["role"] == "sw-engineer" else children[entry["role"]]
@@ -263,8 +263,8 @@ def _retried_sw_engineer_wave(
         launch_offsets = {
             "qa-specialist": 0.28,
             "doc-scribe": 0.38,
-            "data-steward": 0.48,
-            "challenger": 1.8 if sequential else 5.28,
+            "challenger": 0.48,
+            "data-steward": 1.8 if sequential else 5.28,
             "sw-engineer": 4.2 if sequential else 5,
         }
         path_times = {}

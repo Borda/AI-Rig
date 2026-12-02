@@ -7,8 +7,8 @@ directory that recorded it. Each ledger contributes its last record per ``id``; 
 counted separately. A gap listed in the repository's known-limits file is shown once per repository and host class in
 its own section and is not counted again per pull request. The ``known_limit`` flag alone decides nothing: a flagged
 record that no given known-limits file lists is counted as an ordinary gap and named under unverified known-limit
-claims. Known-limits files come from ``--known-limits`` and from ``.notes/known-limits.json`` directly under each
-directory root. Ledgers that fail validation are named with their first error and left out of every count; they are
+claims. Known-limits files come from ``--known-limits`` and from ``.notes/known-limits.json`` under the live root.
+Ledgers that fail validation are named with their first error and left out of every count; they are
 never silently dropped.
 
 Runs that stopped before writing their terminal artifact are counted too, by harness, run kind, last checkpoint and
@@ -33,13 +33,16 @@ Usage:
 
 ``ROOT`` is a ``gaps.jsonl`` file or a directory searched recursively for ``gaps.jsonl`` and run directories
 (symlinked directories are not followed during traversal). A checkout root also searches ``codex-rig/reports``
-under the common Git directory and linked worktree admin directories. The output is a derived report: write it
-beside the ledgers or to any sidecar path, never into a ledger.
+under the common Git directory and linked worktree admin directories. The first root is the live checkout for
+registry discovery. Later roots contribute runs only. The first root wins for duplicate run identities.
+Duplicate artifacts appear in ``skipped``. Supply ``--known-limits`` for repositories without a live registry.
+The first supplied registry for each such repository takes precedence.
+Write derived reports to a sidecar path separate from registries and run artifacts.
 
 Exit codes:
     0   report produced
     1   neither a valid ledger nor an incomplete run found under the roots
-    2   argument error, including an output path that names a ledger
+    2   argument error, including an output path that names a protected artifact
 """
 
 from __future__ import annotations
@@ -48,11 +51,14 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
 from collections import Counter
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from functools import cache
 from pathlib import Path
@@ -63,6 +69,7 @@ from _report_io import write_report
 
 #: Ledger file name every run writes.
 LEDGER_NAME = "gaps.jsonl"
+GAP_IDENTITY_NAME = "gap-identity.json"
 #: A repository's known-limits file, relative to a directory root, read without ``--known-limits``.
 ROOT_LIMITS = Path(".notes") / "known-limits.json"
 #: Stub a Codex run keeps until its terminal result is promoted, and that terminal result.
@@ -84,9 +91,20 @@ _REPORT_HEAD_BYTES = 4096
 SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv", "site-packages"})
 _RUN_DIR = re.compile(r"^run-(\d+)$")
 _PR_DIR = re.compile(r"^pr-\d+$")
+_RESOLVE_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z")
 _STUB_STEP = re.compile(r"^\*\*Last step reached\*\*: (?P<step>.+)$", re.MULTILINE)
 _STEP_TOKEN = re.compile(r"^Step \d+[a-z]?")
 _REPORT_PR = re.compile(r"^## Resolve Report — PR #(?P<pr>\d+)\s*$", re.MULTILINE)
+_RESOLVE_STARTED = re.compile(r"^\*\*Started\*\*: (\S+)[ \t\r]*$", re.MULTILINE)
+_RESOLVE_RUN_STATE = re.compile(r"^Run state: `([^`\r\n]+)`[ \t\r]*$", re.MULTILINE)
+_REPORT_LINK = re.compile(
+    r"^\*\*Link\*\*: https://[^/\s]+/(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(?P<pr>\d+)/?[ \t\r]*$",
+    re.MULTILINE,
+)
+_REMOTE_REPO = re.compile(
+    r"^(?:(?:https?|ssh)://[^/\s]+/|[^:/\s]+@[^:/\s]+:)(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$"
+)
+_TIMESTAMPED_ALLOCATION = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{6}Z-[a-z0-9_-]+")
 #: Review report-directory files, furthest stage first: the checkpoint is the first one present.
 _REVIEW_STAGES = (
     ("publication-refused", ("review-report.refused.md",)),
@@ -94,6 +112,19 @@ _REVIEW_STAGES = (
     ("fan-out", ("lineup.md", "fill-gaps.json")),
     ("allocated", ("head-sha.txt",)),
 )
+_RUN_ANCHORS = (LEDGER_NAME, RUN_STATE_NAME, REVIEW_ENTRY_NAME, "run-record.json")
+_RUN_ARTIFACT_NAMES = {
+    *_RUN_ANCHORS,
+    ROOT_LIMITS.name,
+    RESULT_NAME,
+    REVIEW_REPORT_NAME,
+    RESOLVE_REPORT_NAME,
+    "review-validation.json",
+    "findings.jsonl",
+    *(name for _, names in _REVIEW_STAGES for name in names),
+}
+
+_RunIdentity = tuple[str, int | None, str, str | None, str, str, str, str]
 
 
 class RunStatus(str, Enum):
@@ -180,17 +211,29 @@ class Rollup:
 
 
 def _find_named(roots: list[Path], *names: str) -> list[Path]:
-    """Find matching files under each resolved root and its managed report directories."""
+    """Find matching files in root priority order, including managed report directories."""
     wanted = set(names)
-    # Keep the file name itself lexical so a symlinked ledger still reaches the ledger reader's refusal.
-    found = {root.parent.resolve() / root.name for root in roots if root.name in wanted and root.is_file()}
-    directories = {root.resolve() for root in roots if root.is_dir()}
-    managed = {path for root in directories for path in _checkout_report_roots(root)}
-    for root in directories | managed:
-        for current, dirs, files in os.walk(root, followlinks=False):
+    found: dict[Path, None] = {}
+    for root in roots:
+        if root.is_dir():
+            found.update(dict.fromkeys(_find_under(root.resolve(), wanted)))
+        elif root.name in wanted and root.is_file():
+            # Keep the file itself lexical so a symlink reaches the refusing reader.
+            found.setdefault(root.parent.resolve() / root.name, None)
+    return list(found)
+
+
+def _find_under(root: Path, wanted: set[str]) -> Iterable[Path]:
+    """Walk one root and its managed report directories in deterministic order."""
+    for directory in (root, *sorted(_checkout_report_roots(root))):
+        for current, dirs, files in os.walk(directory, followlinks=False):
             dirs[:] = sorted(entry for entry in dirs if entry not in SKIP_DIRS)
-            found.update(Path(current) / name for name in wanted.intersection(files))
-    return sorted(found)
+            yield from (Path(current) / name for name in sorted(wanted.intersection(files)))
+
+
+def _ledger_path(path: Path) -> Path:
+    """Canonicalize the directory while leaving a linked ledger visible to the refusing reader."""
+    return path.parent.resolve() / path.name
 
 
 def _checkout_report_roots(root: Path) -> list[Path]:
@@ -224,7 +267,7 @@ def _checkout_report_roots(root: Path) -> list[Path]:
 
 
 def find_ledgers(roots: list[Path]) -> list[Path]:
-    """Return every ``gaps.jsonl`` under the roots, sorted, without following symlinked directories.
+    """Return every ``gaps.jsonl`` in root priority order without following symlinked directories.
 
     Examples:
         >>> find_ledgers([Path("/nonexistent-root")])
@@ -281,33 +324,35 @@ def run_status(run_dir: Path, superseded: bool, now: float) -> str:
     return RunStatus.UNFINISHED.value
 
 
-def _is_review_allocation(receipt: Path) -> bool:
-    """Recognize the Code Review allocation receipt retained through run promotion."""
+def _review_allocation(receipt: Path) -> dict[str, Any] | None:
+    """Read the Code Review allocation receipt retained through run promotion."""
     if receipt.is_symlink() or not receipt.is_file():
-        return False
+        return None
     try:
         entry = json.loads(receipt.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
-        return False
-    return (
+        return None
+    if (
         isinstance(entry, dict)
         and entry.get("schema_version") == 1
         and isinstance(entry.get("allocated_as"), str)
         and bool(entry["allocated_as"])
-    )
+    ):
+        return entry
+    return None
 
 
 def _codex_runs(roots: list[Path], now: float) -> list[IncompleteRun]:
     """Return Codex runs with an allocation receipt or stub but without a terminal result."""
     runs = []
-    directories = {path.parent for path in _find_named(roots, RUN_STATE_NAME, REVIEW_ENTRY_NAME)}
-    for run_dir in sorted(directories):
+    directories = dict.fromkeys(path.parent for path in _find_named(roots, RUN_STATE_NAME, REVIEW_ENTRY_NAME))
+    for run_dir in directories:
         if (run_dir / RESULT_NAME).exists():
             continue
         stub = run_dir / RUN_STATE_NAME
         if stub.is_file() or stub.is_symlink():
             kind, checkpoint = run_state_key(stub)
-        elif _is_review_allocation(run_dir / REVIEW_ENTRY_NAME):
+        elif _review_allocation(run_dir / REVIEW_ENTRY_NAME) is not None:
             kind, checkpoint = "review", "allocated"
         else:
             continue
@@ -342,23 +387,39 @@ def _is_resolve_run(path: Path) -> bool:
         >>> _is_resolve_run(Path("/r/.reports/resolve/2026-11-25T10-00-00Z"))
         True
     """
-    return len(path.parents) >= 2 and path.parents[0].name == "resolve" and path.parents[1].name == ".reports"
+    return (
+        len(path.parents) >= 2
+        and path.parents[0].name == "resolve"
+        and path.parents[1].name == ".reports"
+        and _valid_resolve_stamp(path.name)
+    )
+
+
+def _valid_resolve_stamp(name: str) -> bool:
+    """Recognize the canonical UTC timestamp written by resolve, including calendar validity."""
+    if not _RESOLVE_STAMP.fullmatch(name):
+        return False
+    try:
+        datetime.strptime(name, "%Y-%m-%dT%H-%M-%SZ")
+    except ValueError:
+        return False
+    return True
 
 
 def _claude_run_dirs(roots: list[Path]) -> tuple[list[Path], list[Path]]:
     """Return Claude review and resolve run directories under the roots, without following symlinked directories."""
-    review: set[Path] = set()
-    resolve: set[Path] = set()
-    for root in {path.resolve() for path in roots if path.is_dir()}:
+    review: dict[Path, None] = {}
+    resolve: dict[Path, None] = {}
+    for root in dict.fromkeys(path.resolve() for path in roots if path.is_dir()):
         for current, dirs, _files in os.walk(root, followlinks=False):
             here = Path(current)
             is_review = _is_review_run(here)
             if is_review or _is_resolve_run(here):
-                (review if is_review else resolve).add(here)
+                (review if is_review else resolve).setdefault(here, None)
                 dirs[:] = []
                 continue
             dirs[:] = sorted(entry for entry in dirs if entry not in SKIP_DIRS)
-    return sorted(review), sorted(resolve)
+    return list(review), list(resolve)
 
 
 def review_checkpoint(run_dir: Path) -> str:
@@ -424,33 +485,95 @@ def _report_pr(head: str | None) -> str | None:
 
 def _resolve_runs(run_dirs: list[Path], now: float) -> list[IncompleteRun]:
     """Return Claude resolve runs whose report is still the stub or is missing."""
+    reports = _resolve_reports(run_dirs)
+    checkout_repo = cache(_checkout_repo)
+    latest, without_repo = _latest_resolve_reports(reports, checkout_repo)
     runs = []
-    latest_final = cache(_latest_resolve_reports)
     for run_dir in run_dirs:
-        head = _report_head(run_dir)
+        head = reports[run_dir]
         if head is not None and head.splitlines()[:1] != [RESOLVE_STUB_MARKER]:
             continue
         pr = _report_pr(head)
-        superseded = pr is not None and latest_final(run_dir.parent).get(pr, "") > run_dir.name
+        superseded = False
+        if pr is not None:
+            repo = _resolve_repo(run_dir, head, pr) or checkout_repo(run_dir.parents[2])
+            scoped = latest.get((repo or run_dir.parent, pr), "")
+            legacy = without_repo.get((run_dir.parent, pr), "")
+            superseded = max(scoped, legacy) > run_dir.name
         status = run_status(run_dir, superseded, now)
         runs.append(IncompleteRun(run_dir, "claude", "resolve", resolve_checkpoint(head), status))
     return runs
 
 
-def _latest_resolve_reports(directory: Path) -> dict[str, str]:
-    """Read the latest completed resolve report directory for each PR among siblings on disk."""
-    latest = {}
-    try:
-        siblings = sorted(directory.iterdir())
-    except OSError:
-        return latest
-    for sibling in siblings:
-        if sibling.is_symlink() or not sibling.is_dir():
+def _resolve_reports(run_dirs: list[Path]) -> dict[Path, str | None]:
+    """Read the discovered resolve reports and siblings of explicitly selected runs."""
+    candidates = dict.fromkeys(run_dirs)
+    for parent in dict.fromkeys(run_dir.parent for run_dir in run_dirs):
+        try:
+            for path in parent.iterdir():
+                if (
+                    path not in candidates
+                    and not path.is_symlink()
+                    and path.is_dir()
+                    and _valid_resolve_stamp(path.name)
+                ):
+                    candidates[path] = None
+        except OSError:
             continue
-        head = _report_head(sibling)
-        if head is not None and head.splitlines()[:1] != [RESOLVE_STUB_MARKER] and (pr := _report_pr(head)) is not None:
-            latest[pr] = sibling.name
-    return latest
+    return {path: _report_head(path) for path in candidates}
+
+
+def _latest_resolve_reports(
+    reports: dict[Path, str | None], checkout_repo: Callable[[Path], str | None]
+) -> tuple[dict[tuple[str | Path, str], str], dict[tuple[Path, str], str]]:
+    """Index completed PRs across roots and retain a sibling scope for legacy stubs."""
+    latest: dict[tuple[str | Path, str], str] = {}
+    without_repo: dict[tuple[Path, str], str] = {}
+    for run_dir, head in reports.items():
+        if head is None or head.splitlines()[:1] == [RESOLVE_STUB_MARKER] or (pr := _report_pr(head)) is None:
+            continue
+        sibling = (run_dir.parent, pr)
+        latest[sibling] = max(latest.get(sibling, ""), run_dir.name)
+        repo = _resolve_repo(run_dir, head, pr) or checkout_repo(run_dir.parents[2])
+        if repo is None:
+            without_repo[sibling] = max(without_repo.get(sibling, ""), run_dir.name)
+        else:
+            key = repo, pr
+            latest[key] = max(latest.get(key, ""), run_dir.name)
+    return latest, without_repo
+
+
+def _resolve_repo(run_dir: Path, head: str | None, pr: str | None) -> str | None:
+    """Get the report's repository from its PR link or the recorded gap identity."""
+    if pr is None:
+        return None
+    link = _REPORT_LINK.search(head or "")
+    if link is not None and link.group("pr") == pr:
+        return gap_ledger.repo_key(link.group("repo"))
+    identity = _run_artifact_identity(run_dir)
+    if identity is not None and str(identity["subject"]["pr"]) == pr:
+        return gap_ledger.repo_key(identity["subject"]["repo"])
+    return None
+
+
+def _checkout_repo(checkout: Path) -> str | None:
+    """Read the local origin for a legacy report that lacks its own repository identity."""
+    marker = checkout / ".git"
+    if marker.is_symlink() or not marker.exists():
+        return None
+    try:
+        result = subprocess.run(
+            ["git", "config", "--local", "--get", "remote.origin.url"],  # noqa: S607
+            cwd=checkout,
+            env={key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")},
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = _REMOTE_REPO.search(os.fsdecode(result.stdout).strip())
+    return gap_ledger.repo_key(match.group("repo")) if match else None
 
 
 def find_incomplete_runs(roots: list[Path], now: float | None = None) -> list[IncompleteRun]:
@@ -465,8 +588,9 @@ def find_incomplete_runs(roots: list[Path], now: float | None = None) -> list[In
         []
     """
     clock = time.time() if now is None else now
-    review, resolve = _claude_run_dirs(roots)
-    return _codex_runs(roots, clock) + _review_runs(review, clock) + _resolve_runs(resolve, clock)
+    run_roots = [path.parent if path.name == LEDGER_NAME and path.is_file() else path for path in roots]
+    review, resolve = _claude_run_dirs(run_roots)
+    return _codex_runs(run_roots, clock) + _review_runs(review, clock) + _resolve_runs(resolve, clock)
 
 
 def run_state_key(path: Path) -> tuple[str, str]:
@@ -499,17 +623,20 @@ def subject_key(subject: dict[str, Any]) -> str:
 
 
 def root_limit_files(roots: list[Path]) -> list[Path]:
-    """Return the ``.notes/known-limits.json`` file directly under each directory root, when present.
+    """Return the live root's registry if present, with later roots reserved for archived run evidence.
 
     Examples:
         >>> root_limit_files([Path("/nonexistent-root")])
         []
     """
-    return sorted({root / ROOT_LIMITS for root in roots if root.is_dir() and (root / ROOT_LIMITS).is_file()})
+    if not roots:
+        return []
+    primary = roots[0] / ROOT_LIMITS
+    return [primary] if primary.is_file() else []
 
 
 def _limits_by_repo(files: list[Path], skipped: list[tuple[str, str]]) -> dict[str, list[gap_ledger.KnownLimit]]:
-    """Load known-limits files keyed by case-folded repository, naming any file that cannot be used."""
+    """Use the first valid registry per repository, including an empty registry after a revocation."""
     limits: dict[str, list[gap_ledger.KnownLimit]] = {}
     for path in files:
         try:
@@ -517,7 +644,7 @@ def _limits_by_repo(files: list[Path], skipped: list[tuple[str, str]]) -> dict[s
         except (gap_ledger.LedgerError, gap_ledger.LedgerInvalidError) as error:
             skipped.append((str(path), str(error)))
             continue
-        limits.setdefault(gap_ledger.repo_key(repo) or repo, []).extend(entries)
+        limits.setdefault(gap_ledger.repo_key(repo) or repo, entries)
     return limits
 
 
@@ -568,7 +695,7 @@ def build_rollup(
 
     Args:
         ledger_paths: ``gaps.jsonl`` files to aggregate.
-        limit_files: Per-repository known-limits files.
+        limit_files: Per-repository known-limits files in authority order.
         incomplete: Runs without a terminal artifact, counted by harness, kind, checkpoint and status.
 
     Examples:
@@ -576,20 +703,124 @@ def build_rollup(
         0
     """
     rollup = Rollup()
-    rollup.incomplete.update((run.harness, run.kind, run.checkpoint, run.status) for run in incomplete or [])
+    _add_incomplete_runs(rollup, incomplete or [])
     limits = _limits_by_repo(limit_files, rollup.skipped)
-    for path in ledger_paths:
+    for ledger in _unique_ledgers(ledger_paths, rollup.skipped):
+        _add_ledger(rollup, ledger, limits)
+    return rollup
+
+
+def _run_identity(record: dict[str, Any]) -> _RunIdentity:
+    """Identify a validated producer run by its full recorded subject and producer-scoped run ID."""
+    subject, run = record["subject"], record["run"]
+    return (
+        gap_ledger.repo_key(subject["repo"]) or subject["repo"],
+        subject["pr"],
+        subject["head"],
+        subject.get("ref"),
+        run["harness"],
+        run["plugin"],
+        run["kind"],
+        run["run_id"],
+    )
+
+
+def _run_artifact_identity(run_dir: Path) -> dict[str, Any] | None:
+    """Read the run identity from its validated ledger or frozen pre-ledger identity file."""
+    try:
+        ledger = gap_ledger.load_ledger(run_dir / LEDGER_NAME)
+    except gap_ledger.LedgerError:
+        pass
+    else:
+        if ledger.records and not ledger.errors:
+            return ledger.records[0]
+    try:
+        return gap_ledger.read_identity(run_dir / GAP_IDENTITY_NAME)
+    except (gap_ledger.LedgerError, gap_ledger.LedgerInvalidError):
+        return None
+
+
+def _codex_allocation_identity(run: IncompleteRun) -> tuple[str, str, str] | None:
+    """Use a timestamped Codex allocation before the run has frozen gap metadata."""
+    entry = _review_allocation(run.run_dir / REVIEW_ENTRY_NAME)
+    if entry is not None and _TIMESTAMPED_ALLOCATION.fullmatch(entry["allocated_as"]):
+        target = entry.get("pr_url")
+        return "review", entry["allocated_as"], target.casefold() if isinstance(target, str) else ""
+    if run.kind == "remediate" and run.run_dir.parent.name == "code-remediate":
+        if _TIMESTAMPED_ALLOCATION.fullmatch(run.run_dir.name):
+            return "remediate", run.run_dir.name, ""
+    return None
+
+
+def _incomplete_identity(run: IncompleteRun) -> _RunIdentity | tuple[str, str, str] | tuple[str, str, str, str] | Path:
+    """Identify a stopped run by its ledger, allocation receipt or resolve stub metadata."""
+    identity = _run_artifact_identity(run.run_dir)
+    if identity is not None:
+        return _run_identity(identity)
+    if run.harness == "codex" and (allocation := _codex_allocation_identity(run)) is not None:
+        return allocation
+    if run.harness == "claude" and run.kind == "resolve":
+        head = _report_head(run.run_dir) or ""
+        started = _RESOLVE_STARTED.search(head)
+        state = _RESOLVE_RUN_STATE.search(head)
+        if started and state and _valid_resolve_stamp(started.group(1)):
+            return run.run_dir.name, _report_pr(head) or "", started.group(1), state.group(1)
+    # A generic checkpoint or bare directory has no stable provenance across roots.
+    return run.run_dir.resolve()
+
+
+def _add_incomplete_runs(rollup: Rollup, runs: list[IncompleteRun]) -> None:
+    """Count the first copy of each incomplete run and record subsequent copies."""
+    seen_dirs = set()
+    seen = {}
+    for run in runs:
+        run_dir = run.run_dir.resolve()
+        if run_dir in seen_dirs:
+            continue
+        seen_dirs.add(run_dir)
+        identity = _incomplete_identity(run)
+        first = seen.setdefault(identity, run_dir)
+        if first != run_dir:
+            rollup.skipped.append((str(run_dir), f"duplicate incomplete run identity; first seen at {first}"))
+            continue
+        rollup.incomplete[run.harness, run.kind, run.checkpoint, run.status] += 1
+
+
+def _unique_ledgers(paths: list[Path], skipped: list[tuple[str, str]]) -> Iterable[gap_ledger.Ledger]:
+    """Yield valid nonempty ledgers once per physical file and producer-scoped run ID."""
+    inodes: dict[tuple[int, int], Path] = {}
+    run_ids: dict[_RunIdentity, Path] = {}
+    for path in dict.fromkeys(map(_ledger_path, paths)):
+        inode = _ledger_inode(path)
+        if inode is not None and inode in inodes:
+            skipped.append((str(path), f"duplicate ledger file; first seen at {inodes[inode]}"))
+            continue
         try:
             ledger = gap_ledger.load_ledger(path)
         except gap_ledger.LedgerError as error:
-            rollup.skipped.append((str(path), str(error)))
+            skipped.append((str(path), str(error)))
             continue
         if ledger.errors:
-            rollup.skipped.append((str(path), f"{ledger.errors[0]} ({len(ledger.errors)} error(s))"))
+            skipped.append((str(path), f"{ledger.errors[0]} ({len(ledger.errors)} error(s))"))
             continue
-        if ledger.records:
-            _add_ledger(rollup, ledger, limits)
-    return rollup
+        if not ledger.records:
+            continue
+        first = run_ids.setdefault(_run_identity(ledger.records[0]), path)
+        if inode is not None:
+            inodes[inode] = first
+        if first != path:
+            skipped.append((str(path), f"duplicate ledger run identity; first seen at {first}"))
+            continue
+        yield ledger
+
+
+def _ledger_inode(path: Path) -> tuple[int, int] | None:
+    """Identify a regular ledger by device and inode when the filesystem provides them."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino) if info.st_ino and stat.S_ISREG(info.st_mode) else None
 
 
 def dominant_class(gap: GapIdentity) -> str:
@@ -767,36 +998,76 @@ def to_markdown(rollup: Rollup) -> str:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Aggregate run gap ledgers across runs.")
-    parser.add_argument("roots", nargs="+", type=Path, help="gaps.jsonl files or directories to search")
-    parser.add_argument("--known-limits", action="append", type=Path, default=[], help="known-limits.json file")
+    parser.add_argument("roots", nargs="+", type=Path, help="live checkout first, then additional run roots or ledgers")
+    parser.add_argument("--known-limits", action="append", type=Path, default=[], help="authoritative registry file")
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
-    parser.add_argument("--output", type=Path, default=None, help="sidecar report path (never a ledger)")
+    parser.add_argument("--output", type=Path, default=None, help="sidecar report path separate from inputs")
     return parser
 
 
-def _is_sidecar_output(path: Path) -> bool:
-    """Admit an output only when its resolved name and link count rule out a ledger alias."""
-    if path.is_symlink():
-        return False
+def _artifact_name(path: Path) -> str:
+    """Compare protected basenames across case aliases and Windows filename normalization."""
+    return path.name.casefold().partition(":")[0].rstrip(" .")
+
+
+def _in_run_directory(path: Path) -> bool:
+    """Recognize a run directory or a nested artifact path from its receipt, ledger or layout."""
+    return any(
+        _is_review_run(parent) or _is_resolve_run(parent) or any((parent / anchor).is_file() for anchor in _RUN_ANCHORS)
+        for parent in path.parents
+    )
+
+
+def _aliases_registry(path: Path, registry: Path) -> bool:
+    """Match an explicit or discovered registry even on case-insensitive volumes."""
+    if path == registry.resolve():
+        return True
     try:
-        name = path.resolve().name.casefold()
-        if name == LEDGER_NAME or name.endswith(".rec"):
+        return path.samefile(registry)
+    except FileNotFoundError:
+        return False
+
+
+def _is_sidecar_output(path: Path, limit_files: list[Path]) -> bool:
+    """Require a sidecar whose resolved path and inode are separate from protected inputs."""
+    try:
+        resolved = path.resolve()
+        if any(name in _RUN_ARTIFACT_NAMES or name.endswith(".rec") for name in map(_artifact_name, (path, resolved))):
             return False
-        return path.lstat().st_nlink == 1
+        if _in_run_directory(resolved) or any(_aliases_registry(resolved, registry) for registry in limit_files):
+            return False
+        info = path.lstat()
+        return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
     except FileNotFoundError:
         return True
     except (OSError, RuntimeError):
         return False
 
 
+def _unavailable_roots(roots: list[Path]) -> list[tuple[str, str]]:
+    """Keep the supplied spelling and reason for roots discovery cannot reach."""
+    skipped = []
+    for root in dict.fromkeys(roots):
+        try:
+            root.stat()
+        except FileNotFoundError:
+            reason = "explicit root is a dangling symlink" if root.is_symlink() else "explicit root does not exist"
+            skipped.append((str(root), reason))
+        except OSError as error:
+            skipped.append((str(root), f"cannot access explicit root: {error}"))
+    return skipped
+
+
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point; see the module docstring for exit codes (argparse raises its own exit 2)."""
     args = _build_parser().parse_args(argv)
-    if args.output is not None and not _is_sidecar_output(args.output):
-        print(f"refusing a linked or ledger output path: {args.output}", file=sys.stderr)
+    limit_files = list(dict.fromkeys([*root_limit_files(args.roots), *args.known_limits]))
+    protected_registries = [*args.known_limits, *(root / ROOT_LIMITS for root in args.roots if root.is_dir())]
+    if args.output is not None and not _is_sidecar_output(args.output, protected_registries):
+        print(f"refusing a linked or protected artifact output path: {args.output}", file=sys.stderr)
         return 2
-    limit_files = list(dict.fromkeys([*args.known_limits, *root_limit_files(args.roots)]))
     rollup = build_rollup(find_ledgers(args.roots), limit_files, find_incomplete_runs(args.roots))
+    rollup.skipped.extend(_unavailable_roots(args.roots))
     text = json.dumps(to_json(rollup), indent=2) + "\n" if args.format == "json" else to_markdown(rollup)
     if args.output is None:
         sys.stdout.write(text)

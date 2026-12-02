@@ -32,6 +32,7 @@ export interface Classification {
   readonly command: string
   readonly reason: string
   readonly changesDirectory?: boolean
+  readonly shellContextChange?: ShellContextChange | "unparsed input"
   /** The grammar accepted a file write: a redirect, a write-valued option, or a Git write. */
   readonly writes?: boolean
   /** The grammar accepted a shell, script, or exec channel. */
@@ -1115,8 +1116,21 @@ const INTERPRETER_PROGRAMS = new Set([
   "py.test",
 ])
 
+type ShellContextChange = "directory change" | "environment declaration"
+
+/** Describe recognized context changes for diagnostics and directory classification. */
+const SHELL_CONTEXT_COMMANDS = new Map<string, ShellContextChange>([
+  ...["cd", "chdir", "popd", "pushd", "push-location", "set-location"].map(
+    (name) => [name, "directory change"] as const,
+  ),
+  ...["export", "declare", "typeset", "readonly", "local", "unset", "unsetenv"].map(
+    (name) => [name, "environment declaration"] as const,
+  ),
+])
+
 /** Resolve the same executable identity for every catalogue, retaining exact safe-form eligibility. */
 export function programIdentity(value: string): string
+export function programIdentity(value: string, context: "shell-context"): ShellContextChange | undefined
 export function programIdentity<T extends { value: string }>(
   input: readonly T[],
 ): {
@@ -1128,8 +1142,14 @@ export function programIdentity<T extends { value: string }>(
 }
 export function programIdentity<T extends { value: string }>(
   input: string | readonly T[],
-): string | { words: T[]; safeForm: boolean; module: boolean; script: boolean; fileInput: boolean } {
+  context?: "shell-context",
+):
+  | string
+  | ShellContextChange
+  | undefined
+  | { words: T[]; safeForm: boolean; module: boolean; script: boolean; fileInput: boolean } {
   if (typeof input === "string") {
+    if (context === "shell-context") return SHELL_CONTEXT_COMMANDS.get(programIdentity(input))
     const basename = input.replace(/^=/, "").replaceAll("\\", "/").split("/").at(-1) ?? ""
     let name = basename.replace(/\.(?:exe|cmd|bat|ps1)$/i, "").toLowerCase()
     const entryScript = name.replace(/\.(?:[cm]?js|py)$/, "")
@@ -1598,6 +1618,7 @@ const READ_OPTIONS: Readonly<Record<string, string>> = {
   sha512sum: "-b -c --binary --check --tag --ignore-missing --quiet --status --strict -w --warn -z --zero",
   cksum: "-a= --algorithm=",
   tac: "-b --before -r --regex -s= --separator=",
+  rev: STDIN_OPTIONS.rev!,
   fmt: "-c --crown-margin -p= --prefix= -s --split-only -t --tagged-paragraph -u --uniform-spacing -w= --width=",
   expand: "-a --all -i --initial -t= --tabs=",
   unexpand: "-a --all --first-only -t= --tabs=",
@@ -1700,20 +1721,22 @@ const ASK_PROGRAMS = new Set(
 /** Programs for which a lone dash is the standard input/output stream, never an operand path. */
 const STDIO_PROGRAMS = new Set("tee tar curl wget gzip gunzip bzip2 bunzip2 xz unxz dd".split(" "))
 
+interface ReadArguments {
+  operands: GrammarWord[]
+  values: { option: string; word: GrammarWord; write: boolean }[]
+  options: string[]
+  terminated: boolean
+}
+
 /** Decode only positively listed option identities, retaining values and positional output slots. */
 function readOptions(
   table: string,
   args: readonly GrammarWord[],
   inertOptions = false,
   stopAtOperand = false,
-):
-  | {
-      operands: GrammarWord[]
-      values: { option: string; word: GrammarWord; write: boolean }[]
-      options: string[]
-      terminated: boolean
-    }
-  | undefined {
+  legacyCount = false,
+  shortEquals = false,
+): ReadArguments | undefined {
   const entries = table.split(" ")
   const operands: GrammarWord[] = []
   const values: { option: string; word: GrammarWord; write: boolean }[] = []
@@ -1735,6 +1758,7 @@ function readOptions(
     }
     if (!word.literal || (word.glob && !(word.value.startsWith("--") && word.value.includes("=")))) return undefined
     const text = word.value
+    if (legacyCount && /^-\d+$/.test(text)) continue
     const equal = text.indexOf("=")
     const name = equal < 0 ? text : text.slice(0, equal)
     const exact = entries.find((entry) => entry.replace(/[=?!:]$/, "") === name)
@@ -1751,11 +1775,17 @@ function readOptions(
         offset += 1
         continue
       }
+      // Long options strip their "=" separator. Short options keep it as part of the attached word.
+      // An explicit empty long value still occupies the option's value slot.
       const attached =
-        exact || text.startsWith("--") ? (equal < 0 ? "" : text.slice(equal + 1)) : text.slice(offset + 1)
+        name.startsWith("--") || (exact && (name.length > 2 || shortEquals))
+          ? equal >= 0
+            ? text.slice(equal + 1)
+            : undefined
+          : text.slice(offset + 1) || undefined
       if (arity === ":" && equal >= 0) return undefined
       for (let at = 0; at < (arity === ":" ? 2 : 1); at += 1) {
-        const value = attached ? { ...word, value: attached } : arity === "?" ? undefined : args[++index]
+        const value = attached !== undefined ? { ...word, value: attached } : arity === "?" ? undefined : args[++index]
         if (value) {
           if ((value.glob && !(attached && arity === "=")) || (!value.literal && !/^"[^\n]*"$/.test(value.raw)))
             return undefined
@@ -1766,6 +1796,26 @@ function readOptions(
     }
   }
   return { operands, values, options: identities, terminated }
+}
+
+/** Expose the same reader arguments used to validate the grammar. */
+export function readProgramArguments(program: string, args: readonly GrammarWord[]): ReadArguments | undefined {
+  if (program === "git" && args[0]?.value === "grep")
+    return readOptions(
+      READ_OPTIONS.grep! +
+        " --text --column --null --all-match --and --or --not --break --heading --full-name --cached --no-index --untracked --no-exclude-standard",
+      args.slice(1),
+    )
+  if (!Object.hasOwn(READ_OPTIONS, program)) return undefined
+  const inertOptions = ["echo", "cd", "ls", "basename", "grep", "egrep", "fgrep", "rgrep"].includes(program)
+  return readOptions(
+    READ_OPTIONS[program]!,
+    args,
+    inertOptions,
+    program === "echo" || program === "printf",
+    program === "head" || program === "tail",
+    program === "rg",
+  )
 }
 
 /** Retain lexical uncertainty when an existing shell scan shares the positive option parser. */
@@ -1850,12 +1900,16 @@ const GRAMMAR_WORD_CHAR = /[A-Za-z0-9_./:@%+,=~*?{}#^-]/
 const ESCAPABLE = /^[ \t!-/:-@[-`{-~]$/
 /** Characters that end an unquoted word. */
 const GRAMMAR_WORD_END = /[ \t\n;&|<>()]/
+const GRAMMAR_REDIRECT = /^\d*(<<<|<<-|<<|>>|>&|<&|<>|>\||&>>?|>|<)/
+const STATEMENT_SEPARATOR = /^(?:&&|\|\||\|&|[;&|\n])/
 /** One double-quoted parameter expansion and nothing else, such as "$name". */
 const QUOTED_PARAMETER = /^"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\}|[1-9#?])"$/
 /** A prefix assignment whose value is literal text. */
 const SAFE_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=((?:[A-Za-z0-9_./:@%+,-]|'[^']*'|"[^"$`\\]*")*)$/
+/** A word spelled as a prefix assignment, whatever its name or value. */
+const ASSIGNMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*\+?=/
 
-interface GrammarWord {
+export interface GrammarWord {
   /** Spelling with quotes. */
   readonly raw: string
   /** Text after quote removal; meaningful only for literal words. */
@@ -1877,6 +1931,16 @@ interface GrammarWord {
   readonly optionCapable: boolean
   /** Literal text before the first expansion or glob; undefined when the word is wholly fixed. */
   readonly lead: string | undefined
+}
+
+export interface GrammarRedirect {
+  readonly operator: string
+  readonly target: GrammarWord
+}
+
+interface SimpleCommand {
+  readonly words: GrammarWord[]
+  readonly redirects: GrammarRedirect[]
 }
 
 /**
@@ -2167,6 +2231,74 @@ class ShellGrammar {
     return this.depth <= MAX_SHELL_DEPTH && this.list(false) && this.index === this.text.length
   }
 
+  /** Read a simple command or, in a list, stop at its next shell boundary. */
+  simpleCommand(inList = false): SimpleCommand | undefined {
+    const text = this.text
+    const words: GrammarWord[] = []
+    const redirects: GrammarRedirect[] = []
+    while (this.index < text.length) {
+      const char = text[this.index]!
+      if (char === " " || char === "\t") {
+        this.index += 1
+        continue
+      }
+      const redirect = GRAMMAR_REDIRECT.exec(text.slice(this.index))
+      if (redirect) {
+        const operator = redirect[1]!
+        if (text[this.index - 1] === "}" || operator === "<<" || operator === "<<-") return undefined
+        this.index += redirect[0].length
+        if (inList) {
+          // Accounting needs the target's lexical extent even when policy refuses the redirect.
+          this.index += /^[ \t]*/.exec(text.slice(this.index))![0].length
+          if (text[this.index] === "#" || !this.word()) return undefined
+          continue
+        }
+        const result = this.redirection(
+          operator,
+          false,
+          () => {},
+          (target) => redirects.push({ operator, target }),
+        )
+        if (result !== undefined) return undefined
+        continue
+      }
+      if (inList && (char === "#" || STATEMENT_SEPARATOR.test(char))) break
+      if (GRAMMAR_WORD_END.test(char)) return undefined
+      const word = this.word()
+      if (!word || (inList && (word.raw === "{" || word.raw === "}"))) return undefined
+      words.push(word)
+    }
+    return { words, redirects }
+  }
+
+  /** Retain the original text of each statement without applying program or assignment policy. */
+  statements(): string[] | undefined {
+    const text = this.text
+    const statements: string[] = []
+    let continuation = false
+    while (this.index < text.length) {
+      const start = this.index
+      if (!this.simpleCommand(true)) return undefined
+      const statement = text.slice(start, this.index).trim()
+      if (statement) {
+        statements.push(statement)
+        continuation = false
+      }
+      if (text[this.index] === "#") {
+        const newline = text.indexOf("\n", this.index)
+        this.index = newline < 0 ? text.length : newline
+      }
+      if (this.index === text.length) break
+      const separator = STATEMENT_SEPARATOR.exec(text.slice(this.index))![0]
+      if (separator !== "\n") {
+        if (!statement) return undefined
+        continuation = separator !== ";" && separator !== "&"
+      }
+      this.index += separator.length
+    }
+    return continuation ? undefined : statements
+  }
+
   /** Parse a command list; a nested list stops before its closing parenthesis. */
   private list(nested: boolean): boolean {
     const text = this.text
@@ -2226,12 +2358,12 @@ class ShellGrammar {
         this.index += operator.length
         continue
       }
-      const redirect = /^(\d*)(<<<|<<-|<<|>>|>&|<&|<>|>\||&>|>|<)/.exec(rest)
+      const redirect = GRAMMAR_REDIRECT.exec(rest)
       if (redirect) {
         // `{name}>file` assigns a variable in bash and zsh.
         if (text[this.index - 1] === "}") return false
         this.index += redirect[0].length
-        const document = this.redirection(redirect[2]!, nested, (target) => writes.push(target))
+        const document = this.redirection(redirect[1]!, nested, (target) => writes.push(target))
         if (document === false) return false
         if (document) pending.push(document)
         started = true
@@ -2293,12 +2425,14 @@ class ShellGrammar {
     operator: string,
     nested: boolean,
     onWrite: (target: GrammarWord) => void,
+    onTarget?: (target: GrammarWord) => void,
   ): { delimiter: string; strip: boolean; quoted: boolean } | undefined | false {
     const rest = this.text.slice(this.index)
     if (operator === ">&") {
       const target = /^[0-9]+(?=[ \t\n;&|<>)]|$)/.exec(rest)?.[0]
       if (!target) return false
-      this.index += target.length
+      if (onTarget) onTarget(this.word()!)
+      else this.index += target.length
       return undefined
     }
     if (operator === "<<" || operator === "<<-") {
@@ -2322,6 +2456,7 @@ class ShellGrammar {
     if (!target || target.substitution || target.glob) return false
     if (/^\/dev\/(?:tcp|udp)\//.test(target.value) || (!target.literal && target.value.startsWith("/dev/")))
       return false
+    onTarget?.(target)
     if (operator !== "<") {
       if (/^\/dev\/(?:null|stderr|stdout)$/.test(target.value)) return undefined
       if (!this.writeTarget(target)) return false
@@ -2556,12 +2691,8 @@ class ShellGrammar {
 
   /** Validate one simple command: allowed assignments, then a modelled command word. */
   private command(words: GrammarWord[]): boolean {
-    let index = 0
-    while (index < words.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(words[index]!.raw)) {
-      if (!safeAssignment(words[index]!)) return false
-      index += 1
-    }
-    return index === words.length || this.program(words, index)
+    const index = admittedAssignments(words)
+    return index !== undefined && (index === words.length || this.program(words, index))
   }
 
   /** Validate a command word and its arguments, following catalogued wrappers to their program. */
@@ -2786,13 +2917,7 @@ class ShellGrammar {
     if (PROJECT_PROGRAMS.has(program)) return this.projectTool(program, args)
     if (Object.hasOwn(READ_OPTIONS, program)) {
       if (program === "find") return this.findOperands(args)
-      const inertOptions = ["echo", "cd", "ls", "basename", "grep", "egrep", "fgrep", "rgrep"].includes(program)
-      const parsed = readOptions(
-        READ_OPTIONS[program]!,
-        args.filter((arg) => !(["head", "tail"].includes(program) && arg.literal && /^-\d+$/.test(arg.value))),
-        inertOptions,
-        program === "echo",
-      )
+      const parsed = readProgramArguments(program, args)
       if (!parsed) return false
       const search = ["grep", "egrep", "fgrep", "rgrep", "rg"].includes(program)
       const pattern =
@@ -2862,7 +2987,7 @@ class ShellGrammar {
       if (!readOnlyConfig && classification.kind !== "read-only-git") this.writes = true
       if (classification.kind === "read-only-git") {
         // Git revisions and grep patterns do not expand @files. File-valued options still ask.
-        const options = readOptions(args[0]?.value === "grep" ? READ_OPTIONS.grep! : "", args.slice(1))
+        const options = readProgramArguments(program, args)
         if (args[0]?.value === "grep" && args.some((arg) => arg.value.includes("@")) && !options) return false
         if (
           args[0]?.value === "grep" &&
@@ -3011,7 +3136,7 @@ class ShellGrammar {
         }
       }
     }
-    const parsed = readOptions(READ_OPTIONS.find!, reads)
+    const parsed = readProgramArguments("find", reads)
     return (
       parsed !== undefined &&
       parsed.operands.every(
@@ -3072,6 +3197,34 @@ function safeAssignment(word: GrammarWord): boolean {
   if (!word.literal || word.glob) return false
   const match = SAFE_ASSIGNMENT.exec(word.raw)
   return match !== null && ASSIGN_ALLOW.has(match[1]!)
+}
+
+/**
+ * Count a simple command's leading prefix assignments.
+ *
+ * Every assignment-shaped word must pass {@link safeAssignment}: a name in
+ * {@link ASSIGN_ALLOW} with a literal value. Returns `undefined` when one does
+ * not, so every caller admits exactly the assignments the grammar admits.
+ */
+export function admittedAssignments(words: readonly GrammarWord[]): number | undefined {
+  let index = 0
+  while (index < words.length && ASSIGNMENT_WORD.test(words[index]!.raw)) {
+    if (!safeAssignment(words[index]!)) return undefined
+    index += 1
+  }
+  return index
+}
+
+/** Parse one simple command using the grammar's word and redirection rules. */
+export function parseSimpleCommand(text: string): SimpleCommand | undefined {
+  if (text.length > MAX_SHELL_CHARS) return undefined
+  return new ShellGrammar(text, 0).simpleCommand()
+}
+
+/** Read the trimmed source statements that a host permission event must account for. */
+export function shellStatements(text: string): string[] | undefined {
+  if (text.length > MAX_SHELL_CHARS) return undefined
+  return new ShellGrammar(text, 0).statements()
 }
 
 /**
@@ -3261,7 +3414,7 @@ function shellGrammarState(text: string, depth = 0): { ok: boolean; writes: bool
 }
 
 /** Decide whether text is inside the modelled shell grammar, including bodies a same-text shell may run. */
-function shellGrammar(text: string, depth = 0): boolean {
+export function shellGrammar(text: string, depth = 0): boolean {
   return shellGrammarState(text, depth).ok
 }
 
@@ -3276,6 +3429,7 @@ export function classifyCommand(command: string, mode: GuardrailMode = "standard
       command,
       reason: "cannot safely classify Git shell syntax after parser failure",
       changesDirectory: true,
+      shellContextChange: "unparsed input",
     }
   }
 }
@@ -3494,7 +3648,8 @@ function classifyShellCommand(
     reason: "cannot safely classify Git shell syntax",
     bodyHit: true,
   } as const
-  if (depth > MAX_SHELL_DEPTH || command.length > MAX_SHELL_CHARS) return unparsed
+  if (depth > MAX_SHELL_DEPTH || command.length > MAX_SHELL_CHARS)
+    return { ...unparsed, shellContextChange: "unparsed input" }
   const parsed = shellCommands(command)
   const persistedBody = context === "persisted"
   if (persistedBody && parsed.gitEnvironment) return unparsed
@@ -3510,6 +3665,7 @@ function classifyShellCommand(
   let relevant = parsed.unparsedGit || windowsAmbiguous || dynamicCode
   let uncertain = parsed.uncertain || windowsAmbiguous || dynamicCode
   let changesDirectory = false
+  let shellContextChange: Classification["shellContextChange"]
   let executableBody = false
   let unparsedBody = parsed.unparsedGit || dynamicCode
   for (const body of parsed.expandingBodies) {
@@ -3544,6 +3700,7 @@ function classifyShellCommand(
       relevant ||= hit
       executableBody ||= hit || (!quotedRead && substitution?.bodyHit === true)
       changesDirectory ||= substitution?.changesDirectory === true
+      shellContextChange ??= substitution?.shellContextChange
     }
     const quotedReadWord = (word: ShellWord): boolean =>
       Boolean(
@@ -3583,6 +3740,8 @@ function classifyShellCommand(
     if (!words.length) continue
     const first = words[0]!
     const program = first.value
+    const contextChange = programIdentity(program, "shell-context")
+    shellContextChange ??= contextChange
     const sourceName = normalized.source?.value ?? first.value
     if (normalized.inputOperands && appendedOperandsSafe(words.map(grammarArgument))) {
       // A reader receives appended filenames/data, not shell source, regardless of how xargs was fed.
@@ -3610,6 +3769,7 @@ function classifyShellCommand(
       relevant ||= body.dynamic || body.ansiQuoted === true || candidate.kind !== "other"
       executableBody ||= body.dynamic || body.ansiQuoted === true || candidate.bodyHit
       changesDirectory ||= candidate.changesDirectory === true
+      shellContextChange ??= candidate.shellContextChange
     }
     executableBody ||=
       executableBodyRelevant(first) ||
@@ -3659,16 +3819,7 @@ function classifyShellCommand(
         first.ansiQuoted === true || !dataProgram || (!DATA_COMMANDS.has(program) && raw.some(encodedPayloadRelevant))
       uncertain = true
     }
-    changesDirectory ||= [
-      "cd",
-      "chdir",
-      "pushd",
-      "popd",
-      "set-location",
-      "sl",
-      "push-location",
-      "pop-location",
-    ].includes(program)
+    changesDirectory ||= contextChange === "directory change" || program === "sl" || program === "pop-location"
     if (stdinFed || fileFed) {
       const name = sourceName
       for (const body of functions.get(name) ?? []) {
@@ -3722,6 +3873,7 @@ function classifyShellCommand(
       ) {
         const candidate = classifyShellCommand(source.value, mode, depth + 1, stdinFed, functions, fedBodies, "code")
         changesDirectory ||= candidate.changesDirectory === true
+        shellContextChange ??= candidate.shellContextChange
         relevant ||= candidate.kind !== "other"
         if (SEVERITY[candidate.kind] > SEVERITY[winner.kind]) winner = { ...candidate, command }
       } else {
@@ -3897,6 +4049,7 @@ function classifyShellCommand(
   return {
     ...classification,
     changesDirectory,
+    shellContextChange,
     writes: grammarState.writes || (classification as Classification).writes === true,
     executes: grammarState.executes || (classification as Classification).executes === true,
     bodyHit:

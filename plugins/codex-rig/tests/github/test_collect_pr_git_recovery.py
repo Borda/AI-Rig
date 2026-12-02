@@ -1333,7 +1333,9 @@ class TestRemediation:
             pytest.param(True, "contributor/topic", "pull", "local-checkout-head-mismatch", True, id="fork-pull-alias"),
             pytest.param(True, "contributor/topic", "wrong", "local-checkout-head-mismatch", False, id="unbound-alias"),
             pytest.param(True, "topic", "advance", "pr-head-changed-during-checkout", False, id="concurrent-pr-update"),
-            pytest.param(False, "topic", "head", "local-checkout-head-mismatch", False, id="same-repository"),
+            pytest.param(False, "topic", "head", "local-checkout-head-mismatch", True, id="preserved-same-repo-tip"),
+            pytest.param(False, "topic", "wrong", "local-checkout-head-mismatch", False, id="unbound-same-repo-tip"),
+            pytest.param(False, "topic", "advance", "pr-head-changed-during-checkout", False, id="same-repo-pr-update"),
             pytest.param(True, "unrelated", "head", "local-checkout-head-mismatch", False, id="unrelated-branch"),
         ],
     )
@@ -1348,7 +1350,7 @@ class TestRemediation:
         expected_error: str,
         branch_collision: bool,
     ) -> None:
-        """Distinguish preserved fork commits from a concurrently updated PR or unrelated checkout."""
+        """Distinguish preserved local commits from a concurrently updated PR or unrelated checkout."""
         source, caller, base, _, reviewed = _setup_repositories(tmp_path, repository_template)
         if branch != "topic":
             _git(caller, "checkout", "-b", branch)
@@ -1384,8 +1386,9 @@ class TestRemediation:
         assert calls.count(["gh", "pr", "checkout", "https://github.com/example/project/pull/17"]) == 1
         stdout = capsys.readouterr().out
         if branch_collision:
+            kind = "fork" if cross_repository else "same-repository"
             assert json.loads(stdout) == {
-                "status": "remediation-fork-checkout-branch-collision",
+                "status": f"remediation-{kind}-checkout-branch-collision",
                 "pr_url": "https://github.com/example/project/pull/17",
             }
             state = json.loads((output / "checkout-state.json").read_bytes())
@@ -1408,8 +1411,9 @@ class TestRemediation:
             if scenario == "wrong" or branch == "unrelated":
                 assert state["local_branch_comparison"]["reason"] == "ambiguous-or-unverified-branch"
                 assert "ahead" not in state["local_branch_comparison"]
-            if scenario == "advance":
-                assert state["post_checkout_pr_head_oid"] == _git(source, "rev-parse", "refs/pull/17/head") != reviewed
+        if scenario == "advance":
+            state = json.loads((output / "checkout-state.json").read_bytes())
+            assert state["post_checkout_pr_head_oid"] == _git(source, "rev-parse", "refs/pull/17/head") != reviewed
 
     @pytest.mark.integration
     @pytest.mark.parametrize(
@@ -1737,6 +1741,67 @@ class TestRemediation:
         assert _git(caller, "rev-parse", "--abbrev-ref", "@{upstream}") == "contributor/topic"
         assert (caller / "notes.txt").read_bytes() == b"local commit\n"
         assert (caller / "personal.txt").read_bytes() == b"untracked work\n"
+
+    @pytest.mark.integration
+    def test_native_same_repo_checkout_preserves_ahead_branch_and_reports_collision(
+        self, tmp_path: Path, repository_template: RepositoryTemplate, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Stop with a branch comparison when successful native checkout retains an unpublished commit."""
+        source, worktree, base, _, head = _setup_repositories(tmp_path, repository_template)
+        _git(worktree, "checkout", "topic")
+        (worktree / "local.txt").write_bytes(b"unpublished result\n")
+        _git(worktree, "add", "local.txt")
+        _git(worktree, "commit", "-m", "Add unpublished result")
+        local = _git(worktree, "rev-parse", "HEAD")
+        output = tmp_path / "collected"
+
+        def fast_forward_only() -> None:
+            """Run the same merge that native checkout uses for a checked-out branch."""
+            _git(worktree, "merge", "--ff-only", head)
+
+        code, calls = _remediate(
+            _load_collector(),
+            source,
+            worktree,
+            output,
+            base,
+            head,
+            cross_repository=False,
+            gh_checkout_fails=False,
+            after_native_checkout=fast_forward_only,
+        )
+
+        url = "https://github.com/example/project/pull/17"
+        assert code == 2
+        assert calls.count(["gh", "pr", "checkout", url]) == 1
+        assert [
+            "git",
+            "ls-remote",
+            "--exit-code",
+            "--refs",
+            "https://github.com/example/project.git",
+            "refs/heads/topic",
+        ] in calls
+        assert json.loads(capsys.readouterr().out) == {
+            "status": "remediation-same-repository-checkout-branch-collision",
+            "pr_url": url,
+        }
+        assert not (output / "local-checkout.json").exists()
+        state = json.loads((output / "checkout-state.json").read_bytes())
+        assert state["native_checkout_status"] == "succeeded"
+        comparison = state["local_branch_comparison"]
+        assert "local.txt" in comparison.pop("diffstat")
+        assert comparison == {
+            "ref": "refs/heads/topic",
+            "relation": "ahead",
+            "ahead": 1,
+            "behind": 0,
+            "local_head_oid": local,
+            "pr_head_oid": head,
+        }
+        assert _git(worktree, "rev-parse", "HEAD") == local
+        assert _git(worktree, "branch", "--show-current") == "topic"
+        assert (worktree / "local.txt").read_bytes() == b"unpublished result\n"
 
     def test_keeps_github_attached_branch(self, tmp_path: Path, repository_template: RepositoryTemplate) -> None:
         """Require the GitHub checkout route and its branch tracking for remediation.

@@ -22,14 +22,14 @@ Produce sequenced, dependency-ordered implementation plan from SOTA research fin
 Before spawning in Steps P2–P3, pre-compute output path components:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 BRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')  # timeout: 3000
 DATE=$(date +%Y-%m-%d)  # timeout: 3000
 mkdir -p .temp .reports/research  # timeout: 3000
 # Anti-overwrite counter-suffix (quality-gates.md §Output Routing) — same rule as SKILL.md Step 3
-CODEBASE_OUT=$(python "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .temp "output-research-codebase-$BRANCH-$DATE")  # timeout: 5000
-PLAN_OUT=$(python "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "topic-plan-$BRANCH-$DATE")  # timeout: 5000
+CODEBASE_OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .temp "output-research-codebase-$BRANCH-$DATE")  # timeout: 5000
+PLAN_OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "topic-plan-$BRANCH-$DATE")  # timeout: 5000
 # Absolute path — hooks/enforce-topic-header.js reads this to gate the follow-up question
 echo "$PWD/$PLAN_OUT" > "${TMPDIR:-/tmp}/research-topic-report-file-${CSID}"
 echo "CODEBASE_OUT=$CODEBASE_OUT PLAN_OUT=$PLAN_OUT"
@@ -45,7 +45,7 @@ echo "CODEBASE_OUT=$CODEBASE_OUT PLAN_OUT=$PLAN_OUT"
 
 **Agent wait**: the spawn runs in the background — end the turn and resume on its completion notification, never a `sleep`, `ScheduleWakeup`, `ListAgents`, or `Monitor` loop. A notification without the expected output marks the agent ⏱ `timed_out` at once; surface it in the report (`agent-resolution.md` §Agent waits — no polling).
 
-Before this spawn, copy P1's selected report to `$CODEBASE_OUT.raw.md` using the Write tool, then run `python "${CLAUDE_PLUGIN_ROOT}/bin/fence_untrusted.py" "$CODEBASE_OUT.raw.md" "$CODEBASE_OUT.findings.md" --label "topic plan research findings"` (`timeout: 5000`). Stop on failure. Only the fenced copy enters the prompt.
+Before this spawn, copy P1's selected report to `$CODEBASE_OUT.raw.md` using the Write tool, then run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/fence_untrusted.py" "$CODEBASE_OUT.raw.md" "$CODEBASE_OUT.findings.md" --label "topic plan research findings"` (`timeout: 5000`). Stop on failure. Only the fenced copy enters the prompt.
 
 Call `Agent(subagent_type="foundry:solution-architect", name="map-method-integration", description="Map the recommended method to code", prompt=...)`:
 

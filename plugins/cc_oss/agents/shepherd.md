@@ -57,7 +57,7 @@ Resolve shared dir before any section uses it:
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # loads: oss-shared-resolver.md
 # intentional dup — also in repo-warden.md
-_OSS_SHARED=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
+_OSS_SHARED=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
 [ -z "$_OSS_SHARED" ] && _OSS_SHARED="plugins/cc_oss/skills/_shared"
 [ -d "$_OSS_SHARED" ] || { echo "[shepherd] FATAL: cannot resolve _OSS_SHARED — oss plugin not installed or path missing"; exit 1; }
 echo "$_OSS_SHARED" > "${TMPDIR:-/tmp}/shepherd-oss-shared-${CSID}"  # sidecar blocks below reload it instead of re-running the resolver; parallel shepherds write the same value
@@ -189,14 +189,14 @@ print(tomllib.load(open('pyproject.toml','rb'))['project']['name'])" 2>/dev/null
 _EXTRACT_SCRIPT="${CLAUDE_PLUGIN_ROOT}/bin/extract_changed_symbols.py"
 [ -f "$_EXTRACT_SCRIPT" ] || { echo "⚠ extract_changed_symbols.py not found — verify oss plugin installation"; exit 1; }
 [ -f "${CLAUDE_PLUGIN_ROOT}/bin/search_downstream_consumers.py" ] || { echo "⚠ search_downstream_consumers.py not found — verify oss plugin installation"; exit 1; }
-CHANGED_SYMBOLS=$(python "$_EXTRACT_SCRIPT" "$DIFF_RANGE") || { echo "[shepherd] ERROR: symbol extraction failed"; exit 1; }
+CHANGED_SYMBOLS=$(python -I "$_EXTRACT_SCRIPT" "$DIFF_RANGE") || { echo "[shepherd] ERROR: symbol extraction failed"; exit 1; }
 
 if [ -z "$CHANGED_SYMBOLS" ]; then
     echo "[shepherd] INCOMPLETE: bounded extractor returned no symbols — downstream impact unverified; manual assessment required"
     exit 1
 else
     # reads symbols from stdin, loops gh api search/code
-    echo "$CHANGED_SYMBOLS" | python "${CLAUDE_PLUGIN_ROOT}/bin/search_downstream_consumers.py" --package "$PACKAGE"  # timeout: 60000
+    echo "$CHANGED_SYMBOLS" | python -I "${CLAUDE_PLUGIN_ROOT}/bin/search_downstream_consumers.py" --package "$PACKAGE"  # timeout: 60000
 fi
 ```
 

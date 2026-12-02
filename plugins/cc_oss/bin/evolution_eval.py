@@ -43,7 +43,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from _evolution_common import LINK_METHODS, RESIDUE_COLUMNS, column_kind, last_by_key, read_bounded_text, read_jsonl
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _evolution_common import (  # noqa: E402
+    LINK_METHODS,
+    RESIDUE_COLUMNS,
+    column_kind,
+    last_by_key,
+    read_bounded_text,
+    read_jsonl,
+)
 
 #: Phase 0 bars, fixed before any real-repo run.
 PRECISION_BAR: Final = 0.70

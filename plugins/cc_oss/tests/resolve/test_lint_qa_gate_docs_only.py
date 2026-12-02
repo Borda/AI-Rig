@@ -1,27 +1,14 @@
 """Check the instruction-file filter that keeps the lint and QA gate from skipping QA on non-documentation edits."""
 
-import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
-from _skill_source import read_skill_source
-
-_GATE = Path(__file__).resolve().parents[2] / "skills/resolve/modes/lint-qa-gate.md"
-_BASH = shutil.which("bash")
-_skip_no_bash = pytest.mark.skipif(_BASH is None, reason="The gate filter is a Bash command.")
+import run_record as rr
+from _fence_harness import needs_shell_tools, record
+from _suite_fences import SuiteFences
 
 
-def _instruction_pattern() -> str:
-    """Return the extended regex the shipped DOCS_ONLY line uses to recognise instruction files."""
-    line = next(line for line in read_skill_source(_GATE).splitlines() if line.startswith("DOCS_ONLY=false;"))
-    match = re.search(r"grep -qiE '([^']+)'", line)
-    assert match, "instruction-file grep not found in the DOCS_ONLY line"
-    return match.group(1)
-
-
-@_skip_no_bash
+@needs_shell_tools
 @pytest.mark.parametrize(
     ("path", "is_instruction_file"),
     [
@@ -32,15 +19,26 @@ def _instruction_pattern() -> str:
         pytest.param("docs/index.md", False, id="plain-doc"),
     ],
 )
-def test_instruction_filter_classifies_path(path: str, is_instruction_file: bool) -> None:
+def test_qa_scope_fence_distinguishes_instructions_from_docs(
+    tmp_path: Path, path: str, is_instruction_file: bool
+) -> None:
     """A documentation edit under ``commands/`` counts as an instruction change, so QA is not skipped.
 
-    The filter keeps ``commands/`` while spelling it outside the alternation of other directory names; this pins that
-    the split still matches the directory and nothing that merely contains the word.
+    Args:
+        tmp_path: Root for the disposable checkout and run record.
+        path: The changed path in the disposable checkout.
+        is_instruction_file: Whether the change requires QA review.
     """
-    completed = subprocess.run(
-        [_BASH, "-c", 'printf "%s\\n" "$1" | grep -qiE "$2"', "bash", path, _instruction_pattern()],
-        check=False,
-        timeout=10,
-    )
-    assert (completed.returncode == 0) is is_instruction_file
+    case = SuiteFences(tmp_path)
+    base = case.git("rev-parse", "HEAD")
+    case.git("update-ref", "refs/remotes/origin/main", base)
+    case.harness.sentinel("resolve-base-ref", "main")
+    case.harness.sentinel("resolve-run-dir", case.impl)
+    case.harness.stub("resolve_report_stub.py", "")
+    rr.set_decision(case.impl, "qa-suite-base", base, step="dispatch-prelude")
+    case.put(path, "edited\n")
+
+    result = case.run("BASE_REF_MERGE=$(git merge-base")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"DOCS_ONLY={str(not is_instruction_file).lower()}" in result.stdout
+    assert record(case.impl)["decisions"]["qa-suite-scope"]["value"]["docs_only"] is not is_instruction_file

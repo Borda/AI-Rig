@@ -811,20 +811,25 @@ describe("rig_loop", () => {
   }
 
   const high = { signature: "src/a.ts:null-deref", severity: "high" as const }
+  const entries = {
+    found: "The handler dereferences a value that can be null.",
+    evidence: "src/a.ts line 12 reads the field without a guard.",
+    why: "A null input crashes the request at high severity.",
+  }
 
   it("drives a converged loop and completes the run", async () => {
     const { harness } = await challengeHarness()
     const started = await harness.call("rig_loop", {
       action: "start",
       reviewer: "rig-challenger",
-      findings: [{ ...high, status: "open" }],
+      findings: [{ ...high, status: "open", ...entries }],
     })
     expect(started.content).toMatch(/Weighted score W0 = 6/)
 
     const appended = await harness.call("rig_loop", {
       action: "append",
       reviewer: "rig-challenger",
-      findings: [{ ...high, status: "fixed" }],
+      findings: [{ ...high, status: "fixed", ...entries }],
     })
     expect(appended.metadata.converged).toBe(true)
 
@@ -845,13 +850,13 @@ describe("rig_loop", () => {
     await harness.call("rig_loop", {
       action: "start",
       reviewer: "rig-challenger",
-      findings: [{ ...high, status: "open" }],
+      findings: [{ ...high, status: "open", ...entries }],
     })
     await expect(
       harness.call("rig_loop", {
         action: "append",
         reviewer: "rig-challenger",
-        findings: [{ signature: "src/b.ts:other", severity: "low", status: "open" }],
+        findings: [{ signature: "src/b.ts:other", severity: "low", status: "open", ...entries }],
       }),
     ).rejects.toThrow(/must address prior signatures/)
   })
@@ -861,14 +866,14 @@ describe("rig_loop", () => {
     await harness.call("rig_loop", {
       action: "start",
       reviewer: "rig-challenger",
-      findings: [{ ...high, status: "open" }],
+      findings: [{ ...high, status: "open", ...entries }],
     })
     const plateau = await harness.call("rig_loop", {
       action: "append",
       reviewer: "rig-challenger",
       findings: [
-        { ...high, status: "fixed" },
-        { signature: "src/b.ts:other", severity: "high", status: "open" },
+        { ...high, status: "fixed", ...entries },
+        { signature: "src/b.ts:other", severity: "high", status: "open", ...entries },
       ],
     })
     expect(plateau.content).toMatch(/plateau/)
@@ -888,7 +893,7 @@ describe("rig_loop", () => {
     await harness.call("rig_loop", {
       action: "start",
       reviewer: "rig-challenger",
-      findings: [{ ...high, status: "open" }],
+      findings: [{ ...high, status: "open", ...entries }],
     })
     await expect(
       harness.call("rig_loop", { action: "finalize", reviewer: "rig-challenger", stop_reason: "converged" }),
@@ -900,12 +905,12 @@ describe("rig_loop", () => {
     await harness.call("rig_loop", {
       action: "start",
       reviewer: "rig-challenger",
-      findings: [{ signature: "src/a.ts:leak", severity: "security", status: "open" }],
+      findings: [{ signature: "src/a.ts:leak", severity: "security", status: "open", ...entries }],
     })
     await harness.call("rig_loop", {
       action: "append",
       reviewer: "rig-challenger",
-      findings: [{ signature: "src/a.ts:leak", severity: "security", status: "open" }],
+      findings: [{ signature: "src/a.ts:leak", severity: "security", status: "open", ...entries }],
     })
     const stopped = await harness.call("rig_loop", {
       action: "finalize",
@@ -937,7 +942,7 @@ describe("rig_loop", () => {
     await harness.call("rig_loop", {
       action: "start",
       reviewer: "rig-challenger",
-      findings: [{ ...high, status: "open" }],
+      findings: [{ ...high, status: "open", ...entries }],
     })
     const read = await harness.call("rig_loop", { action: "read", reviewer: "rig-challenger" })
     expect(read.content).toContain("| Iteration | Security | Critical | High |")

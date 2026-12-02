@@ -173,6 +173,22 @@ Applies when the project supports more than one OS — declared by a CI OS matri
   - Canonical gate keeps configured test command; its escalation stays one-time for complete `run_gates.py` command without `prefix_rule`.
   - Loops run only changed-file targets from `shared/test_targets.py` (codemap-py test impact, else name/import heuristics); full suite runs once at canonical gate, never per finding or iteration.
 
+## Approval
+
+- Before every intentional approval request, give one short plugin-owned brief containing exactly these five fields:
+  - `Action and purpose`
+  - `External capability`
+  - `Credential behavior`
+  - `Filesystem and worktree effects`
+  - `Retry policy and safe denial outcome`
+- Denial aborts active tool call, may end assistant turn.
+- Don't issue equivalent approval request same turn or switch to broader command; don't enable unrestricted network access or report completion.
+- Ask user send new message to resume under documented command boundary.
+- For all intentional approval requests:
+  - Keep runtime `justification`/reason separate from pre-brief.
+  - It must be a short plain-English question about the requested outcome or material effect and must not repeat the command, argv, flags, paths, multiline content, or full approval brief.
+  - Justified reusable `prefix_rule` must be short categorical safe prefix, never entire command; omit `prefix_rule` for one-time or high-risk commands.
+
 ## GitHub data reads
 
 - GitHub data reads use `shared/github_read.py` only:

@@ -9,7 +9,10 @@ import sys
 from pathlib import Path
 
 import pytest
+import run_record
+from _fence_harness import fence_containing
 from _oss_shell_plugin import render_shell
+from _suite_fences import write_clean_lint_result
 from _text_io import write_lf
 
 _RESOLVE = Path(__file__).resolve().parents[3] / "skills/resolve"
@@ -21,17 +24,10 @@ pytestmark = pytest.mark.skipif(_BASH is None or shutil.which("git") is None, re
 
 #: Line unique to each shipped block the tests run.
 _STEP_9_MARK = '--step "Step 9 — lint and QA gate started"'
+_SUITE_SKIP = "--phase skip"
 _STEP_10_MARK = '--step "Step 10 — push step reached (push intent $PUSH_AUTH)"'
 _STEP_11_MARK = '--step "Step 11 — final report being written (push status $PUSH_STATUS)"'
 _STEP_11_STATUS = 'resolve_report_stub.py" status --run-dir "$_RUN_DIR"'
-
-
-def _block_containing(relative: str, marker: str) -> str:
-    """Return the fenced Bash block of a resolve mode file that contains ``marker``."""
-    text = (_RESOLVE / relative).read_text(encoding="utf-8")
-    position = text.index(marker)
-    start = text.rindex("```bash\n", 0, position) + len("```bash\n")
-    return text[start : text.index("```", position)]
 
 
 def _env(tmp: Path) -> dict[str, str]:
@@ -72,12 +68,32 @@ def _sentinel(tmp: Path, name: str) -> Path:
     return tmp / f"{name}-{_SESSION}"
 
 
+def _block_containing(relative: str, marker: str) -> str:
+    """Find the shipped fence by its unique command marker."""
+    return fence_containing(_RESOLVE / relative, marker)
+
+
+def _record_suite_skip(repo: Path, tmp: Path) -> None:
+    """Run the lint evidence and skip fences against the documentation-only candidate."""
+    write_lf(tmp.parent / "impl" / "qa-dispatch-role.txt", "lint\n")
+    baseline = _run(_block_containing("modes/lint-qa-gate.md", "_PREVIOUS=$(jq"), repo, tmp)
+    assert baseline.returncode == 0, baseline.stdout + baseline.stderr
+    write_clean_lint_result(tmp.parent / "impl")
+    lint = _run(_block_containing("modes/lint-qa-gate.md", "qa-lint-result-$_ATTEMPT.json"), repo, tmp)
+    assert lint.returncode == 0, lint.stdout + lint.stderr
+    skipped = _run(_block_containing("modes/lint-qa-gate.md", _SUITE_SKIP), repo, tmp)
+    assert skipped.returncode == 0, skipped.stdout + skipped.stderr
+
+
 @pytest.fixture
 def run_at_step_9(tmp_path: Path) -> tuple[Path, Path]:
     """Return ``(repo, tmp)``: a checkout and the sentinels a run holds when it enters the lint and QA gate."""
     repo, tmp, impl = tmp_path / "repo", tmp_path / "tmp", tmp_path / "impl"
     for directory in (repo, tmp, impl):
         directory.mkdir()
+    # a real run creates its run record at Step 3b, before any of these blocks mirror into it
+    run_record.init_record(impl, skill="resolve", frozen_head="a" * 40)
+    run_record.set_decision(impl, "step-3d-answers", {"commit_mode": "unset"}, step="item-selection")
     env = _env(tmp)
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, env=env, check=True)
     (repo / "core.py").write_text("VALUE = 1\n", encoding="utf-8")
@@ -85,6 +101,14 @@ def run_at_step_9(tmp_path: Path) -> tuple[Path, Path]:
     subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=repo, env=env, check=True)
     subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, env=env, check=True)
     values = {"resolve-base-ref": "main", "resolve-impl-dir": str(impl), "resolve-pr-number": "42"}
+    values["resolve-change-scope"] = "lint-only"
+    values["resolve-base-sha"] = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo, env=env, text=True
+    ).strip()
+    run_record.set_decision(impl, "qa-suite-base", values["resolve-base-sha"], step="dispatch-prelude")
+    write_lf(repo / "README.md", "documentation\n")
+    subprocess.run(["git", "add", "README.md"], cwd=repo, env=env, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "docs"], cwd=repo, env=env, check=True)
     values |= {"resolve-run-dir": "", "resolve-push-auth": "unset", "resolve-push-status": "skipped-by-user"}
     for name, value in values.items():
         # LF only: the blocks read sentinels with `IFS= read -r`, which keeps a Windows carriage return in the value
@@ -129,6 +153,7 @@ def test_push_step_updates_the_stub(run_at_step_9: tuple[Path, Path]) -> None:
     """Reaching Step 10 rewrites the stub's last step, so a run idle at the push question says so."""
     repo, tmp = run_at_step_9
     assert _run(_block_containing("modes/lint-qa-gate.md", _STEP_9_MARK), repo, tmp).returncode == 0
+    _record_suite_skip(repo, tmp)
     _run(_block_containing("modes/push.md", _STEP_10_MARK), repo, tmp)
     text = _report(repo, tmp).read_text(encoding="utf-8")
     assert "**Last step reached**: Step 10 — push step reached (push intent unset)" in text.splitlines()
@@ -138,6 +163,7 @@ def test_graceful_exit_replaces_the_stub_with_the_final_report(run_at_step_9: tu
     """Step 11 names the report path, the final report replaces the stub there, and no later mark overwrites it."""
     repo, tmp = run_at_step_9
     assert _run(_block_containing("modes/lint-qa-gate.md", _STEP_9_MARK), repo, tmp).returncode == 0
+    _record_suite_skip(repo, tmp)
     step_11 = _run(_block_containing("modes/final-report.md", _STEP_11_MARK), repo, tmp)
     assert step_11.returncode == 0, step_11.stdout + step_11.stderr
     report = _report(repo, tmp)

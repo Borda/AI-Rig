@@ -224,7 +224,6 @@ def main(argv: list[str] | None = None) -> int:
     Examples:
         No doctest — filesystem I/O; covered by pytest with ``tmp_path``.
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     parser = argparse.ArgumentParser(
         prog="setup_release_dir.py",
         description="Create release dir, symlink changelog, back up artifacts.",
@@ -265,4 +264,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

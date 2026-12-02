@@ -116,7 +116,16 @@ describe("challenge workflow", () => {
     const reassessed = await harness.call("rig_loop", {
       action: "append",
       reviewer: "fresh-challenger",
-      findings: [{ signature: "check.cjs:exit-status", severity: "high", status: "fixed" }],
+      findings: [
+        {
+          signature: "check.cjs:exit-status",
+          severity: "high",
+          status: "fixed",
+          found: "The check script exits zero on a failing check.",
+          evidence: "Rerunning check.cjs after the repair exits non-zero on the failing input.",
+          why: "A passing exit status would hide a failed gate.",
+        },
+      ],
     })
     expect(reassessed.metadata).toMatchObject({ weighted: 0, converged: true })
     expect((await harness.call("rig_gate", { action: "run" })).metadata.failed).toEqual([])
@@ -175,12 +184,30 @@ describe("challenge workflow", () => {
     await harness.call("rig_loop", {
       action: "start",
       reviewer: "independent-challenger",
-      findings: [{ signature: "src/a.ts:invariant", severity: "high", status: "open" }],
+      findings: [
+        {
+          signature: "src/a.ts:invariant",
+          severity: "high",
+          status: "open",
+          found: "The exported constant breaks the documented invariant.",
+          evidence: "src/a.ts line 1 exports a value the contract forbids.",
+          why: "Callers rely on the invariant at high severity.",
+        },
+      ],
     })
     const assessed = await harness.call("rig_loop", {
       action: "append",
       reviewer: "fresh-challenger",
-      findings: [{ signature: "src/a.ts:invariant", severity: "high", status }],
+      findings: [
+        {
+          signature: "src/a.ts:invariant",
+          severity: "high",
+          status,
+          found: "The exported constant breaks the documented invariant.",
+          evidence: "src/a.ts line 1 exports a value the contract forbids.",
+          why: "Callers rely on the invariant at high severity.",
+        },
+      ],
     })
     expect(assessed.metadata).toMatchObject({ weighted, converged })
   })

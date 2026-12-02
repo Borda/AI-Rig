@@ -42,8 +42,9 @@ describe("review shell-call corpus", () => {
 
     const asks: string[] = []
     for (const entry of corpus.entries) {
-      const event: any = { action: "shell", resources: [fill(entry.command, project)], effect: "allow" }
-      await hook(event)
+      const command = fill(entry.command, project)
+      const event: any = { action: "shell", resources: [command], effect: "allow" }
+      await hook(event, { command })
       if (event.effect === "ask") asks.push(entry.command)
     }
     expect(asks).toEqual([])

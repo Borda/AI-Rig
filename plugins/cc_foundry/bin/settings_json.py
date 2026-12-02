@@ -39,7 +39,12 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from merge_settings_permissions import _settings_lock
+# Isolated Python omits the script directory; resolve siblings shipped with this CLI.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from merge_settings_permissions import _settings_lock  # noqa: E402
 
 _PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 
@@ -357,4 +362,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     raise SystemExit(main())

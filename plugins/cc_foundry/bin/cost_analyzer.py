@@ -70,8 +70,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-from _context_composition import DEFAULT_RUNTIME, run_composition
-from _report_io import write_report
+# Isolated Python omits the script directory; resolve siblings shipped with this CLI.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _context_composition import DEFAULT_RUNTIME, run_composition  # noqa: E402
+from _report_io import write_report  # noqa: E402
 
 #: Default Claude transcript root; Codex composition uses its own default unless --projects-root is given.
 CLAUDE_PROJECTS_ROOT = "~/.claude/projects"
@@ -1436,4 +1441,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main(sys.argv[1:]))

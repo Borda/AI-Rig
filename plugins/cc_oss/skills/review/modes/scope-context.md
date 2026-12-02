@@ -19,7 +19,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REPLY_MODE) REPLY_MODE=$_SV ;; WT_ENABLED) WT_ENABLED=$_SV ;; FILL_GAPS_MODE) FILL_GAPS_MODE=$_SV ;; DIRECT_PATH_MODE) DIRECT_PATH_MODE=$_SV ;; REVIEW_FILE) REVIEW_FILE=$_SV ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 [ "${DIRECT_PATH_MODE:-false}" = "true" ] && exit 0
-PR_HEAD_SHA=$(jq -er '.headRefOid' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — frozen PR head unavailable"; exit 1; }
+PR_HEAD_SHA=$(jq -ber '.headRefOid' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — frozen PR head unavailable"; exit 1; }
 _ORIG_ROOT=$(git rev-parse --show-toplevel) || exit 1
 printf '%s\n' "$_ORIG_ROOT" > "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}"
 if [ "${WT_ENABLED:-false}" = "true" ]; then
@@ -34,7 +34,7 @@ fi
 `WT_ENABLED=true` → `EnterWorktree(path=<exact oss-review-wt sentinel path>)`, then verify `git rev-parse HEAD` equals `PR_HEAD_SHA`. Keep deliverables in the original root recorded above; at the follow-up gate use `ExitWorktree(action="keep")` and report the path and detached SHA. Never remove the worktree automatically. Without `--worktree`, use the frozen Git reads above. If HEAD differs or tracked/untracked source changes exist, disable codemap for this run (strict `--codemap` → `! BLOCKED`); never build or query an index for the invoking base tree and attribute it to the PR.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # loads: detect_codemap.py — consumers: resolve/SKILL.md, review/SKILL.md
 _DETECT_CODEMAP="$PLUGIN_ROOT/bin/detect_codemap.py"
@@ -42,22 +42,22 @@ _DETECT_CODEMAP="$PLUGIN_ROOT/bin/detect_codemap.py"
 [ "${DIRECT_PATH_MODE:-false}" = "true" ] && exit 0
 # codemap flags parsed inside the script: one argv slot, shlex-tokenised (same idiom as resolve)
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
-PR_HEAD_SHA=$(jq -er '.headRefOid' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — frozen PR head unavailable"; exit 1; }
+PR_HEAD_SHA=$(jq -ber '.headRefOid' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — frozen PR head unavailable"; exit 1; }
 _TREE_SHA=$(git rev-parse HEAD) || { echo "! BLOCKED — checkout identity unavailable"; exit 1; }
 _TREE_DIRTY=$(git status --porcelain) || { echo "! BLOCKED — checkout status unavailable"; exit 1; }
 if [ "$_TREE_SHA" != "$PR_HEAD_SHA" ] || [ -n "$_TREE_DIRTY" ]; then
     IFS= read -r _STRICT_CODEMAP < "${TMPDIR:-/tmp}/oss-review-codemap-${CSID}" 2>/dev/null || _STRICT_CODEMAP=false
     [ "$_STRICT_CODEMAP" != "true" ] || { echo "! BLOCKED — strict codemap requires a clean checkout of the frozen PR head — rerun with --worktree"; exit 1; }
-    python "$_DETECT_CODEMAP" --prefix review --force-off 2>&1  # timeout: 5000
+    python -I "$_DETECT_CODEMAP" --prefix review --force-off 2>&1  # timeout: 5000
 else
-    python "$_DETECT_CODEMAP" --prefix review --arguments "$ARGUMENTS" 2>&1  # timeout: 5000
+    python -I "$_DETECT_CODEMAP" --prefix review --arguments "$ARGUMENTS" 2>&1  # timeout: 5000
 fi
 [ $? -ne 0 ] && { echo "! BLOCKED — codemap strict mode requested but codemap not installed or index missing"; exit 1; }
 IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/review-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED="false"
 IFS= read -r CODEMAP_CURRENCY < "${TMPDIR:-/tmp}/review-codemap-currency-${CSID}" 2>/dev/null || CODEMAP_CURRENCY="off"
 IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/review-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""  # reload (Check 41)
 IFS= read -r CODEMAP_FORCE_OFF < "${TMPDIR:-/tmp}/review-codemap-forced-off-${CSID}" 2>/dev/null || CODEMAP_FORCE_OFF="false"
-[ "$CODEMAP_FORCE_OFF" = "true" ] || python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_SHARED/codemap-gates.md"  # timeout: 5000
+[ "$CODEMAP_FORCE_OFF" = "true" ] || python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_SHARED/codemap-gates.md"  # timeout: 5000
 ```
 
 **Codemap gates** — follow `codemap-gates.md` loaded above, including its preparation, preference, failure and fallback rules; apply the frozen-source restriction above before any query, and never model-invoke `codemap-py:scan-codebase` (`disable-model-invocation: true`, user-slash-only).
@@ -88,6 +88,8 @@ if [ "$DIRECT_PATH_MODE" = "false" ]; then
 fi
 ```
 
+**State mirror.** The `oss-review-orig-root` and `oss-review-wt` sentinels (worktree block) and the `oss-review-changed-files` sentinel (block above) are compatibility copies. Steps 0–1 run before Step 2 allocates the run, so no run record exists yet; Step 2's `run_record.py init` mirrors them into `scope.orig_root`, `scope.worktree` and `scope.changed_files_file` (`$SNAP_DIR/files.txt`, the list of record). After a compaction, read them from the record (resume rule in `modes/agent-launch.md` and `modes/post-agent.md`), never from conversation. A compaction before Step 2 restarts at Step 0.
+
 **CI STATUS** (PR mode only). For a failed initial check, print `⚠ CI is red: [list failing check names] — review proceeds; status noted in report header.` Start the selected reviewers with the frozen source regardless of CI. The Step 5 observation supplies the report header.
 
 ### File scope detection
@@ -95,10 +97,11 @@ fi
 <!-- loads: modes/scope-detection.md -->
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # Reload REVIEW_SKILL_DIR (Check 41: fresh shell)
 IFS= read -r REVIEW_SKILL_DIR < "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" 2>/dev/null || REVIEW_SKILL_DIR=""
-cat "$REVIEW_SKILL_DIR/modes/scope-detection.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/scope-detection.md"  # timeout: 5000
 ```
 
 Follow above and execute its bash blocks inside the `DIRECT_PATH_MODE = "false"` guard. Sets `PY_FILES`, `DOC_FILES`, `CICD_FILES`, `OTHER_CODE_FILES`, `CICD_ONLY_MODE`, `DOCS_ONLY_MODE`, `DOCS_CICD_MODE`; persists flags to `${TMPDIR:-/tmp}/oss-review-mode-flags-${CLEAN_ARGS}-${CSID}` for reload in Step 2.
@@ -125,7 +128,7 @@ Before spawning agents (Python mode only — all three mode flags false), classi
 Assign `SCOPE` shell variable so the `EXPECTED` array (Step 2 health monitor) can branch on it without comparing to an undefined value:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 # rehydrate Step1 inputs (Check 41) — PY_FILES lived in scope-detection.md's shell
@@ -143,7 +146,7 @@ NEW_API_LINES=$(awk '/^diff --git /{f=($0 ~ /\/__init__\.py(\"?)$/ && $0 !~ /\/(
 # pure config/deps changes (no .py logic changes)
 NON_CONFIG_PY=$(echo "$PY_FILES" | grep -vE '(pyproject\.toml|setup\.cfg|setup\.py|requirements.*\.txt|conftest\.py)' || true)
 
-SCOPE=$(python "$PLUGIN_ROOT/bin/classify_pr_scope.py" --py-files "$PY_FILE_COUNT" --loc-delta "$PY_LOC_DELTA" --new-api-lines "$NEW_API_LINES" --labels "$PR_LABELS" --title "$PR_TITLE" 2>/dev/null)  # timeout: 10000
+SCOPE=$(python -I "$PLUGIN_ROOT/bin/classify_pr_scope.py" --py-files "$PY_FILE_COUNT" --loc-delta "$PY_LOC_DELTA" --new-api-lines "$NEW_API_LINES" --labels "$PR_LABELS" --title "$PR_TITLE" 2>/dev/null)  # timeout: 10000
 echo "→ SCOPE=$SCOPE (py_files=$PY_FILE_COUNT, py_loc=$PY_LOC_DELTA, new_api=$NEW_API_LINES)"
 
 # persist — Step2 ranking + consolidator <SCOPE> substitution run in separate blocks
@@ -161,7 +164,7 @@ echo "FULL · impact unknown: codemap unavailable" > "${TMPDIR:-/tmp}/oss-review
 **Impact tier** — review depth follows the code path the change sits on, never its line or file count. A few-line change to a private helper on the main feature path can break the main user story; a larger tweak to a plotting helper reaches nobody. `review_impact_tier.py` (codemap `diff-impact` + `fn-blast`) prints `FULL` or `LIGHT` plus reason:
 
 - `FULL` — any changed symbol, public or private, reaches a public function outside tests/leaf modules (main path), or a changed main-path module has ≥5 importers, or a module-level main-path change. **Unknown impact = `FULL`**, and the line names its cause after `impact unknown:` — `codemap unavailable` (disabled or not run), `codemap not installed`, `index stale`, `index root mismatch`, `diff-impact query failed`, `unmapped <file>`, `fn-blast failed for <symbol>`, `more than 12 changed symbols`. Copy the line verbatim into the report's `Impact:` field; never shorten it to "impact unknown".
-- `LIGHT` — every change and every transitive caller stays in tests, leaf modules (`viz`, `plot`, `examples`, `docs`, `notebooks`), or uncalled private code.
+- `LIGHT` — every change and every transitive caller stays in tests, leaf modules (`viz`, `plot`, `examples`, `docs`, `notebooks`), or uncalled private code. A diff whose Python changes are limited to tests can still receive `LIGHT` when it also changes build or test configuration (such as `pyproject.toml` or a CI workflow) because the `unmapped_files` check gates only `.py` paths.
 
 `conftest.py`, `docs/conf.py`, setup/release/build entrypoints and `scripts/` are always `FULL`.
 
@@ -185,11 +188,11 @@ Skip optional agents by classification:
 `CODEMAP_ENABLED=true`:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # Reload REVIEW_SKILL_DIR (Check 41: fresh shell)
 IFS= read -r REVIEW_SKILL_DIR < "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" 2>/dev/null || REVIEW_SKILL_DIR=""
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/codemap-context.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/codemap-context.md"  # timeout: 5000
 ```
 
 Follow above and execute its contents — stages `codemap_available` and `$CODEMAP_CONTEXT_STAGE` to TMPDIR (Step 2 copies into `$RUN_DIR/codemap-context.md`) and defines the Step-2 spawn-prompt substitution rules. `CODEMAP_ENABLED=false`: skip; agents fall back to file reads.
@@ -213,13 +216,13 @@ Skip if `DIRECT_PATH_MODE=true`. `FILL_GAPS_MODE=true` → skip Stage 1 only (th
 PR mode → load and follow `modes/acceptance-gate.md`; its terminal jump loads `modes/post-agent.md` at Step 5b and Step 7.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REPLY_MODE) REPLY_MODE=$_SV ;; WT_ENABLED) WT_ENABLED=$_SV ;; FILL_GAPS_MODE) FILL_GAPS_MODE=$_SV ;; DIRECT_PATH_MODE) DIRECT_PATH_MODE=$_SV ;; REVIEW_FILE) REVIEW_FILE=$_SV ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
 [ "${DIRECT_PATH_MODE:-false}" = "true" ] && exit 0
 IFS= read -r REVIEW_SKILL_DIR < "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" 2>/dev/null || REVIEW_SKILL_DIR=""
 # rendered, not cat: the gate's fixed blocks carry the plugin-root bootstrap token
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/acceptance-gate.md"  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/acceptance-gate.md"  # timeout: 10000
 ```
 
 ### Direct report fast-path
@@ -239,7 +242,8 @@ Skip when scope is FIX/REFACTOR/CHORE, DOCS_TYPING_MODE/TESTS_CI_MODE is true, o
 FEATURE/MIXED only → load and follow `modes/blind-solve.md` before the Step 2 launch.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REVIEW_SKILL_DIR < "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" 2>/dev/null || REVIEW_SKILL_DIR=""
-cat "$REVIEW_SKILL_DIR/modes/blind-solve.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/blind-solve.md"  # timeout: 5000
 ```

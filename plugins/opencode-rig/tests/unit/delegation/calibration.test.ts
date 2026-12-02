@@ -53,9 +53,9 @@ function add(
   })
 }
 
-const FREE = "opencode-go/beam-free"
+const FREE = "opencode/hy4-flash-free"
 const PAID = "opencode-go/deepseek-v4.1-flash"
-const ROSTER = [FREE, PAID, "opencode-go/qwen4-max"]
+const ROSTER = [FREE, PAID, "opencode-go/deepseek-v4-pro"]
 
 describe("buildCalibration", () => {
   it("computes per-model acceptance rates", () => {
@@ -99,7 +99,7 @@ describe("buildCalibration", () => {
       action: "remove",
       task_class: null,
       acceptance_rate: 0,
-      replacement_roster: [FREE, "opencode-go/qwen4-max"],
+      replacement_roster: [FREE, "opencode-go/deepseek-v4-pro"],
     })
   })
 

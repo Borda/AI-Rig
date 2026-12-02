@@ -144,9 +144,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=int, default=30, help="Max wait per git call in seconds (default: 30).")
     args = parser.parse_args(argv)
 
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
-
     for flag, value in (("--base-ref", args.base_ref), ("--remote", args.remote)):
         if not value or value.startswith("-"):
             print(f"⛔ {flag} empty or starts with '-': {value!r} — refusing to pass it to git argv", file=sys.stderr)
@@ -163,4 +160,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

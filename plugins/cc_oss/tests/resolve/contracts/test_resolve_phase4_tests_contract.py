@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _fence_harness import init_record
 from _text_io import bash_path
 
 _RESOLVE = Path(__file__).resolve().parents[3] / "skills/resolve"
@@ -96,7 +97,10 @@ class TestFullSuiteGate:
         assert "never the verification" in section
         assert "A green full-suite run must be the last test evidence before Step 10." in section
         assert "the full suite is not repeated" not in section
-        assert "Skip it when `$CHANGE_SCOPE=lint-only`" in section
+        full_suite_step = section.splitlines()[0]
+        skip_condition = "For `DOCS_ONLY=true`, run **Record the suite skip** to check eligibility."
+        assert skip_condition in full_suite_step
+        assert "When the skip is unavailable, resolve the repository's own command" in full_suite_step
 
     @pytest.mark.skipif(_BASH is None, reason="the gate block is Bash")
     def test_run_block_records_exit_code(self, tmp_path: Path) -> None:
@@ -114,7 +118,7 @@ class TestFullSuiteGate:
         )
         session = "resolve-full-suite"
         impl_dir = tmp_path / "impl"
-        impl_dir.mkdir()
+        init_record(impl_dir, "resolve")
         (impl_dir / "full-suite.sh").write_text("echo suite-ran\nexit 3\n", encoding="utf-8", newline="\n")
         sentinel = tmp_path / f"resolve-impl-dir-{session}"
         sentinel.write_text(f"{bash_path(impl_dir)}\n", encoding="utf-8", newline="\n")
@@ -169,7 +173,7 @@ class TestFullSuiteGate:
         )
         session = "resolve-full-suite-branch"
         impl_dir = tmp_path / "impl"
-        impl_dir.mkdir()
+        init_record(impl_dir, "resolve")
         (impl_dir / "full-suite.sh").write_text("echo suite-ran\nexit 3\n", encoding="utf-8", newline="\n")
         (tmp_path / f"resolve-impl-dir-{session}").write_text(
             f"{bash_path(impl_dir)}\n", encoding="utf-8", newline="\n"
@@ -181,9 +185,16 @@ class TestFullSuiteGate:
             "PLUGIN_ROOT": str(_RESOLVE.parents[1]),
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
         }
-        result = subprocess.run(
-            [_BASH, "-c", block], cwd=tmp_path, env=env, capture_output=True, text=True, check=False
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "--allow-empty", "-m", "base"],
+            cwd=repo,
+            check=True,
+            capture_output=True,
         )
+        result = subprocess.run([_BASH, "-c", block], cwd=repo, env=env, capture_output=True, text=True, check=False)
         assert result.returncode == 0, result.stderr
         assert ("suite-ran" in result.stdout) is direct
         assert ("untrusted-guard:" in result.stdout) is (not direct)

@@ -63,7 +63,7 @@ def shell_env(tmp_path: Path) -> dict[str, str]:
     _executable(
         commands / "python",
         "import os, sys\n"
-        "if len(sys.argv) > 1 and sys.argv[1].endswith('dev_test_targets.py') and '--check-record' not in sys.argv:\n"
+        "if sys.argv[1:2] == ['-I'] and sys.argv[2].endswith('dev_test_targets.py') and '--check-record' not in sys.argv:\n"
         "    import json\n    from pathlib import Path\n"
         "    directory = Path(sys.argv[sys.argv.index('--record-dir') + 1])\n"
         "    directory.mkdir(parents=True, exist_ok=True)\n"
@@ -130,7 +130,7 @@ def test_foundry_probe_uses_active_install_record(tmp_path: Path, shell_env: dic
     _executable(
         tmp_path / "commands" / "python",
         "import os, sys\n"
-        "if sys.argv[1].endswith('get_plugin_install_path.py'):\n"
+        "if sys.argv[1:2] == ['-I'] and sys.argv[2].endswith('get_plugin_install_path.py'):\n"
         "    sys.argv += ['--registry', os.path.join(os.environ['TMPDIR'], 'registry.json')]\n"
         f"import subprocess\nraise SystemExit(subprocess.call([{sys.executable!r}, *sys.argv[1:]]))\n",
     )
@@ -375,7 +375,7 @@ def bisect_env(shell_env: dict[str, str]) -> dict[str, str]:
     _executable(
         commands / "python",
         "import json, os, sys\nfrom pathlib import Path\n"
-        "if len(sys.argv) > 1 and sys.argv[1].endswith('dev_test_targets.py') and '--check-record' not in sys.argv:\n"
+        "if sys.argv[1:2] == ['-I'] and sys.argv[2].endswith('dev_test_targets.py') and '--check-record' not in sys.argv:\n"
         "    applied = sorted(p.name for p in Path.cwd().glob('edit*'))\n"
         "    tests = ['tests/test_example.py::test_behavior'] if 'edit4' in applied else ['tests/test_other.py::test_other']\n"
         "    if '--tests-from' in sys.argv: tests = json.loads(Path(sys.argv[sys.argv.index('--tests-from') + 1]).read_text())\n"

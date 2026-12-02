@@ -60,7 +60,7 @@ CHALLENGE_ENABLED=true  # set to false via --no-challenge
 CODEMAP_ENABLED=auto    # on by default if codemap installed + index found; --no-codemap = off; --codemap = strict (stop if not installed)
 ```
 
-> Agent health monitoring (CLAUDE.md §6) — applies to Step 2 parallel agent spawns. Spawns are background; orchestrator ends its turn, resumes on completion notification. The constant below is a per-agent deadline checked at wake-ups by `agent_watch.py` — not a poll cadence, nothing sleeps. Every spawn — the Step 2 batch, Step 4 verifiers, the Step 5 consolidator, the Step 8 shepherd — writes its rows to `$RUN_DIR/agent-watch-<batch>.tsv` (`review`, `verify`, `consolidate`, `reply`) in its own spawn response; never call `ScheduleWakeup`, `ListAgents`, or a `Monitor` loop to wait on any of them. No `Bash(true)`, filler "waiting" call or sleep to hold the turn open; completion notifications are the only resume signal.
+> Agent health monitoring (CLAUDE.md §6) — applies to Step 2 parallel agent spawns. Spawns are background; orchestrator ends its turn, resumes on completion notification. The constant below is a per-agent deadline checked at wake-ups by `agent_watch.py` — not a poll cadence, nothing sleeps. Every spawn — the Step 2 batch, Step 4 verifiers, the Step 5 consolidator, the Step 8 shepherd — writes its watch rows in its own spawn response. Attempt 1 uses `$RUN_DIR/agent-watch-<batch>.tsv` (`review`, `verify`, `consolidate`, `reply`); a re-spawn keeps the same role name, advances the role's dispatch attempt by one, and writes to `agent-watch-<batch>-attempt-<N>.tsv` with new output paths for that attempt. Keep the earlier rows and paths so a late delivery cannot settle the retry; after validation use the final attempt's outputs at the canonical handoff paths. The consolidator retry for a refused publication or carry check is the output-path exception: after parking the completed, refused report, watch `<REPORT_DIR>/review-report.md` in the new attempt's row, use that row on wake-up, and validate the replacement before release. While waiting, never call `ScheduleWakeup`, `ListAgents`, or a `Monitor` loop to wait on any of them. No `Bash(true)`, filler "waiting" call or sleep to hold the turn open; completion notifications are the only resume signal.
 
 ```text
 AGENT_DEADLINE_S=1800  # per spawned agent, from its spawn; covers the former 900 s silence cutoff + 300 s extension with margin
@@ -129,9 +129,11 @@ Create these tasks **before** starting Step 1 (in order, all at once), in the sa
 <!-- loads: modes/preflight.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+: > "${TMPDIR:-/tmp}/oss-review-reply-out-${CSID}" || exit $?
 _OSS_REVIEW="$PLUGIN_ROOT/skills/review"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_REVIEW/modes/preflight.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_REVIEW/modes/preflight.md"  # timeout: 5000
 ```
 
 Follow the loaded section in order, then continue below.
@@ -141,9 +143,9 @@ Follow the loaded section in order, then continue below.
 <!-- loads: modes/scope-context.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 _OSS_REVIEW="$PLUGIN_ROOT/skills/review"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_REVIEW/modes/scope-context.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_REVIEW/modes/scope-context.md"  # timeout: 5000
 ```
 
 Follow the loaded section in order, then continue below.
@@ -157,9 +159,9 @@ Follow `modes/scope-context.md` §Worktree isolation for the frozen PR-head sour
 <!-- loads: modes/agent-launch.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 _OSS_REVIEW="$PLUGIN_ROOT/skills/review"
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_REVIEW/modes/agent-launch.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_REVIEW/modes/agent-launch.md"  # timeout: 5000
 ```
 
 Follow the loaded section in order, then continue below.
@@ -188,13 +190,13 @@ grep -A2 "deprecated" "$SNAP_DIR/pr.diff" 2>/dev/null # timeout: 5000
 ### 3b: OSS checks
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 OSS_SIGNALS="${TMPDIR:-/tmp}/oss-review-signals-${CLEAN_ARGS}-${CSID}.json"
 LATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || echo "")  # timeout: 6000
-python "$PLUGIN_ROOT/bin/check_oss_pr_signals.py" --clean-args "$CLEAN_ARGS" --latest-tag "$LATEST_TAG" --diff-file "$SNAP_DIR/pr.diff" --output-file "$OSS_SIGNALS"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/check_oss_pr_signals.py" --clean-args "$CLEAN_ARGS" --latest-tag "$LATEST_TAG" --diff-file "$SNAP_DIR/pr.diff" --output-file "$OSS_SIGNALS"  # timeout: 30000
 cat "$OSS_SIGNALS" 2>/dev/null
 ```
 
@@ -205,10 +207,10 @@ cat "$OSS_SIGNALS" 2>/dev/null
 Whenever entering Steps 4–7, including fill-gaps consolidation at Step 5, a terminal reject at Step 5b and Step 7, or delivery of a selected saved review at Step 5b, load and follow `modes/post-agent.md` at that step.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REVIEW_SKILL_DIR < "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" 2>/dev/null || REVIEW_SKILL_DIR=""
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/post-agent.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/post-agent.md"  # timeout: 5000
 ```
 
 ## Step 8: Draft contributor reply (only when --reply)
@@ -217,13 +219,13 @@ python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/post-ag
 
 `REPLY_MODE` not set → skip.
 
-`REPLY_MODE=true` (from `--reply` or accepted at the Direct report fast-path question) → load and follow `modes/reply.md`.
+`REPLY_MODE=true` (from `--reply`, accepted at the Direct report fast-path question, or restored from `scope.reply_mode` on resume) → load and follow `modes/reply.md`.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REVIEW_SKILL_DIR < "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" 2>/dev/null || REVIEW_SKILL_DIR=""
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/reply.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/reply.md"  # timeout: 5000
 ```
 
 </workflow>

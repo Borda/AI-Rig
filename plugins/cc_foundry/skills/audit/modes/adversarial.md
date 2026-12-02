@@ -40,10 +40,10 @@ Use `ADVERSARIAL_BATCH_SIZE` (default 2) for grouping — smaller batches than S
 Resolve checklist path first — spawned curator runs in a fresh shell, can't expand orchestrator variables, so resolved value interpolates as a literal string into the prompt:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
-IFS= read -r AUDIT_TPL < "${TMPDIR:-/tmp}/audit-state-${CSID}/audit-tpl" 2>/dev/null || AUDIT_TPL=$(python "$PLUGIN_ROOT/bin/resolve_skill_subdir.py" audit templates $( [ "$LOCAL_MODE" = true ] && echo "--local" ))
+IFS= read -r AUDIT_TPL < "${TMPDIR:-/tmp}/audit-state-${CSID}/audit-tpl" 2>/dev/null || AUDIT_TPL=$(python -I "$PLUGIN_ROOT/bin/resolve_skill_subdir.py" audit templates $( [ "$LOCAL_MODE" = true ] && echo "--local" ))
 printf "CURATOR_PROMPT_PATH=%s/curator-prompt.md\n" "$AUDIT_TPL"
 ```
 
@@ -58,9 +58,9 @@ Use `ADVERSARIAL_BATCH_SIZE` grouping. Phase C deduplicates Phase A-prime findin
 **Phase B — Codex adversarial pass** (parallel with Phase A):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status"  # timeout: 5000
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null && [ -n "$RUN_DIR" ] && [ -s "$RUN_DIR/codex-blocked.txt" ] && echo "codex-blocked:quota" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status"  # quota stop holds for the whole run
 IFS= read -r CODEX_STATUS < "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" || CODEX_STATUS="absent"
 [ "$CODEX_STATUS" = "available" ] && printf 'CODEX_AVAILABLE=%s\n' true || printf 'CODEX_AVAILABLE=%s\n' false  # timeout: 5000
@@ -88,7 +88,7 @@ Scope resolution — map audit scope tokens to plugin dirs, collect all bin/ scr
 
 - Default (full sweep): all `plugins/*/bin/*.py`
 - Named scope (e.g. `foundry`, `oss`, `codemap-py`): use the actual plugin directory resolved by SKILL.md tier 2 (`plugins/<name>/`, `plugins/cc_<name>/`, or matching manifest name), then collect its `bin/*.py`
-- `--local` mode: same paths from `plugins/` source tree; non-local: resolve each scoped plugin's active root with `python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name <manifest-name>` and scan only that root's `bin/*.py`. Never glob cache versions; failed resolution is unreviewed scope, not zero scripts. Pass the resolved literal bin directory into the review prompt.
+- `--local` mode: same paths from `plugins/` source tree; non-local: resolve each scoped plugin's active root with `python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name <manifest-name>` and scan only that root's `bin/*.py`. Never glob cache versions; failed resolution is unreviewed scope, not zero scripts. Pass the resolved literal bin directory into the review prompt.
 - `bin/` executables are Python-only (plugins/CLAUDE.md §Installability); legacy `.sh` shims are portability debt, out of Phase D scope — list any found as unreviewed in the report
 - Zero bin/ scripts for scope: skip Phase D, note in report
 
@@ -143,7 +143,7 @@ Deduplication:
 
 Canonical write and return:
 
-- After standard aggregation (if any) and both active modes complete, this consolidator runs `python "${CLAUDE_PLUGIN_ROOT}/bin/append_ledger.py" "<RUN_DIR>/summary.jsonl" --run-root "<RUN_DIR>"`, consuming both stages, then renders canonical `<RUN_DIR>/aggregate.md` from all current same-run rows, retaining standard findings and ending with a Confidence block before returning its envelope.
+- After standard aggregation (if any) and both active modes complete, this consolidator runs `python -I "${CLAUDE_PLUGIN_ROOT}/bin/append_ledger.py" "<RUN_DIR>/summary.jsonl" --run-root "<RUN_DIR>"`, consuming both stages, then renders canonical `<RUN_DIR>/aggregate.md` from all current same-run rows, retaining standard findings and ending with a Confidence block before returning its envelope.
 - Zero findings: stage an empty `.rec` so the same helper creates empty canonical `summary.jsonl`, and write a non-empty no-findings `aggregate.md`.
 - Return: `{"status":"done","new_findings":N,"overlapping":N,"severity":{"security":N,"critical":N,"high":N,"medium":N,"low":N}}`
 

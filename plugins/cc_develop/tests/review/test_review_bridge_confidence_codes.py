@@ -70,8 +70,8 @@ def test_bridge_reply_records_cover_each_route(instruction: str, required: str) 
         pytest.param("Working-tree diff", "admitted in Step 1", id="admitted-path-source"),
         pytest.param("Working-tree diff", "untracked", id="untracked-excluded"),
         pytest.param("Working-tree diff", "report them as unreviewed", id="unsupported-admitted-path"),
-        pytest.param("Committed diff", '`"range": "HEAD~1..HEAD"`', id="committed-range"),
-        pytest.param("Explicit file or directory", "only that target", id="explicit-target"),
+        pytest.param("Committed diff", "`${FROZEN_HEAD}~1..${FROZEN_HEAD}`", id="committed-range"),
+        pytest.param("Explicit file or directory", '"paths": <CODEX_SCOPE.paths>', id="explicit-frozen-files"),
     ],
 )
 def test_bridge_partition_preserves_target_scope(mode: str, required: str) -> None:

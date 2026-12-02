@@ -3997,7 +3997,7 @@ def _append_marker(directory: Path, marker: str) -> None:
     """Pad every role's evidence so the source context spans several waves, then end it with the marker."""
     for role in ("challenger", "qa-specialist", "sw-engineer"):
         evidence = directory / f"{role}-evidence.md"
-        evidence.write_bytes(evidence.read_bytes() + b"Additional context.\n" * 4500 + marker.encode() + b"\n")
+        evidence.write_bytes(evidence.read_bytes() + b"Additional context.\n" * 4400 + marker.encode() + b"\n")
 
 
 def _fixture_contexts_and_fragments(

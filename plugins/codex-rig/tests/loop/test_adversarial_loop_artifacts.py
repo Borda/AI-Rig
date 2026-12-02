@@ -21,6 +21,7 @@ from unittest import mock
 import pytest
 from _artifact_files import read_json
 from _final_handoff_support import load_finalizer, load_shared_validator, write_schema_v2_assess
+from _modules import load_module
 from test_loop_review_evidence import _loop_evidence_run, _read_ledger, _rewrite_native_outputs, _write_ledger
 from test_loop_review_evidence import _validator as _load_loop_validator
 
@@ -57,6 +58,26 @@ def _bind_handoff(run: Path, result_path: Path, result: dict[str, Any], handoff:
 def _validate(run: Path, result_path: Path) -> None:
     """Run the public challenge-resolve artifact validator on one result."""
     load_shared_validator().validate("challenge-resolve", run, result_path)
+
+
+@pytest.mark.parametrize("filename", ["loop-ledger.json", "loop-evidence.json"])
+def test_result_evidence_validates_the_snapshot_used_to_score(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str
+) -> None:
+    """Evidence validation uses the scored ledger and origin even if their files change during the handoff."""
+    result_path = _write_loop(tmp_path, monkeypatch)
+    validator = load_shared_validator()
+    review = sys.modules[validator._validate_adversarial_loop.__module__]
+    validate_rows = review._validate_adversarial_loop_rows
+
+    def replace_after_rows(*args: Any, **kwargs: Any) -> None:
+        """Replace a file after the public validator has checked the original snapshot's presentation."""
+        validate_rows(*args, **kwargs)
+        (tmp_path / filename).write_bytes(b"not JSON")
+
+    monkeypatch.setattr(review, "_validate_adversarial_loop_rows", replace_after_rows)
+
+    validator.validate("challenge-resolve", tmp_path, result_path)
 
 
 def _assert_rejected(run: Path, result_path: Path, match: str) -> None:
@@ -260,7 +281,7 @@ class TestCurrentResultContract:
         (tmp_path / "loop-rounds.jsonl").unlink()
         _dump(tmp_path / "loop-ledger.json", historical)
 
-        _assert_rejected(tmp_path, result_path, "adversarial-loop-ledger-schema-v2-required")
+        _assert_rejected(tmp_path, result_path, "adversarial-loop-ledger-schema-current-required")
 
     @pytest.mark.parametrize("filename", RESULT_FILENAMES)
     def test_accepts_clean_loop_and_rejects_changed_snapshot(
@@ -777,6 +798,14 @@ class TestChunkedCoordinator:
         assert "combined score" not in rendered.casefold()
         _validate(tmp_path, coordinator)
 
+        ledger_path = (chunks / review.result_map["chunks"][0]["result_path"]).with_name("loop-ledger.json")
+        ledger_bytes = ledger_path.read_bytes()
+        ledger_path.unlink()
+        missing_ledger = _run_check(chunks, "check-stopped", "--summary")
+        ledger_path.write_bytes(ledger_bytes)
+        assert missing_ledger.returncode != 0
+        assert "chunk-result-validation-failed:chunk-001" in missing_ledger.stderr
+
         _assert_child_tampering_rejected(tmp_path, review, coordinator)
 
     @pytest.mark.packaging
@@ -902,6 +931,34 @@ class TestChunkedCoordinator:
         stopped = _run_check(chunks, "check-stopped", "--summary")
         assert stopped.returncode == 0, stopped.stderr
         assert json.loads(stopped.stdout)["pending_prior_signatures"] == ["caller-origin"]
+
+        chunker = load_module("stopped_prior_snapshot_chunk_diff", CHUNK_CHECKER)
+        ledger_helpers = sys.modules[chunker.read_ledger.__module__]
+        read_file = ledger_helpers.read_bounded_file
+        check_child = chunker._check_clean_run
+        child_evidence = omitted_run / "loop-evidence.json"
+        caller_reads = 0
+
+        def count_caller_reads(path: Path, **options: Any) -> bytes:
+            """Count reads of the pinned caller header through the real bounded reader."""
+            nonlocal caller_reads
+            if path.resolve() == prior_path.resolve():
+                caller_reads += 1
+            return read_file(path, **options)
+
+        def replace_after_validation(*args: Any, **kwargs: Any) -> Any:
+            """Change the child origin file after the artifact gate has authenticated it."""
+            checked = check_child(*args, **kwargs)
+            child_evidence.write_bytes(b"not JSON")
+            return checked
+
+        monkeypatch.setattr(ledger_helpers, "read_bounded_file", count_caller_reads)
+        monkeypatch.setattr(chunker, "_check_clean_run", replace_after_validation)
+        stopped_snapshot = chunker.check_stopped(chunks / "chunks.json", chunks / "results.json", repository=repository)
+
+        assert child_evidence.read_bytes() == b"not JSON"
+        assert stopped_snapshot["pending_prior_signatures"] == ["caller-origin"]
+        assert caller_reads == 1
 
         result_map["chunks"][0]["result_path"] = "runs/chunk-001/result.json"
         _dump(chunks / "results.json", result_map)

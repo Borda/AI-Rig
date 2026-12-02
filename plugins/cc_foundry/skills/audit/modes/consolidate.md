@@ -28,14 +28,14 @@ CONSOLIDATE_REVIEW_BATCH=5           # proposals or edits per review agent
 ## Phase 1 — Inventory (zero LLM)
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -d plugins ] || { echo "! BLOCKED — --consolidate needs the plugin source tree; run it with --local in the checkout"; exit 1; }
-RUN_DIR=$(python "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/audit)  # timeout: 5000
+RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/audit)  # timeout: 5000
 [ -z "$RUN_DIR" ] && { printf "! BREAKING: make_run_dir.py returned empty path\n"; exit 1; }
 mkdir -p "$RUN_DIR/consolidate/proposals" "${TMPDIR:-/tmp}/audit-state-${CSID}"
-python "$PLUGIN_ROOT/bin/consolidate_inventory.py" stash --root . --path "${TMPDIR:-/tmp}/audit-state-${CSID}/consolidate-run-dir" --text "$RUN_DIR"  # timeout: 5000 — replaces the file by name, never writes through a link
-python "$PLUGIN_ROOT/bin/consolidate_inventory.py" inventory --root . --out "$RUN_DIR/consolidate/inventory.json"  # timeout: 60000
+python -I "$PLUGIN_ROOT/bin/consolidate_inventory.py" stash --root . --path "${TMPDIR:-/tmp}/audit-state-${CSID}/consolidate-run-dir" --text "$RUN_DIR"  # timeout: 5000 — replaces the file by name, never writes through a link
+python -I "$PLUGIN_ROOT/bin/consolidate_inventory.py" inventory --root . --out "$RUN_DIR/consolidate/inventory.json"  # timeout: 60000
 echo "RUN_DIR=$RUN_DIR"
 ```
 
@@ -50,13 +50,13 @@ Merging is allowed only in `always` and `scoped` groups. A lazy group (skill or 
 Scope tokens come from the `scope=` line pre-flight printed and are a union, as in the audit skill's scope grammar: a kind (`rules`, `skills`, `agents`), `plugins` (everything), a plugin (`foundry` or `cc_foundry`), an agent file name, or a skill name each add the groups they name. No token = everything. A token that names nothing stops the run before any spend (`! BLOCKED`, exit 1). Substitute `SCOPE` with that line's tokens (an empty string when none) before running:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/consolidate-run-dir" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — consolidate run-dir sentinel missing; re-run /foundry:audit --consolidate"; exit 1; }
 SCOPE='<scope tokens>'
 case "$SCOPE" in *'<'*'>'*) echo "! BLOCKED — substitute SCOPE with the scope= tokens from pre-flight (empty string when none)"; exit 1;; esac
-python "$PLUGIN_ROOT/bin/consolidate_inventory.py" select --inventory "$RUN_DIR/consolidate/inventory.json" --scope "$SCOPE" --min-tokens 1500 --max-groups 12 --batches 4 --out "$RUN_DIR/consolidate/selection.json"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/consolidate_inventory.py" select --inventory "$RUN_DIR/consolidate/inventory.json" --scope "$SCOPE" --min-tokens 1500 --max-groups 12 --batches 4 --out "$RUN_DIR/consolidate/selection.json"  # timeout: 30000
 ```
 
 With `--fast` run the same block with `--batches 5`. `selection.json` holds `selected`, `batches` (group ids per curator, balanced by unblocked tokens), `not_examined` (each with its reason: single-file group, below token floor, group cap) and `unmatched_tokens`. Report every `not_examined` entry and unmatched token: the run states what it did not look at. Nothing selected → `! BLOCKED — no group in scope reaches the examination floor` and stop.
@@ -66,8 +66,8 @@ With `--fast` run the same block with `--batches 5`. `selection.json` holds `sel
 One curator per batch, prompt from `consolidate-cluster-prompt.md`:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/load_mode.py" audit templates consolidate-cluster-prompt.md --local  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/load_mode.py" audit templates consolidate-cluster-prompt.md --local  # timeout: 5000
 ```
 
 Substitute `<RUN_DIR>`, `<GROUPS>` (the batch's group ids), `<OUT>` (`<RUN_DIR>/consolidate/clusters-N.json`) and `<ELSEWHERE>` (`<RUN_DIR>/consolidate/elsewhere-N.json`) with literal values; scan the built prompt for those four placeholder names only (the output-schema examples in the templates carry other `<…>` text by design) before spawning. Prompt line 1 names the batch's group delta.
@@ -75,14 +75,14 @@ Substitute `<RUN_DIR>`, `<GROUPS>` (the batch's group ids), `<OUT>` (`<RUN_DIR>/
 After the wave: merge and vet deterministically — no model judgment spent on a cluster the guard already rejects.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/consolidate-run-dir" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — consolidate run-dir sentinel missing; re-run /foundry:audit --consolidate"; exit 1; }
-python "$PLUGIN_ROOT/bin/consolidate_inventory.py" collect --dir "$RUN_DIR/consolidate" --glob 'clusters-*.json' --out "$RUN_DIR/consolidate/clusters.json"  # timeout: 10000 — no match (every curator timed out) gives []
-python "$PLUGIN_ROOT/bin/consolidate_inventory.py" validate --inventory "$RUN_DIR/consolidate/inventory.json" --clusters "$RUN_DIR/consolidate/clusters.json" --min-cluster-tokens 400 --max-judged 20 --out "$RUN_DIR/consolidate/vetted.json"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/consolidate_inventory.py" collect --dir "$RUN_DIR/consolidate" --glob 'clusters-*.json' --out "$RUN_DIR/consolidate/clusters.json"  # timeout: 10000 — no match (every curator timed out) gives []
+python -I "$PLUGIN_ROOT/bin/consolidate_inventory.py" validate --inventory "$RUN_DIR/consolidate/inventory.json" --clusters "$RUN_DIR/consolidate/clusters.json" --min-cluster-tokens 400 --max-judged 20 --out "$RUN_DIR/consolidate/vetted.json"  # timeout: 30000
 _PRESERVE="run-dir=$RUN_DIR, inventory=$RUN_DIR/consolidate/inventory.json, clusters=$RUN_DIR/consolidate/clusters.json, vetted=$RUN_DIR/consolidate/vetted.json"
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-file "${TMPDIR:-/tmp}/audit-state-${CSID}/keep-items" "foundry:audit" "consolidate (after clustering)" "$RUN_DIR" "$_PRESERVE" "judge clusters with judge=true (Phase 4) → settle → independent review (Phase 5) → report (Phase 6); do not re-cluster"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-file "${TMPDIR:-/tmp}/audit-state-${CSID}/keep-items" "foundry:audit" "consolidate (after clustering)" "$RUN_DIR" "$_PRESERVE" "judge clusters with judge=true (Phase 4) → settle → independent review (Phase 5) → report (Phase 6); do not re-cluster"  # timeout: 5000
 [ -s .temp/state/skill-contract.md ] || echo "⚠ compaction contract not written — a compaction now loses the run state"
 ```
 
@@ -100,17 +100,17 @@ After the wave, settle deterministically. The script — not the judge — appli
 - Writes stay within this run’s artifact directory and replace files by name. Before settling judgments, diagnosing a rejected judgment, reviewing proposed edits or interpreting an edge case, load the complete guard contract in `consolidate-guards.md`:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/load_mode.py" audit modes consolidate-guards.md --local  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/load_mode.py" audit modes consolidate-guards.md --local  # timeout: 5000
 ```
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/consolidate-run-dir" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — consolidate run-dir sentinel missing; re-run /foundry:audit --consolidate"; exit 1; }
-python "$PLUGIN_ROOT/bin/consolidate_inventory.py" collect --dir "$RUN_DIR/consolidate" --glob 'judgments-*.json' --out "$RUN_DIR/consolidate/judgments.json"  # timeout: 10000 — no match (every judge timed out) gives []; settle then records the clusters as unjudged
-python "$PLUGIN_ROOT/bin/consolidate_inventory.py" settle --inventory "$RUN_DIR/consolidate/inventory.json" --vetted "$RUN_DIR/consolidate/vetted.json" --judgments "$RUN_DIR/consolidate/judgments.json" --proposals-dir "$RUN_DIR/consolidate/proposals" --review-inputs "$RUN_DIR/consolidate/review-inputs.json" --out "$RUN_DIR/consolidate/settled.json"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/consolidate_inventory.py" collect --dir "$RUN_DIR/consolidate" --glob 'judgments-*.json' --out "$RUN_DIR/consolidate/judgments.json"  # timeout: 10000 — no match (every judge timed out) gives []; settle then records the clusters as unjudged
+python -I "$PLUGIN_ROOT/bin/consolidate_inventory.py" settle --inventory "$RUN_DIR/consolidate/inventory.json" --vetted "$RUN_DIR/consolidate/vetted.json" --judgments "$RUN_DIR/consolidate/judgments.json" --proposals-dir "$RUN_DIR/consolidate/proposals" --review-inputs "$RUN_DIR/consolidate/review-inputs.json" --out "$RUN_DIR/consolidate/settled.json"  # timeout: 30000
 ```
 
 ## Phase 5 — Independent review (`foundry:challenger`, always)
@@ -122,12 +122,12 @@ One challenger per `CONSOLIDATE_REVIEW_BATCH` entries of `review-inputs.json`, n
 After the wave, merge the reviews and settle again with them:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/consolidate-run-dir" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — consolidate run-dir sentinel missing; re-run /foundry:audit --consolidate"; exit 1; }
-python "$PLUGIN_ROOT/bin/consolidate_inventory.py" collect --dir "$RUN_DIR/consolidate" --glob 'review-[0-9]*.json' --out "$RUN_DIR/consolidate/reviews.json"  # timeout: 10000 — no match (every challenger timed out) gives []; the entries stay unvalidated
-python "$PLUGIN_ROOT/bin/consolidate_inventory.py" settle --inventory "$RUN_DIR/consolidate/inventory.json" --vetted "$RUN_DIR/consolidate/vetted.json" --judgments "$RUN_DIR/consolidate/judgments.json" --proposals-dir "$RUN_DIR/consolidate/proposals" --reviews "$RUN_DIR/consolidate/reviews.json" --review-inputs "$RUN_DIR/consolidate/review-inputs.json" --out "$RUN_DIR/consolidate/settled.json"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/consolidate_inventory.py" collect --dir "$RUN_DIR/consolidate" --glob 'review-[0-9]*.json' --out "$RUN_DIR/consolidate/reviews.json"  # timeout: 10000 — no match (every challenger timed out) gives []; the entries stay unvalidated
+python -I "$PLUGIN_ROOT/bin/consolidate_inventory.py" settle --inventory "$RUN_DIR/consolidate/inventory.json" --vetted "$RUN_DIR/consolidate/vetted.json" --judgments "$RUN_DIR/consolidate/judgments.json" --proposals-dir "$RUN_DIR/consolidate/proposals" --reviews "$RUN_DIR/consolidate/reviews.json" --review-inputs "$RUN_DIR/consolidate/review-inputs.json" --out "$RUN_DIR/consolidate/settled.json"  # timeout: 30000
 ```
 
 A verdict applies only to the change whose `digest` it carries; one with another or no digest (a stale or reused review file) is ignored, noted in `downgrades`, and leaves the entry `unvalidated`. The verdicts apply mechanically: `holds` keeps the decision; `weakens` → `rejected` with the quoted difference (never relabelled `sharpen`); `loses` → `keep`. A challenger that is missing, timed out or unavailable leaves its entries `unvalidated`: reported as such and **not** presented as ready to apply.

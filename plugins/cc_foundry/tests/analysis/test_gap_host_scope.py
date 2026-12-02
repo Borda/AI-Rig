@@ -12,7 +12,7 @@ def _record(gap_id, gap_class, owner, harness="codex", **fields):
     """Construct a current ledger record for the same repository and pull request."""
     return {
         "schema": "gap-ledger",
-        "schema_version": 1,
+        "schema_version": 2,
         "id": gap_id,
         "class": gap_class,
         "owner": owner,
@@ -73,8 +73,19 @@ def test_known_limit_registration_and_rollup_are_host_scoped(tmp_path, monkeypat
         reason="No CUDA hardware.",
         host_class=gap_ledger.host_class_fields(host),
         deduction=0.05,
+        absence={
+            "resource_class": "cuda",
+            "requested_count": 1,
+            "found_count": 0,
+            "probe_kind": "pci-listing",
+            "cause_class": "physical-absence",
+        },
     )
-    other = {**first, "host_class": gap_ledger.host_class_fields(other_host)}
+    other = {
+        **first,
+        "host_class": gap_ledger.host_class_fields(other_host),
+        "run": {**first["run"], "run_id": "other-host"},
+    }
     assert gap_ledger.register_known_limits(path, "example/project", [first]) == (["cuda-absent"], None)
     assert gap_ledger.register_known_limits(path, "example/project", [first]) == ([], None)
     repo, limits = gap_ledger.read_known_limits(path)
@@ -90,7 +101,7 @@ def test_known_limit_registration_and_rollup_are_host_scoped(tmp_path, monkeypat
 
 
 def test_hardware_gap_and_known_limit_require_the_observing_host(tmp_path):
-    """A hostless hardware observation cannot enter either version 1 artifact."""
+    """A hostless hardware observation cannot enter either artifact."""
     gap = _record("cuda-absent", "hardware-absent", "host", hardware_class="cuda", reason="No CUDA hardware.")
     assert gap_ledger.record_errors(gap) == ["hardware gaps require host_class with os and architecture"]
 

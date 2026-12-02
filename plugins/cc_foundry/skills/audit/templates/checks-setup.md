@@ -85,9 +85,9 @@ fi
 Skip when `bridge@borda-ai-rig` is absent.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" # timeout: 5000
 IFS= read -r CODEX_STATUS < "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" || CODEX_STATUS="absent"
 if [ "$CODEX_STATUS" = "absent" ]; then
     printf "⚠ SKIPPED: Check 7 — bridge@borda-ai-rig not installed\n"
@@ -107,8 +107,8 @@ fi
 Verify repo's `foundry` plugin structure at `plugins/cc_foundry/`. Skip if not found.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/check_plugin_layout.py" --plugin-dir plugins/cc_foundry --expect-name foundry  # timeout: 60000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/check_plugin_layout.py" --plugin-dir plugins/cc_foundry --expect-name foundry  # timeout: 60000
 ```
 
 **Severity**: manifest missing/invalid JSON → **critical**; broken symlink, hooks.json invalid, hooks.json references missing file, or `claude plugin validate` fails → **high**; .js plugin file is symlink (not real file) → **medium**; 8f settings.json entries missing from permissions-allow.json → **medium** (plugin users won't get them; sole direction that sets exit 1); permissions-allow.json entries missing from settings.json → **low**; setup-foundry SKILL.md missing → **high**; missing required keyword coverage → **medium**. **Report only** — never auto-fix.
@@ -143,8 +143,8 @@ Verify every program the plugin's `hooks/rtk-rewrite.js` routes (`SAFE_PREFIXES`
 Skip if RTK not installed (`rtk --version` fails) or the hook not found.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/check_rtk_alignment.py"  # timeout: 30000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/check_rtk_alignment.py"  # timeout: 30000
 ```
 
 Severity: invalid prefix entries = **high**. **Report only** — never auto-fix.
@@ -158,8 +158,8 @@ MEMORY.md has 200-line truncation limit. Three sub-checks:
 **11b — Stale version pins**:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-MEMORY_FILE="$(python "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)/MEMORY.md" # timeout: 10000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+MEMORY_FILE="$(python -I "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)/MEMORY.md" # timeout: 10000
 if [ -f "$MEMORY_FILE" ]; then
     grep -nE '(v[0-9]+\.[0-9]+\.[0-9]+|as of [A-Z][a-z]+ 20[0-9]{2})' "$MEMORY_FILE" || echo "no stale pins found" # timeout: 5000
 else
@@ -170,8 +170,8 @@ fi
 **11c — Absorbed feedback files**:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-MEMORY_DIR="$(python "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)" # timeout: 10000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+MEMORY_DIR="$(python -I "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)" # timeout: 10000
 if [ -d "$MEMORY_DIR" ]; then
     find "$MEMORY_DIR" -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -print 2>/dev/null # timeout: 5000
 else
@@ -188,8 +188,8 @@ All three sub-checks produce only **low** findings — auto-fixed when user pick
 Rules files in `.claude/rules/` load **entirely at session start**, regardless of relevance. Agents and skills lazy-loaded (zero cost until invoked). Measures always-loaded byte count, flags oversized components.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/measure_config_size.py" --mode overhead  # timeout: 10000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/measure_config_size.py" --mode overhead  # timeout: 10000
 ```
 
 Severity: > 100 KB total or > 10 KB single file = **medium**; 50–100 KB total or 5–10 KB single file = **low**. **Report only** — fix = split or remove content from rules files; never auto-collapse.

@@ -28,8 +28,8 @@ NOT for: validating codemap installation health/integration (use `/codemap-py:in
 One helper does all reading, filtering, anonymization and aggregation. Never Read shards yourself: a busy tree holds hundreds of shards (millions of tokens); Read truncates large shards, so a hand-built report rests on a partial dataset with estimated numbers.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/debrief_stats.py" --arguments="$ARGUMENTS"  # timeout: 120000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/debrief_stats.py" --arguments="$ARGUMENTS"  # timeout: 120000
 ```
 
 - Exit `1` → no shards under the resolved log root only when stderr starts with `No codemap telemetry found`: relay its message; stop. Any other exit `1` is a helper crash: relay stderr and stop; never report it as absent telemetry.

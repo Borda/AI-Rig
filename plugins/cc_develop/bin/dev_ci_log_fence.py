@@ -33,7 +33,12 @@ import secrets
 import sys
 from pathlib import Path
 
-from issue_fetch import is_valid_repo
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from issue_fetch import is_valid_repo  # noqa: E402
 
 
 def fence(body: str, label: str) -> str:
@@ -54,8 +59,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--preview-lines", type=int, default=200)
     parser.add_argument("--check-repo")
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if args.check_repo is not None:
         if is_valid_repo(args.check_repo):
             return 0
@@ -76,4 +79,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

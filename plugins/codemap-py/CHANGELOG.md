@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.46.1
+
+- Claude Codemap skills run Python helpers and inline Python in isolated mode (`python -I`), keeping modules in the working checkout from shadowing the standard library. Helpers still load their bundled modules and preserve UTF-8 output for non-ASCII paths and diagnostics.
+
 ## 0.46.0
 
 - New `codemap-py context` command gives review, resolve and remediation workflows a `diff-impact` answer tied to the source they reviewed.

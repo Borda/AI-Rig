@@ -233,6 +233,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _blueprint_danger import (
     _ASSIGNMENT,
+    _HEREDOC_OPERATOR,
     _LEX_REDIRECTION,
     SHELL_INTERPRETERS,
     _assignment_end,
@@ -689,8 +690,13 @@ def has_data_heredoc(normalized: str) -> bool:
         False
         >>> has_data_heredoc('grep x <<< "$v"')
         False
+        >>> has_data_heredoc("cat > f \\\\\\n  python - <<'PY'\\nx\\nPY")
+        True
     """
-    return any(_heredoc_operators(line) and not _python_code_heredoc(line) for line in normalized.split("\n"))
+    # A backslash-newline joins physical lines into one command, so each line is judged both alone and joined: a code
+    # heredoc line continued from another command (``cat > f \`` then ``python - <<'PY'``) is that command's data.
+    lines = (*normalized.split("\n"), *normalized.replace("\\\n", " ").split("\n"))
+    return any(_heredoc_operators(line) and not _python_code_heredoc(line) for line in lines)
 
 
 def _python_code_heredoc(line: str) -> bool:
@@ -699,12 +705,85 @@ def _python_code_heredoc(line: str) -> bool:
     Examples:
         >>> _python_code_heredoc("python - \\"$F\\" <<'PY'")
         True
+        >>> _python_code_heredoc("python -I - \\"$F\\" <<'PY'")
+        True
         >>> _python_code_heredoc("cat > f <<'PY'")
+        False
+        >>> _python_code_heredoc("python - ; cat > f <<'EOF'")
         False
     """
     words = _command_start(_command_words(line))
-    reads_code = len(words) > 1 and words[0] in ("python", "python3") and words[1] == "-"
-    return reads_code and all(quoted for _, quoted, _ in _heredoc_operators(line))
+    # Interpreter flags (``-I`` isolation) may precede the ``-`` operand, as :func:`_python_use` allows
+    options = 1
+    while options < len(words) and _PYTHON_FLAGS.fullmatch(words[options]):
+        options += 1
+    reads_code = len(words) > options and words[0] in ("python", "python3") and words[options] == "-"
+    operators = _heredoc_operators(line)
+    # Exactly one heredoc, and the interpreter is the command that reads it: a second heredoc, or one opened after a
+    # list operator, pipe or substitution, would feed data to another command under the code exception.
+    return reads_code and len(operators) == 1 and operators[0][1] and _heredoc_in_first_command(line)
+
+
+def _heredoc_in_first_command(line: str) -> bool:
+    """Report whether the line's first heredoc opens before anything that could start another command.
+
+    Quoted text is skipped. An unquoted ``;``, ``&``, ``|``, parenthesis or backtick before the ``<<`` ends the
+    first simple command or opens a subshell or substitution, so the heredoc would belong to some other command. A
+    descriptor duplication (``2>&1``, ``&>``) and the clobber operator (``>|``) are redirections, not boundaries.
+
+    Args:
+        line: One physical line.
+
+    Returns:
+        True when a heredoc opens and no command boundary precedes it.
+
+    Examples:
+        >>> _heredoc_in_first_command("python - 2>&1 <<'PY'")
+        True
+        >>> _heredoc_in_first_command("python - \\"$(date)\\" <<'PY'")
+        True
+        >>> _heredoc_in_first_command("python - | cat <<'EOF'")
+        False
+        >>> _heredoc_in_first_command("python - $(cat <<'EOF'")
+        False
+        >>> _heredoc_in_first_command("python -")
+        False
+    """
+    quote: str | None = None
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if char == "\\" and quote != "'":
+            index += 2
+            continue
+        if quote is not None:
+            quote = None if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif _HEREDOC_OPERATOR.match(line, index) is not None:
+            return True
+        elif char in ";&|()`" and not _is_redirection_operator(line, index):
+            return False
+        index += 1
+    return False
+
+
+def _is_redirection_operator(line: str, index: int) -> bool:
+    """Report whether the ``&`` or ``|`` at ``index`` belongs to a redirection (``>&``, ``<&``, ``&>``, ``>|``).
+
+    Examples:
+        >>> _is_redirection_operator("cmd 2>&1", 6)
+        True
+        >>> _is_redirection_operator("cmd &>/dev/null", 4)
+        True
+        >>> _is_redirection_operator("a & b", 2)
+        False
+    """
+    before = line[index - 1] if index > 0 else ""
+    after = line[index + 1 : index + 2]
+    if line[index] == "&":
+        return before in ("<", ">") or after == ">"
+    return line[index] == "|" and before == ">"
 
 
 # ---------------------------------------------------------------------------
@@ -772,7 +851,7 @@ _VARIABLE_PREFIX = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Z
 _VARIABLE_NAME = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 _PLUGIN_ROOT_DEFAULT = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT:-plugins/[A-Za-z0-9_-]+\}")
 _PLUGIN_BOOTSTRAP = re.compile(
-    r'PLUGIN_ROOT=\$\(python "\$\{CLAUDE_PLUGIN_ROOT\}/bin/resolve_plugin_root\.py"'
+    r'PLUGIN_ROOT=\$\(python(?: -I)? "\$\{CLAUDE_PLUGIN_ROOT\}/bin/resolve_plugin_root\.py"'
     r" --plugin-name ([A-Za-z0-9_-]+)\) \|\| exit \$\?; export PLUGIN_ROOT"
 )
 #: Variables a session state path may name without the entry having set them: the temp root and the session token.
@@ -965,9 +1044,9 @@ def _python_script(raw: str, word: str | None, words: Iterator[str], known: froz
     return _helper_use(script, known)
 
 
-#: Helpers known to commit, delete, reset, clone or run configured commands although their file names do not say so.
-#: Each one must also be listed in :data:`_MUTATING_HELPERS`; naming it here is what makes that review required, since
-#: the name pattern alone would let it through unreviewed.
+#: Helpers with write or command-execution effects that their file names do not reveal.
+#: These names require a separate entry in :data:`_MUTATING_HELPERS` for admission; the name pattern alone would let
+#: them through unreviewed.
 _MUTATING_HELPER_NAMES = (
     "dev_scope_findings.py",
     "evolution_scan.py",
@@ -979,6 +1058,10 @@ _MUTATING_HELPER_NAMES = (
     "review_claim_repro.py",
     "review_env_provision.py",
     "run_config_command.py",
+    # Run records and role handoffs write files despite the helper's neutral name.
+    "run_record.py",
+    # The contributor-code gate records approvals and runs a bound command in a disposable copy.
+    "untrusted_code_guard.py",
 )
 #: A script whose file name says it commits, deletes, reverts or unlinks something, or one of the known helpers above.
 _MUTATING_HELPER = re.compile(
@@ -1049,7 +1132,19 @@ _MUTATING_HELPERS = {
         " VERIFY_TIMEOUT_SEC) or fixed 360-second guard deadline; POSIX timeout cleanup kills the process group,"
         " while Windows kills only the direct child; command effects require the caller's execution approval"
     ),
+    "run_record.py": (
+        "writes its own run-record.json and resolve metadata under the caller-named run directory, "
+        "promotes role deliverables only inside the project's .temp/ or .reports/ tree or an initialized run directory, "
+        "and never pushes"
+    ),
     "symlink_with_guard.py": "removes only foundry-managed symlinks whose targets no longer exist",
+    "untrusted_code_guard.py": (
+        "contributor-code gate: scan only reads the repository and the named files; record writes only the --out"
+        " approval file the caller names outside the repository; run executes one command only against an approval"
+        " hash that record bound, inside a disposable snapshot under the strongest isolation tier the host proves"
+        " usable, and deletes only its own temporary work directories; never writes the reviewed checkout, its refs"
+        " or a remote"
+    ),
 }
 
 

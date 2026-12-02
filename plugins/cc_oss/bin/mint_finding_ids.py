@@ -239,10 +239,11 @@ def read_jsonl(path: Path) -> list[dict]:
         ValueError: The file is larger than ``_MAX_JSONL_BYTES``; a findings ledger is a few hundred rows, and the file
             is read whole.
     """
-    size = path.stat().st_size
-    if size > _MAX_JSONL_BYTES:
-        raise ValueError(f"{path} is {size} bytes, over the {_MAX_JSONL_BYTES}-byte cap")
-    lines = path.read_text(encoding="utf-8").splitlines()
+    with path.open("rb") as stream:
+        data = stream.read(_MAX_JSONL_BYTES + 1)
+    if len(data) > _MAX_JSONL_BYTES:
+        raise ValueError(f"{path} is over the {_MAX_JSONL_BYTES}-byte cap")
+    lines = data.decode("utf-8").split("\n")
     return [json.loads(line) for line in lines if line.strip()]
 
 
@@ -290,4 +291,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

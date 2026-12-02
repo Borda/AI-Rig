@@ -38,7 +38,8 @@ line back to its slug. ``--unknown <slug>`` prints the line for a cause the call
 detected itself (``codemap-not-installed``) without reading stdin.
 
 Structural-context record: ``--context-record <file>`` reads the record ``codemap-py context`` wrote for the reviewed
-head instead of stdin. An ``available`` or ``degraded`` record is tiered from its ``diff_impact`` answer, and every
+head instead of stdin. ``--expect-head`` requires the record to attest that exact full commit ID before tiering.
+An ``available`` or ``degraded`` record is tiered from its ``diff_impact`` answer, and every
 ``fn-blast`` query runs against that record's own index (``--index``/``--root``), never the invoking checkout's. A
 ``degraded`` record never yields ``LIGHT``. An ``unavailable`` record prints the unknown-impact line for its closed-set
 ``cause`` (the provider's slugs equal ``ImpactCause`` values); its text-search ``fallback`` never sets the tier. A
@@ -49,12 +50,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable
 from enum import Enum
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 #: Path segments marking a module as a leaf: code users look at, not code the product runs on.
 LEAF_SEGMENTS = frozenset(
@@ -94,6 +97,8 @@ MAX_INPUT_CHARS = 10 * 1024 * 1024
 FULL = "FULL"
 #: Verdict printed when every change stays in tests, leaf modules or private code without main-path callers.
 LIGHT = "LIGHT"
+
+_FULL_HEAD_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 BlastFn = Callable[[str], "dict | None"]
 
@@ -319,10 +324,13 @@ def run_fn_blast(qname: str, index_args: tuple[str, ...] = ()) -> dict | None:
     # qname derives from PR file names: a leading "-" would parse as a codemap-py option; unknown impact reads as FULL
     if qname.startswith("-") or any(ch.isspace() or ord(ch) < 32 for ch in qname):
         return None
+    # Codemap accepts an external per-head file only when its index resolver selects that same file.
+    env = os.environ | {"CODEMAP_INDEX_DIR": str(Path(index_args[1]).parent)} if index_args else None
     try:
         proc = subprocess.run(  # noqa: S603 - argv list, no shell
             [exe, "query", *index_args, "--timeout", "8", "fn-blast", qname],
             capture_output=True,
+            env=env,
             timeout=30,
             check=False,
         )
@@ -339,7 +347,7 @@ def run_fn_blast(qname: str, index_args: tuple[str, ...] = ()) -> dict | None:
 
 def _blast_callers(answer: object) -> list | None:
     """Read the caller list from a successful answer, including a confirmed empty list."""
-    if not isinstance(answer, dict) or "error" in answer:
+    if not isinstance(answer, dict) or _index_problem(answer):
         return None
     callers = answer.get("blast_radius")
     return callers if isinstance(callers, list) else None
@@ -370,11 +378,19 @@ def _symbol_verdict(qname: str, module_path: str, blast: BlastFn) -> str | None:
         if not isinstance(caller, dict):
             return unknown(ImpactCause.FN_BLAST_FAILED, qname)
         name, path = caller.get("caller"), _entry_path(caller)
-        if not isinstance(name, str) or not name.strip() or path is None:
+        if path is None or not _qualified_caller(name):
             return unknown(ImpactCause.FN_BLAST_FAILED, qname)
         if main_caller is None and is_main_path(name, path):
             main_caller = name
     return f"{qname} reached from main path via {main_caller}" if main_caller is not None else None
+
+
+def _qualified_caller(name: object) -> bool:
+    """Require both the module and symbol in a provider caller qname."""
+    if not isinstance(name, str):
+        return False
+    module, separator, symbol = name.partition("::")
+    return bool(separator and module.strip() and symbol.strip() and "::" not in symbol)
 
 
 def _module_verdict(module: dict, blast: BlastFn, budget: list[int]) -> str | None:
@@ -382,8 +398,8 @@ def _module_verdict(module: dict, blast: BlastFn, budget: list[int]) -> str | No
     path = _entry_path(module)
     if path is None:
         return unknown(ImpactCause.MODULE_WITHOUT_PATH)
-    count = module.get("rdep_count", 0)
-    symbols = module.get("changed_symbols", [])
+    count = module.get("rdep_count")
+    symbols = module.get("changed_symbols")
     if type(count) is not int or count < 0 or not _string_list(symbols):
         return unknown(ImpactCause.BAD_ENTRY)
     if is_execution_module(path):
@@ -419,20 +435,22 @@ def _index_problem(diff_impact: dict) -> str | None:
         'impact unknown: index stale'
         >>> _index_problem({"error": "index_busy"})
         'impact unknown: diff-impact query failed index_busy'
-        >>> _index_problem({"index": {"stale": False, "root_mismatch": False}}) is None
+        >>> _index_problem({"index": {"stale": False, "root_mismatch": False, "query_complete": True}}) is None
         True
     """
     if "error" in diff_impact:
         return unknown(ImpactCause.QUERY_FAILED, str(diff_impact.get("error"))[:80])
     index = diff_impact.get("index", {})
     if not isinstance(index, dict) or any(
-        type(index.get(flag, False)) is not bool for flag in ("stale", "root_mismatch")
+        type(index[flag]) is not bool for flag in ("stale", "root_mismatch", "query_complete") if flag in index
     ):
         return unknown(ImpactCause.UNREADABLE_OUTPUT)
     if index.get("stale"):
         return unknown(ImpactCause.INDEX_STALE)
     if index.get("root_mismatch"):
         return unknown(ImpactCause.INDEX_ROOT_MISMATCH)
+    if index.get("query_complete") is not True:
+        return unknown(ImpactCause.QUERY_FAILED, "incomplete structural coverage")
     return None
 
 
@@ -459,12 +477,14 @@ def classify(diff_impact: object, blast: BlastFn = run_fn_blast) -> tuple[str, s
         else ``("LIGHT", reason)``.
 
     Examples:
-        >>> no_callers = lambda q: {"blast_radius": []}
-        >>> classify({"changed_modules": [{"path": "src/pkg/core.py", "changed_symbols": ["pkg.core::_prep"]}]},
-        ...          lambda q: {"blast_radius": [{"caller": "pkg.core::run", "path": "src/pkg/core.py"}]})
+        >>> complete = {"index": {"query_complete": True}}
+        >>> no_callers = lambda q: {"blast_radius": [], **complete}
+        >>> core = {"path": "src/pkg/core.py", "rdep_count": 0, "changed_symbols": ["pkg.core::_prep"]}
+        >>> main_caller = {"caller": "pkg.core::run", "path": core["path"]}
+        >>> classify({"changed_modules": [core], **complete}, lambda q: {"blast_radius": [main_caller], **complete})
         ('FULL', 'pkg.core::_prep reached from main path via pkg.core::run')
-        >>> classify({"changed_modules": [{"path": "src/pkg/viz/draw.py", "changed_symbols": ["pkg.viz.draw::box"]}]},
-        ...          no_callers)
+        >>> viz = {"path": "src/pkg/viz/draw.py", "rdep_count": 0, "changed_symbols": ["pkg.viz.draw::box"]}
+        >>> classify({"changed_modules": [viz], **complete}, no_callers)
         ('LIGHT', 'all changes stay in tests, leaf modules or private code without main-path callers')
         >>> classify("not a dict")
         ('FULL', 'impact unknown: unreadable diff-impact output')
@@ -501,17 +521,25 @@ def _one_line(text: object) -> str:
 
 
 def _context_blast(record: dict) -> BlastFn:
-    """Return a fn-blast callable pinned to the record's own index, or one that always fails when it names none.
+    """Return a fn-blast callable pinned to the validated record's own index.
 
     Querying the invoking checkout's index instead would tier a fresh head answer with callers from another index.
     """
+    index_args = ("--index", record["index"]["path"], "--root", record["root"], "--no-heal")
+    return lambda qname: run_fn_blast(qname, index_args)
+
+
+def _context_payload_problem(record: dict) -> str:
+    """Name missing provenance or coverage before a context record can lower the tier."""
+    root = record.get("root")
     index = record.get("index")
     path = index.get("path") if isinstance(index, dict) else None
-    root = record.get("root")
-    if not isinstance(path, str) or not path or not isinstance(root, str) or not root:
-        return lambda _qname: None
-    index_args = ("--index", path, "--root", root, "--no-heal")
-    return lambda qname: run_fn_blast(qname, index_args)
+    if not isinstance(root, str) or not root.strip() or not isinstance(path, str) or not path.strip():
+        return "structural context root or index.path missing or invalid"
+    diff = record.get("diff_impact")
+    if not isinstance(diff, dict) or not isinstance(diff.get("unmapped_files"), list):
+        return "structural context diff_impact.unmapped_files missing or invalid"
+    return ""
 
 
 def _context_unknown(record: dict) -> str:
@@ -532,12 +560,15 @@ def _context_unknown(record: dict) -> str:
         return unknown(ImpactCause.QUERY_FAILED, _one_line(f"unrecognised cause {cause}"))
 
 
-def classify_context(record: object, blast: BlastFn | None = None) -> tuple[str, str]:
+def classify_context(
+    record: object, blast: BlastFn | None = None, *, expected_head: str | None = None
+) -> tuple[str, str]:
     """Return ``(tier, reason)`` for a ``codemap-py context`` record.
 
     Args:
         record: parsed structural-context record (schema ``codemap-py.structural-context``).
         blast: fn-blast callable; default queries the record's own index.
+        expected_head: Full reviewed commit ID when the caller requires head-bound evidence.
 
     Returns:
         ``classify`` of the record's ``diff_impact`` for an ``available`` record; the same for ``degraded``, except
@@ -550,9 +581,11 @@ def classify_context(record: object, blast: BlastFn | None = None) -> tuple[str,
         ('FULL', 'impact unknown: index stale')
         >>> classify_context({"schema": CONTEXT_SCHEMA, "status": "not-applicable", "cause": "non-python-scope"})
         ('FULL', 'no Python file in the diff; structural impact not applicable')
-        >>> viz = {"changed_modules": [{"path": "src/pkg/viz/draw.py", "changed_symbols": ["pkg.viz.draw::box"]}]}
-        >>> rec = {"schema": CONTEXT_SCHEMA, "status": "degraded", "diff_impact": viz, "degraded_reasons": ["deleted"]}
-        >>> classify_context(rec, lambda q: {"blast_radius": []})
+        >>> viz = {"changed_modules": [{"path": "src/pkg/viz/draw.py", "rdep_count": 0, "changed_symbols": []}],
+        ...        "index": {"query_complete": True}, "unmapped_files": []}
+        >>> rec = {"schema": CONTEXT_SCHEMA, "status": "degraded", "diff_impact": viz, "degraded_reasons": ["deleted"],
+        ...        "root": "/work", "index": {"path": "/index"}}
+        >>> classify_context(rec)
         ('FULL', 'degraded structural answer: deleted')
     """
     if not isinstance(record, dict) or record.get("schema") != CONTEXT_SCHEMA:
@@ -562,12 +595,33 @@ def classify_context(record: object, blast: BlastFn | None = None) -> tuple[str,
         return FULL, NOT_APPLICABLE_REASON
     if status == "unavailable":
         return FULL, _context_unknown(record)
-    reasons = record.get("degraded_reasons", [])
+    reasons = record.get("degraded_reasons")
     if status not in ("available", "degraded") or not _string_list(reasons):
         return FULL, unknown(ImpactCause.UNREADABLE_OUTPUT, "(structural context record)")
-    tier, reason = classify(record.get("diff_impact"), blast or _context_blast(record))
+    if expected_head is not None and not _matches_expected_head(record, expected_head):
+        return FULL, unknown(ImpactCause.HEAD_MISMATCH)
+    if problem := _context_payload_problem(record):
+        return FULL, unknown(ImpactCause.UNREADABLE_OUTPUT, problem)
+    return _classify_context_impact(record, status, reasons, blast)
+
+
+def _matches_expected_head(record: dict, expected_head: str) -> bool:
+    """Match both recorded head fields to a full commit ID from the caller."""
+    return (
+        bool(_FULL_HEAD_RE.fullmatch(expected_head))
+        and record.get("head") == record.get("expected_head") == expected_head
+    )
+
+
+def _classify_context_impact(record: dict, status: str, reasons: list[str], blast: BlastFn | None) -> tuple[str, str]:
+    """Classify a validated context payload with the provider's completeness and degradation rules."""
+    if status == "available" and (reasons or record.get("query_complete") is not True):
+        tier, reason = FULL, unknown(ImpactCause.QUERY_FAILED, "incomplete structural context")
+    else:
+        tier, reason = classify(record.get("diff_impact"), blast or _context_blast(record))
     if tier == LIGHT and status == "degraded":
-        return FULL, "degraded structural answer: " + (_one_line(reasons[0]) if reasons else "no reason recorded")
+        tier = FULL
+        reason = "degraded structural answer: " + (_one_line(reasons[0]) if reasons else "no reason recorded")
     return tier, reason
 
 
@@ -598,12 +652,15 @@ def main(argv: list[str]) -> int:
         metavar="FILE",
         help="tier from a codemap-py context record (its diff_impact and its own index) instead of stdin",
     )
+    parser.add_argument("--expect-head", help="require a context record verified against this full commit ID")
     args = parser.parse_args(argv)
+    if args.expect_head is not None and args.context_record is None:
+        parser.error("--expect-head requires --context-record")
     if args.unknown:
         print(f"{FULL} · {unknown(ImpactCause(args.unknown))}")
         return 0
     if args.context_record:
-        tier, reason = classify_context(_read_context_record(args.context_record))
+        tier, reason = classify_context(_read_context_record(args.context_record), expected_head=args.expect_head)
         print(f"{tier} · {reason}")
         return 0
     try:
@@ -629,4 +686,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main(sys.argv[1:]))

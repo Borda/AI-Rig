@@ -76,5 +76,5 @@ def write_transcript(tmp_path: Path, assistant_text: str) -> Path:
         {"type": "assistant", "message": {"content": [{"type": "text", "text": assistant_text}]}},
     ]
     transcript = tmp_path / "transcript.jsonl"
-    transcript.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    transcript.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8", newline="\n")
     return transcript

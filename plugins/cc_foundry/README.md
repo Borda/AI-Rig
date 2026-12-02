@@ -913,7 +913,7 @@ Generally not invoked directly. `/foundry:audit` spawns it in batches across all
 - For a security filter it reviews the filter logic first, runs the open-ended bypass search through its Codex cross-check, checks Codex's candidates (and any generator the caller supplies) against the filter's own functions, and counts the reproduced ones in its own findings.
   - It also delivers a coverage table built from the filtered language's own grammar (every construct class against every reader that judges it: admitted by spec, refused or unmodeled).
   - It never writes bypass candidates itself, and `--no-codex` does not apply to such a review.
-- Each finding is named after the invariant it breaks, so a new route to a known gap counts as a repeat. A search that could not run returns `status: blocked` with its reason, never a clean verdict. The Codex Cross-Check section is always present, stating a skip or failure rather than omitting it.
+- Each finding is named after the invariant it breaks, so a new route to a known gap counts as a repeat. Each new, reopened or re-tiered open finding also carries three entries: `found` (what is wrong), `evidence` (file, line or command output) and `why` (the consequence); nitpicks render as `[file:line] — found — evidence — why — required change`. A search that could not run returns `status: blocked` with its reason, never a clean verdict. The Codex Cross-Check section is always present, stating a skip or failure rather than omitting it.
 - When its own Codex cross-check stops because the peer is out of credits (the bridge's incident file records fault `quota-exhausted`), challenger does not retry.
   - It adds `"codex_blocked": "quota"` to any envelope its caller asked for, and opens the Codex Cross-Check section with one fixed `⚠ codex-blocked:quota` line.
   - A successful cross-check opens that section with the fixed line `Codex cross-check completed.` before Codex's own output. Callers take the envelope key alone when an envelope came back, and otherwise read only the first line under the first Cross-Check heading outside a code block, so Codex output or a quoted example cannot fake the stop.
@@ -1127,7 +1127,9 @@ Session-end artifact cleanup preserves files when Git cannot reliably enumerate 
 | [`task-log.js`](hooks/task-log.js)                             | Agent/task tracking, timings log, compaction logging, skill-contract preservation, stale worktree sweep                      |
 | [`teammate-quality.js`](hooks/teammate-quality.js)             | TaskCompleted/TeammateIdle teammate output quality gate                                                                      |
 | [`write-guard.js`](hooks/write-guard.js)                       | Asks before writing untracked `CLAUDE.md`/`AGENTS.md`, `.claude/settings*.json`, `.pre-commit-config.yaml`, `pyproject.toml` |
-| [`lib/approval-grants.js`](hooks/lib/approval-grants.js)       | Approval-record scope table, store and single-use spend shared by the guards                                                 |
+| [`lib/approval-store.js`](hooks/lib/approval-store.js)         | The one module hooks ask about approvals: `covers(action)` binds and spends a token; only it loads the record backend        |
+| [`lib/command-classifier.js`](hooks/lib/command-classifier.js) | One parser the guards share: push, force and dry-run of a git invocation, approval scope of a gh invocation                  |
+| [`lib/approval-grants.js`](hooks/lib/approval-grants.js)       | Record backend behind the store: scope table, record files, transcript proof, writer and self-grant guard                    |
 | [`lib/audit-log.js`](hooks/lib/audit-log.js)                   | Append-only audit record writer used by `allow-dispatch.js` and `audit-close.js`                                             |
 | [`lib/shell-git.js`](hooks/lib/shell-git.js)                   | Quote-aware shell lexer used by the git and `gh` guards                                                                      |
 
@@ -1192,9 +1194,9 @@ The blueprint and sentinel classifiers treat command-table names inside fixed or
 - `RIG_AUDIT=0` disables audit writing without changing any permission decision.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" verify
-python "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" prune --older-than 30 --dry-run
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" verify
+python -I "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" prune --older-than 30 --dry-run
 ```
 
 - `verify` exits 1 only when a record's own hash fails to verify; torn framing from concurrent appends and every classification are warnings. `record_hash` detects a record that changed after it was written — it is not tamper-evidence, because the same user owns the log, the hooks and the checker.
@@ -1254,7 +1256,7 @@ New agent or skill: use `/foundry:manage create` — handles scaffolding and REA
 
 Review and evidence expectations in the shipped `rules/quality-gates.md`:
 
-- Before `bridge:implement`, provide the exact finding, target paths, evidence, permitted edits, result, stop condition and proof command.
+- Before `bridge:implement`, provide the exact finding, target paths, evidence, reuse inventory, permitted edits, result, stop condition and proof command.
 
   - A dirty tree blocks delegation unless the invoking skill explicitly documents a combined-change exception with bounded owned paths, a recorded starting snapshot, combined-diff review and proof commands; only that invocation may use the exception.
   - The parent reads the full returned diff and runs the proof before committing; the bridge never commits.

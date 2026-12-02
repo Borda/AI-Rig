@@ -23,7 +23,10 @@ Run ``chunk_diff.py plan --repository <root> --out <new-directory> --goal <goal>
 For a continuation, pass ``--caller-run``, that run's ``loop-ledger.json`` via ``--prior-ledger``, and
 ``--prior-coverage`` with one source-path and assigned-review entry per final-round signature. The planner pins a copy
 of the ledger header and its ``loop-rounds.jsonl`` round log, records their ``ledger_digest``, and checks that digest
-against the declared caller run on each check. This does not authenticate the
+against the declared caller run on each check. A schema-3 caller header's relative prior link only resolves from the
+caller run, so the caller ledger is read once there through ``read_ledger``: its digest must match before the link is
+followed, the pinned copy is written from the validated bytes, and findings carried unchanged from its own prior keep
+omitting their entries only when the caller run's evidence declares that continuation. This does not authenticate the
 historical reviewer after the original source changes. It appends the block
 to the specification so every reviewer receives the earlier counterexamples.
 Run ``chunk_diff.py check --manifest <out>/chunks.json`` before dispatch and final acceptance; replan after edits.
@@ -56,6 +59,7 @@ from __future__ import annotations
 import argparse
 import errno
 import hashlib
+import importlib.util
 import itertools
 import json
 import os
@@ -63,12 +67,21 @@ import re
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
 
 # A source file cannot contain a bytecode cache directory.
 sys.pycache_prefix = str(Path(__file__).resolve())
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
-from adversarial_loop import ledger_digest, load_ledger, rounds_path, validate_ledger  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from adversarial_loop import (  # noqa: E402
+    LoadedLedger,
+    ledger_digest,
+    read_bounded_file,
+    read_ledger,
+    rounds_path,
+    validate_ledger,
+)
 from collect_diff import (  # noqa: E402
     canonical_diff_arguments,
     canonical_diff_environment,
@@ -84,6 +97,8 @@ DEFAULT_BUDGET_BYTES = 1_000_000
 MAX_FILES = 10_000
 #: Leave room for Git's fixed arguments and Windows command-line quoting.
 MAX_PATH_ARG_BYTES = 24_000
+
+_ChildSnapshot = tuple[dict[str, Any], dict[str, Any]]
 
 
 def _git(repository: Path, *arguments: str) -> bytes:
@@ -227,11 +242,62 @@ def _artifact(root: Path, raw: object) -> Path:
 
 def _prior_ledger_artifact(root: Path, raw: object) -> Path:
     """Resolve a pinned prior ledger header whose sibling round log must also stay inside the run."""
-    header = _artifact(root, raw)
+    _artifact(root, raw)
     if not isinstance(raw, str):
         raise TypeError(f"raw must be str, got {type(raw).__name__}")
     _artifact(root, rounds_path(Path(raw)).as_posix())
-    return header
+    return root / raw
+
+
+def _caller_ledger(manifest: dict[str, object]) -> LoadedLedger:
+    """Read the declared caller run's ledger once and require it to match the digest pinned in the manifest.
+
+    The caller's prior link is honoured only for the continuation the caller run's own evidence origin declares, and
+    the caller's digest is compared with the manifest digest before that link is followed.
+
+    Raises:
+        ValueError: ``caller-ledger-unavailable`` when the header is missing, unreadable or a link, or its round log
+            is a link; ``caller-ledger-changed`` when its digest differs from the manifest digest; or a refusal of its
+            prior link, including ``prior-link-without-continuation``.
+    """
+    caller_run = Path(manifest["origin"]["caller_run"])
+    caller_ledger = caller_run / "loop-ledger.json"
+    try:
+        expected = manifest["prior_findings"]["ledger_sha256"]
+        return read_ledger(
+            caller_ledger,
+            expected_digest=expected,
+            strict=True,
+        )
+    except OSError as error:
+        raise ValueError("caller-ledger-unavailable") from error
+    except ValueError as error:
+        if str(error) == "ledger-digest-mismatch":
+            raise ValueError("caller-ledger-changed") from error
+        raise
+
+
+def _pinned_prior_ledger(root: Path, manifest: dict[str, object]) -> dict[str, object]:
+    """Load and validate the pinned prior ledger through the caller run it was copied from.
+
+    The pinned copy keeps the caller header's bytes, including a schema-3 prior link that is relative to the caller run,
+    so that link only resolves from there. The caller files are read once; their digest must match the pinned copy
+    before the link is followed, and the ledger is validated against the prior findings of that same read.
+
+    Raises:
+        ValueError: ``caller-ledger-unavailable`` or ``caller-ledger-changed`` when the caller ledger no longer matches
+            the copy, a refusal of its prior link, or ``prior-ledger-invalid`` when it does not validate or has no
+            completed round.
+    """
+    prior = manifest["prior_findings"]
+    pinned = _prior_ledger_artifact(root, prior["ledger_path"])
+    if ledger_digest(pinned, anchor=root.resolve()) != prior["ledger_sha256"]:
+        raise ValueError("prior-ledger-changed")
+    loaded = _caller_ledger(manifest)
+    ledger = loaded.payload
+    if not isinstance(ledger, dict) or validate_ledger(ledger, loaded.prior) or not ledger["rounds"]:
+        raise ValueError("prior-ledger-invalid")
+    return ledger
 
 
 def _literal_source_path(value: object) -> bool:
@@ -541,12 +607,21 @@ def plan(
         raise ValueError("prior-ledger-required-for-continuation")
     if prior_ledger is not None and caller_run is None:
         raise ValueError("caller-run-required-for-prior-ledger")
-    if caller_run is not None:
+    loaded_prior = None
+    if caller_run is not None and prior_ledger is not None:
         caller_run = caller_run.resolve()
-    if caller_run is not None and prior_ledger.resolve() != (caller_run / "loop-ledger.json").resolve():
-        raise ValueError("prior-ledger-caller-run-mismatch")
-    prior = load_ledger(prior_ledger) if prior_ledger is not None else None
-    if prior is not None and (validate_ledger(prior) or not prior["rounds"]):
+        caller_ledger = caller_run / "loop-ledger.json"
+        if prior_ledger.resolve() != caller_ledger.resolve():
+            raise ValueError("prior-ledger-caller-run-mismatch")
+        # Pin the bytes from a strict read so an unusable caller ledger is refused before writing any outputs.
+        try:
+            loaded_prior = read_ledger(caller_ledger, strict=True)
+        except OSError as error:
+            raise ValueError("caller-ledger-unavailable") from error
+    prior = loaded_prior.payload if loaded_prior is not None else None
+    if loaded_prior is not None and (
+        not isinstance(prior, dict) or validate_ledger(prior, loaded_prior.prior) or not prior["rounds"]
+    ):
         raise ValueError("prior-ledger-invalid")
     coverage = json.loads(prior_coverage.read_bytes()) if prior_coverage is not None else []
 
@@ -590,13 +665,13 @@ def plan(
 
     output.mkdir(parents=True, exist_ok=True)
     prior_digest = None
-    if prior_ledger is not None:
+    if loaded_prior is not None:
         pinned = output / "prior-loop-ledger.json"
-        pinned.write_bytes(prior_ledger.read_bytes())
-        if rounds_path(prior_ledger).is_file():
-            rounds_path(pinned).write_bytes(rounds_path(prior_ledger).read_bytes())
+        pinned.write_bytes(loaded_prior.header_bytes)
+        if loaded_prior.log_bytes is not None:
+            rounds_path(pinned).write_bytes(loaded_prior.log_bytes)
         prior_digest = ledger_digest(pinned)
-        if prior_digest != ledger_digest(prior_ledger):
+        if prior_digest != loaded_prior.digest:
             raise ValueError("prior-ledger-changed")
     chunks = []
     for index, paths in enumerate(groups, 1):
@@ -692,14 +767,13 @@ def _check_source_repositories(root: Path, manifest: dict[str, object]) -> None:
             raise ValueError("chunk-origin-repository-invalid")
 
 
-def check(
+def _checked_manifest(
     manifest_path: Path,
-    results_path: Path | None = None,
     *,
     allow_draft: bool = False,
     repository: Path | None = None,
-) -> dict[str, object] | None:
-    """Reject stale chunk evidence and summarize validated result references when supplied."""
+) -> tuple[Path, dict[str, object], bytes, dict[str, object] | None]:
+    """Reject stale manifest evidence and retain its exact bytes and validated prior ledger."""
     root = manifest_path.resolve().parent
     manifest_bytes = manifest_path.read_bytes()
     manifest = json.loads(manifest_bytes)
@@ -921,20 +995,10 @@ def check(
                 raise ValueError("chunk-origin-supporting-source-changed")
         elif "origin_supporting_snapshot_path" in manifest:
             raise ValueError("chunk-origin-supporting-source-invalid")
-    _check_prior_manifest(root, manifest)
-    if manifest["origin"]["kind"] == "continuation":
-        caller_ledger = Path(manifest["origin"]["caller_run"]) / "loop-ledger.json"
-        try:
-            if caller_ledger.is_symlink() or not caller_ledger.is_file() or rounds_path(caller_ledger).is_symlink():
-                raise ValueError("caller-ledger-unavailable")
-            caller_digest = ledger_digest(caller_ledger)
-        except (OSError, ValueError) as error:
-            raise ValueError("caller-ledger-unavailable") from error
-        copied = _prior_ledger_artifact(root, manifest["prior_findings"]["ledger_path"])
-        if caller_digest != ledger_digest(copied):
-            raise ValueError("caller-ledger-changed")
+    # A continuation always pins a prior ledger, so this also rechecks the declared caller ledger's bytes.
+    pinned_prior = _check_prior_manifest(root, manifest)
     if manifest.get("draft") is True and allow_draft:
-        return None
+        return root, manifest, manifest_bytes, pinned_prior
     if manifest["schema_version"] == 2:
         # Only a source-bound, first-run text profile can reach independent review; other routes keep their gates.
         if not manifest.get("diff_base_oid") or not manifest.get("origin_repository") or origin["kind"] != "first-run":
@@ -952,23 +1016,39 @@ def check(
             raise ValueError("scoped-unsupported-source-unreviewed")
         if any(unit["kind"] != "file" or unit["encoding"] != "utf-8" for unit in manifest["supporting_units"]):
             raise ValueError("scoped-supporting-source-unsupported")
-        if results_path is None:
-            return None
+    return root, manifest, manifest_bytes, pinned_prior
+
+
+def check(
+    manifest_path: Path,
+    results_path: Path | None = None,
+    *,
+    allow_draft: bool = False,
+    repository: Path | None = None,
+) -> dict[str, object] | None:
+    """Reject stale chunk evidence and summarize validated result references when supplied."""
+    root, manifest, manifest_bytes, pinned_prior = _checked_manifest(
+        manifest_path, allow_draft=allow_draft, repository=repository
+    )
+    if results_path is None or (manifest.get("draft") is True and allow_draft):
+        return None
+    if manifest["schema_version"] == 2:
         return _check_scoped_results(root, manifest, manifest_bytes, results_path)
-    if results_path is not None:
-        runs, results_digest = _check_results(root, manifest, results_path)
-        _check_prior_results(root, manifest, results_path)
-        return {
-            "schema_version": 1,
-            "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
-            "results_sha256": results_digest,
-            "runs": runs,
-        }
-    return None
+    runs, results_digest = _check_results(root, manifest, results_path, pinned_prior)
+    return {
+        "schema_version": 1,
+        "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "results_sha256": results_digest,
+        "runs": runs,
+    }
 
 
-def _check_prior_manifest(root: Path, manifest: dict[str, object]) -> None:
-    """Pin every earlier signature and its declared source and reviewer assignment."""
+def _check_prior_manifest(root: Path, manifest: dict[str, object]) -> dict[str, object] | None:
+    """Pin every earlier signature and its declared source and reviewer assignment.
+
+    Returns:
+        The pinned prior ledger, validated through the declared caller run, or ``None`` for a first run.
+    """
     prior = manifest["prior_findings"]
     if not isinstance(prior, dict) or set(prior) != {"ledger_path", "ledger_sha256", "coverage"}:
         raise ValueError("prior-coverage-invalid")
@@ -977,13 +1057,8 @@ def _check_prior_manifest(root: Path, manifest: dict[str, object]) -> None:
     if ledger_path is None:
         if prior["ledger_sha256"] is not None or coverage != []:
             raise ValueError("prior-coverage-invalid")
-        return
-    ledger_file = _prior_ledger_artifact(root, ledger_path)
-    if ledger_digest(ledger_file) != prior["ledger_sha256"]:
-        raise ValueError("prior-ledger-changed")
-    ledger = load_ledger(ledger_file)
-    if validate_ledger(ledger) or not ledger["rounds"]:
-        raise ValueError("prior-ledger-invalid")
+        return None
+    ledger = _pinned_prior_ledger(root, manifest)
     signatures = {finding["signature"] for finding in ledger["rounds"][-1]["findings"]}
     if not isinstance(coverage, list) or len(coverage) != len(signatures):
         raise ValueError("prior-coverage-invalid")
@@ -1015,18 +1090,35 @@ def _check_prior_manifest(root: Path, manifest: dict[str, object]) -> None:
         seen.add(signature)
     if not manifest["request"]["specification"].endswith("\n" + _prior_request_block(ledger, coverage)):
         raise ValueError("prior-request-block-missing")
+    return ledger
 
 
-def _check_prior_results(root: Path, manifest: dict[str, object], results_path: Path) -> None:
-    """Require the assigned current reviewer to assess each earlier signature."""
-    results = json.loads(results_path.read_bytes())
+def _check_prior_results(
+    root: Path,
+    manifest: dict[str, object],
+    results: dict[str, object] | Path,
+    prior: dict[str, object] | None,
+    snapshots: dict[str, _ChildSnapshot] | None = None,
+) -> None:
+    """Require the assigned current reviewer to assess each earlier signature.
+
+    ``prior`` is the pinned ledger ``check`` already validated through the caller run, or ``None`` for a first run. It
+    is required: loading the pinned copy where it lies would resolve its schema-3 prior link from the wrong directory.
+
+    Raises:
+        ValueError: ``prior-ledger-invalid`` when the manifest pins a prior ledger but none was supplied, and the first
+            reviewer assignment that has not assessed its earlier signature.
+    """
     prior_path = manifest["prior_findings"]["ledger_path"]
     if prior_path is None:
         return
-    prior = load_ledger(_prior_ledger_artifact(root, prior_path))
+    if prior is None:
+        raise ValueError("prior-ledger-invalid")
+    if isinstance(results, Path):
+        results = json.loads(results.read_bytes())
     expected = {finding["signature"]: finding for finding in prior["rounds"][-1]["findings"]}
     for item in manifest["prior_findings"]["coverage"]:
-        issue = _prior_result_issue(root, results, item, expected[item["signature"]])
+        issue = _prior_result_issue(root, results, item, expected[item["signature"]], snapshots)
         if issue is not None:
             raise ValueError(f"{issue}:{item['signature']}")
 
@@ -1036,6 +1128,7 @@ def _prior_result_issue(
     results: dict[str, object],
     item: dict[str, object],
     expected: dict[str, object],
+    snapshots: dict[str, _ChildSnapshot] | None = None,
     *,
     require_current_review: bool = False,
 ) -> str | None:
@@ -1048,21 +1141,19 @@ def _prior_result_issue(
     entry = entries[item["review_kind"]].get(tuple(item["chunk_ids"]))
     if entry is None or entry["result_path"] is None:
         return "prior-review-assignment-missing"
-    result_path = _artifact(root, entry["result_path"])
-    run = result_path.parent
-    evidence = json.loads((run / "loop-evidence.json").read_bytes())
-    visible: set[str] = set()
-    for source_path in (evidence.get("current_source_path"), evidence.get("current_supporting_source_path")):
-        if source_path is None:
-            continue
-        snapshot = json.loads(_artifact(run, source_path).read_bytes())
-        visible.update(record["path"] for record in snapshot["files"])
-    if not set(item["source_paths"]).issubset(visible):
+    run = _artifact(root, entry["result_path"]).parent
+    if snapshots is None:
+        # Standalone probes have no earlier child validation to reuse.
+        evidence = json.loads(read_bounded_file(run / "loop-evidence.json"))
+    else:
+        evidence, ledger = snapshots[entry["result_path"]]
+    if not set(item["source_paths"]).issubset(_delivered_paths(run, evidence)):
         return "prior-source-coverage-incomplete"
-    ledger_path = run / "loop-ledger.json"
-    if not ledger_path.is_file():
-        return "prior-finding-not-resolved"
-    ledger = load_ledger(ledger_path)
+    if snapshots is None:
+        ledger_path = run / "loop-ledger.json"
+        if not ledger_path.is_file():
+            return "prior-finding-not-resolved"
+        ledger = read_ledger(ledger_path, origin=evidence.get("origin")).payload
     if not ledger["rounds"]:
         return "prior-finding-not-resolved"
     if require_current_review:
@@ -1099,10 +1190,7 @@ def _prior_result_issue(
 
 def check_stopped(manifest_path: Path, results_path: Path, *, repository: Path | None = None) -> dict[str, object]:
     """Summarize validated partial child results and the review slots still pending."""
-    check(manifest_path, repository=repository)
-    root = manifest_path.resolve().parent
-    manifest_bytes = manifest_path.read_bytes()
-    manifest = json.loads(manifest_bytes)
+    root, manifest, manifest_bytes, prior = _checked_manifest(manifest_path, repository=repository)
     results_bytes = results_path.read_bytes()
     results = json.loads(results_bytes)
     if (
@@ -1118,6 +1206,7 @@ def check_stopped(manifest_path: Path, results_path: Path, *, repository: Path |
     order = list(by_id)
     expected_pairs = list(itertools.combinations(order, 2))
     runs: list[dict[str, object]] = []
+    snapshots: dict[str, _ChildSnapshot] = {}
     result_refs: set[str] = set()
     supplied_chunks: set[str] = set()
     for entry in results["chunks"]:
@@ -1136,19 +1225,18 @@ def check_stopped(manifest_path: Path, results_path: Path, *, repository: Path |
         if result_ref in result_refs:
             raise ValueError("chunk-result-path-reused")
         result_refs.add(result_ref)
-        runs.append(
-            _check_clean_run(
-                root,
-                manifest["repository"],
-                chunk["scope_paths"],
-                _artifact(root, chunk["source_path"]).read_bytes(),
-                _artifact(root, chunk["diff_path"]).read_bytes(),
-                result_ref,
-                chunk["id"],
-                manifest["request"],
-                require_clean=False,
-            )
+        summary, snapshots[result_ref] = _check_clean_run(
+            root,
+            manifest["repository"],
+            chunk["scope_paths"],
+            _artifact(root, chunk["source_path"]).read_bytes(),
+            _artifact(root, chunk["diff_path"]).read_bytes(),
+            result_ref,
+            chunk["id"],
+            manifest["request"],
+            require_clean=False,
         )
+        runs.append(summary)
 
     reviewed_runs: dict[str, set[str]] = {}
     run_decisions: dict[str, list[dict[str, object]]] = {}
@@ -1221,33 +1309,30 @@ def check_stopped(manifest_path: Path, results_path: Path, *, repository: Path |
         result_refs.add(result_ref)
         paths = sorted(involved_paths)
         source, diff = _material(Path(manifest["repository"]), paths)
-        runs.append(
-            _check_clean_run(
-                root,
-                manifest["repository"],
-                paths,
-                source,
-                diff,
-                result_ref,
-                run_labels[result_ref],
-                manifest["request"],
-                run_decisions[result_ref],
-                require_clean=False,
-            )
+        summary, snapshots[result_ref] = _check_clean_run(
+            root,
+            manifest["repository"],
+            paths,
+            source,
+            diff,
+            result_ref,
+            run_labels[result_ref],
+            manifest["request"],
+            run_decisions[result_ref],
+            require_clean=False,
         )
+        runs.append(summary)
     if not runs:
         raise ValueError("chunk-stopped-results-empty")
     pending_chunks = [chunk_id for chunk_id in order if chunk_id not in supplied_chunks]
     pending_interactions = [list(pair) for pair in expected_pairs if pair not in supplied_pairs]
-    prior_path = manifest["prior_findings"]["ledger_path"]
     expected = {}
-    if prior_path is not None:
-        prior = load_ledger(_prior_ledger_artifact(root, prior_path))
+    if prior is not None:
         expected = {finding["signature"]: finding for finding in prior["rounds"][-1]["findings"]}
     pending_prior_signatures = [
         item["signature"]
         for item in manifest["prior_findings"]["coverage"]
-        if _prior_result_issue(root, results, item, expected[item["signature"]], require_current_review=True)
+        if _prior_result_issue(root, results, item, expected[item["signature"]], snapshots, require_current_review=True)
         is not None
     ]
     if not (
@@ -1271,7 +1356,9 @@ def check_stopped(manifest_path: Path, results_path: Path, *, repository: Path |
     }
 
 
-def _check_results(root: Path, manifest: dict[str, object], results_path: Path) -> tuple[list[dict[str, object]], str]:
+def _check_results(
+    root: Path, manifest: dict[str, object], results_path: Path, prior: dict[str, object] | None
+) -> tuple[list[dict[str, object]], str]:
     """Require clean chunks and return their ordered validated score references."""
     results_bytes = results_path.read_bytes()
     results = json.loads(results_bytes)
@@ -1355,35 +1442,36 @@ def _check_results(root: Path, manifest: dict[str, object], results_path: Path) 
         raise ValueError("chunk-result-path-reused")
 
     runs = []
+    snapshots: dict[str, _ChildSnapshot] = {}
     for chunk, entry in zip(chunks, results["chunks"], strict=True):
-        runs.append(
-            _check_clean_run(
-                root,
-                manifest["repository"],
-                chunk["scope_paths"],
-                _artifact(root, chunk["source_path"]).read_bytes(),
-                _artifact(root, chunk["diff_path"]).read_bytes(),
-                entry["result_path"],
-                chunk["id"],
-                manifest["request"],
-            )
+        result_ref = entry["result_path"]
+        summary, snapshots[result_ref] = _check_clean_run(
+            root,
+            manifest["repository"],
+            chunk["scope_paths"],
+            _artifact(root, chunk["source_path"]).read_bytes(),
+            _artifact(root, chunk["diff_path"]).read_bytes(),
+            result_ref,
+            chunk["id"],
+            manifest["request"],
         )
+        runs.append(summary)
     for result_ref, involved_paths in reviewed_runs.items():
         paths = sorted(involved_paths)
         source, diff = _material(Path(manifest["repository"]), paths)
-        runs.append(
-            _check_clean_run(
-                root,
-                manifest["repository"],
-                paths,
-                source,
-                diff,
-                result_ref,
-                run_labels[result_ref],
-                manifest["request"],
-                run_decisions[result_ref],
-            )
+        summary, snapshots[result_ref] = _check_clean_run(
+            root,
+            manifest["repository"],
+            paths,
+            source,
+            diff,
+            result_ref,
+            run_labels[result_ref],
+            manifest["request"],
+            run_decisions[result_ref],
         )
+        runs.append(summary)
+    _check_prior_results(root, manifest, results, prior, snapshots)
     return runs, hashlib.sha256(results_bytes).hexdigest()
 
 
@@ -1410,20 +1498,16 @@ def _scoped_audit_requirements(manifest: dict[str, object], audit: dict[str, obj
     return sorted([audit_requirement, *material], key=lambda item: item["id"])
 
 
-def _scoped_review_identities(root: Path, result_path: str) -> set[str]:
-    """Read every reviewer identity from an already authenticated child result."""
-    run = _artifact(root, result_path).parent
-    ledger = load_ledger(run / "loop-ledger.json")
+def _scoped_review_identities(ledger: dict[str, Any]) -> set[str]:
+    """Return every reviewer identity from the authenticated child ledger."""
     identities = [round_["reviewer"]["identity"] for round_ in ledger["rounds"]]
     if not identities or any(not isinstance(identity, str) or not identity.strip() for identity in identities):
         raise ValueError("scoped-reviewer-identity-invalid")
     return set(identities)
 
 
-def _scoped_delivered_paths(root: Path, result_path: str) -> set[str]:
-    """Return records from current snapshots bound by the child's evidence validator."""
-    run = _artifact(root, result_path).parent
-    evidence = json.loads((run / "loop-evidence.json").read_bytes())
+def _delivered_paths(run: Path, evidence: dict[str, Any]) -> set[str]:
+    """Return records from the current source snapshots named by authenticated child evidence."""
     visible = set()
     for field in ("current_source_path", "current_supporting_source_path"):
         source = evidence.get(field)
@@ -1485,7 +1569,6 @@ def _check_scoped_results(
     repository = Path(manifest["repository"])
     runs = []
     reviewers = {}
-    child_paths = {}
     for chunk, result in zip(chunks, results["chunks"], strict=True):
         path = result["result_path"]
         requirements = [
@@ -1493,25 +1576,23 @@ def _check_scoped_results(
             for assignment in manifest["interaction_assignments"]
             if assignment["chunk_id"] == chunk["id"]
         ]
-        runs.append(
-            _check_clean_run(
-                root,
-                manifest["repository"],
-                chunk["scope_paths"],
-                _artifact(root, chunk["source_path"]).read_bytes(),
-                _artifact(root, chunk["diff_path"]).read_bytes(),
-                path,
-                chunk["id"],
-                manifest["request"],
-                interaction_requirements=requirements,
-                expected_base=manifest.get("diff_base_oid"),
-            )
+        summary, (evidence, ledger) = _check_clean_run(
+            root,
+            manifest["repository"],
+            chunk["scope_paths"],
+            _artifact(root, chunk["source_path"]).read_bytes(),
+            _artifact(root, chunk["diff_path"]).read_bytes(),
+            path,
+            chunk["id"],
+            manifest["request"],
+            interaction_requirements=requirements,
+            expected_base=manifest.get("diff_base_oid"),
         )
-        delivered = _scoped_delivered_paths(root, path)
+        runs.append(summary)
+        delivered = _delivered_paths(_artifact(root, path).parent, evidence)
         if any(not set(requirement["source_paths"]).issubset(delivered) for requirement in requirements):
             raise ValueError(f"scoped-interaction-endpoint-missing:{chunk['id']}")
-        reviewers[chunk["id"]] = _scoped_review_identities(root, path)
-        child_paths[chunk["id"]] = path
+        reviewers[chunk["id"]] = _scoped_review_identities(ledger)
 
     for audit, result in zip(manifest["audit_assignments"], results["audits"], strict=True):
         audit_paths = sorted(
@@ -1520,45 +1601,26 @@ def _check_scoped_results(
         audit_source, audit_diff = _material(repository, audit_paths, manifest.get("diff_base_oid", "HEAD"))
         requirements = _scoped_audit_requirements(manifest, audit)
         path = result["result_path"]
-        runs.append(
-            _check_clean_run(
-                root,
-                manifest["repository"],
-                audit_paths,
-                audit_source,
-                audit_diff,
-                path,
-                audit["id"],
-                manifest["request"],
-                interaction_requirements=requirements,
-                expected_base=manifest.get("diff_base_oid"),
-            )
+        summary, (evidence, ledger) = _check_clean_run(
+            root,
+            manifest["repository"],
+            audit_paths,
+            audit_source,
+            audit_diff,
+            path,
+            audit["id"],
+            manifest["request"],
+            interaction_requirements=requirements,
+            expected_base=manifest.get("diff_base_oid"),
         )
-        delivered = _scoped_delivered_paths(root, path)
+        runs.append(summary)
+        delivered = _delivered_paths(_artifact(root, path).parent, evidence)
         if any(not set(requirement["source_paths"]).issubset(delivered) for requirement in requirements):
             raise ValueError(f"scoped-audit-endpoint-missing:{audit['id']}")
         audited_reviewers = set().union(*(reviewers[chunk_id] for chunk_id in audit["chunk_ids"]))
-        if _scoped_review_identities(root, path).intersection(audited_reviewers):
+        if _scoped_review_identities(ledger).intersection(audited_reviewers):
             raise ValueError("scoped-auditor-not-independent")
 
-    prior_path = manifest["prior_findings"]["ledger_path"]
-    if prior_path is not None:
-        prior = load_ledger(_prior_ledger_artifact(root, prior_path))
-        expected = {finding["signature"]: finding for finding in prior["rounds"][-1]["findings"]}
-        prior_map = {
-            "chunks": [{"id": key, "result_path": value} for key, value in child_paths.items()],
-            "interactions": [],
-            "groups": [],
-        }
-        for item in manifest["prior_findings"]["coverage"]:
-            if item["review_kind"] != "chunk":
-                key = "interactions" if item["review_kind"] == "interaction" else "groups"
-                prior_map[key].append(
-                    {"chunk_ids": item["chunk_ids"], "result_path": child_paths[item["chunk_ids"][0]]}
-                )
-            issue = _prior_result_issue(root, prior_map, item, expected[item["signature"]])
-            if issue is not None:
-                raise ValueError(f"{issue}:{item['signature']}")
     return {
         "schema_version": 2,
         "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
@@ -1566,6 +1628,47 @@ def _check_scoped_results(
         "runs": runs,
         "coverage_limit": "Independent source-aware review cannot prove every semantic interaction was discovered.",
     }
+
+
+def _validate_child_result(result_path: Path, result: dict[str, Any], evidence: dict[str, Any]) -> _ChildSnapshot:
+    """Run the ordinary artifact gate and return the evidence and ledger it authenticated."""
+    path = Path(__file__).resolve().parents[2] / "shared" / "validate-artifacts.py"
+    spec = importlib.util.spec_from_file_location("codex_rig_child_artifacts", path)
+    if spec is None or spec.loader is None:
+        raise ValueError("chunk-artifact-validator-unavailable")
+    validator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(validator)
+    validate_loop = validator._validate_adversarial_loop
+    snapshot = None
+
+    def retain_snapshot(validated_result: dict[str, Any], run: Path, gates: dict[str, Any], **options: Any) -> None:
+        """Keep the ordinary validation step and capture its authenticated snapshot in this validator instance."""
+        nonlocal snapshot
+        if validated_result != result:
+            raise ValueError("chunk-result-changed")
+        snapshot = validate_loop(validated_result, run, gates, loop_evidence=evidence, **options)
+
+    validator._validate_adversarial_loop = retain_snapshot
+    validator.validate("challenge-resolve", result_path.parent, result_path)
+    if snapshot is None:
+        raise ValueError("chunk-child-snapshot-missing")
+    retained_evidence, ledger = snapshot
+    return retained_evidence, ledger.payload
+
+
+def _check_child_artifacts(result_path: Path, result: dict[str, Any], evidence: dict[str, Any]) -> _ChildSnapshot:
+    """Keep the child artifact gate bounded and return its authenticated snapshot over the pipe."""
+    checked = subprocess.run(  # noqa: S603 - argv list, no shell
+        [sys.executable, "-I", str(Path(__file__).resolve()), "_validate-child", str(result_path)],
+        input=json.dumps((result, evidence)).encode("utf-8"),
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    if checked.returncode:
+        raise ValueError("chunk-child-artifacts-invalid")
+    retained_evidence, ledger = json.loads(checked.stdout)
+    return retained_evidence, ledger
 
 
 def _check_clean_run(
@@ -1582,8 +1685,8 @@ def _check_clean_run(
     require_clean: bool = True,
     interaction_requirements: list[dict[str, object]] | None = None,
     expected_base: str | None = None,
-) -> dict[str, object]:
-    """Bind one validated loop to its request and source, requiring clean when requested."""
+) -> tuple[dict[str, object], _ChildSnapshot]:
+    """Bind one validated loop to its request and source and return its summary and snapshot."""
     result_path = _artifact(root, result_ref)
     if result_path.name != "result.json":
         raise ValueError("chunk-result-path-invalid")
@@ -1612,7 +1715,7 @@ def _check_clean_run(
         or (require_clean and rounds[-1]["decision"] != "clean")
     ):
         raise ValueError(f"chunk-result-score-invalid:{label}")
-    evidence = json.loads((run / "loop-evidence.json").read_text(encoding="utf-8"))
+    evidence = json.loads(read_bounded_file(run / "loop-evidence.json").decode("utf-8"))
     if evidence.get("diff_base_oid") != expected_base:
         raise ValueError(f"chunk-result-diff-base-mismatch:{label}")
     if evidence.get("repository") != repository or evidence.get("scope_paths") != paths:
@@ -1651,28 +1754,14 @@ def _check_clean_run(
         raise ValueError(f"chunk-result-source-mismatch:{label}")
     if (run / "current.diff").read_bytes() != diff:
         raise ValueError(f"chunk-result-diff-mismatch:{label}")
-    validator = Path(__file__).resolve().parents[2] / "shared" / "validate-artifacts.py"
-    validated = subprocess.run(  # noqa: S603 - argv list, no shell
-        [
-            sys.executable,
-            str(validator),
-            "--skill",
-            "challenge-resolve",
-            "--out",
-            str(run),
-            "--result",
-            str(result_path),
-        ],
-        capture_output=True,
-        check=False,
-        timeout=60,
-    )
-    if validated.returncode:
-        raise ValueError(f"chunk-result-validation-failed:{label}")
+    try:
+        snapshot = _check_child_artifacts(result_path, result, evidence)
+    except ValueError as error:
+        raise ValueError(f"chunk-result-validation-failed:{label}") from error
     summary = {"result_path": result_ref, "scores": scores, "decision": rounds[-1]["decision"] if rounds else "not-run"}
     if not require_clean:
         summary["reason"] = loop["reason"]
-    return summary
+    return summary, snapshot
 
 
 def main() -> int:
@@ -1772,4 +1861,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    if len(sys.argv) == 3 and sys.argv[1] == "_validate-child":
+        result, evidence = json.load(sys.stdin.buffer)
+        print(json.dumps(_validate_child_result(Path(sys.argv[2]), result, evidence)))
+    else:
+        raise SystemExit(main())

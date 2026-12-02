@@ -54,9 +54,14 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from dev_run_dir import write_sentinel  # sibling bin/ script; atomic, link-safe sentinel writes
-from resolve_plugin_root import resolve as resolve_plugin_root
-from resolve_plugin_root import source_root
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from dev_run_dir import write_sentinel  # noqa: E402  # sibling bin/ script; atomic, link-safe sentinel writes
+from resolve_plugin_root import resolve as resolve_plugin_root  # noqa: E402
+from resolve_plugin_root import source_root  # noqa: E402
 
 #: Marketplace directory name under the Claude plugin cache in which installed plugin versions are searched.
 _MARKETPLACE = "borda-ai-rig"
@@ -225,7 +230,6 @@ def main(argv: list[str] | None = None) -> int:
     Returns 1 without output when only the working-directory tier is available and the working directory is not the
     develop source repository; 0 otherwise.
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     parser = argparse.ArgumentParser(
         prog="dev_shared_resolve",
         description="Resolve the develop plugin's own skills/_shared path.",
@@ -268,4 +272,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

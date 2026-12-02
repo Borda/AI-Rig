@@ -52,11 +52,11 @@ The first part of the Step 2 block parses and validates the retained options, cr
 ## Step 2: Run analyzers — clock time, then tokens/cost
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # timeout: 60000
 # --flags is mandatory for the helper; profile has no boolean flags. --keep-state: no eval; --inlined: profile keeps no compaction contract, so it clears none
-python "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags noop --value-flags since,session-id,top-n,pair-label,pair-side --keep-state profile --inlined -- "$ARGUMENTS" >/dev/null || exit $?
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags noop --value-flags since,session-id,top-n,pair-label,pair-side --keep-state profile --inlined -- "$ARGUMENTS" >/dev/null || exit $?
 IFS= read -r SINCE < "${TMPDIR:-/tmp}/profile-since-${CSID}" 2>/dev/null; SINCE="${SINCE:-24h}"
 IFS= read -r TOP_N < "${TMPDIR:-/tmp}/profile-top-n-${CSID}" 2>/dev/null; TOP_N="${TOP_N:-5}"
 IFS= read -r SESSION_ID < "${TMPDIR:-/tmp}/profile-session-id-${CSID}" 2>/dev/null || SESSION_ID=""
@@ -77,7 +77,7 @@ REPORT_DIR="$(mktemp -d ".reports/profile/$STAMP-XXXXXXXX")" || exit $?
   echo "PAIR_SIDE=$PAIR_SIDE"
 } | tee "${TMPDIR:-/tmp}/foundry-profile-state-${CSID}" || exit $?
 set --; [ -n "$SESSION_ID" ] && set -- --session-id "$SESSION_ID"
-python "$PLUGIN_ROOT/bin/timing_analyzer.py" \
+python -I "$PLUGIN_ROOT/bin/timing_analyzer.py" \
     --since "$SINCE" \
     --top-n "$TOP_N" \
     --output "$REPORT_DIR/report.md" \
@@ -93,12 +93,12 @@ echo "time_exit=$TIME_EXIT"
 ## Step 2b: Run analyzer — tokens/cost (best-effort, appended)
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # timeout: 60000
 while IFS== read -r K V; do case "$K" in REPORT_DIR) REPORT_DIR=$V;; SINCE) SINCE=$V;; SESSION_ID) SESSION_ID=$V;; TOP_N) TOP_N=$V;; esac; done < "${TMPDIR:-/tmp}/foundry-profile-state-${CSID}"
 set --; [ -n "$SESSION_ID" ] && set -- --session-id "$SESSION_ID"
-python "$PLUGIN_ROOT/bin/cost_analyzer.py" \
+python -I "$PLUGIN_ROOT/bin/cost_analyzer.py" \
     --since "$SINCE" \
     --top-n "$TOP_N" \
     --output "$REPORT_DIR/cost.md" \
@@ -119,12 +119,12 @@ Separate data source (transcripts under `~/.claude/projects/**`, not `timings.js
 ## Step 2c: Record a paired side (only with `--pair-label`)
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # timeout: 30000
 while IFS== read -r K V; do case "$K" in REPORT_DIR) REPORT_DIR=$V;; PAIR_LABEL) PAIR_LABEL=$V;; PAIR_SIDE) PAIR_SIDE=$V;; esac; done < "${TMPDIR:-/tmp}/foundry-profile-state-${CSID}"
 [ -n "$PAIR_LABEL" ] || { echo "pair=not-requested"; exit 0; }
-python "$PLUGIN_ROOT/bin/profile_pair.py" record --label="$PAIR_LABEL" --side "$PAIR_SIDE" --report "$REPORT_DIR" --append-to "$REPORT_DIR/report.md"
+python -I "$PLUGIN_ROOT/bin/profile_pair.py" record --label="$PAIR_LABEL" --side "$PAIR_SIDE" --report "$REPORT_DIR" --append-to "$REPORT_DIR/report.md"
 ```
 
 Runs after Step 2b, so available token and cost totals are paired too. `profile_pair.py` appends this run's side to `.notes/profile/pairs.jsonl` and writes a `## Paired measurement` section to `report.md` with the before and after values and relative change for each measured metric. The report gives a reason for each unmeasured metric. Each analyzer must count the same number of sessions on both sides. Window pairs require two distinct reports with ordered, nonoverlapping measurement intervals of equal length. Session pairs require distinct IDs and ordered, nonoverlapping observations for each analyzer. Record the before side first and choose `--since` broad enough to cover each session's complete timing span. Cost uses the whole session transcript. A pair failure is reported with the clock report. Skip this step without `--pair-label`.
@@ -173,7 +173,7 @@ Invoke `AskUserQuestion` (denied by `enforce-profile-header.js` until Step 2 has
 - **Cost window filtering**: `cost_analyzer.py` uses each transcript's own row `timestamp` field for `--since` cutoff (file mtime is only a cheap pre-filter to skip old files before parsing them), so window is as accurate as clock side's. Window mode prices only calls inside the window; a session that began earlier counts its in-window spend, while `--session-id` shows the whole session.
 - **Prices are public list rates**: `## Tokens & cost` dollar figures are proportional truth (useful for ranking, comparing), not a billing statement — effective plan rates may differ. Per-command `session $` also attributes a session's whole cost to every command it ran, so that column ranks, never sums.
 - **Cost section is best-effort**: `cost_analyzer.py` finds no transcripts in window (or no match for `--session-id`): exits 1, `## Tokens & cost` section simply omitted — clock report still ships.
-- **Savings and cost claims need a pair.** Use `(measured: <label>)` when a comparable pair shows a reduction in each quantity named in the claim, or `(unmeasured)` when evidence is unavailable. Wall time, observed compute time, tokens and dollars are checked independently. Use `(unmeasured)` for claims about percentiles or other statistics that paired totals cannot show. `python "$PLUGIN_ROOT/bin/profile_pair.py" check-claims <file> --section Unreleased` requires the exact `## Unreleased` heading.
+- **Savings and cost claims need a pair.** Use `(measured: <label>)` when a comparable pair shows a reduction in each quantity named in the claim, or `(unmeasured)` when evidence is unavailable. Wall time, observed compute time, tokens and dollars are checked independently. Use `(unmeasured)` for claims about percentiles or other statistics that paired totals cannot show. `python -I "$PLUGIN_ROOT/bin/profile_pair.py" check-claims <file> --section Unreleased` requires the exact `## Unreleased` heading.
 - **Read-only**: skill never edits source files. No commits, no pushes. With `--pair-label` it appends one row to `.notes/profile/pairs.jsonl`.
 
 </notes>

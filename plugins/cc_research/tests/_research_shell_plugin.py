@@ -23,7 +23,7 @@ def render_shell(body: str, root: Path, plugin: str) -> str:
         "sys.stdout.write(render_document(Path(sys.argv[2]).read_text(encoding='utf-8'), sys.argv[1]))"
     )
     bootstrap = (
-        'PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" '
+        'PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" '
         f"--plugin-name {plugin}) || exit $?; export PLUGIN_ROOT\n"
     )
     if "$PLUGIN_ROOT/bin/" in body and "PLUGIN_ROOT=$(" not in body:
@@ -31,13 +31,16 @@ def render_shell(body: str, root: Path, plugin: str) -> str:
     body = re.sub(r"\bpython\s*\(\s*\)\s*\{", "workflow_python() {", body)
     boundary = (
         "python() {\n"
-        f'  if [ "$1" = {resolver} ]; then\n'
+        f'  if [ "${{1-}}" = -I ] && [ "${{2-}}" = {resolver} ]; then\n'
+        "    shift\n"
         f'    [ "$#" -eq 3 ] && [ "$2" = --plugin-name ] && [ "$3" = {owner} ] || return 2\n'
         f"    printf '%s\\n' {selected}\n"
-        f'  elif [ "$1" = {renderer} ]; then\n'
+        f'  elif [ "${{1-}}" = -I ] && [ "${{2-}}" = {renderer} ]; then\n'
+        "    shift\n"
         '    [ "$#" -eq 2 ] || return 2\n'
         f'    {shlex.quote(Path(sys.executable).as_posix())} -c {shlex.quote(render_code)} {selected} "$2"\n'
         "  elif command -v workflow_python >/dev/null 2>&1; then\n"
+        '    if [ "${1-}" = -I ]; then shift; fi\n'
         '    workflow_python "$@"\n'
         '  else\n    command python "$@"\n  fi\n}\n'
     )

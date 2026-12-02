@@ -11,7 +11,7 @@
     "Return compact public envelope. `verdict`, `findings`, `files_touched`, `remaining`, and `blockers`"
   ],
   "claude-skills/status/SKILL.md": [
-    "Require one job identifier. Run `python \"${CLAUDE_PLUGIN_ROOT}/bin/bridge_call.py\" status --job-id"
+    "Require one job identifier. Run `python -I \"${CLAUDE_PLUGIN_ROOT}/bin/bridge_call.py\" status --job-id"
   ],
   "docs/operations.md": [
     "The Codex-facing MCP tools are the supported reverse entry point; do not invoke `claude --print`",

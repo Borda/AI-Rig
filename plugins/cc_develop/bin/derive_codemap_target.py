@@ -39,9 +39,16 @@ import os
 import re
 import shlex
 import sys
+from pathlib import Path
 from typing import Final
 
-from dev_run_dir import sentinel_path, write_atomic
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+
+from dev_run_dir import sentinel_path, write_atomic  # noqa: E402
 
 # A dotted Python-ish path, then `::`, then a bare function name. The module half allows
 # dots so `pkg.mod::fn` keeps `pkg.mod` together; the function half does not, so a trailing
@@ -146,4 +153,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main(sys.argv[1:]))

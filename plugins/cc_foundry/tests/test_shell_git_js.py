@@ -3479,3 +3479,133 @@ def test_inspection_deadline_counts_cpu_time_not_wall_time() -> None:
     )
     assert busy.returncode == 0, busy.stderr
     assert float(busy.stdout) >= 50
+
+
+_CONDITION_GUARDED_COMMAND = "gh pr merge 1"
+
+#: Text around a double-bracket test that a shell may run as separate commands.
+_CONDITION_NEIGHBOURS = [
+    pytest.param("[[ a ]] && {gh}", id="after-close"),
+    pytest.param("[[ a && b ]]; {gh}", id="joined-operands-then-separator"),
+    pytest.param("[[ -n x ]]\n{gh}", id="newline-after-close"),
+    pytest.param("[[ a &&\n b ]] && {gh}", id="newline-inside-condition"),
+    pytest.param("[[ ( a ) && ( b ) ]] && {gh}", id="grouped-operands"),
+    pytest.param("[[ a ) ]] ; {gh}", id="stray-close-paren"),
+    pytest.param("( [[ a ) ; {gh}", id="open-subshell-around-condition"),
+    pytest.param("[[ a ]] ||\n{gh}", id="operator-then-newline"),
+    pytest.param("[[ a ]] && [[ b ]] && {gh}", id="two-conditions"),
+    pytest.param("if [[ a && b ]]; then {gh}; fi", id="inside-if"),
+    pytest.param("! [[ a ]] && {gh}", id="negated"),
+    pytest.param("command [[ a || {gh} ]]", id="not-a-reserved-word"),
+    pytest.param("FOO=1 [[ a || {gh} ]]", id="after-assignment"),
+    pytest.param("echo [[ a && {gh}", id="argument-not-opener"),
+    pytest.param('[[ "]]" == x ]] && {gh}', id="quoted-closer"),
+    pytest.param("[[ $({gh}) ]]", id="inside-substitution"),
+]
+
+
+@_skip_node_unavailable
+@pytest.mark.parametrize("template", _CONDITION_NEIGHBOURS)
+def test_double_bracket_condition_never_hides_a_command(template: str) -> None:
+    """A command that follows or sits inside a double-bracket test is still read, or the whole line is refused."""
+    found = _invocations(template.format(gh=_CONDITION_GUARDED_COMMAND), "gh")
+    assert found is None or any(argv[:4] == ["gh", "pr", "merge", "1"] for argv in found)
+
+
+@_skip_node_unavailable
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param("[[ a \\]] && gh pr merge 1", id="escaped-closer"),
+        pytest.param("[[ a && gh pr merge 1", id="never-closed"),
+    ],
+)
+def test_unclosed_double_bracket_condition_fails_closed(command: str) -> None:
+    """A test that never closes marks the line unreadable, so no guard treats it as read."""
+    reading = _analyse(command)
+    assert reading.invocations is None or reading.unreadable
+
+
+#: Shapes where a shell runs the marker program but a test left open, grouped or hidden in arithmetic could swallow it.
+_CONDITION_HIDING_SHAPES = [
+    pytest.param('"$( [[ x == (a|b) ]]; probecmd x )"', id="alternation-group-in-quoted-substitution"),
+    pytest.param("[[ x == (a|b) ]]; probecmd x", id="alternation-group-then-separator"),
+    pytest.param("[[ x =~ ( a #) ]] && probecmd x", id="hash-in-regex-group"),
+    pytest.param("[[ x =~ ( a #) ]]\nprobecmd x", id="hash-in-regex-group-newline"),
+    pytest.param("[[ ((a) ) ]] && probecmd x # ))", id="doubled-paren-group"),
+    pytest.param("if [[ ((a) ) ]]; then probecmd x; fi # ))", id="doubled-paren-group-in-if"),
+    pytest.param("echo $((echo a) ; probecmd x ; (echo b)) ; echo ))", id="lone-paren-in-arithmetic"),
+    pytest.param("x=$((probecmd # ))\n) ); echo $x", id="hash-in-arithmetic-substitution"),
+    pytest.param("[[ x =~ ^a( #) ]] || probecmd x", id="hash-in-glued-regex-group"),
+    pytest.param("f() { [[ x =~ a( #) ]] || probecmd x; }; f", id="hash-in-glued-regex-group-in-function"),
+    pytest.param("[[ x =~ ( a <<E ) ]] || true\nprobecmd x\nE", id="heredoc-operator-in-regex-group"),
+    pytest.param("[[ x =~ a(<<E) ]] || true\nprobecmd x\nE", id="heredoc-operator-in-glued-regex-group"),
+    pytest.param("[[ -n a\nprobecmd x", id="open-across-newline"),
+    pytest.param("( [[ ( a ]] ) ; probecmd x", id="paren-after-close"),
+    pytest.param("echo $(( '((' ))\nprobecmd x\n: \"))))\"", id="single-quoted-parens-in-arithmetic"),
+    pytest.param('echo $(( "((" ))\nprobecmd x\n: "))))"', id="double-quoted-parens-in-arithmetic"),
+    pytest.param("x=$(( '((' ))\nprobecmd x\n: \"))))\"", id="quoted-parens-in-arithmetic-assignment"),
+    pytest.param('echo "$(( \'((\' ))"\nprobecmd x\n: "))))"', id="quoted-parens-in-quoted-arithmetic"),
+    pytest.param("(( '((' ))\nprobecmd x\n: \"))))\"", id="quoted-parens-in-arithmetic-command"),
+    pytest.param('echo $(( \\(( ))\nprobecmd x\n: "))))"', id="escaped-parens-in-arithmetic"),
+]
+
+#: Open or unbalanced tests that no shell accepts: the lexer must mark them, not read them as complete.
+_CONDITION_OPEN_AT_END = [
+    pytest.param("[[ -n a\nprobecmd x", id="open-across-newline"),
+    pytest.param("[[ -n a", id="open-at-end-of-input"),
+    pytest.param("[[ x =~ a(b", id="glued-group-never-closed"),
+    pytest.param("( [[ ( a ]] ) ; probecmd x", id="paren-after-close"),
+    pytest.param("[[ x =~ ( a #) ]] && probecmd x", id="hash-in-regex-group"),
+    pytest.param("time -p [[ x\nprobecmd x", id="open-after-time-option"),
+    pytest.param("(\nprobecmd x", id="subshell-never-closed"),
+    pytest.param("x=$((probecmd # ))\n) ); echo $x", id="hash-in-arithmetic-substitution"),
+    pytest.param("echo $(( '((' ))\nprobecmd x", id="single-quote-in-arithmetic"),
+    pytest.param('echo $(( "((" ))\nprobecmd x', id="double-quote-in-arithmetic"),
+    pytest.param("echo $(( \\(( ))\nprobecmd x", id="backslash-in-arithmetic"),
+    pytest.param("(( '((' ))\nprobecmd x", id="quote-in-arithmetic-command"),
+    pytest.param("echo $(( (1)# ))\nprobecmd x", id="hash-after-close-paren-in-arithmetic"),
+]
+
+#: Valid tests, groups and arithmetic the lexer keeps reading, with the marker program still surfaced.
+_CONDITION_READABLE_SHAPES = [
+    pytest.param("[[ x =~ ^a(b)$ ]] && probecmd x", id="glued-group-in-pattern"),
+    pytest.param("[[ $x =~ ^(a|b)$ ]] && probecmd x", id="alternation-in-glued-group"),
+    pytest.param("[[ x == (a|b) ]]; probecmd x", id="alternation-in-pattern-group"),
+    pytest.param('"$( [[ x == (a|b) ]]; probecmd x )"', id="alternation-in-quoted-substitution"),
+    pytest.param("a=([[); probecmd x", id="array-element-is-no-test"),
+    pytest.param("[[ ((a) || (b)) ]] && probecmd x", id="nested-groups"),
+    pytest.param("[[ -n a #c\n ]] && probecmd x", id="comment-outside-groups"),
+    pytest.param("echo $(( (1+2) * 3 )); probecmd x", id="arithmetic-substitution"),
+    pytest.param("(( x = (1+2) )); probecmd x", id="arithmetic-command"),
+]
+
+
+def _marker_seen(reading: Reading) -> bool:
+    """Return whether ``reading`` surfaced the marker program as a simple command."""
+    return any(argv[:1] == ["probecmd"] for argv in reading.invocations or [])
+
+
+@_skip_node_unavailable
+@pytest.mark.parametrize("command", _CONDITION_HIDING_SHAPES)
+def test_open_condition_or_arithmetic_never_hides_a_command(command: str) -> None:
+    """A command a shell runs after a test, group or arithmetic text is read, or the whole line is refused."""
+    reading = _analyse(command, "probecmd")
+    assert reading.invocations is None or reading.unreadable or _marker_seen(reading)
+
+
+@_skip_node_unavailable
+@pytest.mark.parametrize("command", _CONDITION_OPEN_AT_END)
+def test_condition_open_at_command_end_is_refused(command: str) -> None:
+    """A test still open or unbalanced where its command ends marks the line unreadable."""
+    reading = _analyse(command, "probecmd")
+    assert reading.invocations is None or reading.unreadable
+
+
+@_skip_node_unavailable
+@pytest.mark.parametrize("command", _CONDITION_READABLE_SHAPES)
+def test_valid_condition_groups_and_arithmetic_stay_readable(command: str) -> None:
+    """A valid test, nested group or arithmetic expression is read in full and the next command is surfaced."""
+    reading = _analyse(command, "probecmd")
+    assert not reading.unreadable
+    assert _marker_seen(reading)

@@ -50,6 +50,36 @@ _IMPLEMENT_BLOCKER_EQUIVALENTS = {
 }
 
 _REVIEW_VISIBLE_EQUIVALENTS = {
+    'echo "$codemap_available" > "${TMPDIR:-/tmp}/dev-review-codemap-available-${CSID}"': (
+        'codemap_available: ($available == "true")',
+        "--section scope --value-stdin || exit $?",
+    ),
+    'echo "$RUN_DIR" > "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}"': (
+        'printf \'%s\\n\' "$RUN_DIR" > "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}"',
+        "printf 'Review record: %s/run-record.json\\n' \"$RUN_DIR\"",
+    ),
+    '[ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; refusing to copy codemap context': (
+        "run-record-missing: no exact run directory",
+        'cp -- "$CODEMAP_CONTEXT_STAGE" "$RUN_DIR/codemap-context.md" || exit $?',
+    ),
+    'cp "${TMPDIR:-/tmp}/dev-review-codemap-context.md-${CSID}" "$RUN_DIR/codemap-context.md"': (
+        'cp -- "$CODEMAP_CONTEXT_STAGE" "$RUN_DIR/codemap-context.md" || exit $?',
+    ),
+    '[ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; refusing to write a root-relative': (
+        'check --run-dir "$RUN_DIR" --skill review || exit $?',
+        'CODEX_OUT="$RUN_DIR/codex.md"',
+    ),
+    'echo "$CODEX_OUT" > "${TMPDIR:-/tmp}/dev-review-codex-out-${CSID}"  # Step 6 re-reads — bash state': (
+        "printf 'CODEX_OUT=%s\\n' \"$CODEX_OUT\"",
+        "run-record-codex-outcome-missing",
+    ),
+    '[ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; refusing to write blind-solve': (
+        "run-record-matched-plan-missing",
+        "blind-solve input: $RUN_DIR/blind-solve-input.md",
+    ),
+    "**Codemap-py context preamble (substituted by orchestrator)**: rehydrate `IFS= read -r": (
+        "use `scope.codemap_available` from the checked record",
+    ),
     "Note: `bridge:review` is a foreground, read-only skill with no Write tool — it returns findings": (
         "with `--timeout-seconds 230`, `bridge:review` uses its synchronous foreground route",
         "Its Write tool is limited to its own scratch task file",
@@ -64,8 +94,8 @@ _REVIEW_VISIBLE_EQUIVALENTS = {
         "never match stems or free-text mentions.",
     ),
     'PLAN=""; for f in .plans/active/*.md; do [ -f "$f" ] || continue; for s in $STEMS; do grep -qi --': (
-        "Exactly one matching plan → use the Write tool to persist its resolved path",
-        'IFS= read -r PLAN < "${TMPDIR:-/tmp}/dev-review-plan-${CSID}"',
+        "Exactly one matching plan → record its resolved path under `matched-plan`",
+        '.decisions["matched-plan"].value.path',
     ),
     "echo \"blind-solve: skipped — no .plans/active/*.md mentions a changed module ($(printf '%s '": (
         'echo "blind-solve: skipped — no unambiguous .plans/active/*.md Affected files match"',
@@ -196,7 +226,7 @@ def _batch_gate_equivalents(skill: str) -> dict[str, tuple[str, ...]]:
     """Map the retired per-skill ``dev-batch-skill`` echo to the ``dev_batch_gate.py`` call that now writes it."""
     return {
         f'echo "{skill}" > "${{TMPDIR:-/tmp}}/dev-batch-skill-${{CSID}}"  # batch-mode.md\'s own fences read this': (
-            f'bin/dev_batch_gate.py" {skill}; then python "$PLUGIN_ROOT/bin/dev_load_shared.py" batch-mode.md; fi',
+            f'bin/dev_batch_gate.py" {skill}; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" batch-mode.md; fi',
             "writes dev-batch-skill",
         ),
     }
@@ -346,7 +376,7 @@ _VISIBLE_EQUIVALENTS = {
     },
     "skills/fix/SKILL.md": {
         'DIAG_FILE=$(python "$PLUGIN_ROOT/bin/diagnosis_parse.py" "$ARGUMENTS"': (
-            'DIAG_FILE=$(python "$PLUGIN_ROOT/bin/diagnosis_parse.py" "$ARGUMENT_BLOB"',
+            'DIAG_FILE=$(python -I "$PLUGIN_ROOT/bin/diagnosis_parse.py" "$ARGUMENT_BLOB"',
         ),
         **_IMPLEMENT_BLOCKER_EQUIVALENTS,
         "DERIVED_FN=$(grep -oE '[A-Za-z_][A-Za-z0-9_.]*::[A-Za-z_][A-Za-z0-9_]*' \"$DEV_DIR/checkpoint.md\"": (
@@ -375,7 +405,7 @@ _VISIBLE_EQUIVALENTS = {
             'echo "! Cannot run reproduction: TEST_PATH unresolved — resolve TEST_PATH from',
         ),
         'eval "$PYTEST_CMD --tb=long \\"\\$TEST_PATH\\" -v" >"${TMPDIR:-/tmp}/pytest-out.txt-${CSID}" 2>&1;': (
-            'python "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --tb=long "$TEST_PATH" -v >"${TMPDIR:-/tmp}/pytest-out.txt-${CSID}" 2>&1 PYTEST_EXIT=$?',
+            'python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --tb=long "$TEST_PATH" -v >"${TMPDIR:-/tmp}/pytest-out.txt-${CSID}" 2>&1 PYTEST_EXIT=$?',
         ),
         **_run_dir_persist_equivalents("fix"),
         **_FIX_GATE_EQUIVALENTS,
@@ -419,7 +449,8 @@ def test_head_visible_output_still_present(relative: str, marker: str) -> None:
     Every marker is one line of visible output the files produced at HEAD (progress, report headers, timeout marks);
     losing one silently removes a signal the user relied on, unless an equivalent line was recorded for it.
     """
-    equivalents = _VISIBLE_EQUIVALENTS.get(relative, {}).get(marker, (marker,))
+    expected = marker.replace('python "$PLUGIN_ROOT/bin/', 'python -I "$PLUGIN_ROOT/bin/')
+    equivalents = _VISIBLE_EQUIVALENTS.get(relative, {}).get(marker, (expected,))
     text = _read(relative)
     assert all(flat(equivalent) in text for equivalent in equivalents)
 

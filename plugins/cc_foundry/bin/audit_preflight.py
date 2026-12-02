@@ -52,7 +52,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from resolve_skill_subdir import resolve as resolve_subdir
+# Isolated Python omits the script directory; resolve siblings shipped with this CLI.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from resolve_skill_subdir import resolve as resolve_subdir  # noqa: E402
 
 #: How long a successful tool probe stays valid, in seconds.
 PREFLIGHT_TTL = 4 * 60 * 60
@@ -321,4 +326,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

@@ -431,6 +431,10 @@ Fix: drop `--semble` from saved invocations; codemap structural context (`--code
 
 **Existing-report guard.** Review and resolve use only released reports. A newer pending or refused publication is shown separately from the last usable review. Reusing a publication shows the original verdict, findings and confidence. An explicit resume continues the original pending run at its saved checkpoint. A direct report path can draft a reply from a validated publication, including a terminal premise rejection. If the PR moved, a reply names the reviewed commit and current unreviewed head. A fresh review reads all available pages of discussion, including inline comments, even on an unchanged commit.
 
+Resolve lifts a recorded rejection only after comparing two distinct full commit IDs. Its intake gate sends versioned reports with unmergeable findings to gap triage with a critical gap. A modern provider must attest the exact snapshot head before its structural record can lower review depth. Failed queries or explicitly incomplete coverage keep the full lineup.
+
+**Run record.** Each review run keeps its state in `<run-dir>/run-record.json` (scope, spawned and returned roles, decisions, publication), written at every state change. Run-record commands use the normal Bash permission flow. After a compaction, a failed spawn or a restart the run reads that record instead of inferring state from report text, branch names or conversation, and continues from it. An unusable record stops the run with one named reason: `run-record-missing`, `run-record-unreadable`, `run-record-version-unsupported`, `run-record-stale-head` (the PR head moved) or `run-record-wrong-skill`.
+
 ______________________________________________________________________
 
 <a id="oss-resolve"></a>
@@ -477,6 +481,8 @@ Apply review findings to codebase. Reads live PR comments, a saved review report
 - Evidenced later fixes complete their selected tasks without a new commit; unverified items remain pending obligations.
 - **Execution approvals are decided early and asked up front, last.** For a PR, the sandbox question for fork-PR code and the repository-hook question (when the PR changes hook inputs) are decided right after checkout and asked at the selection gate, after scope, commit mode, grouping, dispatch and push, so the rest of the run needs no one at the keyboard (`report` mode with a PR number asks them at the Step 8 prelude instead, because its selection gate comes before the checkout). One case asks again mid-run: when the base merge or later work touches a dependency manifest the guard refuses the first test as stale, and the PR-code question is asked once more at the then-current commit; a second refusal at the same commit is reported as tests not run. Before every merge commit resolve refreshes the hook approval it made itself; a hook approval you gave that no longer matches the merged files is dropped, the merge commits with hooks disabled and the report names it under Repository hooks. When the last gate call has no free slot they share one extra call right after it. Every answer, "Do not run" included, is recorded so a later pass never overrides it.
 - **A clean scan skips the question; resolve's runs stay in the sandbox.** If `code-safety.json` beside the report records the same head with risk `none`, this run's own scan of that head also finds nothing and the host has a usable sandbox, resolve binds the sandbox without asking. Resolve merges the base and edits files before it tests, so what runs is not the scanned head, and only `/oss:review`, which runs the scanned head itself, runs a clean scan without the sandbox. The final report's `PR code:` line says so, with the head. The scan is a static heuristic, so any finding, a moved head, a missing record or a host without a sandbox asks, with the sandbox as the first answer. When the base merge makes an earlier sandbox approval stale, a clean rescan of the merged commit renews it without asking again; an earlier unsandboxed answer, any finding or a host without a sandbox asks as before.
+
+**Run record.** Resolve keeps one durable state record per run, `<run-dir>/run-record.json` (scope, spawned and returned roles, decisions, publication, commit receipt), written at every state change. Run-record commands use the normal Bash permission flow. A resumed run restarts from it after a compaction, spawn failure or restart rather than from report text, branch names or conversation. If the record is missing, unreadable, of an unsupported version, for another skill or for a different PR head, the run stops and names the reason (`run-record-missing`, `-unreadable`, `-version-unsupported`, `-wrong-skill`, `-stale-head`).
 
 **How it works** — three phases:
 
@@ -967,9 +973,9 @@ Executable helper blocks resolve and export `PLUGIN_ROOT` before calling `python
 **Auto-allow audit log.** `allow-dispatch.js` and `audit-close.js` append one JSON line each per Bash call to `~/.claude/logs/audit/` (one file per session, plus `_no-session.jsonl` for calls without a session id). A record names the deciding plugin and hook, the effective decision and its lane, and both decision modules' verdicts. Command text is never written — only a digest. With several plugins installed each writes its own rows, so one call yields one row per plugin.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" verify
-python "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" prune --older-than 30 --dry-run
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" verify
+python -I "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" prune --older-than 30 --dry-run
 ```
 
 - `verify` exits 1 only when a record's own hash fails; torn framing from concurrent appends and every classification are warnings.

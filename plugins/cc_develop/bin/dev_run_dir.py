@@ -269,7 +269,6 @@ def main(argv: list[str] | None = None) -> int:
 
     No doctest — creates directories and touches sentinel files; covered by pytest.
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     parser = argparse.ArgumentParser(
         prog="dev_run_dir.py",
         description="Create a timestamped .developments/ run directory, optionally with a sentinel.",
@@ -316,4 +315,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

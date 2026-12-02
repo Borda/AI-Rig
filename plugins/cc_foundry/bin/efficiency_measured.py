@@ -94,8 +94,13 @@ from datetime import datetime, timezone
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
-import cost_analyzer as ca
-from _report_io import prepare_parent, write_report
+# Isolated Python omits the script directory; resolve siblings shipped with this CLI.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+import cost_analyzer as ca  # noqa: E402
+from _report_io import prepare_parent, write_report  # noqa: E402
 
 #: Gap between consecutive main-chain calls, in seconds, that counts as the session sitting idle.
 IDLE_GAP_S = 120
@@ -1398,4 +1403,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

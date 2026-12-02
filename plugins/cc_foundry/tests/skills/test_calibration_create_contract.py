@@ -284,7 +284,7 @@ def test_routing_loader_obeys_persisted_local_mode(
     (source / "routing-pipeline-prompt.md").write_text("source\n", encoding="utf-8")
     (tmp_path / "calibrate-state-contract/local-mode").write_text(f"{str(local_mode).lower()}\n", encoding="utf-8")
     routing_tree["CLAUDE_PLUGIN_ROOT"] = str(install)
-    script = _block("calibrate/modes/routing.md", 'python "')
+    script = _block("calibrate/modes/routing.md", 'python -I "')
     result = subprocess.run(
         ["bash", "-c", script], cwd=tmp_path, env=routing_tree, capture_output=True, text=True, timeout=10
     )

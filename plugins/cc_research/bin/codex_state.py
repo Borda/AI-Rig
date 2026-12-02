@@ -583,7 +583,6 @@ def main(argv: list[str] | None = None) -> int:
         ``0`` on success (a refused lift included), ``1`` when the state file or lift record cannot be written, ``2``
         on an argument or path error.
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     try:
         args = _build_parser().parse_args(argv)
     except SystemExit as exc:
@@ -613,4 +612,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

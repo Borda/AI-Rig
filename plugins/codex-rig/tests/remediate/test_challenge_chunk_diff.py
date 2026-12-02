@@ -19,6 +19,7 @@ from unittest.mock import Mock
 
 import pytest
 from _artifact_files import read_json, write_json
+from _platform import FILE_SYMLINKS_AVAILABLE
 
 CHUNKER = Path(__file__).resolve().parents[2] / "skills" / "challenge-resolve" / "chunk_diff.py"
 _COORDINATOR_REQUEST = {
@@ -423,6 +424,86 @@ class TestContinuationPlanning:
         assert removed.returncode != 0
         assert "caller-ledger-unavailable" in removed.stderr
 
+    def test_caller_digest_stays_bound_to_the_manifest(
+        self,
+        changed_repository: Path,
+        tmp_path: Path,
+        caller_run: Path,
+        chunker: ModuleType,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Keep the caller digest check tied to the manifest across reads of the pinned copy."""
+        out = tmp_path / "review"
+        planned = _plan_continuation(
+            changed_repository, out, caller_run, _write_coverage(tmp_path, [_coverage_entry()])
+        )
+        assert planned.returncode == 0, planned.stderr
+        manifest = read_json(out / "chunks.json")
+        pinned = out / manifest["prior_findings"]["ledger_path"]
+        caller = caller_run / "loop-ledger.json"
+        digest = chunker.ledger_digest
+
+        def replace_after_check(path: Path, *, anchor: Path | None = None) -> str:
+            """Replace both files after the first digest matches the manifest."""
+            checked = digest(path, anchor=anchor)
+            if checked == manifest["prior_findings"]["ledger_sha256"]:
+                replacement = pinned.read_bytes() + b"\n"
+                pinned.write_bytes(replacement)
+                caller.write_bytes(replacement)
+            return checked
+
+        monkeypatch.setattr(chunker, "ledger_digest", replace_after_check)
+
+        with pytest.raises(ValueError, match=r"^caller-ledger-changed$"):
+            chunker._check_prior_manifest(out, manifest)
+
+    @pytest.mark.skipif(not FILE_SYMLINKS_AVAILABLE, reason="this host cannot create file symlinks")
+    def test_planner_loads_rounds_from_the_declared_caller(
+        self, changed_repository: Path, tmp_path: Path, caller_run: Path
+    ) -> None:
+        """Use the declared caller's round log when the supplied header path is an alias."""
+        header = caller_run / "loop-ledger.json"
+        _write_prior(header, _prior_ledger(), split=True)
+        alias = tmp_path / "ledger-alias.json"
+        alias.symlink_to(header)
+        coverage = _write_coverage(tmp_path, [_coverage_entry()])
+        out = tmp_path / "review"
+
+        planned = _plan(
+            changed_repository,
+            out,
+            "--prior-ledger",
+            str(alias),
+            "--prior-coverage",
+            str(coverage),
+            "--caller-run",
+            str(caller_run),
+        )
+
+        assert planned.returncode == 0, planned.stderr
+        assert (out / "prior-loop-rounds.jsonl").read_bytes() == (caller_run / "loop-rounds.jsonl").read_bytes()
+
+    @pytest.mark.skipif(not FILE_SYMLINKS_AVAILABLE, reason="this host cannot create file symlinks")
+    @pytest.mark.parametrize("filename", ["loop-ledger.json", "loop-rounds.jsonl"])
+    def test_planner_refuses_symlinked_caller_ledger_before_writing(
+        self, changed_repository: Path, tmp_path: Path, caller_run: Path, filename: str
+    ) -> None:
+        """A symlinked caller file must leave the output directory available for retry."""
+        header = caller_run / "loop-ledger.json"
+        _write_prior(header, _prior_ledger(), split=True)
+        selected = caller_run / filename
+        original = selected.rename(selected.with_suffix(".original"))
+        selected.symlink_to(original)
+        out = tmp_path / "review"
+
+        planned = _plan_continuation(
+            changed_repository, out, caller_run, _write_coverage(tmp_path, [_coverage_entry()])
+        )
+
+        assert planned.returncode != 0
+        assert "caller-ledger-unavailable" in planned.stderr
+        assert not out.exists() or not any(out.iterdir())
+
 
 class TestChunkPlanning:
     """Planning splits changed source into bounded chunks and keeps every file visible."""
@@ -693,7 +774,7 @@ class TestPriorFindingResults:
         )
 
         with pytest.raises(ValueError, match="prior-finding-attribution-mismatch:caller-origin"):
-            chunker._check_prior_results(tmp_path, manifest, results_path)
+            chunker._check_prior_results(tmp_path, manifest, results_path, prior)
 
         assert chunker.validate_ledger(child) == []
 
@@ -818,21 +899,20 @@ def _stub_artifact_validator(monkeypatch: pytest.MonkeyPatch, chunker: ModuleTyp
     real_run = chunker.subprocess.run
 
     def validate_or_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        """Record the public artifact validator while preserving local Git inspection."""
-        if len(command) > 1 and Path(command[1]).name == "validate-artifacts.py":
-            assert isinstance(kwargs.get("timeout"), int)
-            assert 0 < kwargs["timeout"] <= 60
-            calls.append(command)
-            return subprocess.CompletedProcess(command, 0, b"", b"")
-        return real_run(command, **kwargs)
+        """Return the validator's snapshot while preserving local Git inspection."""
+        if command[:4] != [sys.executable, "-I", str(CHUNKER), "_validate-child"]:
+            return real_run(command, **kwargs)
+        assert isinstance(kwargs.get("timeout"), int)
+        assert 0 < kwargs["timeout"] <= 60
+        calls.append(command)
+        input_bytes = kwargs["input"]
+        assert isinstance(input_bytes, bytes)
+        _, evidence = json.loads(input_bytes)
+        ledger = read_json(Path(command[4]).with_name("loop-ledger.json"))
+        return subprocess.CompletedProcess(command, 0, json.dumps((evidence, ledger)).encode(), b"")
 
     monkeypatch.setattr(chunker.subprocess, "run", validate_or_run)
     return calls
-
-
-def _stub_clean_run(monkeypatch: pytest.MonkeyPatch, chunker: ModuleType, reason: str, scores: list[int]) -> None:
-    """Make every child run look like it finished with `reason` and `scores`."""
-    monkeypatch.setattr(chunker, "_check_clean_run", lambda *args, **kwargs: {"reason": reason, "scores": scores})
 
 
 def _evidence(repository: Path, scope_paths: list[str], request: dict[str, object]) -> dict[str, object]:
@@ -902,6 +982,7 @@ def stopped_review(
     (run / "current-source.json").write_bytes((out / first["source_path"]).read_bytes())
     (run / "current.diff").write_bytes((out / first["diff_path"]).read_bytes())
     write_json(run / "loop-evidence.json", _evidence(repository, first["scope_paths"], manifest["request"]))
+    write_json(run / "loop-ledger.json", _prior_ledger())
     write_json(run / "result.json", _stopped_result())
     write_json(out / "results.json", _results_map(chunks[:1]))
     calls = _stub_artifact_validator(monkeypatch, chunker)
@@ -1106,12 +1187,15 @@ def _build_clean_review(repository: Path, out: Path) -> CleanReview:
     chunks = manifest["chunks"]
     assert manifest["request"] == _COORDINATOR_REQUEST
     assert len(chunks) >= 3
+    ledger = _prior_ledger()
+    ledger["rounds"][0]["findings"] = []
     for chunk in chunks:
         run = out / "runs" / chunk["id"]
         run.mkdir(parents=True)
         (run / "current-source.json").write_bytes((out / chunk["source_path"]).read_bytes())
         (run / "current.diff").write_bytes((out / chunk["diff_path"]).read_bytes())
         write_json(run / "loop-evidence.json", _evidence(repository, chunk["scope_paths"], _COORDINATOR_REQUEST))
+        write_json(run / "loop-ledger.json", ledger)
         (run / "result.json").write_text(_CLEAN_RESULT, encoding="utf-8", newline="\n")
     reviewed = {(left["id"], right["id"]) for left, right in list(itertools.combinations(chunks[:3], 2))[:2]}
     interactions = [
@@ -1141,6 +1225,7 @@ def _build_clean_review(repository: Path, out: Path) -> CleanReview:
     (run / "current-source.json").write_bytes(source)
     (run / "current.diff").write_bytes(diff)
     write_json(run / "loop-evidence.json", _evidence(repository, paths, interaction_request))
+    write_json(run / "loop-ledger.json", ledger)
     (run / "result.json").write_text(_CLEAN_RESULT, encoding="utf-8", newline="\n")
     result_map = _results_map(chunks) | {"interactions": interactions, "groups": groups}
     write_json(out / "results.json", result_map)
@@ -1411,17 +1496,21 @@ def stale_alpha(
     return chunker._material(earlier, clean_review.chunks[0]["scope_paths"])
 
 
-@pytest.fixture
-def continued_review(
-    clean_review: CleanReview, tmp_path: Path, chunker: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> CleanReview:
-    """Turn the clean review into a continuation of a caller run that left `caller-origin` open.
+def _write_continued_requests(review: CleanReview) -> None:
+    """Give each reviewer the coordinator request and its existing interaction assignment."""
+    request = review.manifest["request"]
+    for index in range(len(review.chunks)):
+        path = review.run(index) / "loop-evidence.json"
+        write_json(path, read_json(path) | {"request": request})
+    assessment = "\nInteraction assessment:\n" + json.dumps(review.decisions, sort_keys=True, ensure_ascii=True)
+    interaction = request | {"specification": request["specification"] + assessment}
+    _write_interaction_request(review, interaction)
 
-    Result-map validation is stubbed because the clean-review tests already cover it; these tests isolate how the prior
-    finding is traced through each chunk's own ledger.
-    """
+
+@pytest.fixture
+def continued_review(clean_review: CleanReview, tmp_path: Path) -> CleanReview:
+    """Turn the clean review into a continuation of a caller run that left `caller-origin` open."""
     review = clean_review
-    monkeypatch.setattr(chunker, "_check_results", lambda *args: ([], "validated-in-other-test"))
     prior_bytes = (json.dumps(_prior_ledger()) + "\n").encode()
     (review.out / "prior-loop-ledger.json").write_bytes(prior_bytes)
     caller = tmp_path / "prior"
@@ -1435,6 +1524,7 @@ def continued_review(
     review.manifest["origin"] = {"kind": "continuation", "caller_run": str(caller)}
     review.manifest["request"]["specification"] = _prior_specification(_COORDINATOR_REQUEST["specification"])
     write_json(review.manifest_path, review.manifest)
+    _write_continued_requests(review)
     return review
 
 
@@ -1446,16 +1536,14 @@ class TestContinuedReviewCheck:
         """Return the prior signatures `check_stopped` still lists as pending."""
         return chunker.check_stopped(review.manifest_path, review.results)["pending_prior_signatures"]
 
-    def test_stopped_summary_lists_prior_signature_without_child_ledger(
-        self, continued_review: CleanReview, chunker: ModuleType, monkeypatch: pytest.MonkeyPatch
+    def test_stopped_summary_lists_prior_signature_without_child_finding(
+        self, continued_review: CleanReview, chunker: ModuleType
     ) -> None:
-        """Every chunk, pair, and group is done, yet the caller finding stays pending until a ledger mentions it.
+        """Every chunk, pair, and group is done, yet an unmentioned caller finding stays pending.
 
-        All child runs are stubbed clean for a continuation, but no child ledger exists. The summary must show no
-        pending chunks, interactions or groups and still list `caller-origin` as the one pending prior signature.
+        Each child run is clean, but no child ledger mentions the caller finding. The summary must show no pending
+        chunks, interactions or groups and still list `caller-origin` as the one pending prior signature.
         """
-        _stub_clean_run(monkeypatch, chunker, "clean", [0])
-
         summary = chunker.check_stopped(continued_review.manifest_path, continued_review.results)
 
         assert summary["pending_chunks"] == []
@@ -1464,14 +1552,13 @@ class TestContinuedReviewCheck:
         assert summary["pending_prior_signatures"] == ["caller-origin"]
 
     def test_stopped_summary_lists_prior_signature_for_empty_child_ledger(
-        self, continued_review: CleanReview, chunker: ModuleType, monkeypatch: pytest.MonkeyPatch
+        self, continued_review: CleanReview, chunker: ModuleType
     ) -> None:
         """A child ledger with no rounds cannot account for the caller finding.
 
         The first chunk has a ledger file but it records no review rounds. The finding must stay listed as pending,
         since an empty ledger says nothing about whether the caller's finding was reassessed.
         """
-        _stub_clean_run(monkeypatch, chunker, "clean", [0])
         empty = _prior_ledger() | {"rounds": []}
         write_json(continued_review.run() / "loop-ledger.json", empty)
 
@@ -1522,7 +1609,7 @@ class TestContinuedReviewCheck:
         assert summary is not None
 
     def test_stopped_summary_clears_prior_signature_when_reviewed_source_is_current(
-        self, continued_review: CleanReview, chunker: ModuleType, monkeypatch: pytest.MonkeyPatch
+        self, continued_review: CleanReview, chunker: ModuleType
     ) -> None:
         """The pending list empties once the verified round reviewed exactly the current source and diff.
 
@@ -1530,7 +1617,7 @@ class TestContinuedReviewCheck:
         report no pending prior signatures, even though the child run itself stopped on a plateau.
         """
         run = continued_review.run()
-        _stub_clean_run(monkeypatch, chunker, "plateau", [6])
+        write_json(run / "result.json", _stopped_result())
         current = (run / "current.diff").read_bytes()
         _stage_prior_review(
             run, round_diff=current, source_file=(run / "current-source.json").read_bytes(), diff_file=current
@@ -1552,7 +1639,6 @@ class TestContinuedReviewCheck:
         self,
         continued_review: CleanReview,
         chunker: ModuleType,
-        monkeypatch: pytest.MonkeyPatch,
         stale_alpha: tuple[bytes, bytes],
         stale_round: bool,
         stale_source: bool,
@@ -1564,7 +1650,7 @@ class TestContinuedReviewCheck:
         change. In each case `caller-origin` must stay pending, since the fix was never shown on today's code.
         """
         run = continued_review.run()
-        _stub_clean_run(monkeypatch, chunker, "plateau", [6])
+        write_json(run / "result.json", _stopped_result())
         earlier_source, earlier_diff = stale_alpha
         current_source = (run / "current-source.json").read_bytes()
         current_diff = (run / "current.diff").read_bytes()
@@ -1583,7 +1669,6 @@ class TestContinuedReviewCheck:
         self,
         continued_review: CleanReview,
         chunker: ModuleType,
-        monkeypatch: pytest.MonkeyPatch,
         stale_alpha: tuple[bytes, bytes],
     ) -> None:
         """A round whose supporting source differs from the current supporting source cannot clear the finding.
@@ -1592,7 +1677,7 @@ class TestContinuedReviewCheck:
         The finding must stay pending, since the fix may depend on code the review saw only in its older form.
         """
         run = continued_review.run()
-        _stub_clean_run(monkeypatch, chunker, "plateau", [6])
+        write_json(run / "result.json", _stopped_result())
         current_source = (run / "current-source.json").read_bytes()
         current_diff = (run / "current.diff").read_bytes()
         _stage_prior_review(run, round_diff=current_diff, source_file=current_source, diff_file=current_diff)
@@ -1627,12 +1712,12 @@ class TestContinuedReviewCheck:
         assert chunker.validate_ledger(ledger) == []
 
     def test_stopped_summary_keeps_downgraded_prior_signature_pending(
-        self, continued_review: CleanReview, chunker: ModuleType, monkeypatch: pytest.MonkeyPatch
+        self, continued_review: CleanReview, chunker: ModuleType
     ) -> None:
         """Even with every run clean, a mismatched attribution leaves the caller signature pending.
 
-        Every child run is stubbed clean, yet the child ledger lowers `caller-origin` to a low tier. The summary must
-        keep the signature pending instead of crediting the downgraded record as an answer.
+        Every child run is clean, yet the child ledger lowers `caller-origin` to a low tier. The summary must keep the
+        signature pending instead of crediting the downgraded record as an answer.
         """
         run = continued_review.run()
         current = (run / "current.diff").read_bytes()
@@ -1641,8 +1726,6 @@ class TestContinuedReviewCheck:
         )
         ledger["rounds"][0]["findings"][0].update(tier="low", structural=True)
         write_json(run / "loop-ledger.json", ledger)
-        _stub_clean_run(monkeypatch, chunker, "clean", [0])
-
         pending = self._pending(continued_review, chunker)
 
         assert pending == ["caller-origin"]
@@ -1666,6 +1749,7 @@ class TestContinuedReviewCheck:
             '"source_paths": ["alpha.py"]', '"source_paths": ["missing-validator.py"]'
         )
         write_json(continued_review.manifest_path, manifest)
+        _write_continued_requests(continued_review)
 
         with pytest.raises(ValueError, match="prior-source-coverage-incomplete:caller-origin"):
             chunker.check(continued_review.manifest_path, continued_review.results)

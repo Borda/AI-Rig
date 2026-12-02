@@ -512,9 +512,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"resolve_pr_refs: --pr must not start with '-': {args.pr!r}")
         return 1
 
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
-
     # it gates PR-code execution: a failed or PR-less run must not inherit the previous run's value (empty = guard)
     _write_sentinel("resolve-is-cross-repo", "")
     if args.local_base:
@@ -541,4 +538,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

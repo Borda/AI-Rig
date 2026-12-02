@@ -564,10 +564,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pr", required=True, help="numeric PR number whose repository bounds the alerts")
     parser.add_argument("--brief", required=True, type=Path, help="brief file to append to")
     args = parser.parse_args(argv)
-    for stream in (sys.stdout, sys.stderr):
-        # a native-Windows pipe defaults to the ANSI code page, which cannot encode the arrow or dash below
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
     try:
         record = read_item(args.items, args.id)
     except (OSError, ValueError) as exc:
@@ -592,4 +588,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     raise SystemExit(main())

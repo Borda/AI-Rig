@@ -46,9 +46,9 @@ Turn unformed idea into branching exploration tree, then distill into spec. Idea
 ## Step 0: Parse flags
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags tight,deep --value-flags type --keep-state brainstorm-state -- "$ARGUMENTS" >/dev/null  # timeout: 5000 — no eval; brainstorm-state-<flag>-${CSID} sentinels + keep-items, clears stale contract
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags tight,deep --value-flags type --keep-state brainstorm-state -- "$ARGUMENTS" >/dev/null  # timeout: 5000 — no eval; brainstorm-state-<flag>-${CSID} sentinels + keep-items, clears stale contract
 IFS= read -r ARGUMENTS < "${TMPDIR:-/tmp}/brainstorm-state-clean-args-${CSID}" 2>/dev/null || ARGUMENTS=""
 REPORT_DIR=".reports/brainstorm/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
 echo "$REPORT_DIR" > "${TMPDIR:-/tmp}/brainstorm-state-report-dir-${CSID}"
@@ -99,7 +99,7 @@ echo "" > "${TMPDIR:-/tmp}/brainstorm-state-sidecar-${CSID}"
 On **(a)**:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # timeout: 3000
 IFS= read -r REPORT_DIR < "${TMPDIR:-/tmp}/brainstorm-state-report-dir-${CSID}" 2>/dev/null || REPORT_DIR=""
@@ -337,7 +337,7 @@ Assemble tree state and write to `.plans/blueprint/YYYY-MM-DD-<slug>.md` using W
 Record the path just written so later steps identify this session's tree by identity, not by recency. Substitute the real path into `TREE_FILE` and this run's Step 3 slug into `RUN_SLUG` before running — the guards abort if a required placeholder survives. If the report-directory sentinel is missing or empty, recover it only when exactly one `.reports/brainstorm/<ts>/` directory holds this run's `<slug>-branches.md`; rewrite the sentinel with that directory and continue. Otherwise block with the recovery explanation below:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 TREE_FILE="<tree-file-path>"
 case "$TREE_FILE" in *'<'*'>'*|"") printf "! BLOCKED — tree file path not substituted\n"; exit 1;; esac
@@ -361,7 +361,7 @@ if [ -z "$_REPORT_DIR" ]; then
 fi
 _PRESERVE="tree-file=$_TREE_FILE, report-dir=$_REPORT_DIR"
 [ -n "$_SIDECAR" ] && _PRESERVE="$_PRESERVE, sidecar=$_SIDECAR"
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel brainstorm-state-keep-items "foundry:brainstorm" "tree-review (after tree saved to disk)" "$_REPORT_DIR" "$_PRESERVE" "challenger tree review (Step 5) → approval gate (Step 6)"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel brainstorm-state-keep-items "foundry:brainstorm" "tree-review (after tree saved to disk)" "$_REPORT_DIR" "$_PRESERVE" "challenger tree review (Step 5) → approval gate (Step 6)"  # timeout: 5000
 TS=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 mkdir -p ".temp/brainstorm/$TS"
 OUTPUT_PATH=".temp/brainstorm/$TS/tree-review.md"
@@ -389,7 +389,7 @@ Write your full findings to <output-path> using the Write tool, one numbered fin
 Return ONLY a compact JSON envelope: {"status":"done","findings":N,"severity":{"critical":N,"high":N,"medium":N,"low":N},"file":"<path>","confidence":0.N,"summary":"<one-line>"}
 ```
 
-**Health monitoring** (`_shared/agent-spawn-protocol.md` §Deadlines): in the spawn response Write `.temp/brainstorm/<TS>/agent-watch-review.tsv` = `challenger\t<OUTPUT_PATH>\t900`, end the turn — never `ScheduleWakeup`, `ListAgents`, `Monitor`, a filler call, a "waiting" line, or a sleep. On its notification run `python "${CLAUDE_PLUGIN_ROOT}/bin/agent_watch.py" --state-dir ".temp/brainstorm/<TS>"` once (substitute `<TS>`). Row not `done` → ⏱ `timed_out` now: surface any partial output already in `$OUTPUT_PATH` with ⏱ and continue to Step 6 with incomplete review noted. A ⏱ never skips the Step 6 gate.
+**Health monitoring** (`_shared/agent-spawn-protocol.md` §Deadlines): in the spawn response Write `.temp/brainstorm/<TS>/agent-watch-review.tsv` = `challenger\t<OUTPUT_PATH>\t900`, end the turn — never `ScheduleWakeup`, `ListAgents`, `Monitor`, a filler call, a "waiting" line, or a sleep. On its notification run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/agent_watch.py" --state-dir ".temp/brainstorm/<TS>"` once (substitute `<TS>`). Row not `done` → ⏱ `timed_out` now: surface any partial output already in `$OUTPUT_PATH` with ⏱ and continue to Step 6 with incomplete review noted. A ⏱ never skips the Step 6 gate.
 
 If `findings > 0`: add missing details, improve closure reasons, or add open threads as needed — loop back to Step 5 (max 2 revision cycles per Step 6 approval cycle; counter resets each time Step 3 re-entry is triggered from Step 6 option b). After 2 cycles with remaining findings, surface unresolved issues to user and proceed to Step 6 anyway.
 
@@ -425,8 +425,8 @@ When finished, stop the viewer server if you started it; its directory under `.t
 Resolve the modes dir, then read and execute `breakdown.md` — it carries distillation mode (Steps D1–D4) and action plan mode (Steps B1–B3):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/load_mode.py" brainstorm modes breakdown.md  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/load_mode.py" brainstorm modes breakdown.md  # timeout: 5000
 ```
 
 > loads: modes/breakdown.md Execute the mode loaded above matching the file's `**Status**:` field (`tree` → distillation; `draft` → action plan).

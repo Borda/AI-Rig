@@ -164,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     Examples:
         No doctest — prints and spawns the provider's gate; covered by pytest with a stubbed provider.
     """
+    # Both the CLI description and the contract carry non-ASCII punctuation.
     parser = argparse.ArgumentParser(prog="compaction_boundary.py", description=__doc__.split("\n\n")[0])
     parser.add_argument(
         "shared_dir",
@@ -173,9 +174,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    reconfigure = getattr(sys.stdout, "reconfigure", None)
-    if reconfigure is not None:
-        reconfigure(encoding="utf-8", newline="\n")  # the contract carries non-ASCII punctuation
     contract = find_contract(args.shared_dir)
     try:
         sys.stdout.write(boundary_excerpt(contract.read_text(encoding="utf-8")) if contract else "")
@@ -189,4 +187,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

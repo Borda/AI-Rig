@@ -8,9 +8,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _fence_harness import init_record
 from _oss_shell_plugin import render_shell
 from _skill_source import read_skill_source
 from _text_io import bash_block_after, bash_blocks, bash_path, write_lf
+from run_record import set_decision
 
 _RESOLVE = Path(__file__).resolve().parents[3] / "skills/resolve"
 _BASH = shutil.which("bash")
@@ -85,9 +87,21 @@ def test_sha_shortcut_preserves_pr_head(
     repo, old, head = pr_repo
     _git(repo, "branch", "aligned", head)
     _sentinels(tmp_path, {"is-cross-repo": "false", "local-sha": head})
+    impl = tmp_path / "impl"
+    init_record(impl, "resolve", head)
+    root = _RESOLVE.parents[1]
     block = bash_block_after(_doc("SKILL.md"), "**Branch-safety pre-check**")
-    fragment = block[block.index("# SHA-first:") : block.index("# FORK_REMOTE")]
-    result = _run(fragment, repo, tmp_path, PR_HEAD_REF=target, PR_HEAD_OID=head, LOCAL_SHA=head)
+    fragment = block[block.index("# SHA-first:") : block.index("# Publish the pin")]
+    result = _run(
+        render_shell(fragment, root, "oss"),
+        repo,
+        tmp_path,
+        PR_HEAD_REF=target,
+        PR_HEAD_OID=head,
+        LOCAL_SHA=head,
+        _RR_DIR=bash_path(impl),
+        CLAUDE_PLUGIN_ROOT=bash_path(root),
+    )
     assert (result.returncode == 0) is allowed, result.stdout + result.stderr
     assert _git(repo, "rev-parse", "HEAD") == head
     assert _git(repo, "rev-parse", "feature") == old
@@ -249,11 +263,16 @@ def test_restore_failure_or_detached_caller_is_visible(
 ) -> None:
     """Recovery must name the saved caller commit when a branch cannot be restored or the caller was detached."""
     repo, old, head = pr_repo
+    impl = tmp_path / "impl"
+    init_record(impl, "resolve")
+    set_decision(impl, "step-3d-answers", {"commit_mode": "each"}, step="item-selection")
     _sentinels(
-        tmp_path, {"saved-branch": saved_branch, "saved-sha": old, "commit-mode": "each", "push-status": push_status}
+        tmp_path,
+        {"saved-branch": saved_branch, "saved-sha": old, "impl-dir": bash_path(impl), "push-status": push_status},
     )
     block = next(block for block in bash_blocks(_doc("modes/final-report.md")) if "SAVED_BRANCH" in block)
-    result = _run(block, repo, tmp_path)
+    root = _RESOLVE.parents[1]
+    result = _run(render_shell(block, root, "oss"), repo, tmp_path, CLAUDE_PLUGIN_ROOT=bash_path(root))
     assert result.returncode == 0, result.stderr
     assert "⚠" in result.stdout
     assert old in result.stdout
@@ -263,14 +282,18 @@ def test_restore_failure_or_detached_caller_is_visible(
 
 
 @_requires_shell
-def test_final_report_missing_commit_mode_stays_unset(pr_repo: tuple[Path, str, str], tmp_path: Path) -> None:
-    """Final reporting must preserve a missing commit choice instead of inventing a per-item choice."""
+def test_final_report_without_run_record_leaves_checkout_in_place(
+    pr_repo: tuple[Path, str, str], tmp_path: Path
+) -> None:
+    """Keep the QA policy unavailable without a record and preserve the checkout for review."""
     repo, old, _ = pr_repo
     _sentinels(tmp_path, {"saved-branch": "feature", "saved-sha": old, "push-status": "none"})
     block = next(block for block in bash_blocks(_doc("modes/final-report.md")) if "SAVED_BRANCH" in block)
-    result = _run(block + '\nprintf "COMMIT_MODE=%s\\n" "$COMMIT_MODE"', repo, tmp_path)
+    root = _RESOLVE.parents[1]
+    block = render_shell(block, root, "oss") + '\nprintf "QA_POLICY=%s\\n" "$_QA_POLICY"'
+    result = _run(block, repo, tmp_path, CLAUDE_PLUGIN_ROOT=bash_path(root))
     assert result.returncode == 0, result.stderr
-    assert "COMMIT_MODE=unset\n" in result.stdout
+    assert "QA_POLICY=unavailable\n" in result.stdout
     assert "PUSH_STATUS=none" in result.stdout
     assert "commits not pushed" not in result.stdout
     assert _git(repo, "branch", "--show-current") == "alias"
@@ -278,7 +301,7 @@ def test_final_report_missing_commit_mode_stays_unset(pr_repo: tuple[Path, str, 
 
 def test_stage_recovery_keeps_edits_on_pr_branch() -> None:
     """Stage-mode advice must require committing on the PR branch before restoring the caller."""
-    line = next(line for line in _doc("modes/final-report.md").splitlines() if 'echo "⚠ COMMIT_MODE=stage:' in line)
+    line = next(line for line in _doc("modes/final-report.md").splitlines() if 'echo "⚠ QA_POLICY=stage:' in line)
     assert "Commit on this PR branch first" in line
     assert "git stash" not in line
 

@@ -61,7 +61,7 @@ if command -v codemap-py >/dev/null 2>&1 && [ -f "${_IDX}/${PROJ}.json" ]; then
         [ -n "$TARGET_FN" ] && codemap-py query fn-blast "${TARGET_MODULE}::${TARGET_FN}" 2>/dev/null
     else
         # module names from index `name` field, never sed: `pkg/__init__.py` → `pkg`, not `pkg.__init__`. Unindexed files resolve to nothing, never a guessed name.
-        for _MOD in $(python "${CLAUDE_PLUGIN_ROOT}/bin/codemap_changed_modules.py"); do
+        for _MOD in $(python -I "${CLAUDE_PLUGIN_ROOT}/bin/codemap_changed_modules.py"); do
             codemap-py query rdeps "$_MOD" 2>/dev/null
         done
     fi
@@ -84,12 +84,12 @@ fi
    - Instructions contain `--codex-full` → `CODEX_MODE=full` (Opus and Codex each review the whole assigned scope, Step 2 full mode, and Step 6b merges them); otherwise `CODEX_MODE=bounded`
    - Otherwise: check the exact bridge selector via `check_bridge.py` (local `.claude/settings.json` wins over global; distinguishes `available`, `disabled`, `absent`):
      ```bash
-     CODEX_STATUS=$(python "${CLAUDE_PLUGIN_ROOT}/bin/check_bridge.py" --status 2>/dev/null || echo 'absent'); [ "$CODEX_STATUS" = "available" ] && CODEX_ENABLED=true || CODEX_ENABLED=false  # timeout: 5000
+     CODEX_STATUS=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/check_bridge.py" --status 2>/dev/null || echo 'absent'); [ "$CODEX_STATUS" = "available" ] && CODEX_ENABLED=true || CODEX_ENABLED=false  # timeout: 5000
      ```
    - Distinguish failure modes before treating as disabled — log specific reason:
      - CWD lookup mismatch (script path missing under `${CLAUDE_PLUGIN_ROOT}`): log `⚠ Codex check failed: check_bridge.py not found at ${CLAUDE_PLUGIN_ROOT}/bin/`
      - `python` not on PATH: log `⚠ Codex check failed: python interpreter not on PATH`
-     - Script ran but stderr suppressed: re-run without suppression for one diagnostic read — `python "${CLAUDE_PLUGIN_ROOT}/bin/check_bridge.py" 2>&1 | head -3` — log first 3 lines verbatim
+     - Script ran but stderr suppressed: re-run without suppression for one diagnostic read — `python -I "${CLAUDE_PLUGIN_ROOT}/bin/check_bridge.py" 2>&1 | head -3` — log first 3 lines verbatim
    - `CODEX_ENABLED=false` → skip Codex step and note `bridge@borda-ai-rig is ${CODEX_STATUS}`.
 
 2. **Launch Codex review** (CODEX_ENABLED only)
@@ -101,7 +101,7 @@ fi
    - Remove the scratch task or plan file you wrote once the call returns, with the review skill's cleanup block (best effort); the bridge never deletes a file it was handed.
    - `status=partial`, or any result with a `remaining` list, is completed with a gap: keep its findings as `CODEX_OUTPUT` and print each unanswered scope after them in the Codex Cross-Check section.
    - **Full mode** (`CODEX_MODE=full`) replaces the one-call bound above: Codex reviews the whole scope the brief assigns, not a sample, so the union of both engines is the round.
-     - Scope is a Git range, the working tree against a commit, or a file list → Write one partition JSON at the scratch path (`task`: the brief's primary invariants, its known invariant signatures and the loop tiers, asking for one line per finding `tier | signature | origin | file:line | counterexample | invariant: <sentence> | required change`; plus exactly one of `range`, `against` or `paths`). Call `Skill(skill="bridge:review", args="--partition-file <that path> --wave 1 --effort high --timeout-seconds 230")`, then every later wave in sequence with the same file and `--expect-digest <partition_digest of wave 1>`, until `waves` waves ran. A scope that names no range or files → up to three `--split-file` scopes, one per risk area the brief ranks. A bridge whose review rejects `--partition-file` as unknown (an older install) → send the same scope as sequential `--split-file` calls of at most three scopes each, every call a narrower file group, and record in the report that Codex ran by split fallback, not partition.
+     - Scope is a Git range, the working tree against a commit, or a file list → Write one partition JSON at the scratch path (`task`: the brief's primary invariants, its known invariant signatures and the loop tiers, asking for one line per finding `tier | signature | origin | file:line | found: <what is wrong> | evidence: <proof> | why: <consequence> | counterexample | invariant: <sentence> | required change`; plus exactly one of `range`, `against` or `paths`). Call `Skill(skill="bridge:review", args="--partition-file <that path> --wave 1 --effort high --timeout-seconds 230")`, then every later wave in sequence with the same file and `--expect-digest <partition_digest of wave 1>`, until `waves` waves ran. A scope that names no range or files → up to three `--split-file` scopes, one per risk area the brief ranks. A bridge whose review rejects `--partition-file` as unknown (an older install) → send the same scope as sequential `--split-file` calls of at most three scopes each, every call a narrower file group, and record in the report that Codex ran by split fallback, not partition.
      - A group that timed out, hit the output limit or errored is sent once more as its own narrower split (that group's files, at most three scopes); a second failure is a gap named by group, never a reason to drop the round. A `quota-exhausted` incident sets `CODEX_BLOCKED=quota` (Step 6) and ends all further bridge calls.
      - Keep every wave's rows as `CODEX_OUTPUT`. Files the partition lists as `skipped` are not Codex-reviewed: read them yourself and name them as a Codex coverage gap.
      - Do not open `CODEX_OUTPUT` before your own findings are final (Steps 3–5): neither engine anchors the other.
@@ -184,7 +184,7 @@ Verbatim always: structural field labels (`**Target reference**:`, `**Verdict**:
 [Same structure]
 
 ### [LOW] Nitpicks (Low risk, address if convenient)
-[Compact form only, one line per finding: `N. [file:line] — issue — required change`. Omit Target reference/Attack/Evidence/Refutation attempt/Verdict — CRITICAL/HIGH only.]
+[Compact form only, one line per finding: `N. [file:line] — found — evidence — why — required change`. Omit Target reference/Attack/Evidence/Refutation attempt/Verdict — CRITICAL/HIGH only.]
 
 ### Refuted Challenges (Transparency)
 [Challenges raised but successfully disproved — builds trust in remaining findings]
@@ -254,7 +254,7 @@ Codex cross-check completed.
 | **Concern** | Creates tech debt, limits future options, or misses edge cases | Resolve or explicitly accept with documented rationale |
 | **Nitpick** | Suboptimal but functional | Fix if easy, skip if not |
 
-**Loop tiers**: when the caller's brief names the adversarial-loop tiers (`security`, `critical`, `high`, `medium`, `low`, `nit`), count and label every finding in those tiers so the round folds into the loop table. Each finding's signature names the invariant it violates (`case-arm-body-judged`), never the route that broke it; the route goes in evidence. Reuse the brief's known invariant signature when the finding breaks one of them, even by a new route, and mark it `maps_to: <signature>`; otherwise mark `maps_to: new` and state the invariant.
+**Loop tiers**: when the caller's brief names the adversarial-loop tiers (`security`, `critical`, `high`, `medium`, `low`, `nit`), count and label every finding in those tiers so the round folds into the loop table. Each finding's signature names the invariant it violates (`case-arm-body-judged`), never the route that broke it; the route goes in evidence. Reuse the brief's known invariant signature when the finding breaks one of them, even by a new route, and mark it `maps_to: <signature>`; otherwise mark `maps_to: new` and state the invariant. Every finding carries three evidence entries besides `invariant:`: `found:` (what is wrong, one line), `evidence:` (file:line, command output or counterexample that proves it) and `why:` (consequence if left). A signature unchanged from its latest earlier occurrence (a linked prior ledger's final one, or this ledger's earlier round) may omit them; a new, reopened, re-tiered or otherwise changed one must carry them.
 
 | Loop tier | Finding |
 | -- | -- |

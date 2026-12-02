@@ -159,10 +159,12 @@ def _run_hook_fixture() -> Callable[..., subprocess.CompletedProcess]:
     return _run_hook
 
 
-def _check(cwd: Path, guard: Path = COMMIT_GUARD, **env: str) -> subprocess.CompletedProcess:
+def _check(
+    cwd: Path, guard: Path = COMMIT_GUARD, *, node_args: tuple[str, ...] = (), **env: str
+) -> subprocess.CompletedProcess:
     """Run the rule's grant check, ``node commit-guard.js --check-grant``, in ``cwd`` (``guard`` names another copy)."""
     return subprocess.run(
-        ["node", str(guard), "--check-grant"],
+        ["node", *node_args, str(guard), "--check-grant"],
         cwd=cwd,
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -378,7 +380,7 @@ class TestScopeTable:
                 ["Approve", "Decline"],
                 "Approve",
                 "claude-push-approval.json",
-                ["question_id", "branch", "head", "expires_at"],
+                ["question_id", "branch", "head", "remote", "expires_at"],
                 True,
                 15 * 60 * 1000,
             ],
@@ -933,7 +935,7 @@ class TestGrantCheck:
         proc = _check(checkout, guard=bare)
         assert (proc.returncode, proc.stdout) == (
             1,
-            "no grant: commit-guard cannot load hooks/lib/approval-grants.js\n",
+            "no grant: commit-guard cannot load the approval store (hooks/lib)\n",
         )
 
 
@@ -1904,6 +1906,7 @@ PUSH_FIELDS = [
     "question_id",
     "branch",
     "head",
+    "remote",
     "expires_at",
     "session_id",
 ]
@@ -2139,17 +2142,17 @@ class TestPushTokenRecording:
         assert _instant(token["expires_at"]) - _instant(token["created_at"]) == timedelta(minutes=15)
         assert "One non-force push of branch main" in _context(proc)
 
-    def test_question_without_a_command_still_records(
+    def test_question_without_a_command_records_nothing(
         self, run_hook: Callable, answered: Callable, checkout: Path
     ) -> None:
-        """The command is shown for the user's eyes only: a plain-prose push question records the same token.
+        """A plain-prose push question records no token: the token binds the remote of the push span it shows.
 
-        Starting state: a ``git-push`` question with no backtick span; the token needs the branch and HEAD, not the
-        question text.
+        Starting state: a ``git-push`` question with no backtick span. Its spend could never read a remote from it, so
+        recording a token would only leave one no push can use.
         """
-        run_hook(answered(checkout, "Approve", _push_question(text="Push the 2 commits to origin/main?")))
-        token = _load(_push_token(checkout))
-        assert (token["branch"], token["head"]) == ("main", _rev(checkout))
+        proc = run_hook(answered(checkout, "Approve", _push_question(text="Push the 2 commits to origin/main?")))
+        assert not _push_token(checkout).exists()
+        assert "push command" in _context(proc)
 
     def test_question_without_the_branch_records_nothing(
         self, run_hook: Callable, answered: Callable, checkout: Path
@@ -2945,7 +2948,13 @@ class TestGhWriteTokenRecording:
 
 
 def _guard_push(
-    checkout: Path, command: str, cwd: Path | None = None, call_id: str | None = None, *, hook: Path = COMMIT_GUARD
+    checkout: Path,
+    command: str,
+    cwd: Path | None = None,
+    call_id: str | None = None,
+    *,
+    hook: Path = COMMIT_GUARD,
+    node_args: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess:
     """Run commit-guard on one Bash command the way the harness does, in session project ``checkout``.
 
@@ -2961,7 +2970,7 @@ def _guard_push(
         "transcript_path": str(_session_transcript(checkout)),
     }
     return subprocess.run(
-        ["node", str(hook)],
+        ["node", *node_args, str(hook)],
         input=json.dumps({**payload, "cwd": str(here)}),
         cwd=here,
         capture_output=True,
@@ -3775,10 +3784,12 @@ def _gh_guard_payload(checkout: Path, command: str, call_id: str) -> str:
     return json.dumps(payload)
 
 
-def _guard_gh(checkout: Path, command: str, call_id: str, env: dict[str, str]) -> subprocess.CompletedProcess:
+def _guard_gh(
+    checkout: Path, command: str, call_id: str, env: dict[str, str], *, node_args: tuple[str, ...] = ()
+) -> subprocess.CompletedProcess:
     """Run gh-write-guard on one Bash call in session project ``checkout``."""
     return subprocess.run(
-        ["node", str(GH_WRITE_GUARD)],
+        ["node", *node_args, str(GH_WRITE_GUARD)],
         input=_gh_guard_payload(checkout, command, call_id),
         cwd=checkout,
         capture_output=True,
@@ -4254,3 +4265,342 @@ class TestShippedInFoundry:
         )
         assert proc.returncode == 2
         assert "cannot load" not in proc.stderr
+
+
+@pytest.fixture(name="second_remote")
+def _second_remote(checkout: Path, remote: Path, tmp_path: Path) -> Path:
+    """Add a second local bare repository to ``checkout`` as ``upstream``, beside ``origin``."""
+    bare = tmp_path / "upstream.git"
+    _git("init", "--bare", "-b", "main", str(bare), cwd=tmp_path)
+    _git("remote", "add", "upstream", str(bare), cwd=checkout)
+    return bare
+
+
+def _override_record_read(tmp_path: Path, token: Path, **fields: str | int) -> tuple[str, ...]:
+    """Return Node arguments simulating changed record fields in memory for one guard run."""
+    preload = tmp_path / "override-record-read.js"
+    preload.write_text(
+        'const fs = require("fs");\n'
+        'const path = require("path");\n'
+        "const read = fs.readFileSync;\n"
+        "fs.readFileSync = function (file, ...args) {\n"
+        "  const content = read.call(this, file, ...args);\n"
+        f"  return typeof file === 'string' && path.basename(file) === {json.dumps(token.name)}\n"
+        f"    ? JSON.stringify({{ ...JSON.parse(content), ...{json.dumps(fields)} }})\n"
+        "    : content;\n"
+        "};\n",
+        encoding="utf-8",
+    )
+    return "--require", str(preload)
+
+
+@_skip_node_or_git_unavailable
+@pytest.mark.parametrize(
+    ("name", "expected_version", "question_for", "command", "hook"),
+    [
+        pytest.param(GRANT_NAME, 1, _question, None, COMMIT_GUARD, id="standing-local-grant"),
+        pytest.param(PUSH_RECORD, 2, _push_question, PUSH_COMMAND, COMMIT_GUARD, id="single-push"),
+        pytest.param(PUSH_RUN_RECORD, 1, None, PUSH_COMMAND, COMMIT_GUARD, id="run-push"),
+        pytest.param(GH_WRITE_RECORD, 1, _gh_write_question, GH_COMMAND, GH_WRITE_GUARD, id="gh-write"),
+        pytest.param(GH_RUN_RECORD, 1, _gh_run_question, GH_RUN_COMMAND, GH_WRITE_GUARD, id="gh-run"),
+        pytest.param(GH_API_RECORD, 1, _gh_api_question, GH_API_COMMAND, GH_WRITE_GUARD, id="gh-api"),
+    ],
+)
+@pytest.mark.parametrize("use_zero", [pytest.param(False, id="next-version"), pytest.param(True, id="zero-version")])
+def test_guard_refuses_unknown_record_version(
+    name: str,
+    expected_version: int,
+    question_for: Callable[[], dict] | None,
+    command: str | None,
+    hook: Path,
+    use_zero: bool,
+    run_hook: Callable,
+    answered: Callable,
+    checkout: Path,
+    remote: Path,
+    tmp_path: Path,
+) -> None:
+    """Every scope refuses zero and the next version at the record reader."""
+    question = _push_run_question(_rev(checkout)) if question_for is None else question_for()
+    answer = "Approve always" if command is None else "Approve"
+    payload = answered(checkout, answer, question)
+    env = {"CLAUDE_PROJECT_DIR": str(checkout)}
+    assert run_hook(payload, **env).returncode == 0
+    token = checkout / ".git" / name
+    assert _load(token)["version"] == expected_version
+    node_args = _override_record_read(tmp_path, token, version=0 if use_zero else expected_version + 1)
+
+    if command is None:
+        rejected = _check(checkout, node_args=node_args, **env)
+        assert rejected.returncode == 1, rejected.stderr
+        assert "unknown record version" in rejected.stdout
+        assert _check(checkout, **env).returncode == 0
+    else:
+        call_id = "toolu_RejectUnknownVersion"
+        if hook == COMMIT_GUARD:
+            rejected = _guard_push(checkout, command, call_id=call_id, node_args=node_args)
+        else:
+            rejected = _guard_gh(checkout, command, call_id, {}, node_args=node_args)
+        assert rejected.returncode == 2, rejected.stderr
+        # A combined push check reports the missing push-once token ahead of an invalid push-run token.
+        if name != PUSH_RUN_RECORD:
+            assert "unknown record version" in rejected.stderr
+        assert token.is_file()
+        accepted = (
+            _guard_push(checkout, command)
+            if hook == COMMIT_GUARD
+            else _guard_gh(checkout, command, "toolu_AcceptCurrentVersion", {})
+        )
+        assert accepted.returncode == 0, accepted.stderr
+
+
+@_skip_node_or_git_unavailable
+class TestPushTokenRemoteBinding:
+    """A ``git-push`` approval records the remote its question showed and covers a push to that remote only.
+
+    The token's record version moved to 2 with the ``remote`` field; a version-1 token written before it carries no
+    remote and is read by the historical reader, which takes the remote from the approving question as before.
+    """
+
+    def test_token_records_the_shown_remote(self, approve: Callable, checkout: Path, remote: Path) -> None:
+        """The writer stores the remote of the question's push span in a version-2 token."""
+        assert approve(PUSH_COMMAND).returncode == 0
+        token = _load(_push_token(checkout))
+        assert (token["version"], token["remote"]) == (2, "origin")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("git -c k=v push origin main", id="inline-config"),
+            pytest.param("git lfs push origin main", id="lfs"),
+            pytest.param(r"git push -qo note=hello\ world origin main", id="escaped-push-option-value"),
+        ],
+    )
+    def test_covered_push_records_and_spends(
+        self, command: str, run_hook: Callable, answered: Callable, checkout: Path, remote: Path
+    ) -> None:
+        """The writer and spender agree on the remote of a covered push."""
+        question = _push_question(text=f"Run `{command}`.\n\nPush main to origin?")
+        result = run_hook(answered(checkout, "Approve", question), CLAUDE_PROJECT_DIR=str(checkout))
+        token = _push_token(checkout)
+        assert token.is_file(), _context(result)
+        assert _load(token)["remote"] == "origin"
+        spent = _guard_push(checkout, command)
+        assert spent.returncode == 0, spent.stderr
+        assert not token.exists()
+
+    def test_push_to_another_configured_remote_is_refused(
+        self, approve: Callable, checkout: Path, second_remote: Path
+    ) -> None:
+        """An approval of a push to ``origin`` never covers a push to ``upstream``, another configured remote."""
+        approve(PUSH_COMMAND)
+        other = _guard_push(checkout, "git push upstream main")
+        assert other.returncode == 2
+        assert _push_token(checkout).exists()
+        assert _guard_push(checkout, PUSH_COMMAND).returncode == 0
+
+    def test_remote_field_must_match_even_when_question_matches(
+        self, approve: Callable, checkout: Path, second_remote: Path, tmp_path: Path
+    ) -> None:
+        """The record's remote field independently binds the push to the named remote."""
+        assert approve(PUSH_COMMAND).returncode == 0
+        token = _push_token(checkout)
+        original = _load(token)
+        assert (original["version"], original["remote"]) == (2, "origin")
+        node_args = _override_record_read(tmp_path, token, remote="upstream")
+
+        blocked = _guard_push(checkout, PUSH_COMMAND, node_args=node_args)
+
+        assert blocked.returncode == 2, blocked.stderr
+        assert "the remote the push was approved for" in blocked.stderr
+        assert _load(token) == original
+        assert _guard_push(checkout, PUSH_COMMAND).returncode == 0
+
+    def test_ask_line_names_the_remote_of_an_implicit_push(
+        self, run_hook: Callable, answered: Callable, checkout: Path, remote: Path
+    ) -> None:
+        """A span without a remote takes the remote the question's final ask names."""
+        asked = _push_question(text="Push 1 commit with `git push`.\n\nPush main to origin?")
+        assert run_hook(answered(checkout, "Approve", asked), CLAUDE_PROJECT_DIR=str(checkout)).returncode == 0
+        assert _load(_push_token(checkout))["remote"] == "origin"
+
+    def test_question_naming_no_remote_records_nothing(
+        self, run_hook: Callable, answered: Callable, checkout: Path, remote: Path
+    ) -> None:
+        """A question that shows no remote records no token: no push could ever spend it."""
+        asked = _push_question(text="Push main with `git push`?")
+        proc = run_hook(answered(checkout, "Approve", asked), CLAUDE_PROJECT_DIR=str(checkout))
+        assert not _push_token(checkout).exists()
+        assert "remote" in _context(proc)
+
+    def test_historical_version_one_token_binds_the_question_remote(
+        self, approve: Callable, checkout: Path, second_remote: Path
+    ) -> None:
+        """A version-1 token, which has no remote field, still covers only the remote its question showed."""
+        approve(PUSH_COMMAND)
+        token = _load(_push_token(checkout))
+        historical = {key: value for key, value in token.items() if key != "remote"} | {"version": 1}
+        _push_token(checkout).write_text(json.dumps(historical), encoding="utf-8")
+        assert _guard_push(checkout, "git push upstream main").returncode == 2
+        assert _guard_push(checkout, PUSH_COMMAND).returncode == 0
+
+
+def _pending_push_tokens(checkout: Path) -> list[str]:
+    """Return the names of the pending ``push-once`` token files (primary and slots), never spent claims."""
+    return sorted(
+        name for name in os.listdir(checkout / ".git") if name.startswith(PUSH_RECORD) and ".spent-" not in name
+    )
+
+
+@_skip_node_or_git_unavailable
+class TestTokenLifecycle:
+    """One store decides spend, revoke and cleanup the same way for every guard copy, session and token file."""
+
+    @pytest.mark.parametrize(
+        ("first_remote", "later_remote"),
+        [
+            pytest.param("origin", "upstream", id="matching-approval-first"),
+            pytest.param("upstream", "origin", id="matching-approval-last"),
+        ],
+    )
+    def test_push_spends_only_the_run_approval_for_its_remote(
+        self, approve_run: Callable, checkout: Path, second_remote: Path, first_remote: str, later_remote: str
+    ) -> None:
+        """A run push spends only its matching remote's approval in either recording order."""
+        _git("remote", "add", "mirror", str(second_remote), cwd=checkout)
+        assert approve_run(command=f"git push {first_remote} main").returncode == 0
+        assert approve_run(command=f"git push {later_remote} main").returncode == 0
+        primary = _push_run_token(checkout)
+        (slot,) = primary.parent.glob(f"{PUSH_RUN_RECORD}.slot-*")
+        assert (_load(primary)["remote"], _load(slot)["remote"]) == (first_remote, later_remote)
+        tokens = {first_remote: primary, later_remote: slot}
+        matching = tokens["origin"]
+        other = tokens["upstream"]
+        matching_record = matching.read_bytes()
+        other_record = other.read_bytes()
+
+        blocked = _guard_push(checkout, "git push mirror main")
+        assert blocked.returncode == 2, blocked.stderr
+        assert matching.read_bytes() == matching_record
+        assert other.read_bytes() == other_record
+
+        allowed = _guard_push(checkout, PUSH_COMMAND)
+        assert allowed.returncode == 0, allowed.stderr
+        assert not matching.exists()
+        assert other.read_bytes() == other_record
+        (claim,) = primary.parent.glob(f"{PUSH_RUN_RECORD}.spent-*")
+        assert claim.read_bytes() == matching_record
+
+    def test_one_call_spends_one_run_token_in_every_guard_copy(
+        self, approve_run: Callable, checkout: Path, remote: Path
+    ) -> None:
+        """Two guard copies judging the same call both allow it; the token is then spent for any other call."""
+        assert approve_run().returncode == 0
+        call_id = "toolu_01SameCallTwice"
+        first = _guard_push(checkout, "git push origin main", call_id=call_id)
+        second = _guard_push(checkout, "git push origin main", call_id=call_id)
+        assert (first.returncode, second.returncode) == (0, 0), (first.stderr, second.stderr)
+        assert _guard_push(checkout, "git push origin main").returncode == 2
+
+    def test_decline_revokes_only_its_own_question(self, run_hook: Callable, checkout: Path, remote: Path) -> None:
+        """``Decline`` to one question cancels that question's pending token only; another approval stays valid."""
+        kept = _push_question(text=f"Push 1 commit to origin/main: `{PUSH_COMMAND}`?")
+        declined = _push_question(text=f"Push main to origin now: `{PUSH_COMMAND}`?")
+        _approve_together(run_hook, checkout, [kept, declined])
+        assert len(_pending_push_tokens(checkout)) == 2
+        proc = _approve_together(run_hook, checkout, [declined], answer="Decline")
+        assert len(_pending_push_tokens(checkout)) == 1
+        assert "more pending" not in _context(proc)
+        assert _guard_push(checkout, PUSH_COMMAND).returncode == 0
+
+    def test_session_cleanup_keeps_another_sessions_token(
+        self, approve: Callable, run_hook: Callable, checkout: Path, remote: Path
+    ) -> None:
+        """A session's SessionStart cleanup removes only its own tokens, never a sibling session's pending one."""
+        approve(PUSH_COMMAND)
+        start = {"hook_event_name": "SessionStart", "cwd": str(checkout)}
+        run_hook({**start, "session_id": "another-session"}, hook=COMMIT_GUARD, CLAUDE_PROJECT_DIR=str(checkout))
+        assert _push_token(checkout).exists()
+        run_hook({**start, "session_id": "sess-grant"}, hook=COMMIT_GUARD, CLAUDE_PROJECT_DIR=str(checkout))
+        assert not _push_token(checkout).exists()
+
+    def test_session_cleanup_keeps_expired_run_token_until_reservation_is_released(
+        self, approve_run: Callable, run_hook: Callable, checkout: Path, remote: Path
+    ) -> None:
+        """Cleanup leaves an expired run approval under the shared push reservation and removes it once released."""
+        assert approve_run().returncode == 0
+        token = _push_run_token(checkout)
+        record = {
+            **_load(token),
+            "created_at": "2000-01-01T00:00:00.000Z",
+            "expires_at": "2000-01-01T12:00:00.000Z",
+        }
+        expired = json.dumps(record).encode("utf-8")
+        token.write_bytes(expired)
+        # Both push scopes use the push-once lock.
+        reservation = token.with_name(f"{PUSH_RECORD}.spent-lock")
+        reservation.write_bytes(b"")
+        payload = {
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "/clear",
+            "cwd": str(checkout),
+            "session_id": record["session_id"],
+        }
+
+        busy = run_hook(payload, hook=COMMIT_GUARD, CLAUDE_PROJECT_DIR=str(checkout))
+        assert busy.returncode == 0, busy.stderr
+        assert reservation.exists()
+        assert token.exists(), "cleanup removed the expired run approval while its reservation was held"
+        assert token.read_bytes() == expired
+
+        reservation.unlink()
+        released = run_hook(payload, hook=COMMIT_GUARD, CLAUDE_PROJECT_DIR=str(checkout))
+        assert released.returncode == 0, released.stderr
+        assert not token.exists()
+
+    @pytest.mark.parametrize("content", ["null", "[]", '"text"', "{"])
+    def test_malformed_slot_does_not_hide_a_valid_token(
+        self, approve: Callable, checkout: Path, remote: Path, content: str
+    ) -> None:
+        """A malformed slot file beside the token is skipped: the valid token still covers its push."""
+        approve(PUSH_COMMAND)
+        (checkout / ".git" / f"{PUSH_RECORD}.slot-ffffffffffffffff").write_text(content, encoding="utf-8")
+        proc = _guard_push(checkout, PUSH_COMMAND)
+        assert proc.returncode == 0, proc.stderr
+
+    def test_replaced_history_does_not_satisfy_run_ancestry(
+        self, approve_run: Callable, checkout: Path, remote: Path
+    ) -> None:
+        """A graft that makes HEAD look like it descends from the PR head does not satisfy a run approval."""
+        base = _rev(checkout)
+        approve_run(base)
+        _git("checkout", "-q", "--orphan", "side", cwd=checkout)
+        _git("commit", "-q", "--allow-empty", "-m", "unrelated", cwd=checkout)
+        _git("branch", "-f", "main", "side", cwd=checkout)
+        _git("checkout", "-q", "main", cwd=checkout)
+        _git("replace", "--graft", "HEAD", base, cwd=checkout)
+        proc = _guard_push(checkout, "git push origin main")
+        assert proc.returncode == 2, proc.stderr
+
+    @pytest.mark.parametrize(
+        "record",
+        [
+            "claude-git-approval.json",
+            "claude-push-approval.json",
+            "claude-push-run-approval.json",
+            "claude-gh-write-approval.json",
+            "claude-gh-run-approval.json",
+            "claude-gh-api-approval.json",
+            "claude-push-approval.json.slot-0123456789abcdef",
+            "claude-push-run-approval.json.spent-lock",
+            "codex-git-approval.json",
+        ],
+    )
+    def test_degraded_guard_blocks_every_record_name(self, tmp_path: Path, record: str) -> None:
+        """Without the approval store, the guard still blocks a write naming any record or token-state file."""
+        hook = tmp_path / "hooks" / "approval-guard.js"
+        hook.parent.mkdir()
+        hook.write_bytes(HOOK.read_bytes())
+        proc = _run_hook(_pre("Bash", {"command": f"cp x .git/{record}"}), hook=hook)
+        assert proc.returncode == 2
+        assert "cannot load the approval store" in proc.stderr

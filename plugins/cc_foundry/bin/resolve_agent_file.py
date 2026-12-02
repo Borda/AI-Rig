@@ -46,7 +46,12 @@ import re
 import sys
 from pathlib import Path
 
-from plugin_layout import declared_dir
+# Isolated Python omits the script directory; resolve siblings shipped with this CLI.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from plugin_layout import declared_dir  # noqa: E402
 
 #: Default source-tree directory that contains the plugin folders searched for an agent file.
 PLUGINS_ROOT = Path("plugins")
@@ -170,4 +175,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

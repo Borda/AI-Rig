@@ -100,12 +100,12 @@ class TestReviewClause:
         assert "Only the exact line `auto` takes the clean path" in gate
         assert "failed scan, any other line, no line or a nonzero exit takes the ask path" in gate
         block = _block_after(path, gate)
-        assert block[0].startswith('PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py"')
+        assert block[0].startswith('PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py"')
         assert block[0].endswith("|| exit $?; export PLUGIN_ROOT")
         scan = next(line for line in block if 'untrusted_code_guard.py" scan' in line)
         assert '--head "$PR_HEAD_SHA" "${_SCOPE[@]}" --out "$RUN_DIR/code-scan.json"' in scan
         assert block[-1].startswith(
-            'python "$PLUGIN_ROOT/bin/code_safety_status.py" "$_CHECK_MODE" --scan "$RUN_DIR/code-scan.json"'
+            'python -I "$PLUGIN_ROOT/bin/code_safety_status.py" "$_CHECK_MODE" --scan "$RUN_DIR/code-scan.json"'
         )
         assert any(line.endswith("_CHECK_MODE=check-sandbox; else _CHECK_MODE=check-scan; fi") for line in block)
         assert block.index(scan) < len(block) - 1
@@ -193,27 +193,27 @@ class TestReviewClause:
         return done.stdout + "|rc=" + str(done.returncode)
 
     _BIND_MOCK = r"""python() {
-    case "$1" in
-        */resolve_plugin_root.py) printf '/plugin\n' ;;
-        */code_safety_status.py) printf '%s\n' "${CHECK_LINE:-auto}"; return "${CHECK_EXIT:-0}" ;;
+    case "$1:$2" in
+        -I:*/resolve_plugin_root.py) printf '/plugin\n' ;;
+        -I:*/code_safety_status.py) printf '%s\n' "${CHECK_LINE:-auto}"; return "${CHECK_EXIT:-0}" ;;
         *) printf '%s\0' "$@" ;;
     esac
 }
 """
 
     _REFUSE_MOCK = r"""python() {
-    case "$1" in
-        */resolve_plugin_root.py) printf '/plugin\n' ;;
-        */code_safety_status.py) printf '%s\n' "${CHECK_LINE:-auto}"; return "${CHECK_EXIT:-0}" ;;
+    case "$1:$2" in
+        -I:*/resolve_plugin_root.py) printf '/plugin\n' ;;
+        -I:*/code_safety_status.py) printf '%s\n' "${CHECK_LINE:-auto}"; return "${CHECK_EXIT:-0}" ;;
         *) printf bound ;;
     esac
 }
 """
 
     _SCAN_MOCK = r"""python() {
-    case "$1" in
-        */resolve_plugin_root.py) printf '/plugin\n' ;;
-        -I) [ "${SCAN_FAILS:-}" = 1 ] && return 2; printf '%s ' "$@" >> "$TMPDIR/scan-args"; printf 'summary\n' ;;
+    case "$1:$2" in
+        -I:*/resolve_plugin_root.py) printf '/plugin\n' ;;
+        -I:*/untrusted_code_guard.py) [ "${SCAN_FAILS:-}" = 1 ] && return 2; printf '%s ' "$@" >> "$TMPDIR/scan-args"; printf 'summary\n' ;;
         *) printf '%s\n' "${CHECK_LINE:-auto}"; [ -z "${CHECK_EXIT:-}" ] || return "$CHECK_EXIT" ;;
     esac
 }
@@ -221,6 +221,7 @@ git() { return "${GIT_BASE_STATUS:-0}"; }
 """
 
     @pytest.mark.skipif(_BASH is None or shutil.which("jq") is None, reason="The scan block uses Bash and jq")
+    @pytest.mark.parametrize("sandbox", ["false", None, "invalid"])
     @pytest.mark.parametrize(
         ("meta", "env", "expected_out"),
         [
@@ -254,8 +255,9 @@ git() { return "${GIT_BASE_STATUS:-0}"; }
         meta: dict[str, object] | None,
         env: dict[str, str],
         expected_out: str,
+        sandbox: str | None,
     ) -> None:
-        """Every failure of the fixed scan block ends in an ask line, never in silence or a bare success."""
+        """A known choice follows the scan decision, and an unknown choice refuses every route."""
         for key, value in env.items():
             monkeypatch.setenv(key, value)
         block = "\n".join(
@@ -264,8 +266,9 @@ git() { return "${GIT_BASE_STATUS:-0}"; }
                 _line_starting(_REVIEW / "templates/agent-prompts.md", "**PR-code execution gate"),
             )
         )
-        out = self._run_block(block, tmp_path, meta=meta, mock=self._SCAN_MOCK, files={})
-        assert out == expected_out
+        files = {} if sandbox is None else {"oss-review-sandbox-s": sandbox + "\n"}
+        out = self._run_block(block, tmp_path, meta=meta, mock=self._SCAN_MOCK, files=files)
+        assert out == (expected_out if sandbox == "false" else "deny reason=sandbox-choice-unknown\n|rc=0")
 
     @pytest.mark.skipif(_BASH is None or shutil.which("jq") is None, reason="The scan block uses Bash and jq")
     @pytest.mark.parametrize(
@@ -446,9 +449,9 @@ git() { return "${GIT_BASE_STATUS:-0}"; }
         assert not (tmp_path / "pr-code-decision.txt").exists()
 
     _BIND_STATUS_MOCK = r"""python() {
-    case "$1" in
-        */resolve_plugin_root.py) printf '/plugin\n' ;;
-        */code_safety_status.py) printf 'auto\n' ;;
+    case "$1:$2" in
+        -I:*/resolve_plugin_root.py) printf '/plugin\n' ;;
+        -I:*/code_safety_status.py) printf 'auto\n' ;;
         *) return "${BIND_RC:-0}" ;;
     esac
 }
@@ -651,7 +654,7 @@ class TestResolveRoutesNameTheClause:
     @pytest.mark.parametrize(
         ("relative", "marker"),
         [
-            pytest.param("modes/lint-qa-gate.md", 'name="qa-review"', id="qa-review-agent"),
+            pytest.param("modes/lint-qa-gate.md", 'subagent_type="foundry:qa-specialist"', id="qa-review-agent"),
             pytest.param("modes/lint-qa-gate.md", "2. Fix — apply fixes", id="qa-fix-agent"),
             pytest.param("modes/dispatch-prelude.md", '"Tests: only when', id="c1-brief"),
             pytest.param("modes/dispatch-phase2.md", "GUARD", id="item-agents"),
@@ -680,8 +683,10 @@ class TestEarlyAndVerifierRoutesRunNoUnclaused:
 
     def test_qa_lint_names_the_clause(self) -> None:
         """The lint agent follows the clause for checks that load project code."""
-        line = next(row for row in _lines(_SKILLS / "resolve/modes/lint-qa-gate.md") if 'name="qa-lint"' in row)
-        assert "pr-code-clause.txt" in line
+        lines = _lines(_SKILLS / "resolve/modes/lint-qa-gate.md")
+        prompts = [line for line in lines if 'subagent_type="foundry:linting-expert"' in line]
+        assert prompts
+        assert all("pr-code-clause.txt" in line for line in prompts)
 
 
 @pytest.mark.skipif(_BASH is None, reason="The reconcile line is a Bash block line")

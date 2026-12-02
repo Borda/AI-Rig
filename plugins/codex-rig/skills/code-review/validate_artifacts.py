@@ -2699,26 +2699,33 @@ def _scoped_confidence_deduction(gap: dict[str, Any]) -> int:
 
 
 def _is_listed_known_limit(out_dir: Path, scoped_gap: str, closure: dict[str, Any]) -> bool:
-    """Check a zero-deduction closure against this run's scoring registry."""
+    """Check a zero-deduction closure's inventory against this run's scoring registry."""
     rationale = closure["rationale"]
-    if closure["status"] != "unresolved" or not rationale.startswith("(-0.00)") or "(known limit)" not in rationale:
+    if closure["status"] != "unresolved" or not rationale.startswith("(-0.00)") or "absence" not in closure:
         return False
 
     # Most validations have no candidate waiver and do not need the gap ledger modules.
     import gap_ledger
     import run_gap_records
 
+    if gap_ledger.KNOWN_LIMIT_MARKER.search(rationale) is None:
+        return False
     gap_id, _, reason = scoped_gap.partition(": ")
     if not reason.strip() or gap_ledger.lookup_gap_id(gap_id) != ("hardware-absent", "host"):
         return False
     known, _ = run_gap_records.scoring_known_limits(out_dir)
     if known is None or gap_id not in known.limits:
         return False
-    # The waiver rests on the current observation: its reason must state a device absence the listed limit matches.
     limit = known.limits[gap_id]
-    fields = gap_ledger.host_class_fields(limit.host_class)
-    observation = {"id": gap_id, "hardware_class": limit.hardware_class, "host_class": fields, "reason": reason}
-    if limit.host_class != gap_ledger.current_host_class() or gap_ledger.matching_limit(observation, [limit]) is None:
+    observation = {
+        "schema_version": gap_ledger.SCHEMA_VERSION,
+        "id": gap_id,
+        "class": "hardware-absent",
+        "hardware_class": limit.hardware_class,
+        "host_class": gap_ledger.host_class_fields(gap_ledger.current_host_class()),
+        "absence": closure["absence"],
+    }
+    if gap_ledger.matching_limit(observation, [limit]) is None:
         return False
     subject = run_gap_records.run_subject(out_dir, {}, "review")
     return subject is not None and gap_ledger.repo_key(subject["repo"]) == gap_ledger.repo_key(known.repo)

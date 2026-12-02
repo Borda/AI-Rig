@@ -45,11 +45,11 @@ export interface RigOptions {
 
 /** Locked default cheap-model roster; users may adjust it up to five entries. */
 export const DEFAULT_DELEGATION_ROSTER: readonly string[] = [
-  "opencode-go/beam-free",
-  "opencode-go/hy4-flash-free",
+  "opencode/hy4-flash-free",
+  "opencode/deepseek-v4.1-flash-free",
   "opencode-go/deepseek-v4.1-flash",
   "opencode-go/claude-haiku-5-5",
-  "opencode-go/qwen4-max",
+  "opencode-go/deepseek-v4-pro",
 ]
 
 export const DEFAULT_OPTIONS: RigOptions = {

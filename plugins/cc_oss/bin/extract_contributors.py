@@ -255,8 +255,6 @@ def main(argv: list[str] | None = None) -> int:
             description="List unique contributors in a git range.",
         ).parse_args(["-h"])
 
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
-
     range_arg, from_ref, to_ref, repo, include_bots, exclude_file, error = _parse_args(args)
     if error is not None:
         print(error, file=sys.stderr)
@@ -309,4 +307,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

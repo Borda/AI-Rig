@@ -2,7 +2,7 @@
 
 <!-- file: gap-ledger.md — consumers: bin/gap_ledger.py (schema owner, byte-identical copies in cc_oss bin/ and codex-rig shared/) and bin/gap_rollup.py (foundry only) implement this contract; review, resolve and remediate gap emitters load their own plugin's copy (cc_oss: foundry--gap-ledger.md). Canonical here; propagate_shared.py keeps the copy byte-identical. -->
 
-Every review, resolve or remediate run records its coverage gaps and limitations in `gaps.jsonl` in its durable directory (Codex run directory, Claude review or resolve report directory). Writers use `gap-ledger` version 1, one JSON object per gap. The ledger counts gaps across runs by repository, pull request or head, and ID.
+Every review, resolve or remediate run records its coverage gaps and limitations in `gaps.jsonl` in its durable directory (Codex run directory, Claude review or resolve report directory). Writers use `gap-ledger` version 2, one JSON object per gap. The historical version 1 reader preserves existing events. Historical hardware events have no structured probe and require a fresh observation before carry. The ledger counts gaps across runs by repository, pull request or head, and ID.
 
 ## Record
 
@@ -25,12 +25,21 @@ Run `gap_ledger.py schema` for the exact key lists and closed value sets.
 - `run`: `run_id`, `kind` (`review`, `resolve`, `remediate`), `harness` (`claude`, `codex`), `plugin`, `plugin_version` (the installed version that ran, not the repository's), `route`.
 - `route`: `direct` (independent reviewers dispatched from the frozen schedule, including Claude agent spawns), `paged` (historical paged or batched dispatch), `serial-fallback` (parent-only review), `parent-substitute` (a direct or paged run where the parent covered at least one required role), `none` (no reviewer dispatched).
 - `deduction`: the gap's `(-0.NN)` share of the confidence shortfall, or null.
-- `host_class`: required for hardware gaps, with `os` and `architecture` from the observing host.
+- `host_class` is required for hardware gaps and consists only of the observing host's OS and architecture. Separate machines with the same OS and architecture share a host class.
 - Optional `status: closed` retracts an earlier record of the same `id` in the same run; readers take the last record per `id`.
 
 Never record as a gap: the host operating system or a single Python version (facts, not gaps); a missing Python package before trying to provision it in an ephemeral environment outside the reviewed repository; a closure note (gap fixed, check rerun clean).
 
-A stated device absence is recorded as `hardware-absent` with its deduction, including when the line also describes a missing driver or package. A device test that did not run or a device seen as unavailable by a particular package or build does not establish device absence. With no stated device absence, package or build gaps follow the provisioning rules.
+An open `hardware-absent` event includes an `absence` object with `resource_class` matching `hardware_class`, a positive integer `requested_count`, a nonnegative integer `found_count`, an admitted `probe_kind` for that resource class, and `cause_class: physical-absence`. Class absence requires a count of zero. For `multi-gpu`, the request is at least two GPUs and absence means the host has zero or one GPU. When two or more GPUs are present but the request exceeds the inventory, record the shortfall as unproven coverage.
+
+| Resource class | Admitted probe kinds |
+| -- | -- |
+| `cuda`, `tensorrt`, `rocm`, `xpu`, `tpu`, `npu`, `multi-gpu` | `pci-listing`, `system-inventory` |
+| `mps` | `system-inventory` |
+
+Use a current driver-independent host inventory that can distinguish absent hardware from an unusable driver, toolkit, package, build, container or execution environment. Include its output in the record's evidence artifact. A zero from a vendor SMI tool (`nvidia-smi`, `amd-smi`, `rocm-smi` or `xpu-smi`) may reflect an unusable driver. New hardware events require one of the listed kinds. The ledger refuses library runtime counts and free-text commands. Archived SMI events remain readable. A prose-only claim stays an unproven coverage gap with its deduction. A closure retracts an earlier event and can reuse its evidence, with the `absence` field omitted if the earlier probe kind is no longer admitted.
+
+For Codex, attach the same `absence` object to the item in `metadata.confidence_gap_closures` whose `gap` is the exact current confidence line. Run the scoring preparation command before choosing a waiver so promotion records the deduction or waiver chosen against that capture.
 
 ## Canonical gap IDs
 
@@ -59,7 +68,7 @@ For Codex, a rerun with `project_env` establishes that provisioning was attempte
 
 ## Append
 
-Write the records, one JSON object per line, to `<RUN_DIR>/gaps.jsonl.rec` with the Write tool (parallel writers: `gaps.jsonl.<writer>.rec`), then run the consumer's fixed block calling `python "$PLUGIN_ROOT/bin/gap_ledger.py" append "$RUN_DIR/gaps.jsonl"`, with `RUN_DIR` read back from the skill's sentinel. The helper validates the extended ledger, appends and deletes the staged files; on exit 1 nothing is appended and the staged file stays for correction. Never `append_ledger.py` for this ledger.
+Write the records, one JSON object per line, to `<RUN_DIR>/gaps.jsonl.rec` with the Write tool (parallel writers: `gaps.jsonl.<writer>.rec`), then run the consumer's fixed block calling `python -I "$PLUGIN_ROOT/bin/gap_ledger.py" append "$RUN_DIR/gaps.jsonl"`, with `RUN_DIR` read back from the skill's sentinel. The helper validates the extended ledger, appends and deletes the staged files; on exit 1 nothing is appended and the staged file stays for correction. Never `append_ledger.py` for this ledger.
 
 Codex promotion stages and appends through the same schema helper in-process.
 
@@ -69,12 +78,12 @@ A rerun on the same repository, pull request and head, with the same run kind, p
 
 ## Known limits
 
-`.notes/known-limits.json` in the reviewed repository uses `known-limits` version 1. Each `limits` entry requires the canonical `id`, `class: hardware-absent`, `hardware_class`, exact `reason` and `host_class` with `os` and `architecture`. `gap_ledger.py limits <file>` validates the file.
+`.notes/known-limits.json` in the reviewed repository uses `known-limits` version 1. Each `limits` entry requires the canonical `id`, `class: hardware-absent`, `hardware_class`, exact `reason` and `host_class` with `os` and `architecture`. The reason must describe physical absence and cannot name a provisioning cause. `gap_ledger.py limits <file>` validates the file.
 
-The review emitter tries to register each newly observed absent hardware class after recording it. Use a direct physical-absence statement for the whole reason, such as “This host has no NVIDIA GPU.” An optional short host or test-scope label may precede it, as in “Test runner: no NVIDIA GPU.” The device must name the same class as `hardware_class`. A generic GPU does not identify a class, and a single GPU establishes only a `multi-gpu` limit. Use the same kind of statement in the summary or report a neutral coverage status such as “Accelerator tests skipped.” Observations about detection, software access, compatibility or provisioning keep their deductions, as do summaries that explain a package, build, driver or container cause. The first observation also retains its deduction. The emitter reports registration or a best-effort failure in the run output and continues. A registration lock left by a writer that died is removed once it is 10 minutes old. Later observations that meet the same evidence requirements on the same repository, OS and architecture use `known_limit: true` and no deduction.
+A maintainer can edit the registry. Automatic registration is opt-in via `gap_emit.py append --register-known-limits` and applies only to the latest open, fresh, unwaived observation for each ID in the appended batch. The first observation retains its deduction. A later structured observation can use the registered display reason and `known_limit: true` without a deduction when the repository, resource class, ID, OS and architecture match. A provisioning cause in the observation bars registration and waiver matching. Codex uses the scoring snapshot to preserve a run's recorded waiver. Promotion leaves the live registry untouched. A registration lock left by a writer that died is removed once it is 10 minutes old.
 
-Only a matching registry entry makes a record a known limit. The registry checks the same exact-reason requirement as registration and matching. Emitters report and ignore an invalid registry. `validate` and `append` refuse a `known_limit` claim they cannot verify against `--known-limits <file>` for the same repository. `carry` re-derives the flag from `--known-limits` instead of copying it.
+Validation and rollup check the latest open claim against the live registry, even when Codex promotion recorded the waiver from its scoring snapshot. Append validates the whole ledger structure and verifies newly staged waiver claims. In Claude staging and Codex promotion, an open hardware event with a zero or null deduction claims a waiver. Codex promotion names an unverified claim in its `notes` and preserves the report's deduction without marking the ledger event as a verified waiver. Removing a registry entry leaves earlier events readable and allows later closure. Carry rechecks earlier waivers and preserves earlier deductions. If the registry no longer supports a prior waiver, record a fresh observation with this run's deduction. The historical reader verifies a recorded waiver by exact registry identity and reason while the claim is open.
 
 ## Rollup
 
-`gap_rollup.py <roots…> [--known-limits <file> …] [--format markdown|json] [--output <sidecar>]` finds every `gaps.jsonl` under the roots and reports distinct gaps by repository, subject and ID, carried entries, known limits by repository and host class, and runs by harness, plugin version and route. Known limits come from `--known-limits` and from `.notes/known-limits.json` directly under each directory root. A record flagged `known_limit` that no given file lists counts as an ordinary gap and is named under unverified known-limit claims. Invalid ledgers are listed with their first error and excluded from counts. Incomplete runs include Codex stubs without a promoted result, Claude review directories without a final report, and Claude resolve directories with a stub or missing report.
+`gap_rollup.py <roots…> [--known-limits <file> …] [--format markdown|json] [--output <sidecar>]` finds every `gaps.jsonl` under the roots and reports distinct gaps by repository, subject and ID, carried entries, known limits by repository and host class, and runs by harness, plugin version and route. Rollup uses one authoritative registry per repository. The first root supplies the live `.notes/known-limits.json`. Later roots contribute run evidence only, so an archived root's registry cannot revive a revoked waiver. For repositories without a valid live registry, supply `--known-limits` in precedence order. The first valid registry for each repository wins, including an empty registry after revocation. A `known_limit` claim unsupported by the selected registry counts as an ordinary gap and is named under unverified known-limit claims. Invalid ledgers and unavailable explicit roots appear in the skipped list with a reason. Incomplete runs include Codex stubs without a promoted result, Claude review directories without a final report, and Claude resolve directories with a stub or missing report.

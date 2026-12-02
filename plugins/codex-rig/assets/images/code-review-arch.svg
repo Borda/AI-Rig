@@ -120,10 +120,10 @@ text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvet
 <g class="fi" style="--d:1.04s"><rect x="40" y="884" width="280" height="112" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/><rect x="40" y="885" width="5.5" height="110" rx="2.75" fill="#6670b8"/>
 <text x="56" y="903" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">PARENT-ONLY</text>
 <text x="56" y="921" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Current parent fallback</text>
-<text x="56" y="941" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">TRIVIAL / LOCAL</tspan> risk only</text>
+<text x="56" y="941" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">low risk or native recovery exhausted</tspan></text>
 <text x="56" y="957.5" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">no explicit independence need</tspan></text>
-<text x="56" y="974.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">parent covers <tspan font-weight="700" fill="#1c2150">every triggered role</tspan></text>
-<text x="56" y="990.5" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">discloses</tspan> no independent reviewers</text>
+<text x="56" y="974.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">static PR: <tspan font-weight="700" fill="#1c2150">verify and retain collection</tspan></text>
+<text x="56" y="990.5" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">parent inspects every required axis</text>
 </g>
 <g class="fi" style="--d:1.10s"><rect x="340" y="884" width="280" height="112" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/><rect x="340" y="885" width="5.5" height="110" rx="2.75" fill="#7a5ae0"/>
 <text x="356" y="903" font-size="10.5" fill="#6240cf" font-weight="700" text-anchor="start" letter-spacing="0.6">NATIVE WAVE</text>

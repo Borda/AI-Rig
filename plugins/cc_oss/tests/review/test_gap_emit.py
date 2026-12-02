@@ -101,8 +101,100 @@ def _supports_file_symlinks() -> bool:
     return True
 
 
+def test_append_refuses_explicit_historical_schema(tmp_path: Path) -> None:
+    """Only existing ledgers may contain schema v1 events, even when the writer supplies identity defaults."""
+    run_dir = _review_dir(tmp_path, "run-001")
+    assert _prepare_review(run_dir, _plugin_root(tmp_path)).returncode == 0
+    stage = run_dir / "gaps.jsonl.rec"
+    _stage(run_dir, _gap(schema_version=1))
+    staged = stage.read_bytes()
+    refused = _run("append", "--dir", str(run_dir), cwd=run_dir)
+    assert refused.returncode == 1
+    assert "schema_version 1 is not supported" in refused.stdout
+    assert stage.read_bytes() == staged
+    assert not (run_dir / "gaps.jsonl").exists()
+
+    _stage(run_dir, _gap(schema_version=2))
+    assert _run("append", "--dir", str(run_dir), cwd=run_dir).returncode == 0
+    assert _ledger(run_dir)[0]["schema_version"] == 2
+
+
+def test_append_reports_malformed_absence_field(tmp_path: Path) -> None:
+    """A malformed observation is reported with its line number without interrupting the workflow."""
+    run_dir = _review_dir(tmp_path, "run-001")
+    _prepare_review(run_dir, _plugin_root(tmp_path))
+    _stage(
+        run_dir,
+        _gap(
+            "cuda-absent",
+            **{"class": "hardware-absent"},
+            hardware_class="cuda",
+            reason="No GPU.",
+            absence={
+                "resource_class": ["cuda"],
+                "requested_count": 1,
+                "found_count": 0,
+                "cause_class": "physical-absence",
+                "probe_kind": "pci-listing",
+            },
+        ),
+    )
+    done = _run("append", "--dir", str(run_dir), cwd=run_dir)
+    assert done.returncode == 1
+    assert "gaps.jsonl.rec:1: absence.resource_class" in done.stdout
+    assert not done.stderr
+
+
+def test_refused_batch_preserves_structured_observation_for_retry(tmp_path: Path) -> None:
+    """Retrying a refused batch retains the original device evidence and deduction."""
+    run_dir = _review_dir(tmp_path, "run-001")
+    _prepare_review(run_dir, _plugin_root(tmp_path))
+    observation = {
+        "resource_class": "cuda",
+        "requested_count": 1,
+        "found_count": 0,
+        "cause_class": "physical-absence",
+        "probe_kind": "pci-listing",
+    }
+    _stage(
+        run_dir,
+        _gap(
+            "cuda-absent",
+            **{"class": "hardware-absent"},
+            hardware_class="cuda",
+            reason="Inventory data",
+            absence=observation,
+        ),
+    )
+    stage = run_dir / "gaps.jsonl.rec"
+    original = stage.read_bytes()
+    bad = run_dir / "gaps.jsonl.extra.rec"
+    bad.write_text("invalid JSON\n", encoding="utf-8")
+    assert _run("append", "--dir", str(run_dir), cwd=run_dir).returncode == 1
+    assert stage.read_bytes() == original
+    bad.unlink()
+    retry = _run("append", "--dir", str(run_dir), cwd=run_dir)
+    assert retry.returncode == 0, retry.stdout
+    [current] = _ledger(run_dir)
+    assert (current["absence"], current["deduction"]) == (observation, 0.05)
+
+
 class TestIdentity:
     """The helper derives the run identity from disk, so no writer ever types it."""
+
+    @pytest.mark.skipif(not _supports_file_symlinks(), reason="host cannot create symlinks")
+    def test_append_refuses_identity_through_linked_run(self, tmp_path: Path) -> None:
+        """A linked run directory cannot supply this run's frozen identity or receive its append."""
+        run_dir = _review_dir(tmp_path, "run-001")
+        _prepare_review(run_dir, _plugin_root(tmp_path))
+        _stage(run_dir, _gap())
+        alias = run_dir.with_name("run-002")
+        alias.symlink_to(run_dir, target_is_directory=True)
+        done = _run("append", "--dir", str(alias), cwd=run_dir)
+        assert done.returncode == 0
+        assert "symlinked run directory" in done.stdout
+        assert (run_dir / "gaps.jsonl.rec").is_file()
+        assert not (run_dir / "gaps.jsonl").exists()
 
     def test_review_identity_names_repo_pr_head_version_and_direct_route(self, tmp_path: Path) -> None:
         """A review that spawned agents is ``direct`` and its run id is unique within the repository."""
@@ -184,10 +276,31 @@ class TestAppend:
         assert "GAP_LEDGER=appended 1" in done.stdout
         [record] = _ledger(run_dir)
         assert record["schema"] == "gap-ledger"
-        assert record["schema_version"] == 1
+        assert record["schema_version"] == 2
         assert record["run"]["run_id"] == "pr-12-run-001"
         assert record["subject"]["head"] == _HEAD
         assert not (run_dir / "gaps.jsonl.rec").exists()
+
+    def test_second_writer_stages_changed_deduction(self, tmp_path: Path) -> None:
+        """The writer contract requires a new event for accounting changes and the emitter appends it."""
+        contract = _PLUGIN / "skills" / "_shared" / "gap-emission.md"
+        rule = next(line for line in contract.read_text(encoding="utf-8").splitlines() if "A second writer" in line)
+        assert all(f"`{field}`" in rule for field in ("deduction", "known_limit", "absence"))
+
+        run_dir = _review_dir(tmp_path, "run-001")
+        _prepare_review(run_dir, _plugin_root(tmp_path))
+        original = _gap(deduction=0.15)
+        _stage(run_dir, original)
+        first = _run("append", "--dir", str(run_dir), cwd=run_dir)
+        assert first.returncode == 0, first.stdout
+
+        _stage(run_dir, {**original, "deduction": 0.05})
+        second = _run("append", "--dir", str(run_dir), cwd=run_dir)
+        assert second.returncode == 0, second.stdout
+        assert "GAP_LEDGER=appended 1" in second.stdout
+        [prior, latest] = _ledger(run_dir)
+        assert prior["deduction"] == 0.15
+        assert latest == {**prior, "deduction": 0.05}
 
     def test_nothing_staged_is_not_an_error(self, tmp_path: Path) -> None:
         """A run with no gaps stages nothing and the append block still exits 0."""
@@ -207,6 +320,25 @@ class TestAppend:
         assert "GAP_LEDGER=refused" in done.stdout
         assert (run_dir / "gaps.jsonl.rec").exists()
         assert not (run_dir / "gaps.jsonl").exists()
+
+    def test_append_does_not_upgrade_a_staged_historical_record(self, tmp_path: Path) -> None:
+        """The emitter fills missing schema versions and leaves explicitly historical stages for correction."""
+        run_dir = _review_dir(tmp_path, "run-001")
+        _prepare_review(run_dir, _plugin_root(tmp_path))
+        _stage(run_dir, _gap(schema_version=1))
+        stage = run_dir / "gaps.jsonl.rec"
+        original = stage.read_bytes()
+
+        refused = _run("append", "--dir", str(run_dir), cwd=run_dir)
+        assert refused.returncode == 1
+        assert f"{stage}:1: schema_version 1 is not supported (expected 2)" in refused.stdout
+        assert stage.read_bytes() == original
+        assert not (run_dir / "gaps.jsonl").exists()
+
+        _stage(run_dir, _gap())
+        accepted = _run("append", "--dir", str(run_dir), cwd=run_dir)
+        assert accepted.returncode == 0, accepted.stdout
+        assert _ledger(run_dir)[0]["schema_version"] == 2
 
     def test_append_without_prepare_keeps_records_and_exits_0(self, tmp_path: Path) -> None:
         """Without an identity file nothing is appended, the stage stays, and the run continues."""
@@ -421,6 +553,13 @@ class TestKnownLimits:
                 "cuda-absent",
                 **{"class": "hardware-absent", "owner": "host", "hardware_class": "cuda"},
                 reason="This host has no NVIDIA GPU.",
+                absence={
+                    "resource_class": "cuda",
+                    "requested_count": 1,
+                    "found_count": 0,
+                    "probe_kind": "pci-listing",
+                    "cause_class": "physical-absence",
+                },
                 summary="CUDA paths not executed",
                 closable_by="run on a host with an NVIDIA GPU",
                 evidence="review-env.json",
@@ -458,6 +597,41 @@ class TestKnownLimits:
         record = _ledger(run_dir)[0]
         assert record["known_limit"] is True
         assert record["deduction"] is None
+
+    @pytest.mark.parametrize(
+        "waiver_fields",
+        [
+            pytest.param({}, id="omitted-deduction"),
+            pytest.param({"deduction": None}, id="null"),
+            pytest.param({"deduction": 0}, id="zero"),
+            pytest.param({"deduction": 0, "known_limit": False}, id="zero-with-false-marker"),
+            pytest.param({"deduction": None, "known_limit": True}, id="explicit"),
+        ],
+    )
+    def test_revoked_staged_waiver_is_refused_until_corrected(
+        self, tmp_path: Path, waiver_fields: dict[str, object]
+    ) -> None:
+        """A waiver staged before revocation keeps its stage and requires a fresh deduction."""
+        repo = self._repo_with_limit(tmp_path)
+        run_dir = _review_dir(tmp_path, "run-001")
+        _prepare_review(run_dir, _plugin_root(tmp_path))
+        staged = self._cuda_gap()
+        del staged["deduction"]
+        _stage(run_dir, {**staged, **waiver_fields})
+        (repo / ".notes" / "known-limits.json").unlink()
+        stage = run_dir / "gaps.jsonl.rec"
+        original = stage.read_bytes()
+
+        refused = _run("append", "--dir", str(run_dir), cwd=run_dir)
+        assert refused.returncode == 1
+        assert "known_limit" in refused.stdout
+        assert stage.read_bytes() == original
+        assert not (run_dir / "gaps.jsonl").exists()
+
+        _stage(run_dir, self._cuda_gap())
+        accepted = _run("append", "--dir", str(run_dir), cwd=run_dir)
+        assert accepted.returncode == 0
+        assert _ledger(run_dir)[0]["deduction"] == 0.05
 
     def test_listed_limit_without_deduction_is_appended(self, tmp_path: Path) -> None:
         """The known-limit record with no deduction lands."""
@@ -530,7 +704,18 @@ class TestKnownLimits:
         self._repo_with_limit(tmp_path)
         run_dir = _review_dir(tmp_path, "run-001")
         _prepare_review(run_dir, _plugin_root(tmp_path))
-        _stage(run_dir, self._cuda_gap(reason="torch CPU-only wheel installed, CUDA not available."))
+        _stage(
+            run_dir,
+            self._cuda_gap(
+                absence={
+                    "resource_class": "cuda",
+                    "requested_count": 1,
+                    "found_count": 0,
+                    "probe_command": "torch.cuda.device_count()",
+                    "cause_class": "provisionable",
+                }
+            ),
+        )
         stage = run_dir / "gaps.jsonl.rec"
         original = stage.read_bytes()
         done = _run("append", "--dir", str(run_dir), cwd=run_dir)

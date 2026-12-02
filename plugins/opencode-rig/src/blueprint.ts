@@ -52,14 +52,15 @@ function isShellQuote(char: string): char is "'" | '"' | "`" {
   return char === "'" || char === '"' || char === "`"
 }
 
-/** Remove `#` comments outside quotes without touching quoted text. */
-function stripComments(text: string): string {
+/** Strip comments and normalize line endings and blank runs outside quotes. */
+function normalizeUnquotedText(text: string): string | undefined {
   let out = ""
   let quote: "'" | '"' | "`" | undefined
   let escaped = false
   let wordStart = true
+  let trailingBlanks = 0
   for (let index = 0; index < text.length; index += 1) {
-    const char = text[index]!
+    let char = text[index]!
     if (escaped) {
       out += char
       escaped = false
@@ -69,7 +70,19 @@ function stripComments(text: string): string {
       out += char
       escaped = true
       wordStart = false
+      trailingBlanks = 0
       continue
+    }
+    // Shell expansions can nest quotes inside the surrounding quote span.
+    if (char === "`" && quote === '"') return text
+    if (char === "$" && quote !== "'") {
+      const opening = text[index + 1]
+      if (
+        opening === "(" ||
+        opening === "[" ||
+        (opening === "{" && !/^\$\{(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[?#$!@*-])\}/.test(text.slice(index)))
+      )
+        return text
     }
     if (quote) {
       out += char
@@ -80,61 +93,38 @@ function stripComments(text: string): string {
       quote = char
       out += char
       wordStart = false
+      trailingBlanks = 0
       continue
     }
     if (char === "#" && wordStart) {
       index = text.indexOf("\n", index)
       if (index === -1) break
-      out += "\n"
-      continue
+      char = "\n"
     }
-    out += char
+    // Only blanks scanned outside quotes can be trimmed from a line.
+    if (char === "\n") {
+      if (trailingBlanks) out = out.slice(0, -trailingBlanks)
+      if (!out.endsWith("\n\n")) out += char
+    } else out += char
+    trailingBlanks = /[ \t]/.test(char) ? trailingBlanks + 1 : 0
     wordStart = /[ \t\n]/.test(char)
   }
-  return out
+  return quote === undefined ? out.replace(/^[ \t\n]+|[ \t\n]+$/g, "") : undefined
 }
 
-function quoteBalanced(text: string): boolean {
-  let quote: "'" | '"' | "`" | undefined
-  let escaped = false
-  for (const char of text) {
-    if (escaped) {
-      escaped = false
-      continue
-    }
-    if (char === "\\" && quote !== "'") {
-      escaped = true
-      continue
-    }
-    if (quote) {
-      if (char === quote) quote = undefined
-      continue
-    }
-    if (isShellQuote(char)) quote = char
-  }
-  return quote === undefined
-}
-
-/** Normalize one block: CRLF, right-strip, comments, blank runs; no rewrites. */
+/** Normalize whitespace and comments in a literal shell block. */
 export function normalizeCommand(text: string): NormalizedCommand {
-  // Bash splits only on ASCII blanks and newlines; any other Unicode space or a
-  // control byte would let a shipped prefix hide a second command.
+  // The shell can keep a carriage return in an argument even before LF.
+  // Refuse it before trimming or comparing the command with shipped text.
   if (
-    /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]/.test(
-      text,
-    )
+    /[\u0000-\u0008\u000B-\u001F\u007F\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]/.test(text)
   )
     return { text, safe: false, reason: "non-ASCII whitespace or control character" }
-  const stripped = stripComments(text.replace(/\r\n?/g, "\n"))
-  const lines = stripped.split("\n").map((line) => line.replace(/[ \t]+$/, ""))
-  const normalized = lines
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/^[ \t\n]+|[ \t\n]+$/g, "")
+  const normalized = normalizeUnquotedText(text)
+  if (normalized === undefined) return { text, safe: false, reason: "unterminated quote" }
   if (!normalized) return { text: normalized, safe: false, reason: "empty block" }
   if (normalized.includes("<<")) return { text: normalized, safe: false, reason: "heredoc" }
   if (/\\\n/.test(normalized)) return { text: normalized, safe: false, reason: "line continuation" }
-  if (!quoteBalanced(normalized)) return { text: normalized, safe: false, reason: "unterminated quote" }
   return { text: normalized, safe: true }
 }
 

@@ -283,7 +283,7 @@ def test_boundary_includes_new_untracked_test(tmp_path: Path) -> None:
     block = _block("# boundary 2:")
     setup = (
         'git() { case "$1" in diff) echo leaf.py;; ls-files) echo tests/test_new.py;; esac; }\n'
-        'python() { case "$1" in */write_skill_contract.py) printf "%s\\n" "$@";; esac; }\n'
+        'python() { case "$1 ${2:-}" in "-I "*/write_skill_contract.py) printf "%s\\n" "$@";; esac; }\n'
     )
     result = _run(block, tmp_path, setup)
     assert result.returncode == 0, result.stderr

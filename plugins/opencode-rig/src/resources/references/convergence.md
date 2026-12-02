@@ -31,6 +31,10 @@ A new finding never resets prior signatures, history, or the baseline. A signatu
 
 Every numeric cell is `old + new`. Old counts a signature seen in an earlier validated round; new counts a signature that first appears in this round. Keep every row. Print the table at the end of every validated round — before fixes, the next dispatch, or a stop — never only in the final handoff.
 
+## Finding entries
+
+Every finding the loop records (schema 2), open, fixed or rejected, carries `found` (what is wrong, one line), `evidence` (file and line, or command output) and `why` (the consequence if left), unless it repeats its previous occurrence exactly (same status, severity and entries). A missing entry is rejected with `finding-missing-found`, `finding-missing-evidence` or `finding-missing-why`. Schema 1 ledgers stay readable.
+
 ## Stop reasons
 
 `converged`, `plateau`, `non-converging`, `round-limit`, `unavailable-reviewer`, `authority-required`, `drift`.

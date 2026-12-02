@@ -6,8 +6,8 @@
 
 ```bash
 # gate before resolve: absent CLI spawns nothing; && chain keeps set -e off resolver exit 1
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-command -v codemap-py >/dev/null 2>&1 && _CODEMAP_SHARED=$(python "$PLUGIN_ROOT/bin/resolve_shared_path.py" codemap-py claude-skills/_shared 2>/dev/null) && cat "$_CODEMAP_SHARED/codemap-context.md" 2>/dev/null || echo "codemap contract absent — use fallback below"
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+command -v codemap-py >/dev/null 2>&1 && _CODEMAP_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" codemap-py claude-skills/_shared 2>/dev/null) && cat "$_CODEMAP_SHARED/codemap-context.md" 2>/dev/null || echo "codemap contract absent — use fallback below"
 ```
 
 Contract (version as loaded) — follow §Batch pre-flight pattern (run with `TARGET_MODULE`/`TARGET_FN`/`CODEMAP_QUERY_KIND`), §Evidence-line contract, §Coverage metadata, §Targeted-edit pattern, §Effort-tier guidance.
@@ -37,11 +37,11 @@ Note: `foundry:sw-engineer` also carries its own `<codemap_context>` pre-flight 
 Contract §Extended scan defines risk tiers (`>=5` HIGH, `1–4` MODERATE, `0` LOW). Develop's batch producer:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/dev-codemap-currency-${CSID}" || CODEMAP_CURRENCY="no_index"
 if [ "$CODEMAP_CURRENCY" = "stale" ]; then export SCAN_NO_AUTOBUILD=1; fi
-python "$PLUGIN_ROOT/bin/codemap_scan.py" --source=diff  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/codemap_scan.py" --source=diff  # timeout: 15000
 ```
 
 > Interpret: `rdeps` output = external callers affected; `coupled` output = modules ranked by `internal_dep_count`; use only in-scope modules with `internal_dep_count` ≥ 20, never the repo-wide list.

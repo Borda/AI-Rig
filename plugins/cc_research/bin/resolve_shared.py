@@ -229,7 +229,6 @@ def _persist(slug: str, path: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Resolve the shared document path, optionally persisting it and printing documents from it."""
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     parser = argparse.ArgumentParser(
         prog="resolve_shared",
         description="Resolve the research plugin's skills/_shared path.",
@@ -280,4 +279,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

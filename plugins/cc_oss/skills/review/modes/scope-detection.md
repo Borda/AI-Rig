@@ -50,3 +50,7 @@ IFS= read -r _PR_TAG < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null |
 _REVIEW_MODE_FILE="${TMPDIR:-/tmp}/oss-review-mode-flags-${_PR_TAG}-${CSID}"
 [ -f "$_REVIEW_MODE_FILE" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in PR_TYPE) PR_TYPE=$_SV ;; DOCS_TYPING_MODE) DOCS_TYPING_MODE=$_SV ;; TESTS_CI_MODE) TESTS_CI_MODE=$_SV ;; CICD_ONLY_MODE) CICD_ONLY_MODE=$_SV ;; DOCS_ONLY_MODE) DOCS_ONLY_MODE=$_SV ;; DOCS_CICD_MODE) DOCS_CICD_MODE=$_SV ;; esac; done < "$_REVIEW_MODE_FILE"
 ```
+
+### Run record
+
+The flags above are written before Step 2 allocates the run dir, so no `run_record.py set` can record them here. Step 2's launch prelude (`modes/agent-launch.md`) mirrors them with the Step 0 flags into the run record's `scope` section: `PR_TYPE` → `scope.pr_type`, `DOCS_TYPING_MODE` → `scope.docs_typing_mode`, `TESTS_CI_MODE` → `scope.tests_ci_mode`, `CICD_ONLY_MODE` → `scope.cicd_only_mode`, `DOCS_ONLY_MODE` → `scope.docs_only_mode`, `DOCS_CICD_MODE` → `scope.docs_cicd_mode`; the sentinel stays the compatibility write. Never add a second unrecorded copy of the state. After a compaction or restart past Step 2, run `run_record.py check` first and then `read` the `scope` section instead of this sentinel; a compaction before Step 2 restarts at Step 0.

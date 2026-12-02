@@ -30,9 +30,12 @@ Any malformed, absent or inconsistent artifact fails closed with a stable code; 
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import importlib.util
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -41,7 +44,14 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from adversarial_loop import SCHEMA_VERSION as LOOP_LEDGER_SCHEMA_VERSION
-from adversarial_loop import load_ledger
+from adversarial_loop import (
+    LoadedLedger,
+    read_bounded_file,
+    read_ledger,
+    summarize_ledger,
+    validate_actions,
+    validate_ledger,
+)
 from audit_consolidation import settle_consolidation
 from create_run import PR_URL_PATTERN, same_pr_url
 from final_handoff import (
@@ -54,6 +64,10 @@ from final_handoff import (
     literal_code_span,
     review_commit_sha,
 )
+
+#: Ledger schemas a current loop result may carry: the entry-free split layout (2) and the current one (3).
+#: Schema 1 keeps every round inline and stays an archive.
+CURRENT_LEDGER_SCHEMA_VERSIONS = (2, LOOP_LEDGER_SCHEMA_VERSION)
 
 #: Failure for a duplicate decision written before duplicates named their target, with the repair that resumes it.
 DUPLICATE_SCHEMA_REPAIR = (
@@ -588,6 +602,49 @@ def _validate_code_review_final_handoff(
                     raise SystemExit("code-review-final-handoff-finding-content-mismatch")
 
 
+def _read_adversarial_loop_ledger(ledger_path: Path, origin: object) -> LoadedLedger:
+    """Validate the ledger and every linked prior against their own declared origins."""
+    try:
+        loaded = read_ledger(ledger_path, origin=origin)
+    except (OSError, ValueError, RecursionError) as error:
+        code = "ledger-unreadable" if isinstance(error, OSError) else str(error)
+        refusal = {
+            "errors": [f"loop-evidence-ledger-invalid:{code}"],
+            "reason": "ledger-read-failed",
+            "status": "invalid",
+        }
+        raise SystemExit("adversarial-loop-invalid-ledger:" + json.dumps(refusal, sort_keys=True)) from error
+    ledger_errors = validate_ledger(loaded.payload, loaded.prior)
+    if ledger_errors:
+        refusal = {"errors": ledger_errors, "reason": "invalid-ledger", "status": "invalid"}
+        raise SystemExit("adversarial-loop-invalid-ledger:" + json.dumps(refusal, sort_keys=True))
+    return loaded
+
+
+def _validate_retained_loop_evidence(out_dir: Path, evidence: dict[str, Any], ledger: LoadedLedger) -> None:
+    """Validate the same evidence and ledger already used to check the result, without reopening either file."""
+    path = Path(__file__).resolve().parent.parent / "skills" / "challenge-resolve" / "validate_evidence.py"
+    spec = importlib.util.spec_from_file_location("codex_rig_loop_evidence", path)
+    if spec is None or spec.loader is None:
+        raise SystemExit("adversarial-loop-evidence-invalid:loop-evidence-inspection-failed")
+    validator = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(validator)
+        configured_home = os.environ.get("CODEX_HOME")
+        codex_home = Path(configured_home) if configured_home else Path.home() / ".codex"
+        validator.validate_loop_evidence(out_dir, codex_home, snapshot=(evidence, ledger))
+    except OSError as error:
+        raise SystemExit(
+            "adversarial-loop-evidence-invalid:loop-evidence-os-error:" + errno.errorcode.get(error.errno, "UNKNOWN")
+        ) from error
+    except subprocess.TimeoutExpired as error:
+        raise SystemExit("adversarial-loop-evidence-invalid:loop-evidence-git-timeout") from error
+    except (KeyError, TypeError, RecursionError) as error:
+        raise SystemExit("adversarial-loop-evidence-invalid:loop-evidence-inspection-failed") from error
+    except ValueError as error:
+        raise SystemExit(f"adversarial-loop-evidence-invalid:{error}") from error
+
+
 def _validate_adversarial_loop(
     result: dict[str, Any],
     out_dir: Path,
@@ -596,8 +653,9 @@ def _validate_adversarial_loop(
     candidate: bool,
     current_result: bool = False,
     repository: Path | None = None,
-) -> None:
-    """Bind the loop decision to retained snapshots, reports, and visible result rows."""
+    loop_evidence: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], LoadedLedger] | None:
+    """Bind the loop decision to retained evidence and return the authenticated single-run snapshot."""
     if result.get("schema_version") != 2:
         raise SystemExit("adversarial-loop-schema-v2-required")
     table_version = result.get("metadata", {}).get("challenge_table_contract_version")
@@ -622,42 +680,37 @@ def _validate_adversarial_loop(
         return
     if candidate or "challenge_scope" in result["metadata"]:
         _validate_challenge_scope(result["metadata"], out_dir, repository=repository)
-    ledger_path = out_dir / "loop-ledger.json"
-    completed = subprocess.run(  # noqa: S603 - argv list, no shell
-        [sys.executable, str(Path(__file__).with_name("adversarial_loop.py")), "--ledger", str(ledger_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if completed.returncode:
-        raise SystemExit("adversarial-loop-invalid-ledger:" + completed.stderr.strip())
+    if loop_evidence is None:
+        try:
+            loop_evidence = json.loads(read_bounded_file(out_dir / "loop-evidence.json").decode("utf-8"))
+        except (OSError, ValueError, RecursionError) as error:
+            raise SystemExit("adversarial-loop-evidence-invalid:loop-evidence-invalid") from error
+    if not isinstance(loop_evidence, dict):
+        raise SystemExit("adversarial-loop-evidence-invalid:loop-evidence-invalid")
+    # Validate and score the same ledger read, using the retained origin before following a prior link.
+    loaded = _read_adversarial_loop_ledger(out_dir / "loop-ledger.json", loop_evidence.get("origin"))
+    ledger, prior = loaded.payload, loaded.prior
     # Historical schema-1 ledgers rewrote every round inline; a current result keeps rounds in the append-only log.
-    ledger = load_ledger(ledger_path)
-    if ledger["schema_version"] != LOOP_LEDGER_SCHEMA_VERSION:
-        raise SystemExit("adversarial-loop-ledger-schema-v2-required")
+    if ledger["schema_version"] not in CURRENT_LEDGER_SCHEMA_VERSIONS:
+        raise SystemExit("adversarial-loop-ledger-schema-current-required")
     action_contract = result.get("metadata", {}).get("action_contract_version")
     # Actions schema 3 names an invariant on every action; schema-1 and schema-2 records stay archives only.
     if type(action_contract) is not int or action_contract != 3:
         raise SystemExit("adversarial-loop-action-contract-required")
     actions_path = out_dir / "loop-actions.json"
-    actions = subprocess.run(  # noqa: S603 - argv list, no shell
-        [
-            sys.executable,
-            str(Path(__file__).with_name("adversarial_loop.py")),
-            "--ledger",
-            str(ledger_path),
-            "--actions",
-            str(actions_path),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if actions.returncode:
-        raise SystemExit("adversarial-loop-invalid-actions:" + actions.stderr.strip())
-    if _load_json(actions_path).get("schema_version") != action_contract:
+    try:
+        with actions_path.open(encoding="utf-8") as handle:
+            actions = json.load(handle)
+    except (OSError, ValueError, RecursionError) as error:
+        action_errors = [f"actions-read-failed:{error}"]
+    else:
+        action_errors = validate_actions(ledger, actions, prior)
+    if action_errors:
+        refusal = {"errors": action_errors, "reason": "invalid-ledger", "status": "invalid"}
+        raise SystemExit("adversarial-loop-invalid-actions:" + json.dumps(refusal, sort_keys=True))
+    if not isinstance(actions, dict) or actions.get("schema_version") != action_contract:
         raise SystemExit("adversarial-loop-action-contract-required")
-    summary = json.loads(completed.stdout)
+    summary = json.loads(json.dumps(summarize_ledger(ledger, prior), sort_keys=True))
     if result.get("metadata", {}).get("adversarial_loop") != summary:
         raise SystemExit("adversarial-loop-summary-mismatch")
     if result["status"] == "pass" and summary["reason"] != "clean":
@@ -693,18 +746,7 @@ def _validate_adversarial_loop(
     if result["findings"] != expected_findings:
         raise SystemExit("adversarial-loop-finding-count-mismatch")
     _validate_adversarial_loop_rows(out_dir, ledger, summary, table_version=table_version)
-    evidence_validator = (
-        Path(__file__).resolve().parent.parent / "skills" / "challenge-resolve" / "validate_evidence.py"
-    )
-    evidence = subprocess.run(  # noqa: S603 - argv list, no shell
-        [sys.executable, str(evidence_validator), "--out", str(out_dir)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if evidence.returncode:
-        raise SystemExit("adversarial-loop-evidence-invalid:" + evidence.stderr.strip())
-    loop_evidence = _load_json(out_dir / "loop-evidence.json")
+    _validate_retained_loop_evidence(out_dir, loop_evidence, loaded)
     if (candidate or current_result) and (
         type(loop_evidence.get("schema_version")) is not int
         or loop_evidence["schema_version"] not in {2, 3}
@@ -713,6 +755,7 @@ def _validate_adversarial_loop(
         raise SystemExit("adversarial-loop-evidence-contract-required")
     if "origin" in loop_evidence and result["metadata"].get("challenge_origin") != loop_evidence["origin"]:
         raise SystemExit("adversarial-loop-origin-mismatch")
+    return loop_evidence, loaded
 
 
 def _validate_challenge_scope(

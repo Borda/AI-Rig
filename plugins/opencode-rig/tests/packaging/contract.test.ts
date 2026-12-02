@@ -684,6 +684,25 @@ describe("rendered role agents", () => {
 describe("documentation", () => {
   const readme = readFileSync(join(PACKAGE_ROOT, "README.md"), "utf8")
   const changelog = readFileSync(join(PACKAGE_ROOT, "CHANGELOG.md"), "utf8")
+  const permissionsGuide = readFileSync(join(RESOURCES_DIR, "permissions-guide.md"), "utf8")
+
+  it("documents that shipped role allows can cover reads excluded by hook inspection", () => {
+    const inspection = readme.split(/\r?\n/).find((line) => line.startsWith("The hook's automatic inspection allow"))
+    expect(inspection).toContain("`git var -l`")
+    expect(inspection).toContain("`git config --get`")
+    expect(inspection).toMatch(/`git var \*` and `git config --get \*` rules can still allow/)
+    const wildcards = permissionsGuide.split(/\r?\n/).find((line) => line.startsWith("- **Shipped wildcard allows"))
+    for (const rule of ["git var *", "git config --get *", "jq *", "cat *"]) expect(wildcards).toContain(`\`${rule}\``)
+  })
+
+  it.each([
+    ["README", readme],
+    ["permission guide", permissionsGuide],
+  ])("documents the Code Mode Git grant and sandbox limits in the %s", (_, document) => {
+    const codeMode = document.split(/\r?\n/).find((line) => line.startsWith("Code Mode `execute` events carry no"))
+    expect(codeMode).toContain("Git grant")
+    expect(codeMode).toContain("`all-sandbox` denies")
+  })
 
   it("documents every skill, tool, and agent in the README", () => {
     for (const skill of readJson("rig.json").skills) expect(readme).toContain(skill)

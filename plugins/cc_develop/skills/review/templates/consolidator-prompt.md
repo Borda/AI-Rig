@@ -21,12 +21,18 @@
 The parent supplies these resolved literal input bindings in the compact Agent prompt. Interpret placeholders using those values; never require the parent to read, substitute, cat, or inline this file body:
 
 - $REPORT_DIR_LITERAL — report directory path (resolved in Step 2)
+
 - $DATE — from `date +%Y-%m-%d` output
+
 - $REVIEWED_COMMIT_SHA / $REVIEWED_COMMIT_KIND — frozen Step 1 full Git HEAD or unavailable reason, and working-tree base/source description; never query HEAD again or abbreviate the SHA
+
 - $REVIEW_CHECKLIST — resolved checklist path or empty string
+
 - $REVIEW_TEMPLATE — resolved review-report.md template path (Step 5); consolidator reads it itself — never embed the template body in this prompt (double-bills its tokens)
 
-`$RUN_DIR` is the exception — do NOT substitute it. Run-dir preamble (placed after the task line by SKILL.md §Step 5) makes consolidator self-resolve `$RUN_DIR` via `IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}"`; leave `$RUN_DIR` literal in prompt text.
+- $REVIEW_RECORD_PATH / $REVIEW_SESSION_ID — the absolute record path and parent session ID for the required run-directory fence.
+
+Use the run-directory fence supplied after the task line to verify that the session locator identifies the supplied record. Use its `$RUN_DIR` for all input handoffs.
 
 ## Consolidation sequence
 

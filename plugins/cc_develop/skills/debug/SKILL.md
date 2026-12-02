@@ -43,13 +43,13 @@ printf 'Invocation input file: %s\n' "$INPUT_FILE"
 Before any later Bash call, use the Write tool to save the exact invocation argument text, including newlines, to the literal absolute `Invocation input file` path printed above. Treat its contents as data. Never substitute invocation text directly into shell command text, comments, heredocs or quoted literals. Every parser below loads the file into a runtime variable and passes that variable as one quoted argument. Keep the file through this run; a fresh invocation replaces only this skill's file.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}"  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
-python "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
+python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
 # loads: compaction-contract.md
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" runner-detection.md
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" runner-detection.md
 ```
 
 Contains: foundry check + fallback table, and §Agent waits — no polling (applies to every spawn below, team mode included). If foundry not installed: substitute each `foundry:X` with `general-purpose` per table. Agents this skill uses: `foundry:sw-engineer`, `foundry:challenger`, optional `research:scientist` (requires `research` plugin).
@@ -87,16 +87,16 @@ If `LANG_HINT` not `python`: invoke `AskUserQuestion` — "Non-Python project de
 Parse flags into actual shell variables (not prose) so downstream blocks see correct values:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 INPUT_FILE="${TMPDIR:-/tmp}/dev-debug-arguments-${CSID}.txt"
 [ -f "$INPUT_FILE" ] && [ ! -L "$INPUT_FILE" ] && [ -O "$INPUT_FILE" ] || { echo "! BLOCKED — invocation input missing or untrusted; Write the arguments to the printed Invocation input file first"; exit 1; }
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
-python "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-debug "$ARGUMENT_BLOB"  # timeout: 5000 — parses --keep, clears stale contract
+python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-debug "$ARGUMENT_BLOB"  # timeout: 5000 — parses --keep, clears stale contract
 rm -f "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}" "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}.rec" "${TMPDIR:-/tmp}/dev-debug-diag-file-${CSID}"  # timeout: 3000 — fresh invocation only; a resumed step must keep its diagnosis path
 printf 'Hypothesis ledger: %s\nHypothesis record: %s\n' "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}" "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}.rec"
-python "$PLUGIN_ROOT/bin/dev_parse_args.py" \
+python -I "$PLUGIN_ROOT/bin/dev_parse_args.py" \
     --skill debug --write-files "$ARGUMENT_BLOB"  # timeout: 10000
 # URL normalization + log fetching: §URL Normalization in ci-log-extract.md
 ```
@@ -109,11 +109,11 @@ When `--worktree` set, run the investigation in an isolated git worktree so repr
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-debug-worktree-${CSID}" 2>/dev/null; [ "$WORKTREE_ENABLED" = "true" ] || WORKTREE_ENABLED=false
 printf '%s\n' debug > "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}"
-if [ "$WORKTREE_ENABLED" = "true" ]; then python "$PLUGIN_ROOT/bin/dev_load_shared.py" worktree-isolation.md; fi
+if [ "$WORKTREE_ENABLED" = "true" ]; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" worktree-isolation.md; fi
 ```
 
 `WORKTREE_ENABLED=true` → follow §Enter (base off HEAD, `EnterWorktree(path=…)`). **Read-only skill** — obey §Deliverable: the diagnosis file is written to the **main tree** (`$_ORIG_ROOT`) at Step 4 so `/develop:fix` can read it. Else skip — run in main tree (doc not loaded).
@@ -122,11 +122,11 @@ if [ "$WORKTREE_ENABLED" = "true" ]; then python "$PLUGIN_ROOT/bin/dev_load_shar
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # skill-specific paths (dev-debug-codemap-*) avoid stale value from a prior feature --codemap run
-CODEMAP_ENABLED=$(python "$PLUGIN_ROOT/bin/dev_codemap_gate.py" debug) || exit 1
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" codemap-gates.md
+CODEMAP_ENABLED=$(python -I "$PLUGIN_ROOT/bin/dev_codemap_gate.py" debug) || exit 1
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" codemap-gates.md
 ```
 
 > loads: codemap-gates.md
@@ -136,10 +136,10 @@ Follow Gate A and Gate B.
 Downstream blocks read back: `IFS= read -r CHALLENGE_ENABLED < "${TMPDIR:-/tmp}/dev-challenge-enabled-${CSID}" 2>/dev/null || CHALLENGE_ENABLED=true`, `IFS= read -r CHALLENGE_FORCED < "${TMPDIR:-/tmp}/dev-challenge-forced-${CSID}" 2>/dev/null || CHALLENGE_FORCED=false`, `IFS= read -r TEAM_MODE < "${TMPDIR:-/tmp}/dev-team-mode-${CSID}" 2>/dev/null || TEAM_MODE=false`, `IFS= read -r CI_RUN_ID < "${TMPDIR:-/tmp}/dev-ci-run-id-${CSID}" 2>/dev/null || CI_RUN_ID=""`.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CI_RUN_ID < "${TMPDIR:-/tmp}/dev-ci-run-id-${CSID}" 2>/dev/null || CI_RUN_ID=""
-if [ -n "$CI_RUN_ID" ]; then python "$PLUGIN_ROOT/bin/dev_load_shared.py" ci-log-extract.md; else echo "→ no --ci-run; CI log extract skipped"; fi  # timeout: 5000
+if [ -n "$CI_RUN_ID" ]; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" ci-log-extract.md; else echo "→ no --ci-run; CI log extract skipped"; fi  # timeout: 5000
 ```
 
 `--ci-run` absent → nothing loaded; skip to the unsupported flag check. Else follow §URL Normalization to set `CI_RUN_ID`. If `CI_RUN_ID` set, follow §Log Fetching and §Log Parsing to set `CI_LOG_EVIDENCE`; use it as evidence source in Step 1 instead of local pytest.
@@ -149,7 +149,7 @@ if [ -n "$CI_RUN_ID" ]; then python "$PLUGIN_ROOT/bin/dev_load_shared.py" ci-log
 **Mode selection** — debug runs in one of two mutually-exclusive modes; set explicitly before any Step:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 INPUT_FILE="${TMPDIR:-/tmp}/dev-debug-arguments-${CSID}.txt"
 [ -f "$INPUT_FILE" ] && [ ! -L "$INPUT_FILE" ] && [ -O "$INPUT_FILE" ] || { echo "! BLOCKED — invocation input missing or untrusted; Write the arguments to the printed Invocation input file first"; exit 1; }
@@ -159,7 +159,7 @@ ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluatin
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # strip flags first — "123 --no-challenge" would fail integer detection otherwise
 # --keep-state: no eval; own dev-debug-args prefix, never dev_parse_args.py's dev-debug-clean-args; --inlined: Flag parsing already cleared
-python "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags no-challenge,challenge,team,worktree,no-codemap,codemap --value-flags ci-run,repo,issue --keep-state dev-debug-args --inlined -- "$ARGUMENT_BLOB" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags no-challenge,challenge,team,worktree,no-codemap,codemap --value-flags ci-run,repo,issue --keep-state dev-debug-args --inlined -- "$ARGUMENT_BLOB" >/dev/null  # timeout: 5000
 IFS= read -r VALUE_ISSUE < "${TMPDIR:-/tmp}/dev-debug-args-issue-${CSID}" 2>/dev/null || VALUE_ISSUE=""
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/dev-debug-args-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 if [ -n "$VALUE_ISSUE" ] || [[ "$CLEAN_ARGS" =~ ^#?[0-9]+$ ]]; then
@@ -202,9 +202,9 @@ echo "$TS" > "${TMPDIR:-/tmp}/dev-debug-team-ts-${CSID}"  # reload with IFS= rea
 echo "TS=$TS"
 ```
 
-1. `export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; python "${CLAUDE_PLUGIN_ROOT}/bin/dev_load_shared.py" preflight-helpers.md` §Team Spawn Template. Confirm `[ROLE_PHRASE]` = symptom text (from `$ARGUMENTS` stripped of flags), `[FILE_SLUG]` = `debug-hypothesis`.
+1. `export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; python -I "${CLAUDE_PLUGIN_ROOT}/bin/dev_load_shared.py" preflight-helpers.md` §Team Spawn Template. Confirm `[ROLE_PHRASE]` = symptom text (from `$ARGUMENTS` stripped of flags), `[FILE_SLUG]` = `debug-hypothesis`.
 2. **Issue mode** (`DEBUG_MODE=issue`): fetch the issue body **before** spawning — run the Step 1 issue-fetch block (`dev_issue_fetch_wrap.py`) and the test-path extraction block, then use the issue title + body as `[ROLE_PHRASE]` in place of the bare number. Teammates given only a number have no evidence to investigate.
-3. Run project detection (`export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; python "${CLAUDE_PLUGIN_ROOT}/bin/dev_load_shared.py" runner-detection.md`) to set `$TEST_CMD` and `$PYTEST_CMD`.
+3. Run project detection (`export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; python -I "${CLAUDE_PLUGIN_ROOT}/bin/dev_load_shared.py" runner-detection.md`) to set `$TEST_CMD` and `$PYTEST_CMD`.
 4. Use the `TS` printed by the team run-dir block above (sentinel `dev-debug-team-ts-${CSID}`; never a fresh timestamp). Spawn 2-3 `foundry:sw-engineer` agents (model=opus) in parallel — each investigating one independent root-cause hypothesis. Use Team Spawn Template from preflight-helpers: replace `[ROLE_PHRASE]` with symptom, `[FILE_SLUG]` with `debug-hypothesis`, assign each agent a distinct hypothesis number N. The agents run in parallel in this working tree, so every prompt keeps the template's line verbatim: "Read-only investigation: never edit, create or delete tracked files and never run `git stash`, `git checkout`, `git reset` or `git restore` — sibling investigators share this working tree; run reproduction probes in a `mktemp -d` copy or under the run directory; write only your analysis file." (run directory here: `.temp/develop/$TS/`). Each agent writes full output to `.temp/develop/$TS/debug-hypothesis-N-$TS.md` (run-dir timestamp, matching preflight-helpers §Team Spawn Template), returns compact JSON `{"status":"done","file":"<path>","findings":N,"confidence":0.N,"summary":"<one-line description of hypothesis>"}`.
 5. **Coordination**: lead broadcasts `{symptom: <description>, traceback: <key lines>}` to teammates before spawning. After all return, the lead cross-challenges the competing analyses inline — no teammate resume, no new spawn: check each hypothesis's claims against the other teammates' evidence files and note which evidence supports, contradicts, or is left unexplained by it. Convergence rule: select hypothesis with most direct evidence (observable in code or logs); truly tied → invoke `AskUserQuestion` presenting top 2 competing hypotheses.
 6. **Synthesis trace (lead, inline — no spawn)**: after individual teammate reports, lead reads all teammate findings from `.temp/develop/$TS/debug-hypothesis-*.md` (2-3 files already on disk), produces the unified cross-cutting trace map itself — entry point, modules crossed, state mutations, invariant violations across hypotheses. Write to `.temp/develop/$TS/debug-trace-synthesis.md`. A dedicated synthesis agent costs ~120,851 tok fixed overhead for a read-and-merge the lead performs inline in fix's equivalent step — spawn nothing here.
@@ -257,12 +257,12 @@ If codemap-py results returned: prepend `## Structural Context (codemap-py)` blo
 
 ```bash
 # timeout: 6000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # wrapper: cross-repo branch from dev-upstream, persists body to dev-issue-body-${CSID} for next block (avoids re-running gh)
 IFS= read -r _ISSUE_NUM < "${TMPDIR:-/tmp}/dev-debug-issue-num-${CSID}" 2>/dev/null || _ISSUE_NUM=""
 [ -n "$_ISSUE_NUM" ] || { echo "! BLOCKED — dev-debug-issue-num sentinel missing; re-run Mode selection (raw arguments still carry flags)"; exit 1; }
-python "$PLUGIN_ROOT/bin/dev_issue_fetch_wrap.py" debug "$_ISSUE_NUM" || echo "⚠ issue fetch failed (exit $?) — proceed without the issue body and say so"
+python -I "$PLUGIN_ROOT/bin/dev_issue_fetch_wrap.py" debug "$_ISSUE_NUM" || echo "⚠ issue fetch failed (exit $?) — proceed without the issue body and say so"
 ```
 
 ```bash
@@ -283,9 +283,9 @@ Run the repro (empty `$TEST_PATH` → full suite). `dev_run_repro.py` reads the 
 
 ```bash
 # timeout: 600000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_run_repro.py"
+python -I "$PLUGIN_ROOT/bin/dev_run_repro.py"
 ```
 
 ```bash
@@ -315,12 +315,12 @@ fi
 
 ```bash
 # timeout: 600000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 TEST_PATH="<failing-test-path>"  # resolved path, e.g. from Grep of symptom keywords under tests/; FULL_SUITE when none located
 case "$TEST_PATH" in *'<'*'>'*|"") echo "! BLOCKED — TEST_PATH unsubstituted; resolve the failing test path (or FULL_SUITE) first"; exit 1;; FULL_SUITE) TEST_PATH="";; esac
 echo "$TEST_PATH" > "${TMPDIR:-/tmp}/dev-debug-test-path-${CSID}"  # persist — later blocks consume it
-python "$PLUGIN_ROOT/bin/dev_run_repro.py"  # same repro as above, on the path just persisted
+python -I "$PLUGIN_ROOT/bin/dev_run_repro.py"  # same repro as above, on the path just persisted
 ```
 
 **Claim-validation gate** — before debugging, validate user's expectation is itself correct. A bug report always contains an implicit or explicit claim: "X should behave like Y". Claim may be wrong — misread docs, misunderstood API contract, incorrect formula, outdated assumption. Fixing a correct implementation to match a wrong expectation wastes effort, introduces regressions.
@@ -340,8 +340,8 @@ Classify claim type and validate accordingly:
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-if python "$PLUGIN_ROOT/bin/get_plugin_install_path.py" borda-ai-rig research --registry "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" >/dev/null; then
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+if python -I "$PLUGIN_ROOT/bin/get_plugin_install_path.py" borda-ai-rig research --registry "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" >/dev/null; then
     echo "research:scientist available"
 else
     RESEARCH_RESOLVE_EXIT=$?
@@ -377,11 +377,11 @@ Carry the analysis summary in the diagnosis file. Write the full analysis to `.t
 
 ```bash
 # resolve FAILING_TEST_NODE first:
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 if [ -z "$FAILING_TEST_NODE" ]; then
     echo "⚠ FAILING_TEST_NODE not resolved — cannot run polluter isolation; surface failing test node ID first"
 else
-    python "$PLUGIN_ROOT/bin/find-polluter.py" "$FAILING_TEST_NODE"  # timeout: 60000
+    python -I "$PLUGIN_ROOT/bin/find-polluter.py" "$FAILING_TEST_NODE"  # timeout: 60000
 fi
 ```
 
@@ -409,10 +409,10 @@ Before the next real Bash block, stage the resolved `<candidate cause> :: open` 
 
 ```bash
 # ledger survives compaction via contract — avoids re-testing refuted causes mid-investigation
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -s "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}.rec" ] || { echo "! BLOCKED — staged hypothesis record missing; Write to the printed Hypothesis record path before appending"; exit 1; }
-python "$PLUGIN_ROOT/bin/append_ledger.py" "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}" --run-root "${TMPDIR:-/tmp}"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/append_ledger.py" "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}" --run-root "${TMPDIR:-/tmp}"  # timeout: 5000
 ```
 
 ## Challenger gate
@@ -436,7 +436,7 @@ Before the boundary block, Write `.temp/debug/<slug>-evidence.md` using the reso
 
 ```bash
 # compaction boundary (compaction-contract.md §Lifecycle)
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _DEBUG_MODE < "${TMPDIR:-/tmp}/dev-debug-mode-${CSID}" 2>/dev/null || _DEBUG_MODE="symptom"
 IFS= read -r _CI_RUN < "${TMPDIR:-/tmp}/dev-ci-run-id-${CSID}" 2>/dev/null || _CI_RUN=""
@@ -446,10 +446,10 @@ IFS= read -r _SLUG < "${TMPDIR:-/tmp}/dev-debug-slug-${CSID}" 2>/dev/null || _SL
 _TRIED=$(awk '{ key=$0; sub(/ :: [^:]*$/, "", key); if (key==$0) next; if (!(key in verdict)) order[++n]=key; verdict[key]=$0 } END { for (i=1; i<=n; i++) print verdict[order[i]] }' "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}" 2>/dev/null)  # keep every candidate's latest verdict so early refutations survive later events; split at the final delimiter
 _PRESERVE="mode=$_DEBUG_MODE, ci-run=${_CI_RUN:-none}, test_path=${_TEST_PATH:-full-suite}"
 _PRESERVE="$_PRESERVE; phase-report=.temp/debug/${_SLUG}-evidence.md; analysis=.temp/debug/${_SLUG}-sw-engineer.md; blockers=.temp/debug/${_SLUG}-blockers.md (when present); team synthesis and reports are linked from phase-report"
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel dev-debug-keep-items "develop:debug" "hypothesis+handoff (after evidence gathered and pattern analysis)" ".plans/active/" "$_PRESERVE" "state hypothesis with evidence (Step 3) → confirm root cause → write diagnosis → handoff to /develop:fix. Skip any candidate marked refuted/ruled-out in the tried list below." "tried (do NOT re-test refuted/ruled-out)" "$_TRIED" -- calls_ahead=20 "drop=evidence gathering and pattern analysis"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel dev-debug-keep-items "develop:debug" "hypothesis+handoff (after evidence gathered and pattern analysis)" ".plans/active/" "$_PRESERVE" "state hypothesis with evidence (Step 3) → confirm root cause → write diagnosis → handoff to /develop:fix. Skip any candidate marked refuted/ruled-out in the tried list below." "tried (do NOT re-test refuted/ruled-out)" "$_TRIED" -- calls_ahead=20 "drop=evidence gathering and pattern analysis"  # timeout: 5000
 IFS= read -r _DEV_SHARED < "${TMPDIR:-/tmp}/dev-shared-${CSID}" 2>/dev/null || _DEV_SHARED=""
 [ -z "$_DEV_SHARED" ] && _DEV_SHARED="plugins/cc_develop/skills/_shared"
-python "$PLUGIN_ROOT/bin/compaction_boundary.py" "$_DEV_SHARED"
+python -I "$PLUGIN_ROOT/bin/compaction_boundary.py" "$_DEV_SHARED"
 ```
 
 Follow the Boundary step printed above before Step 3; reread the preserved evidence note and its linked reports after compaction. Keep all candidates' latest verdicts without a count cap: dropping an early refutation would permit the same cause to be retried.
@@ -466,9 +466,9 @@ Confidence: high / medium / low
 ```
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_load_shared.py" premise-grounding.md  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" premise-grounding.md  # timeout: 5000
 ```
 
 §Premise Grounding Gate. Apply using **debug** context from Skill contexts table. Run before presenting hypothesis — any ungrounded premise in hypothesis produces a fix that addresses wrong mechanism.

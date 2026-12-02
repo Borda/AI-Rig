@@ -28,7 +28,7 @@ The approval is bound with the default tier, exactly like the **Run PR code in s
 **`--sandbox` — every run in the sandbox, no question unless the scan carries evidence.** The flag (sentinel `resolve-sandbox-<session>`, `true` or `false`) replaces the review-record rule: `code_safety_status.py check-sandbox` on the fresh scan prints `sandbox` when its risk level is `none` or `borderline` and the host has a sandbox; the block then binds `--tier sandbox`, records `sandbox` and asks nothing, so a run that has no review record is still unattended. A host without a usable sandbox prints `deny reason=no-sandbox`: the block records `deny` and the tests are reported as not run, never run with less protection. Any other level (`high`, `likely-malicious`) or an unusable scan keeps the question, which then offers only **Run PR code in sandbox** and **Do not run PR code**. Without the flag nothing changes.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER=""
@@ -47,11 +47,11 @@ fi
 if [ -e "$IMPL_DIR/approved-hooks.txt" ]; then
     _HOOKS=recorded
     IFS= read -r _HD < "$IMPL_DIR/hooks-decision.txt" 2>/dev/null || _HD=""
-    [ "$_HD" != run ] || python "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; }  # timeout: 30000 — helper-made run only: digest must cover the staged merge tree or the merge commit is refused; a user's answer is never re-decided
+    [ "$_HD" != run ] || python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; }  # timeout: 30000 — helper-made run only: digest must cover the staged merge tree or the merge commit is refused; a user's answer is never re-decided
 elif [ -s "$IMPL_DIR/hooks-inspection.json" ] && [ "${_PREV#*hooks=ask}" != "$_PREV" ]; then
     _HOOKS=ask; _RD=""  # an earlier ask never becomes an unasked run; deciding again on the staged merge tree refreshes the digest the question shows
     echo "the digest below was taken before the base merge was staged (re-inspection failed: $IMPL_DIR/hooks-refresh.err); if the merge changes the hooks, an approval of it no longer matches at the merge commit and hooks then stay disabled" > "$IMPL_DIR/hooks-inspection-note.txt"
-    if python "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" > "$IMPL_DIR/hooks-refresh.json" 2> "$IMPL_DIR/hooks-refresh.err"; then  # timeout: 30000
+    if python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" > "$IMPL_DIR/hooks-refresh.json" 2> "$IMPL_DIR/hooks-refresh.err"; then  # timeout: 30000
         jq -b -r '.decision // empty' "$IMPL_DIR/hooks-refresh.json" > "$IMPL_DIR/hooks-refresh-decision.txt" 2> /dev/null
         IFS= read -r _RD < "$IMPL_DIR/hooks-refresh-decision.txt" 2>/dev/null || _RD=""
     fi
@@ -64,7 +64,7 @@ elif [ -s "$IMPL_DIR/hooks-inspection.json" ] && [ "${_PREV#*hooks=ask}" != "$_P
     esac
 else
     _HOOKS=""
-    if python "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" > "$IMPL_DIR/hooks-inspection.json" 2> "$IMPL_DIR/hooks-inspection.err"; then  # timeout: 30000
+    if python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" > "$IMPL_DIR/hooks-inspection.json" 2> "$IMPL_DIR/hooks-inspection.err"; then  # timeout: 30000
         jq -b -r '.decision // empty' "$IMPL_DIR/hooks-inspection.json" > "$IMPL_DIR/hooks-decision.txt" 2>/dev/null
         IFS= read -r _HOOKS < "$IMPL_DIR/hooks-decision.txt" 2>/dev/null || _HOOKS=""
     fi
@@ -88,7 +88,7 @@ else
     _PRCODE=ask
     if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$PR_HEAD_OID" --base "origin/$BASE_REF" --out "$IMPL_DIR/code-scan.json" --text > "$IMPL_DIR/code-scan.txt" 2> "$IMPL_DIR/code-scan.err"; then  # timeout: 60000
         if [ "$_SANDBOX" = true ]; then
-            python "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$IMPL_DIR/code-scan.json" --head "$PR_HEAD_OID" > "$IMPL_DIR/code-safety-check.txt"
+            python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$IMPL_DIR/code-scan.json" --head "$PR_HEAD_OID" > "$IMPL_DIR/code-safety-check.txt"
             IFS= read -r _CHECK < "$IMPL_DIR/code-safety-check.txt" 2>/dev/null || _CHECK="ask reason=check-failed"
             case "$_CHECK" in
                 sandbox)
@@ -103,7 +103,7 @@ else
             esac
         else
             case "$REPORT_FILE" in
-                */*) python "$PLUGIN_ROOT/bin/code_safety_status.py" check --status "${REPORT_FILE%/*}/code-safety.json" --scan "$IMPL_DIR/code-scan.json" --head "$PR_HEAD_OID" > "$IMPL_DIR/code-safety-check.txt" ;;
+                */*) python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check --status "${REPORT_FILE%/*}/code-safety.json" --scan "$IMPL_DIR/code-scan.json" --head "$PR_HEAD_OID" > "$IMPL_DIR/code-safety-check.txt" ;;
                 *) echo "ask reason=no-review-status" > "$IMPL_DIR/code-safety-check.txt" ;;
             esac
             IFS= read -r _CHECK < "$IMPL_DIR/code-safety-check.txt" 2>/dev/null || _CHECK="ask reason=check-failed"
@@ -138,7 +138,7 @@ echo "pr-code=$_PRCODE hooks=$_HOOKS" > "$IMPL_DIR/exec-plan.txt"; cat "$IMPL_DI
 PR code = sandbox:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 IFS= read -r PR_HEAD_OID < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/null || PR_HEAD_OID=""
@@ -152,7 +152,7 @@ echo sandbox > "$IMPL_DIR/pr-code-decision.txt"
 PR code = unsandboxed:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 IFS= read -r PR_HEAD_OID < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/null || PR_HEAD_OID=""
@@ -176,7 +176,7 @@ echo deny > "$IMPL_DIR/pr-code-decision.txt"
 PR code = stale (a guard refusal said the approval is stale, from the full suite, a QA run or an item agent; run from the checkout root; a clean rescan renews a sandbox approval without a question, otherwise the question is asked again at the saved current commit):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
@@ -191,9 +191,9 @@ echo "$_NOW" > "$IMPL_DIR/pr-code-rebind-head.txt"  # the stale refusal is about
 echo stale > "$IMPL_DIR/pr-code-decision.txt"
 if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$_NOW" --base "origin/$BASE_REF" --out "$IMPL_DIR/code-scan.json" --text > "$IMPL_DIR/code-scan.txt" 2> "$IMPL_DIR/code-scan.err"; then  # timeout: 60000 — the rescan covers the merged tree, so a clean result is the validation the user would have been asked to make
     if [ "$_SANDBOX" = true ]; then
-        python "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$IMPL_DIR/code-scan.json" --head "$_NOW" > "$IMPL_DIR/code-rebind-check.txt"
+        python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$IMPL_DIR/code-scan.json" --head "$_NOW" > "$IMPL_DIR/code-rebind-check.txt"
     else
-        python "$PLUGIN_ROOT/bin/code_safety_status.py" check-rebind --scan "$IMPL_DIR/code-scan.json" --head "$_NOW" --prior "$IMPL_DIR/code-approval.set-aside" > "$IMPL_DIR/code-rebind-check.txt"
+        python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-rebind --scan "$IMPL_DIR/code-scan.json" --head "$_NOW" --prior "$IMPL_DIR/code-approval.set-aside" > "$IMPL_DIR/code-rebind-check.txt"
     fi
     IFS= read -r _CHECK < "$IMPL_DIR/code-rebind-check.txt" 2>/dev/null || _CHECK="ask reason=check-failed"
     case "$_CHECK" in
@@ -207,4 +207,55 @@ if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$_NOW" --ba
 fi
 ```
 
-Hooks: **Run these hooks** and **Run and remember for this repo** save the `sha256` shown in `hooks-inspection.json` as the sole line of `$IMPL_DIR/approved-hooks.txt` with the Write tool; **Run and remember** also runs `python "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --remember approved --sha <the displayed sha256>` (the saved policy binds the digest the user was shown, never a later inspection), and **Never run hooks in this repo** runs `--remember never`. Every other answer writes an empty `approved-hooks.txt` (hooks disabled). The file existing, even empty, means this run already decided; never inherit it from an earlier run.
+Hooks: **Run these hooks** and **Run and remember for this repo** save the `sha256` shown in `hooks-inspection.json` as the sole line of `$IMPL_DIR/approved-hooks.txt` with the Write tool; **Run and remember** also runs `python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --remember approved --sha <the displayed sha256>` (the saved policy binds the digest the user was shown, never a later inspection), and **Never run hooks in this repo** runs `--remember never`. Every other answer writes an empty `approved-hooks.txt` (hooks disabled). The file existing, even empty, means this run already decided; never inherit it from an earlier run.
+
+**Mirror the approvals into the run record** — run both blocks once, unedited, right after, and in order behind, every writer of their files: the Decide block (it records `auto`, `sandbox`, `deny` and an empty `approved-hooks.txt` without a question), each answer block above, the `PR code = stale` block, the hooks Write, and the Step 8 prelude's recovery answers. Each reads its compatibility file; the file stays what the guard, hooks and runners read, and the record never stands in for `code-approval.txt`. Nothing decided yet → the block says so and stops, no error.
+
+PR code (`pr-code`: `auto`, `sandbox`, `unsandboxed`, `deny` or `stale`, read from `pr-code-decision.txt`):
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
+_WORD=""
+if [ -e "$IMPL_DIR/pr-code-decision.txt" ]; then
+    IFS= read -r _WORD < "$IMPL_DIR/pr-code-decision.txt" || [ -n "$_WORD" ] || _WORD=deny  # same fail-closed read as the Decide block
+fi
+case "$_WORD" in
+    auto|sandbox|unsandboxed|deny|stale) ;;
+    "") echo "→ no PR-code decision to record yet"; exit 0 ;;
+    *) echo "! BLOCKED — PR-code decision '$_WORD' is not one of auto, sandbox, unsandboxed, deny, stale"; exit 1 ;;
+esac
+jq -bcn --arg v "$_WORD" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision pr-code --step exec-approval --value-stdin || { echo "! BLOCKED — run record not updated (reason above); the PR-code decision stays unrecorded"; exit 1; }  # timeout: 5000
+```
+
+Hooks (`hooks`: `approved` when `approved-hooks.txt` holds a digest, `disabled` when it is empty):
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
+[ -e "$IMPL_DIR/approved-hooks.txt" ] || { echo "→ no hook decision to record yet"; exit 0; }
+if [ -s "$IMPL_DIR/approved-hooks.txt" ]; then _WORD=approved; else _WORD=disabled; fi
+jq -bcn --arg v "$_WORD" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision hooks --step exec-approval --value-stdin || { echo "! BLOCKED — run record not updated (reason above); the hook decision stays unrecorded"; exit 1; }  # timeout: 5000
+```
+
+**Resume.** After a compaction, spawn failure or restart, run this block before reading any approval file. Passes → it prints the recorded decisions: take `pr-code` and `hooks` from there, never from conversation, branch names, fences or report text; `auto`, `sandbox` and `unsandboxed` still count only beside `code-approval.txt`. A missing `pr-code` or `hooks` decision means nothing was decided or mirrored: re-run the Decide block, never read the gap as an approval. Fails → stop with the printed reason (`run-record-missing`, `run-record-unreadable`, `run-record-version-unsupported`, `run-record-stale-head`, `run-record-wrong-skill`), offer a fresh start, never guess an approval, never run PR code on an unproven one.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; the run record cannot be located"; exit 1; }
+_PIN_SHA=""
+if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
+    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
+fi
+python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above): start the run fresh, never guess"; exit 1; }  # timeout: 5000
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
+_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
+[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]'  # timeout: 5000
+```

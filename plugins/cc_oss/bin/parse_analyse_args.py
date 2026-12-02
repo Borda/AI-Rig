@@ -382,9 +382,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     _set_dry_run(args.dry_run)
 
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
-
     try:
         if Mode(args.mode) is Mode.CLASSIFY:
             return _run_classify(args.args)
@@ -396,4 +393,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

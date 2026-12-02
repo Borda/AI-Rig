@@ -69,9 +69,9 @@ The constants block defaults above are YAML-only — bash blocks read environmen
 
 ```bash
 # loads: compaction-contract.md
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared --emit agent-resolution.md || exit 1  # timeout: 5000 — cold resolve; every later site reads the research-shared sentinel instead of re-running python
+python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared --emit agent-resolution.md || exit 1  # timeout: 5000 — cold resolve; every later site reads the research-shared sentinel instead of re-running python
 ```
 
 ## CRITICAL: Worktree-based isolation
@@ -90,9 +90,9 @@ Extract flags: `--venue <VENUE>`, `--max-ablations <N>`, `--runs <N>`, `--skip-r
 
 ```bash
 # loads: unsupported-flag-protocol.md
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/extract-keep-flag.py" fortify "$ARGUMENTS" --venue-choices CVPR,NeurIPS,ICML,workshop || exit $?  # timeout: 5000 — keep-items + venue sentinels; empty venue → F6 skip rule; exit 2 on an invalid venue
+python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" fortify "$ARGUMENTS" --venue-choices CVPR,NeurIPS,ICML,workshop || exit $?  # timeout: 5000 — keep-items + venue sentinels; empty venue → F6 skip rule; exit 2 on an invalid venue
 IFS= read -r _RESEARCH_SHARED < "${TMPDIR:-/tmp}/research-shared-${CSID}" 2>/dev/null || _RESEARCH_SHARED=""  # warm read (Check 41)
 cat "$_RESEARCH_SHARED/unsupported-flag-protocol.md"
 ```
@@ -117,14 +117,14 @@ cat "$_RESEARCH_SHARED/unsupported-flag-protocol.md"
 **One block** initializes the base directories (constants YAML is not auto-exported; environment overrides honored), assigns `$RUN_ID` from input resolution above, sources `metric_cmd`/`guard_cmd` from the campaign — env override first, then source-run `state.json` `.config`, fail closed if neither present — and scans for the judge verdict. Judge skill writes it to `.reports/research/judge-<branch>-<date>.md`; the scan looks for the APPROVED verdict line (exit 1 = BLOCKED):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 STATE_DIR_BASE="${STATE_DIR_BASE:-.experiments/state}"
 FORTIFY_DIR_BASE="${FORTIFY_DIR_BASE:-.experiments}"
 # probe first: jq missing would empty METRIC_CMD/GUARD_CMD below → misreported as `.config missing`
 command -v jq >/dev/null 2>&1 || { echo "! MISSING — jq not on PATH; fortify reads state.json with jq. Install jq, then re-run /research:fortify."; exit 1; }
 # --keep-state: no eval; prefix fortify-args so the raw --venue value never overwrites the validated fortify-venue sentinel; --inlined: fortify's first block already cleared
-python "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-run --value-flags venue,max-ablations,runs --keep-state fortify-args --inlined -- "$ARGUMENTS" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-run --value-flags venue,max-ablations,runs --keep-state fortify-args --inlined -- "$ARGUMENTS" >/dev/null  # timeout: 5000
 IFS= read -r VALUE_RUNS < "${TMPDIR:-/tmp}/fortify-args-runs-${CSID}" 2>/dev/null || VALUE_RUNS=""
 IFS= read -r VALUE_MAX_ABLATIONS < "${TMPDIR:-/tmp}/fortify-args-max-ablations-${CSID}" 2>/dev/null || VALUE_MAX_ABLATIONS=""
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/fortify-args-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
@@ -144,9 +144,9 @@ if [ -n "$_ARG1" ] && [ "${_ARG1#-}" = "$_ARG1" ] && [ ! -f "$_ARG1" ] && [ -d "
   RUN_ID="$_ARG1"
 elif [ -n "$_ARG1" ] && [ -f "$_ARG1" ]; then
   # program.md path  <!-- loads: find_run_id.py -->
-  RUN_ID=$(python "$PLUGIN_ROOT/bin/find_run_id.py" "$STATE_DIR_BASE" --match-program "$_ARG1" 2>/dev/null)
+  RUN_ID=$(python -I "$PLUGIN_ROOT/bin/find_run_id.py" "$STATE_DIR_BASE" --match-program "$_ARG1" 2>/dev/null)
 else
-  RUN_ID=$(python "$PLUGIN_ROOT/bin/find_run_id.py" "$STATE_DIR_BASE" 2>/dev/null)
+  RUN_ID=$(python -I "$PLUGIN_ROOT/bin/find_run_id.py" "$STATE_DIR_BASE" 2>/dev/null)
 fi
 [ -z "$RUN_ID" ] && { echo "fortify: No completed run found. Run /research:run first."; exit 1; }
 echo "$RUN_ID" > "${TMPDIR:-/tmp}/fortify-run-id-${CSID}"  # for later blocks (Check 41)
@@ -166,18 +166,18 @@ fi
 # echo not printf — 4d/4e reload via `read -r VAR<f||VAR=""`; no trailing newline → read fails → || wipes value → false BLOCK
 echo "$METRIC_CMD" > "${TMPDIR:-/tmp}/fortify-metric-cmd-${CSID}"  # for 4d (Check 41)
 echo "$GUARD_CMD" > "${TMPDIR:-/tmp}/fortify-guard-cmd-${CSID}"    # for 4e (Check 41)
-python "$PLUGIN_ROOT/bin/find_judge_verdict.py" --state-dir-base "${STATE_DIR_BASE:-.experiments/state}" --run-id "$RUN_ID" || exit 1  # timeout: 5000 — writes program-file + judge-verdict sentinels; exit 1 = BLOCKED
+python -I "$PLUGIN_ROOT/bin/find_judge_verdict.py" --state-dir-base "${STATE_DIR_BASE:-.experiments/state}" --run-id "$RUN_ID" || exit 1  # timeout: 5000 — writes program-file + judge-verdict sentinels; exit 1 = BLOCKED
 ```
 
 Verify `JUDGE_VERDICT == "APPROVED"`. The program cross-match above guarantees the verdict was issued for the current experiment — fortify cannot ablate against a different program's verdict. Apply explicit bash gate — prose alone never halts execution:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # REJECTED default = fail closed; gate appends actual verdict itself, message never interpolates it
 _GATE_MSG="fortify: BLOCKED — no APPROVED judge verdict found for this program; stopping before implementation (F1–F7).
 Ablation studies require an approved baseline. Run: /research:judge <program.md>"
-python "$PLUGIN_ROOT/bin/gate-on-sentinel.py" "${TMPDIR:-/tmp}/fortify-judge-verdict-${CSID}" APPROVED REJECTED "$_GATE_MSG" || exit 1
+python -I "$PLUGIN_ROOT/bin/gate-on-sentinel.py" "${TMPDIR:-/tmp}/fortify-judge-verdict-${CSID}" APPROVED REJECTED "$_GATE_MSG" || exit 1
 ```
 
 > Note: do NOT infer from `methodology.md` alone — `methodology_rating: sound` is one input to verdict, not verdict itself. Only `## Verdict` line in judge output file is authoritative.
@@ -189,9 +189,9 @@ Also read `baseline_commit` — iteration 0 commit from `experiments.jsonl` (fir
 **Pre-compute run directory** (each in separate Bash call):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-FORTIFY_DIR=$(python "$PLUGIN_ROOT/bin/make_run_dir.py" "fortify" ".experiments" 2>/dev/null)  # timeout: 5000
+FORTIFY_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" "fortify" ".experiments" 2>/dev/null)  # timeout: 5000
 [ -z "$FORTIFY_DIR" ] && { echo "! make_run_dir.py failed — ensure research plugin installed"; exit 1; }
 mkdir -p "$FORTIFY_DIR"
 echo "$FORTIFY_DIR" > "${TMPDIR:-/tmp}/fortify-dir-${CSID}"  # for F2/F4-loop/F6; make_run_dir non-idempotent (Check 41)
@@ -256,13 +256,13 @@ Pass the printed `$F2_PROMPT` text (fully expanded) as the `prompt=` argument to
 Read `ablation-candidates.jsonl` after scientist completes. If `--max-ablations <M>` specified and component count + 1 (for full variant) exceeds M: sort by `expected_importance` (HIGH first, then MEDIUM, then LOW), keep top M-1 components plus always include `full` sanity-check variant. **Log dropped components**: list each dropped component by `component_id` and `expected_importance` in the Step F7 report's Skipped Variants section and the Step F8 terminal summary (text written before a tool call can arrive as an empty progress update) so users can verify the scientist's importance estimates before proceeding.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # boundary 1: F2 done, candidates ready (compaction-contract.md §Lifecycle)
 IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" 2>/dev/null || _RUN_ID=""
 IFS= read -r _FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FORTIFY_DIR=""
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel fortify-keep-items "research:fortify" "ablation-execution (after F2 candidates identified)" "${_FORTIFY_DIR}" "run-id=${_RUN_ID}, fortify-dir=${_FORTIFY_DIR}, candidates=${_FORTIFY_DIR}/ablation-candidates.jsonl, variants=${_FORTIFY_DIR}/variants.jsonl" "F3 generate variants → F4 run worktrees sequentially" -- calls_ahead=80 "drop=git diff, scientist prompt and candidate analysis"  # timeout: 5000
-python "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints the Boundary step, then the foundry gate decision; follow it
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel fortify-keep-items "research:fortify" "ablation-execution (after F2 candidates identified)" "${_FORTIFY_DIR}" "run-id=${_RUN_ID}, fortify-dir=${_FORTIFY_DIR}, candidates=${_FORTIFY_DIR}/ablation-candidates.jsonl, variants=${_FORTIFY_DIR}/variants.jsonl" "F3 generate variants → F4 run worktrees sequentially" -- calls_ahead=80 "drop=git diff, scientist prompt and candidate analysis"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints the Boundary step, then the foundry gate decision; follow it
 ```
 
 **`--skip-run` early exit**: if `--skip-run` flag present, print candidate table (component_id, name, description, files, expected_importance) and exit. No ablation execution. Mark tasks F3, F4, F5, F6, F7 `deleted` via TaskUpdate (`skipped` is not a valid task status). Print all three lines (no `.reports/research/fortify-*.md` is written in `--skip-run` mode — only `ablation-candidates.jsonl` lives under `$FORTIFY_DIR`; surface `$FORTIFY_DIR` explicitly so the user can locate the candidate list):
@@ -325,10 +325,10 @@ Each Bash call costs a ~12 s round-trip, so adjacent steps sharing a first token
 **4a-init. Read the current variant's spec by cursor + resume guard + pre-register cleanup path** (one block — must run before any 4a/4b/4c/4d/4e block, which all read the name it persists):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || FORTIFY_DIR=""  # reload (Check 41)
-python "$PLUGIN_ROOT/bin/fortify_next_variant.py" -- "$FORTIFY_DIR"  # timeout: 5000 — cursor + resume guard + cleanup pre-registration
+python -I "$PLUGIN_ROOT/bin/fortify_next_variant.py" -- "$FORTIFY_DIR"  # timeout: 5000 — cursor + resume guard + cleanup pre-registration
 ```
 
 `! BLOCKED` or `FORTIFY_LOOP_DONE=1` printed → do NOT run 4a–4g for this iteration; halt the loop and continue at the post-loop step. `! BLOCKED` covers the full-first gate too: line 1 not `full`, or — past line 1 — the `full` record not `completed` (`diverged`, `metric-failed`, absent). `FORTIFY_SKIP_VARIANT=1` printed → the cursor is already advanced: go straight back to 4a-init for the next variant. `FORTIFY_STALE_WORKTREE=1` printed → an interrupted earlier attempt left this variant's worktree directory: run both 4f blocks once, then 4a — otherwise `git worktree add` fails and 4b would `cd` into the stale tree with its half-applied revert.
@@ -413,7 +413,7 @@ If revert produces merge conflicts: Write `{"variant":"<name>","status":"revert-
 Before measuring, check only that project scripts and modules executed by `metric_cmd` resolve inside the variant worktree, including any absolute code paths or internal directory changes that select code. Absolute data paths into the original repository are allowed and must never trigger this stop. Use a variant-relative command through the existing `METRIC_CMD` override when needed; if the executed project code cannot be established as belonging to the variant worktree, stop with `! BLOCKED — metric source checkout unverified`. Baseline equality alone cannot establish this. Every call below checks the variant's physical cwd and HEAD, saves a checkout snapshot before execution, and verifies HEAD again afterward; 4d-record binds that evidence to the numeric sample. Any `! BLOCKED` from 4d or 4d-record halts measurement and ranking; run 4f cleanup and report the blocker.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r ORIG_DIR < "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}" 2>/dev/null || ORIG_DIR=""
 IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FDIR=""
@@ -436,7 +436,7 @@ IFS= read -r METRIC_CMD < "${TMPDIR:-/tmp}/fortify-metric-cmd-${CSID}" 2>/dev/nu
 [ -z "$METRIC_CMD" ] && { echo "fortify: BLOCKED — metric_cmd not initialized in F1"; exit 1; }
 IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" 2>/dev/null || _RUN_ID=""
 _STATE_BASE="${STATE_DIR_BASE:-.experiments/state}"; case "$_STATE_BASE" in /*) ;; *) _STATE_BASE="$ORIG_DIR/$_STATE_BASE";; esac
-python "$PLUGIN_ROOT/bin/run_config_command.py" --state-json "$_STATE_BASE/$_RUN_ID/state.json" --kind metric --command-override "$METRIC_CMD"; METRIC_EXIT=$?  # timeout: 360000 — use the persisted metric timeout plus cleanup allowance as the actual tool timeout
+python -I "$PLUGIN_ROOT/bin/run_config_command.py" --state-json "$_STATE_BASE/$_RUN_ID/state.json" --kind metric --command-override "$METRIC_CMD"; METRIC_EXIT=$?  # timeout: 360000 — use the persisted metric timeout plus cleanup allowance as the actual tool timeout
 [ . -ef "$_CHECKOUT_CWD" ] && [ "$(git rev-parse --verify HEAD)" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — metric changed variant checkout"; exit 1; }
 jq -b --argjson exit "$METRIC_EXIT" '. + {exit:$exit,verified:true}' "$_FDIR/metric-checkout.json" > "$_FDIR/metric-checkout-verified.json" || exit 1
 echo "METRIC_EXIT=$METRIC_EXIT"
@@ -452,7 +452,7 @@ Parse stdout for the numeric metric value. A non-zero exit (the block's status, 
 ```
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r ORIG_DIR < "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}" 2>/dev/null || ORIG_DIR=""  # reload (Check 41)
 IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FDIR=""
@@ -469,9 +469,9 @@ jq -b -e -s --arg variant "$VARIANT_NAME" --arg cwd "$_CHECKOUT_CWD" --arg head 
   then .[0] + {checkout:.[1]} else error("metric checkout evidence missing or mismatched") end
 ' "$_FDIR/metric-runs.jsonl.rec" "$_FDIR/metric-checkout-verified.json" > "$_FDIR/metric-run-bound.json" || { echo "! BLOCKED — metric checkout evidence missing or mismatched"; exit 1; }
 jq -b -c . "$_FDIR/metric-run-bound.json" > "$_FDIR/metric-runs.jsonl.rec" || exit 1
-python "$PLUGIN_ROOT/bin/append_ledger.py" "$_FDIR/metric-runs.jsonl" || exit 1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$_FDIR/metric-runs.jsonl" || exit 1  # timeout: 5000
 : > "$_FDIR/metric-checkout-verified.json" || exit 1
-python "$PLUGIN_ROOT/bin/fortify_metric_stats.py" status "$_FDIR" --variant "$VARIANT_NAME" --runs "$FORTIFY_RUNS" --state-json "$_STATE_BASE/$_RUN_ID/state.json" --divergence-pct "${SANITY_DIVERGENCE_PCT:-2.0}"  # timeout: 5000 — full variant: divergence gate vs best_metric
+python -I "$PLUGIN_ROOT/bin/fortify_metric_stats.py" status "$_FDIR" --variant "$VARIANT_NAME" --runs "$FORTIFY_RUNS" --state-json "$_STATE_BASE/$_RUN_ID/state.json" --divergence-pct "${SANITY_DIVERGENCE_PCT:-2.0}"  # timeout: 5000 — full variant: divergence gate vs best_metric
 ```
 
 Branch on the printed marker:
@@ -488,7 +488,7 @@ Branch on the printed marker:
 Use an actual Bash tool timeout of at least 366000 milliseconds: the helper keeps the guard's 360-second execution cap and needs up to five seconds for termination cleanup. The existing marker below describes the guard execution cap.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r GUARD_CMD < "${TMPDIR:-/tmp}/fortify-guard-cmd-${CSID}" 2>/dev/null || GUARD_CMD=""  # reload (Check 41)
 [ -z "$GUARD_CMD" ] && { echo "fortify: BLOCKED — guard_cmd not initialized in F1"; exit 1; }
@@ -496,7 +496,7 @@ IFS= read -r ORIG_DIR < "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}" 2>/dev/null |
 IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" 2>/dev/null || _RUN_ID=""
 [ -n "$ORIG_DIR" ] && [ -n "$_RUN_ID" ] || { echo "! BLOCKED — guard state sentinels missing"; exit 1; }
 _STATE_BASE="${STATE_DIR_BASE:-.experiments/state}"; case "$_STATE_BASE" in /*) ;; *) _STATE_BASE="$ORIG_DIR/$_STATE_BASE";; esac
-python "$PLUGIN_ROOT/bin/run_config_command.py" --state-json "$_STATE_BASE/$_RUN_ID/state.json" --kind guard --command-override "$GUARD_CMD"; GUARD_EXIT=$?  # timeout: 360000 (state.json .config.guard_cmd)
+python -I "$PLUGIN_ROOT/bin/run_config_command.py" --state-json "$_STATE_BASE/$_RUN_ID/state.json" --kind guard --command-override "$GUARD_CMD"; GUARD_EXIT=$?  # timeout: 360000 (state.json .config.guard_cmd)
 echo "GUARD_EXIT=$GUARD_EXIT"
 exit "$GUARD_EXIT"
 ```
@@ -531,13 +531,13 @@ git worktree remove --force "$(IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir
 `metric`/`sigma` = the `mean`/`sigma` printed by 4d-record's `FORTIFY_METRIC_DONE` line (`null` when not done; `sigma` `null` for one run). The per-run values stay in `metric-runs.jsonl`, which the post-loop `rank` step reads.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FDIR=""
 IFS= read -r ORIG_DIR < "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}" 2>/dev/null || ORIG_DIR=""
 [ -n "$_FDIR" ] && [ -n "$ORIG_DIR" ] || { echo "! fortify: BLOCKED — orig-dir/fortify-dir sentinel missing; results.jsonl.rec left in place"; exit 1; }
 case "$_FDIR" in /*) ;; *) _FDIR="$ORIG_DIR/$_FDIR";; esac
-python "$PLUGIN_ROOT/bin/append_ledger.py" "$_FDIR/results.jsonl"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$_FDIR/results.jsonl"  # timeout: 5000
 ```
 
 Deltas are not part of this record — the post-loop step writes them to the `results-deltas.jsonl` sidecar once the `full` baseline is known.
@@ -579,15 +579,15 @@ git worktree prune  # timeout: 15000
 > `--managed-prefix 'variant-'` matches every fortify variant dir (all named `variant-<slug>`) under `--root`, fortify's own variant directory. Never widen it to a shared root; `'*'` is rejected. `--include-orphans` keeps the unregistered-dir sweep this step exists for — without it those dirs are only reported. Variants holding uncommitted work are reported, not deleted; symlinks are never followed. `--apply` is unattended here for parity with the `git worktree remove --force` above (same trees, same run) — but print the output verbatim whenever it removed anything, so the sweep is never silent.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FDIR=""
-[ -n "$_FDIR" ] && python "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --root "$_FDIR/worktrees" --managed-prefix 'variant-' --include-orphans --min-age-days 1 --apply  # timeout: 30000
+[ -n "$_FDIR" ] && python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --root "$_FDIR/worktrees" --managed-prefix 'variant-' --include-orphans --min-age-days 1 --apply  # timeout: 30000
 # boundary 2: F4 all variants complete (compaction-contract.md §Lifecycle)
 IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" 2>/dev/null || _RUN_ID=""
 IFS= read -r _FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FORTIFY_DIR=""
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel fortify-keep-items "research:fortify" "post-ablation (after F4 worktrees complete)" "${_FORTIFY_DIR}" "run-id=${_RUN_ID}, fortify-dir=${_FORTIFY_DIR}, results=${_FORTIFY_DIR}/results.jsonl, metric-runs=${_FORTIFY_DIR}/metric-runs.jsonl, deltas=${_FORTIFY_DIR}/results-deltas.jsonl (post-loop)" "F5 rank importance → F6 reviewer Q&A → F7 report" -- calls_ahead=12 "drop=per-variant worktree, metric and guard output"  # timeout: 5000
-python "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints the Boundary step, then the foundry gate decision; follow it
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel fortify-keep-items "research:fortify" "post-ablation (after F4 worktrees complete)" "${_FORTIFY_DIR}" "run-id=${_RUN_ID}, fortify-dir=${_FORTIFY_DIR}, results=${_FORTIFY_DIR}/results.jsonl, metric-runs=${_FORTIFY_DIR}/metric-runs.jsonl, deltas=${_FORTIFY_DIR}/results-deltas.jsonl (post-loop)" "F5 rank importance → F6 reviewer Q&A → F7 report" -- calls_ahead=12 "drop=per-variant worktree, metric and guard output"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints the Boundary step, then the foundry gate decision; follow it
 ```
 
 **Post-loop delta computation**:
@@ -603,7 +603,7 @@ Mark F5, F6, F7 `deleted` via TaskUpdate (mirrors the `--skip-run` precedent at 
 If the guard passes, compute every delta in code — never by hand. The block reads the per-run values from `metric-runs.jsonl` (first N per variant), the statuses from `results.jsonl` and `direction` from the program file's `## Metric` block (default `higher`), and writes the one-shot sidecar `$FORTIFY_DIR/results-deltas.jsonl`, one line per completed `no-<component>` variant: `variant`, `runs`, `metric` (mean), `sigma`, `full_metric`, `full_sigma`, `delta_from_full`, `delta_pct` (signed, `ablated − full`; 0 when `full_metric == 0`), `importance_pct`, `sigma_delta_pct`, `threshold_pct`, `class`. `results.jsonl` is never rewritten, so every per-variant record stays exactly as 4g appended it. A `! BLOCKED` from `rank` means the same as the guard above.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FDIR=""
 IFS= read -r FORTIFY_RUNS < "${TMPDIR:-/tmp}/fortify-runs-${CSID}" 2>/dev/null || FORTIFY_RUNS=3
@@ -613,7 +613,7 @@ _WORKTREE_ROOT=$(python -c 'import sys; from pathlib import Path; sys.stdout.buf
 jq -b -e -s --arg root "$_WORKTREE_ROOT" --slurpfile checkouts "$_FDIR/checkouts.jsonl" '
   length>0 and all(.[]; (.) as $run | .checkout.verified==true and .checkout.variant==.variant and .checkout.cwd==($root+.variant) and .checkout.exit==.exit and any($checkouts[]; .==($run.checkout|del(.exit,.verified))))
 ' "$_FDIR/metric-runs.jsonl" >/dev/null || { echo "! BLOCKED — metric checkout evidence missing or mismatched; cannot rank ablations"; exit 1; }
-python "$PLUGIN_ROOT/bin/fortify_metric_stats.py" rank "$_FDIR" --runs "$FORTIFY_RUNS" --program-file "$PROGRAM_FILE" --noise-floor-pct "${NOISE_FLOOR_PCT:-2.0}"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/fortify_metric_stats.py" rank "$_FDIR" --runs "$FORTIFY_RUNS" --program-file "$PROGRAM_FILE" --noise-floor-pct "${NOISE_FLOOR_PCT:-2.0}"  # timeout: 5000
 ```
 
 ## Step F5: Rank component importance
@@ -715,10 +715,10 @@ Pass the printed `$F6_PROMPT` text (fully expanded) as the `prompt=` argument to
 Pre-compute the report path (anti-overwrite appends a counter suffix — `-2.md`, `-3.md`, … — when the file exists):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 mkdir -p .reports/research  # timeout: 3000
 BRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')  # timeout: 3000
-OUT=$(python "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "fortify-$BRANCH-$(date +%Y-%m-%d)")  # timeout: 5000
+OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "fortify-$BRANCH-$(date +%Y-%m-%d)")  # timeout: 5000
 echo "OUT=$OUT"
 ```
 

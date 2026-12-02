@@ -343,7 +343,7 @@
       },
       {
         "head": "! BLOCKED \u2014 SELECTED_ITEMS still holds the placeholder; substitute th",
-        "now": "! BLOCKED \u2014 SELECTED_ITEMS still holds the placeholder; substitute th"
+        "now": "! BLOCKED \u2014 no confirmed nonempty selection for dispatch"
       },
       {
         "head": "! BLOCKED \u2014 agent override sentinel missing; Step 1 parser never ran",
@@ -595,7 +595,7 @@
       },
       {
         "head": "\u26a0 COMMIT_MODE=stage: changes are staged on",
-        "now": "\u26a0 COMMIT_MODE=stage: changes are staged on"
+        "now": "\u26a0 QA_POLICY=stage: caller restore skipped to keep local work on"
       },
       {
         "head": "\u26a0 Could not fetch resolved thread status \u2014 some items may alr",

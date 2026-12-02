@@ -46,7 +46,7 @@ records compare every local dirty path, including ignored files, with the incomi
 paths plus a bounded sample; the remaining paths are counted by class instead of listed. For isolated review, an
 oversized invoking-worktree context scan is recorded as unavailable and does not replace or block verification of the
 separate exact-commit review worktree. Attached remediation checkout still requires complete preservation checks.
-A completed fork checkout assessment also prints one JSON object with the next action and canonical PR URL. Its
+A completed remediation checkout assessment also prints one JSON object with the next action and canonical PR URL. Its
 ``checkout-state.json`` keeps the observed local commit counts separate from the classified native failure.
 
 ## Failure
@@ -255,8 +255,8 @@ class CollectionError(RuntimeError):
         self.diagnostics = diagnostics
 
 
-class _ForkCheckoutStopped(CollectionError):
-    """Carry the next remediation action from a completed native fork checkout assessment."""
+class _RemediationCheckoutStopped(CollectionError):
+    """Carry the next remediation action from a completed native checkout assessment."""
 
     def __init__(self, code: str, receipt_status: str, *, diagnostics: dict[str, Any] | None = None) -> None:
         """Preserve the checkout failure and its independently verified disposition."""
@@ -1773,21 +1773,21 @@ def _remediation_branch_fallback(
     return _remediation_tracking_branch_checkout(run, timeout, routing, remote_name, error)
 
 
-def _compare_fork_branch(run: RunCommand, timeout: int, head_ref: str, head_oid: str) -> dict[str, Any]:
+def _compare_local_branch(run: RunCommand, timeout: int, head_ref: str, head_oid: str) -> dict[str, Any]:
     """Compare a named local branch with the fetched pull-request revision."""
     ref = f"refs/heads/{head_ref}"
     comparison: dict[str, Any] = {"relation": "unavailable", "pr_head_oid": head_oid}
     try:
-        _run(run, ["git", "check-ref-format", ref], timeout, "fork-local-branch-format")
+        _run(run, ["git", "check-ref-format", ref], timeout, "pr-local-branch-format")
         comparison["ref"] = ref
-        local_oid = _git_optional_ref(run, timeout, ref, "fork-local-branch")
+        local_oid = _git_optional_ref(run, timeout, ref, "pr-local-branch")
         if local_oid is None:
             return {**comparison, "relation": "absent"}
         comparison["local_head_oid"] = local_oid
         if local_oid == head_oid:
             return {**comparison, "relation": "equal", "behind": 0, "ahead": 0}
         # Shallow roots may hide a common ancestor or an ancestry path between these exact tips.
-        shallow = _run(run, ["git", "rev-parse", "--is-shallow-repository"], timeout, "fork-history-depth").strip()
+        shallow = _run(run, ["git", "rev-parse", "--is-shallow-repository"], timeout, "pr-history-depth").strip()
         if shallow != b"false":
             return {**comparison, "reason": "shallow-history" if shallow == b"true" else "unknown-history-depth"}
         # Count immutable tips so a concurrent ref update cannot change the comparison halfway through.
@@ -1795,7 +1795,7 @@ def _compare_fork_branch(run: RunCommand, timeout: int, head_ref: str, head_oid:
             run,
             ["git", "rev-list", "--left-right", "--count", f"{head_oid}...{local_oid}"],
             timeout,
-            "fork-local-branch-history",
+            "pr-local-branch-history",
         )
     except CollectionError as error:
         return {**comparison, "error": str(error)}
@@ -1834,7 +1834,7 @@ def _fork_branch_comparison(
     for name in names:
         if target is not None and name != target:
             continue
-        comparison = _compare_fork_branch(run, timeout, name, head_oid)
+        comparison = _compare_local_branch(run, timeout, name, head_oid)
         if comparison["relation"] == "absent":
             continue
         observed += 1
@@ -1862,18 +1862,18 @@ def _fork_branch_comparison(
     return unavailable
 
 
-def _record_fork_checkout_stop(
+def _record_checkout_stop(
     output: Path,
     head: str,
     comparison: dict[str, Any],
     gh_failure: dict[str, Any] | None,
     *,
     branch: str | None = None,
-    branch_collision: bool = False,
-) -> _ForkCheckoutStopped:
+    collision_status: str | None = None,
+) -> _RemediationCheckoutStopped:
     """Retain the native command outcome and the source-verified disposition for this attempt."""
     diagnostics = gh_failure["diagnostics"] if gh_failure else None
-    status = "remediation-fork-checkout-branch-collision" if branch_collision else "remediation-fork-checkout-stopped"
+    status = collision_status or "remediation-fork-checkout-stopped"
     _write_json(
         output / "checkout-state.json",
         {
@@ -1887,10 +1887,10 @@ def _record_fork_checkout_stop(
         },
     )
     code = "remediation-gh-checkout-recovery-required" if gh_failure else "local-checkout-head-mismatch"
-    return _ForkCheckoutStopped(code, status, diagnostics=diagnostics)
+    return _RemediationCheckoutStopped(code, status, diagnostics=diagnostics)
 
 
-def _assess_fork_checkout(
+def _assess_native_checkout(
     run: RunCommand,
     timeout: int,
     output: Path,
@@ -1911,17 +1911,36 @@ def _assess_fork_checkout(
     # A failed checkout may leave a different branch attached. An unnamed failure with two existing
     # candidates cannot identify the obstruction, even when only one candidate tracks the PR.
     target = diagnostics.get("checkout_branch") if gh_failure else branch
-    comparison = _fork_branch_comparison(run, timeout, routing, target=target, require_unique_name=compatible)
+    same_repository = routing["same_repo"] is True
+    kind = "same-repository" if same_repository else "fork"
+    if same_repository:
+        # A same-name branch can serve an unrelated remote. Bind it before offering branch cleanup.
+        if not branch or branch != routing["head_ref"]:
+            return CollectionError("local-checkout-head-mismatch")
+        try:
+            verify_pr_tracking(
+                partial(_read_tracking_git, run, timeout, "pr-branch-tracking"),
+                branch,
+                routing["head_ref"],
+                routing["head_repo"],
+                routing["pr_url"],
+                routing["pr_number"],
+            )
+        except (ValueError, CollectionError):
+            return CollectionError("local-checkout-head-mismatch")
+        comparison = _compare_local_branch(run, timeout, branch, head_oid)
+    else:
+        comparison = _fork_branch_comparison(run, timeout, routing, target=target, require_unique_name=compatible)
     local_commits = comparison["relation"] in {"ahead", "diverged"}
     if gh_failure:
         # A ref advertisement is necessary only to confirm a local-only collision. A terminal native failure
         # keeps its original diagnostic even if the remote is unavailable for any further read.
         if not local_commits or not compatible:
-            return _record_fork_checkout_stop(output, local_head, comparison, gh_failure)
+            return _record_checkout_stop(output, local_head, comparison, gh_failure)
     state = {
         "status": "gh-checkout-failed-recovery-assessment-started"
         if gh_failure
-        else "native-fork-checkout-head-mismatch",
+        else f"native-{kind}-checkout-head-mismatch",
         "native_checkout_status": "failed" if gh_failure else "succeeded",
         "post_checkout_branch": branch,
         "post_checkout_head": local_head,
@@ -1934,9 +1953,9 @@ def _assess_fork_checkout(
     _write_json(output / "checkout-state.json", state)
     if not gh_failure and (not local_commits or comparison.get("local_head_oid") != local_head):
         return CollectionError("local-checkout-head-mismatch")
-    current_pr = _advertised_oid(
-        run, timeout, remote, f"refs/pull/{routing['pr_number']}/head", "post-checkout-pr-head"
-    )
+    source_ref = f"refs/heads/{routing['head_ref']}" if same_repository else f"refs/pull/{routing['pr_number']}/head"
+    transport = _verified_base_transport(run, timeout, remote, routing["pr_url"]) if same_repository else remote
+    current_pr = _advertised_oid(run, timeout, transport, source_ref, "post-checkout-pr-head")
     if current_pr != head_oid:
         _write_json(output / "checkout-state.json", {**state, "post_checkout_pr_head_oid": current_pr})
         return CollectionError(
@@ -1984,7 +2003,14 @@ def _assess_fork_checkout(
         comparison["diffstat"] = diffstat.decode("utf-8", errors="backslashreplace").rstrip("\n") or "0 files changed"
     except CollectionError as error:
         comparison["diffstat"] = f"unavailable:{error}"
-    return _record_fork_checkout_stop(output, local_head, comparison, gh_failure, branch=branch, branch_collision=True)
+    return _record_checkout_stop(
+        output,
+        local_head,
+        comparison,
+        gh_failure,
+        branch=branch,
+        collision_status=f"remediation-{kind}-checkout-branch-collision",
+    )
 
 
 def _gh_checkout_with_fallback(
@@ -2040,7 +2066,7 @@ def _gh_checkout_with_fallback(
             head_oid=head_oid,
         )
         if repository_kind == "fork":
-            raise _assess_fork_checkout(
+            raise _assess_native_checkout(
                 run, timeout, output, routing, remote_name, post_gh_head, gh_failure=gh_checkout_failure
             ) from error
         if repository_kind != "same-repository":
@@ -2067,7 +2093,7 @@ def _finalize_checkout_evidence(
     routing: dict[str, Any],
     checkout_mode: str,
     result: _CheckoutResult,
-    fork_remote: str | None,
+    assessment_remote: str | None,
 ) -> dict[str, Any]:
     """Read back the worktree state, verify it is at the PR head, and write checkout evidence."""
     base_oid = routing.get("base_oid")
@@ -2105,8 +2131,8 @@ def _finalize_checkout_evidence(
         "source_policy": "local checkout is authoritative for code inspection and edits",
     }
     if not matches:
-        if fork_remote and result.method == "gh-pr-checkout":
-            raise _assess_fork_checkout(run, timeout, output, routing, fork_remote, local_head, branch=branch)
+        if assessment_remote and result.method == "gh-pr-checkout":
+            raise _assess_native_checkout(run, timeout, output, routing, assessment_remote, local_head, branch=branch)
         raise CollectionError("local-checkout-head-mismatch")
     if checkout_mode == "remediate" and not branch:
         raise CollectionError("remediation-checkout-detached")
@@ -2192,9 +2218,8 @@ def _checkout(
     else:
         repository_kind = "unknown"
     result = _gh_checkout_with_fallback(run, timeout, output, routing, repository_kind, remote_name, gh_checkout_argv)
-    return _finalize_checkout_evidence(
-        run, timeout, output, routing, checkout_mode, result, remote_name if repository_kind == "fork" else None
-    )
+    assessment_remote = {"fork": remote_name, "same-repository": remote_url}.get(repository_kind)
+    return _finalize_checkout_evidence(run, timeout, output, routing, checkout_mode, result, assessment_remote)
 
 
 def _clear_collector_artifacts(output: Path) -> None:
@@ -2391,7 +2416,7 @@ def collect_pr(
         if error.diagnostics is not None:
             _write_json(output / "command-failure.json", error.diagnostics)
         (output / "pr-error.txt").write_text(f"{error}\n", encoding="utf-8")
-        if isinstance(error, _ForkCheckoutStopped):
+        if isinstance(error, _RemediationCheckoutStopped):
             print(json.dumps({"status": error.receipt_status, "pr_url": returned_target.url}))
         return 2
 

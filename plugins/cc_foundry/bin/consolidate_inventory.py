@@ -97,7 +97,12 @@ from dataclasses import asdict, dataclass, field, replace
 from itertools import pairwise
 from pathlib import Path
 
-from propagate_shared import MANIFEST
+# Isolated Python omits the script directory; resolve siblings shipped with this CLI.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from propagate_shared import MANIFEST  # noqa: E402
 
 #: Inventory schema version written to the output; ``select`` and ``validate`` refuse any other.
 SCHEMA_VERSION = 1
@@ -3067,7 +3072,7 @@ def _tolerate_any_text() -> None:
     """Make printing never raise on model-written text a terminal cannot encode (a lone surrogate, say)."""
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if reconfigure:
-        reconfigure(errors="backslashreplace")
+        reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
 
 
 def _run_collect(args: argparse.Namespace) -> int:
@@ -3166,4 +3171,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

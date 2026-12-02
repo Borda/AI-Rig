@@ -52,7 +52,12 @@ import threading
 from pathlib import Path
 from shutil import which
 
-from dev_run_dir import read_sentinel
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from dev_run_dir import read_sentinel  # noqa: E402
 
 #: The only pytest launch commands this runner will execute, so an arbitrary command cannot be passed through it.
 _PYTEST_ALLOWLIST: frozenset[str] = frozenset(
@@ -291,7 +296,6 @@ def main(argv: list[str] | None = None) -> int:
 
     No doctest — spawns pytest via subprocess and reads argv; covered by pytest.
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     args = list(sys.argv[1:] if argv is None else argv)
 
     # argparse supplies only -h/--help; the positional pytest_cmd/target carry spaces and
@@ -411,4 +415,7 @@ def _execute(
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

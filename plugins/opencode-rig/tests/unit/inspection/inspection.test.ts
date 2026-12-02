@@ -7,6 +7,13 @@ import { inspectionSafe, inspectionSequence } from "../../../src/inspection.ts"
 import { Project } from "../../helpers/harness.ts"
 
 describe("inspection allow", () => {
+  it.each(["jq -n 'e''nv'", "jq -n e'nv'", "jq -n 'e'nv", "jq -n --arg name 'e''nv' ."])(
+    "refuses a jq ambient builtin after shell word decoding: %s",
+    (command) => {
+      expect(inspectionSafe(command)).toMatchObject({ ok: false, reason: "jq ambient or input builtin" })
+    },
+  )
+
   it.each([
     "git diff HEAD --stat",
     "git log --oneline -5",
@@ -47,6 +54,11 @@ describe("inspection allow", () => {
     "python -m pytest -p no:cacheprovider tests",
     ".venv/bin/python -m pytest tests -q -p no:cacheprovider",
     "uv run pytest -p no:cacheprovider tests",
+    "CI=1 npm test -- --run",
+    "PYTHONDONTWRITEBYTECODE=1 uv run python -m pytest -q",
+    "NO_COLOR=1 rg x",
+    "git remote",
+    "git config --get user.name",
   ])("allows %s", (command) => {
     expect(inspectionSafe(command), command).toMatchObject({ ok: true })
   })
@@ -108,6 +120,43 @@ describe("inspection allow", () => {
     "pytest -pno:cacheprovider tests",
     "pytest -c other.ini tests",
   ])("does not allow %s", (command) => {
+    expect(inspectionSafe(command).ok, command).toBe(false)
+  })
+
+  it.each([
+    "FOO=1 npm test -- a",
+    "FOO=1 uv run python -m pytest",
+    "PYTHONPATH=/tmp/opencode/review-gate uv run python -m pytest",
+    "NODE_OPTIONS=--require=./hook.js npm test -- --run",
+    "PYTHONPATH=vendor python -m pytest -q",
+    "FOO=1 rg x",
+    "FOO=1 grep x f",
+    "FOO=1 jq . f",
+    "RIPGREP_CONFIG_PATH=cfg rg x",
+    "CI=$HOME rg x",
+  ])("admits only allowlisted literal prefix assignments: %s", (command) => {
+    expect(inspectionSafe(command).ok, command).toBe(false)
+  })
+
+  it.each([
+    "git config --get remote.origin.url",
+    "git config --get remote.origin.pushurl",
+    "git config --get remote.up.stream.url",
+    "git config --get 'remote.origin.url'",
+    "git config --get remote\\.origin.url",
+    "git config --get-all REMOTE.origin.URL",
+    "git config --get sendemail.smtppass",
+    "git remote -v",
+    "git remote --verbose",
+    "git remote get-url origin",
+    "git remote show origin",
+    "git var -l",
+    "git config --get branch.main.remote",
+    "env git remote get-url origin",
+    "time git remote -v",
+    "nice git remote -v",
+    "env git var -l",
+  ])("never prints a configured remote URL or credential: %s", (command) => {
     expect(inspectionSafe(command).ok, command).toBe(false)
   })
 

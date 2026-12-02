@@ -35,7 +35,7 @@ Main thread only: a subagent's session ID resolves to the parent's transcript. N
 ```bash
 _RS="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/bin/resolve_shared_path.py}"
 [ -n "$_RS" ] || _RS=$(ls plugins/cc_*/bin/resolve_shared_path.py 2>/dev/null | head -1)
-[ -f "$_RS" ] && _GD=$(python "$_RS" foundry bin 2>/dev/null) && [ -f "$_GD/compact_gate.py" ] && python "$_GD/compact_gate.py" || echo "compact-gate: continue (foundry gate unavailable)"
+[ -f "$_RS" ] && _GD=$(python -I "$_RS" foundry bin 2>/dev/null) && [ -f "$_GD/compact_gate.py" ] && python -I "$_GD/compact_gate.py" || echo "compact-gate: continue (foundry gate unavailable)"
 ```
 
 3. Act on the decision. The gate never holds the run unless the user opted in:

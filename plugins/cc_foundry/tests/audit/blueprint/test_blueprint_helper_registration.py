@@ -57,3 +57,20 @@ def test_unregistered_mutating_helper_block_is_refused() -> None:
     command = 'python "${CLAUDE_PLUGIN_ROOT}/bin/delete_reports.py"'
     assert bbm.unlisted_command(command) == "mutating helper delete_reports.py"
     assert bbm.block_entries(command, "skills/demo/SKILL.md:1") == ({}, 1)
+
+
+def test_run_record_role_promotion_is_admitted_by_its_write_guard() -> None:
+    """Admit promotion and its surrounding fence under the documented write boundary.
+
+    The fence passes a variable destination, so the helper must enforce containment at runtime.
+    """
+    command = 'python -I "${CLAUDE_PLUGIN_ROOT}/bin/run_record.py" role-output promote --canonical "$OUT" --attempt 1'
+    assert bbm._MUTATING_HELPERS.get("run_record.py") == (
+        "writes its own run-record.json and resolve metadata under the caller-named run directory, "
+        "promotes role deliverables only inside the project's .temp/ or .reports/ tree or an initialized run directory, "
+        "and never pushes"
+    )
+    block = f"echo ready\n{command}"
+    entries, dropped = bbm.block_entries(block, "skills/demo/SKILL.md:1")
+    assert dropped == 0
+    assert entries[bbm.sha256_text(block)] == {"kind": "block", "src": "skills/demo/SKILL.md:1", "template": block}

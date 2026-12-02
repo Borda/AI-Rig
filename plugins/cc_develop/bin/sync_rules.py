@@ -53,7 +53,12 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from get_plugin_install_path import pick_latest_install_path
+# Isolated Python omits the script directory; resolve the sibling shipped with this CLI.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from get_plugin_install_path import pick_latest_install_path  # noqa: E402
 
 #: Location of a plugin's manifest relative to the plugin root.
 _MANIFEST_REL = Path(".claude-plugin") / "plugin.json"
@@ -789,7 +794,6 @@ def _report(result: SyncResult) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     """Run rule synchronization from command-line arguments."""
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     parser = argparse.ArgumentParser(
         prog="sync_rules",
         description="Install a plugin's rules/*.md into ~/.claude/rules/ as <plugin>-<name>.md symlinks.",
@@ -835,4 +839,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

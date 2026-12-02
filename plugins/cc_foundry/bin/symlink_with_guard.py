@@ -860,7 +860,6 @@ def _run_cleanup_or_scan_mode(args: argparse.Namespace, home: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Install or remove guarded links requested by the command line."""
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     parser = argparse.ArgumentParser(
         prog="symlink_with_guard",
         description="foundry-init symlink cleanup, conflict scan, and link creation.",
@@ -918,4 +917,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

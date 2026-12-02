@@ -301,6 +301,45 @@ def test_terminal_review_cannot_name_absent_critical_findings(review_status: str
         AXES.check_result_status_axes(result, "pass")
 
 
+def test_boolean_is_not_evidence_of_a_critical_finding() -> None:
+    """A terminal result needs a real finding count to name the critical-findings check."""
+    metadata = {"review_status": "closed"}
+    result = _result("fail", ["critical-findings"], AXES.build_status_axes("pass", metadata))
+    result["metadata"].update(metadata)
+    result["findings"]["critical"] = True
+    with pytest.raises(SystemExit, match="status-axes-critical-findings-invalid"):
+        AXES.check_result_status_axes(result, "pass")
+
+
+@pytest.mark.parametrize(
+    ("named", "evidence", "reason"),
+    [
+        pytest.param(
+            "verification-readiness",
+            {"review_validation": {"verification_readiness": "blocked"}},
+            "status-axes-readiness-evidence-missing",
+            id="readiness",
+        ),
+        pytest.param(
+            "independent-review-coverage",
+            {"fanout_substituted": True},
+            "status-axes-coverage-evidence-missing",
+            id="coverage",
+        ),
+    ],
+)
+def test_terminal_named_review_check_requires_evidence(named: str, evidence: dict, reason: str) -> None:
+    """A terminal result needs corresponding metadata to name readiness or coverage."""
+    metadata = {"review_status": "unavailable"}
+    result = _result("fail", [named], AXES.build_status_axes("pass", metadata))
+    result["metadata"].update(metadata)
+    result["metadata"].pop("review_validation")
+    with pytest.raises(SystemExit, match=reason):
+        AXES.check_result_status_axes(result, "pass")
+    result["metadata"].update(evidence)
+    AXES.check_result_status_axes(result, "pass")
+
+
 def _recovery(confidence: float, band: str) -> dict:
     """Return confidence metadata for one score and band."""
     return {

@@ -65,9 +65,11 @@ import { executeScript, INTERPRETERS, resolveScript, type ScriptInterpreter, typ
 import {
   isPinnedImage,
   runInSandbox,
+  sourceIdentity,
   type SandboxNextAction,
   type SandboxOutcome,
   type SandboxReceipt,
+  type SourceIdentity,
 } from "../sandbox.ts"
 import {
   isOwnWorktree,
@@ -86,11 +88,13 @@ import {
   appendLoopRecord,
   convergence,
   latestRecord,
+  LOOP_SCHEMA,
   progress,
   readLoop,
   renderProgressTable,
   score,
   STOP_REASONS,
+  validateFindingEntries,
   type LoopFinding,
   type StopReason,
 } from "../loop.ts"
@@ -657,6 +661,19 @@ const LOOP_INPUT = {
           signature: { type: "string", description: "Stable file plus normalized invariant, not a line number." },
           severity: { type: "string", enum: ["security", "critical", "high", "medium", "low", "nit"] },
           status: { type: "string", enum: ["open", "fixed", "rejected"] },
+          found: {
+            type: "string",
+            description:
+              "What was found. Required on every finding, open, fixed or rejected, unless it repeats its previous occurrence exactly.",
+          },
+          evidence: {
+            type: "string",
+            description: "Evidence read or run. Required under the same condition as found.",
+          },
+          why: {
+            type: "string",
+            description: "Why it matters at its tier. Required under the same condition as found.",
+          },
         },
         required: ["signature", "severity", "status"],
         additionalProperties: false,
@@ -1546,9 +1563,10 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           if (records.length > 0) throw new Error("loop already started; use action=append")
           const reviewer = requireReviewer(input.reviewer)
           const findingList = validateLoopFindings(input.findings)
+          validateFindingEntries(findingList, undefined)
           const residue = score(findingList)
           appendLoopRecord(path, {
-            schema: 1,
+            schema: LOOP_SCHEMA,
             run_id: run.run_id,
             round: 1,
             reviewer,
@@ -1579,17 +1597,19 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             .map((finding) => finding.signature)
             .filter((signature) => !assessed.has(signature))
           if (missing.length > 0) throw new Error(`re-assessment must address prior signatures: ${missing.join(", ")}`)
+          validateFindingEntries(findingList, last)
           const residue = score(findingList)
-          appendLoopRecord(path, {
-            schema: 1,
+          const next = {
+            schema: LOOP_SCHEMA,
             run_id: run.run_id,
             round: last.round + 1,
             reviewer,
             source_digest: input.source_digest ?? run.scope.digest,
             findings: findingList,
             weighted: residue.weighted,
-          })
-          const rows = progress(readLoop(path))
+          }
+          const rows = progress([...records, next])
+          appendLoopRecord(path, next)
           const decision = convergence(rows)
           return {
             content: [
@@ -1637,7 +1657,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             )
         }
         appendLoopRecord(path, {
-          schema: 1,
+          schema: last.schema,
           run_id: run.run_id,
           round: last.round,
           reviewer,
@@ -1662,11 +1682,10 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           },
         }
         save(updated)
-        const finalRows = progress(readLoop(path))
         return {
           content: [
             `Loop finalized: ${input.stop_reason}. Weighted score = ${residue.weighted}.`,
-            renderProgressTable(finalRows),
+            renderProgressTable(rows),
             input.stop_reason === "converged" ? "Converged." : "Not converged: completion will remain blocked.",
           ].join("\n\n"),
           metadata: { run_id: run.run_id, stop_reason: input.stop_reason },
@@ -2232,7 +2251,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
       options: { codemode: true, permission: "rig_sandbox" },
       execute: async (raw: unknown, context: any) => {
         const input = raw as SandboxInput
-        const { image, realWorktree, isProjectRoot } = validateSandboxInput(
+        const { image, realWorktree, isProjectRoot, isReview, source } = validateSandboxInput(
           input,
           paths.projectRoot,
           options.sandboxImage,
@@ -2249,12 +2268,14 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             source: { type: "tool", messageID: context.messageID, id: context.id },
             action: "rig_sandbox",
             resources: [realWorktree],
-            metadata: { image },
+            metadata: { image, ...(source.commit ? { commit: source.commit } : {}) },
           })
         }
 
         const outcome = await runInSandbox({
           worktree: realWorktree,
+          source,
+          review: isReview,
           argv: input.argv,
           image,
           timeoutMs: input.timeout_ms ?? options.gateTimeoutMs,
@@ -2458,8 +2479,17 @@ function validateSandboxInput(input: SandboxInput, projectRoot: string, configur
     throw new Error(invalidWorktree)
   }
   const isProjectRoot = realWorktree === realpathSync.native(projectRoot)
-  if (!isProjectRoot && !isReviewWorktree(realWorktree)) throw new Error(invalidWorktree)
-  return { image, realWorktree, isProjectRoot }
+  const isReview = isReviewWorktree(realWorktree)
+  if (!isProjectRoot && !isReview) throw new Error(invalidWorktree)
+  // Bind the authorization to this directory and commit; the copy re-checks both.
+  let source: SourceIdentity
+  try {
+    source = sourceIdentity(realWorktree)
+  } catch {
+    throw new Error(invalidWorktree)
+  }
+  if (isReview && !source.commit) throw new Error("cannot authorize sandbox without a readable review worktree HEAD")
+  return { image, realWorktree, isProjectRoot, isReview, source }
 }
 
 type SandboxTarget = { realWorktree: string; isProjectRoot: boolean }

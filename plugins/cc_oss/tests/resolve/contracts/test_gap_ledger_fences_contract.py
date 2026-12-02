@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import run_record
 from _oss_shell_plugin import render_shell
 from _text_io import bash_block_after, bash_path, write_lf
 
@@ -97,11 +98,13 @@ class TestResolveFences:
         """Run the Report file block for one resolve run directory and return its output."""
         impl = tmp_path / f"impl-{stamp}"
         impl.mkdir()
+        # a real run creates its run record at Step 3b, before any of these blocks mirror into it
+        run_record.init_record(impl, skill="resolve", frozen_head=head)
+        run_record.set_section(impl, "scope", {"pr": "12", "run_dir": f".reports/resolve/{stamp}"})
         for name, value in {
             "resolve-impl-dir": str(impl),
             "resolve-pr-number": "12",
             "resolve-push-status": "pushed",
-            "resolve-run-dir": f".reports/resolve/{stamp}",
             "resolve-pr-html-url": "https://github.com/octo/demo/pull/12",
             "resolve-pr-head-oid": head,
             "resolve-oss-shared": str(_SHARED),

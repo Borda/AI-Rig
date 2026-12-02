@@ -57,11 +57,11 @@ The arguments are pasted as text into the double-quoted word handed to `parse_re
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 # one shlex parse — awk/grep/sed re-splits fired on flags inside values; refs reach git mv, so validated there
-python "$PLUGIN_ROOT/bin/parse_rename_args.py" "$ARGUMENTS" --output-prefix "codemap-${_CM_PROJ}" || exit 1
+python -I "$PLUGIN_ROOT/bin/parse_rename_args.py" "$ARGUMENTS" --output-prefix "codemap-${_CM_PROJ}" || exit 1
 ```
 
 Non-zero exit → print the helper's stderr unchanged; stop. It rejects: missing/unknown subcommand (Usage line); missing old/new ref; flag-shaped ref (`looks like a flag, not a target — check argument order`); a ref that is not a dotted Python name, incl. `module::symbol` (own message); symbol-only flags under `module`; `--since`/`--removed-in` without a value; unquoted text left over; `--deprecate` with `--remove-if-no-callers` (`conflicting flags`). Unknown `--` tokens print `! Unknown flag(s): --<token>. Supported flags: --dry-run, --deprecate[=<decorator>], --no-deprecate, --since, --removed-in, --remove-if-no-callers. Re-invoke with corrected flags.` Never AskUserQuestion here: fail-fast keeps the worst-case AskUserQuestion path at 4 (post-query stale index, multiple-matches, apply/dry-run, hard-delete confirmation).
@@ -70,12 +70,12 @@ Non-zero exit → print the helper's stderr unchanged; stop. It rejects: missing
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 # Python-only: zero .py/.pyi → stop before index checks; scan-codebase would only write an empty index. node_modules pruned — ships node-gyp .py
 find "$(git rev-parse --show-toplevel 2>/dev/null || echo .)" \( -name .git -o -name .venv -o -name venv -o -name node_modules \) -prune -o \( -name '*.py' -o -name '*.pyi' \) -print -quit | grep -q . || { echo "! UNSUPPORTED — no .py/.pyi files: /codemap-py:rename-refs is Python-only. Stop: do not rename by hand."; exit 1; }
-python "$PLUGIN_ROOT/bin/resolve_index_env.py" \
+python -I "$PLUGIN_ROOT/bin/resolve_index_env.py" \
     --output-prefix "codemap-${_CM_PROJ}" 2>/dev/null  # timeout: 5000
 IFS= read -r PROJ < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-resolve-proj-${CSID}" 2>/dev/null || PROJ=""
 [ -n "$PROJ" ] || { printf "! resolve_index_env.py failed — check Python availability and CLAUDE_PLUGIN_ROOT\n"; exit 1; }
@@ -83,18 +83,18 @@ printf 'false\n' > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-PROCEED_STALE-${C
 printf '' > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-edited-files-${CSID}"
 printf '' > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-processed-import-files-${CSID}"
 # rollback journal: set aside an abandoned run's journal, open this run's — its preflight point for late files
-python "$PLUGIN_ROOT/bin/rename_snapshot.py" discard --retain || exit 1
-python "$PLUGIN_ROOT/bin/rename_snapshot.py" before || exit 1
+python -I "$PLUGIN_ROOT/bin/rename_snapshot.py" discard --retain || exit 1
+python -I "$PLUGIN_ROOT/bin/rename_snapshot.py" before || exit 1
 ```
 
 - `! rename journal leftover` (with `RETAINED_JOURNAL <path>`): a previous rename left unfinished edits; the block stopped before opening this run's journal. Stop before any index query or edit. Print the retained path and tell the user a previous rename left unfinished edits. `AskUserQuestion`: (a) Keep as is — leave the files and the retained journal; (b) Restore — undo that rename all-or-nothing. Restore → run the block below with `RETAINED` substituted, then print its `RESTORED`/`REMOVED`/`MOVED_BACK` lines, or on exit 4 its `NOTHING_RESTORED` and `CONFLICT` lines (journal kept at that path). Either answer ends the run; the user re-invokes the rename.
 
 ```bash
 # timeout: 120000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 RETAINED="<RETAINED_JOURNAL path printed by Step 1>"
 case "$RETAINED" in *'<'*'>'*|"") echo "! BLOCKED — substitute RETAINED with the printed RETAINED_JOURNAL path"; exit 1 ;; esac
-python "$PLUGIN_ROOT/bin/rename_snapshot.py" restore --journal "$RETAINED"
+python -I "$PLUGIN_ROOT/bin/rename_snapshot.py" restore --journal "$RETAINED"
 ```
 
 - Block exits 1 (`! UNSUPPORTED`, `! resolve_index_env.py failed`, `! rename journal refused`) → stop the skill. Every `!` line routes by edit state, never by step number; in no case finish the rename by hand (grep, `Edit`, `git mv`), in any language:
@@ -123,13 +123,13 @@ All structural queries/rebuilds use `codemap-py` dispatcher, never `scan-query`/
 
 ```bash
 # timeout: 25000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 IFS= read -r OLD_REF < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-OLD_REF-${CSID}" 2>/dev/null || OLD_REF=""
 _FS_SENTINEL="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-find-symbol-json-${CSID}"
 codemap-py query --timeout 20 find-symbol "$OLD_REF" --limit 0 > "$_FS_SENTINEL" || { printf '! find-symbol failed (exit %d) — stop before any source edit\n' "$?"; exit 1; }
-python - "$_FS_SENTINEL" <<'PY'
+python -I - "$_FS_SENTINEL" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -143,7 +143,7 @@ except (OSError, ValueError, AttributeError) as exc:
 PY
 [ "$?" -eq 0 ] || exit 1
 # find-symbol is an unanchored pattern — keep exact qualified_name matches when any exist, so a unique exact target never asks
-python "$PLUGIN_ROOT/bin/cm_json.py" narrow --input "$_FS_SENTINEL" --qualified-name "$OLD_REF"
+python -I "$PLUGIN_ROOT/bin/cm_json.py" narrow --input "$_FS_SENTINEL" --qualified-name "$OLD_REF"
 ```
 
 `find-symbol` returns `matches`, each `{name, qualified_name, type, module, path, start_line, end_line, source}` (same as `query-code` `symbol`). Edits use `path`, `start_line`, `end_line`; exact filter uses `qualified_name` (applied above when any match is exact); Step 4e reads `.matches[0].type`.
@@ -152,24 +152,24 @@ python "$PLUGIN_ROOT/bin/cm_json.py" narrow --input "$_FS_SENTINEL" --qualified-
 - Multiple → Write the full candidate list (name/type/module/path) with each match's 0-based index to `.temp/rename-refs-candidates-<session-id>.md` first; print it once as the last reply text before `AskUserQuestion`. The question text carries a plain candidate-count summary and `→ <candidate list path>`; options identify the candidate with a one-line description, no previews. At most 4 options: more than 4 candidates → offer the first 3 plus `Abort — keep code unchanged`. In the question text, say the Other free-text answer accepts any 0-based index from the saved candidate list. Accept any in-range index, including candidates 4 and later; an abort answer stops without edits. Bind `CHOSEN_IDX` to that exact saved list, never to a new query or a module-qualified re-invocation. After choice, narrow sentinel so every downstream `.matches[0]` is correct:
   ```bash
   # timeout: 5000
-  PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+  PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
   export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
   _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
   CHOSEN_IDX="<0-based index of the match selected via AskUserQuestion>"
   case "$CHOSEN_IDX" in *[!0-9]*|"") echo "! BLOCKED — substitute CHOSEN_IDX with the chosen 0-based index"; exit 1 ;; esac
   # out of range → exit 4, answer left as is — never fall through to an unnarrowed matches[0]
-  python "$PLUGIN_ROOT/bin/cm_json.py" narrow --input "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-find-symbol-json-${CSID}" --index "$CHOSEN_IDX" || exit 1
+  python -I "$PLUGIN_ROOT/bin/cm_json.py" narrow --input "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-find-symbol-json-${CSID}" --index "$CHOSEN_IDX" || exit 1
   ```
 
 Full qname: `<module>::<qualified_name>` (e.g. `mypackage.auth::validate_token`).
 
 ```bash
 # timeout: 25000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 # one parse of the narrowed answer; 4b/4e read sym-path/sym-type back
-python "$PLUGIN_ROOT/bin/cm_json.py" first-match --input "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-find-symbol-json-${CSID}" --output-prefix "codemap-${_CM_PROJ}" --field module=sym-module --field qualified_name=sym-qname --field path=sym-path --field type=sym-type
+python -I "$PLUGIN_ROOT/bin/cm_json.py" first-match --input "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-find-symbol-json-${CSID}" --output-prefix "codemap-${_CM_PROJ}" --field module=sym-module --field qualified_name=sym-qname --field path=sym-path --field type=sym-type
 IFS= read -r SYM_MODULE < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-sym-module-${CSID}" 2>/dev/null || SYM_MODULE=""
 IFS= read -r SYM_QNAME < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-sym-qname-${CSID}" 2>/dev/null || SYM_QNAME=""
 [ -n "$SYM_MODULE" ] && [ -n "$SYM_QNAME" ] || { printf "! could not extract module/qualified_name from find-symbol result\n" >&2; exit 1; }
@@ -180,7 +180,7 @@ _RDEPS_FILE="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rdeps-json-${CSID}"
 codemap-py query --timeout 20 fn-rdeps "${SYM_MODULE}::${SYM_QNAME}" > "$_RDEPS_FILE" || { printf '! fn-rdeps failed (exit %d) — callers unknown; stop before any source edit\n' "$?"; exit 1; }
 grep -q '^{"error"' "$_RDEPS_FILE" && { printf '! fn-rdeps returned an error — callers unknown; stop before any source edit\n'; head -c 400 "$_RDEPS_FILE"; exit 1; }
 # forward-first, fail-closed — query_complete wins even when false (a `//` fallback let legacy true arm the delete gate on an incomplete graph); zero-caller method → `hint` blocks delete (obj.method()/dynamic dispatch unresolved statically). Rules: cm_json.py rdeps_values
-python "$PLUGIN_ROOT/bin/cm_json.py" rdeps-summary --kind fn --input "$_RDEPS_FILE" --output-prefix "codemap-${_CM_PROJ}"
+python -I "$PLUGIN_ROOT/bin/cm_json.py" rdeps-summary --kind fn --input "$_RDEPS_FILE" --output-prefix "codemap-${_CM_PROJ}"
 IFS= read -r RDEP_COUNT < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rdep-count-${CSID}" 2>/dev/null || RDEP_COUNT="0"
 IFS= read -r EXHAUSTIVE < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-EXHAUSTIVE-${CSID}" 2>/dev/null || EXHAUSTIVE="false"
 IFS= read -r RDEP_HINT < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-RDEP_HINT-${CSID}" 2>/dev/null || RDEP_HINT=""
@@ -202,7 +202,7 @@ printf 'REMOVE_IF_ZERO=%s DRY_RUN=%s RDEP_COUNT=%s EXHAUSTIVE=%s\nRDEP_HINT=%s\n
 
 ```bash
 # timeout: 25000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 IFS= read -r SYM_MODULE < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-sym-module-${CSID}" 2>/dev/null || SYM_MODULE=""
@@ -216,7 +216,7 @@ while :; do _ITEMS="$_ITEMS,{\"cmd\":\"rdeps\",\"args\":[\"$_M\"]}"; case "$_M" 
 printf '[%s]\n' "$_ITEMS" > "${_T}-ref-batch-in-${CSID}"
 codemap-py query --timeout 20 batch "${_T}-ref-batch-in-${CSID}" > "${_T}-ref-batch-json-${CSID}" || { printf '! importer batch failed (exit %d) — reference sites unknown; stop before any source edit\n' "$?"; exit 1; }
 # exit 1 = unreadable answer or unmappable batch; a partial site list would silently skip importers
-(cd "$_CM_ROOT" && python "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" --files-from-json "${_T}-rdeps-json-${CSID}" --files-from-json "${_T}-find-symbol-json-${CSID}" --files-from-json "${_T}-ref-batch-json-${CSID}") > "${_T}-ref-sites-${CSID}" || exit 1
+(cd "$_CM_ROOT" && python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" --files-from-json "${_T}-rdeps-json-${CSID}" --files-from-json "${_T}-find-symbol-json-${CSID}" --files-from-json "${_T}-ref-batch-json-${CSID}") > "${_T}-ref-sites-${CSID}" || exit 1
 printf 'REF_SITES='; wc -l < "${_T}-ref-sites-${CSID}" | tr -d ' '
 cat "${_T}-ref-sites-${CSID}"
 ```
@@ -227,7 +227,7 @@ Each printed `path:line:text` is a candidate reference site. Hits in comments, d
 
 ```bash
 # timeout: 25000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 IFS= read -r OLD_REF < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-OLD_REF-${CSID}" 2>/dev/null || OLD_REF=""
@@ -236,7 +236,7 @@ printf '%s\n' "$OLD_MODULE_PATH" > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-O
 _RDEPS_FILE="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rdeps-json-${CSID}"
 codemap-py query --timeout 20 rdeps "$OLD_REF" > "$_RDEPS_FILE" || { printf '! rdeps failed (exit %d) — importers unknown; stop before any source edit\n' "$?"; exit 1; }
 grep -q '^{"error"' "$_RDEPS_FILE" && { printf '! rdeps returned an error — importers unknown; stop before any source edit\n'; head -c 400 "$_RDEPS_FILE"; exit 1; }
-python - "$_RDEPS_FILE" <<'PY'
+python -I - "$_RDEPS_FILE" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -250,7 +250,7 @@ except (OSError, ValueError, AttributeError) as exc:
 PY
 [ "$?" -eq 0 ] || exit 1
 # same forward-first, fail-closed read as the symbol branch; rdeps carries no method hint, so --kind module overwrites it empty (an earlier symbol run's hint never reaches this gate)
-python "$PLUGIN_ROOT/bin/cm_json.py" rdeps-summary --kind module --input "$_RDEPS_FILE" --output-prefix "codemap-${_CM_PROJ}"
+python -I "$PLUGIN_ROOT/bin/cm_json.py" rdeps-summary --kind module --input "$_RDEPS_FILE" --output-prefix "codemap-${_CM_PROJ}"
 IFS= read -r RDEP_COUNT < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rdep-count-${CSID}" 2>/dev/null || RDEP_COUNT="0"
 IFS= read -r EXHAUSTIVE < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-EXHAUSTIVE-${CSID}" 2>/dev/null || EXHAUSTIVE="false"
 # module never deletes — parse_rename_args.py rejects --remove-if-no-callers for module
@@ -318,7 +318,7 @@ _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/nul
 _T="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}"
 IFS= read -r SUBCOMMAND < "${_T}-rename-SUBCOMMAND-${CSID}" || exit 1
 [ "$SUBCOMMAND" = "symbol" ] || exit 0
-python - "$_T" "$CSID" "$_CM_ROOT" <<'PY'
+python -I - "$_T" "$CSID" "$_CM_ROOT" <<'PY'
 import ast
 import json
 import shutil
@@ -447,8 +447,8 @@ PY
 
 ```bash
 # timeout: 3000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/anti_overwrite_path.py" .temp output-rename-refs-dry --branch-date
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/anti_overwrite_path.py" .temp output-rename-refs-dry --branch-date
 ```
 
 Write report to the printed `$DRY_OUT` path via Write, beginning with YAML header:
@@ -479,11 +479,11 @@ For either subcommand, run this journal `before` block immediately before each s
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 JOURNAL_PATH="<exact path about to be edited, created or moved>"
 case "$JOURNAL_PATH" in *'<'*'>'*|"") echo "! BLOCKED — substitute JOURNAL_PATH with the path about to be written"; exit 1 ;; esac
-python "$PLUGIN_ROOT/bin/rename_snapshot.py" before --file "$JOURNAL_PATH"
+python -I "$PLUGIN_ROOT/bin/rename_snapshot.py" before --file "$JOURNAL_PATH"
 ```
 
 Immediately after each successful source `Edit`, record its exact path with this block, including definition, re-export, non-call, documentation and config edits. After a successful Step 5 `git mv`, run it for both the source and destination paths from that operation before any further edit. A failed write records no new path; retain all earlier entries for the partial-state summary.
@@ -501,22 +501,22 @@ Then record the write in the journal before any further edit: after an `Edit`, r
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 JOURNAL_PATH="<exact path just edited>"
 case "$JOURNAL_PATH" in *'<'*'>'*|"") echo "! BLOCKED — substitute JOURNAL_PATH with the path just edited"; exit 1 ;; esac
-python "$PLUGIN_ROOT/bin/rename_snapshot.py" after --file "$JOURNAL_PATH"
+python -I "$PLUGIN_ROOT/bin/rename_snapshot.py" after --file "$JOURNAL_PATH"
 ```
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 MOVED_FROM="<source path of the git mv>"
 MOVED_TO="<destination path of the git mv>"
 case "$MOVED_FROM" in *'<'*'>'*|"") echo "! BLOCKED — substitute MOVED_FROM with the git mv source path"; exit 1 ;; esac
 case "$MOVED_TO" in *'<'*'>'*|"") echo "! BLOCKED — substitute MOVED_TO with the git mv destination path"; exit 1 ;; esac
-python "$PLUGIN_ROOT/bin/rename_snapshot.py" after --move "$MOVED_FROM" "$MOVED_TO"
+python -I "$PLUGIN_ROOT/bin/rename_snapshot.py" after --move "$MOVED_FROM" "$MOVED_TO"
 ```
 
 Skip to Step 5 if `SUBCOMMAND=module`.
@@ -527,12 +527,12 @@ Steps 4a–4e (definition site, `__all__` re-exports, import call sites, Sphinx 
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 IFS= read -r SUBCOMMAND < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-SUBCOMMAND-${CSID}" 2>/dev/null || SUBCOMMAND=""
 [ "$SUBCOMMAND" = "symbol" ] || { printf 'ℹ SUBCOMMAND=%s — skip Step 4\n' "$SUBCOMMAND"; exit 0; }
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/claude-skills/rename-refs/modes/symbol.md"
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/claude-skills/rename-refs/modes/symbol.md"
 ```
 
 ## Step 5: Apply edits — module rename
@@ -547,24 +547,24 @@ Journal the move: after 5a's first block (it saves `old-file-path`) and before i
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 IFS= read -r old_file_path < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-old-file-path-${CSID}" 2>/dev/null || old_file_path=""
 [ -n "$old_file_path" ] || { echo "! BLOCKED — old-file-path sentinel missing; stop before git mv"; exit 1; }
-python "$PLUGIN_ROOT/bin/rename_snapshot.py" before --file "$old_file_path"
+python -I "$PLUGIN_ROOT/bin/rename_snapshot.py" before --file "$old_file_path"
 ```
 
 Steps 5a–5f (file rename, direct imports, from-imports, `__init__.py` relative re-exports, `pyproject.toml`/`setup.cfg`, Sphinx `:mod:` refs) live in `modes/module.md`; load it and follow it in order:
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 IFS= read -r SUBCOMMAND < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-SUBCOMMAND-${CSID}" 2>/dev/null || SUBCOMMAND=""
 [ "$SUBCOMMAND" = "module" ] || { printf 'ℹ SUBCOMMAND=%s — skip Step 5\n' "$SUBCOMMAND"; exit 0; }
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/claude-skills/rename-refs/modes/module.md"
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/claude-skills/rename-refs/modes/module.md"
 ```
 
 ## Step 6: Re-scan + verify
@@ -612,7 +612,7 @@ IFS= read -r NEW_REF < "${_T}-rename-NEW_REF-${CSID}" 2>/dev/null || NEW_REF=""
 grep -rnE --include='*.py' --include='*.pyi' --include='*.rst' --include='*.md' --include='*.toml' --include='*.cfg' --include='*.ini' --include='*.json' --include='*.yaml' --include='*.yml' --exclude-dir=.git --exclude-dir=.venv --exclude-dir=venv --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.temp --exclude-dir=.reports --exclude-dir=.plans --exclude-dir=.cache --exclude-dir=.tox --exclude-dir=build --exclude-dir=dist -- "(^|[^A-Za-z0-9_])${OLD_REF//./\\.}([^A-Za-z0-9_]|$)" "$_CM_ROOT" > "${_T}-module-residual-raw-${CSID}"
 _residual_rc=$?
 [ "$_residual_rc" -le 1 ] || { echo "! module residual verification unavailable — search failed"; exit 1; }
-python - "$_T" "$CSID" "$OLD_REF" "$NEW_REF" <<'PY'
+python -I - "$_T" "$CSID" "$OLD_REF" "$NEW_REF" <<'PY'
 import re
 import sys
 from pathlib import Path
@@ -648,7 +648,7 @@ For `symbol`, the index check above never sees a reference — only definitions.
 
 ```bash
 # timeout: 30000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 IFS= read -r SUBCOMMAND < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-SUBCOMMAND-${CSID}" 2>/dev/null || SUBCOMMAND=""
@@ -662,9 +662,9 @@ _T="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}"
 _CM_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 _ALIAS=""; [ "$DEPRECATE" = "true" ] && _ALIAS="$SYM_PATH"
 if [ "$SYM_TYPE" = "method" ]; then
-    (cd "$_CM_ROOT" && python "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" ${_ALIAS:+--alias-in "$_ALIAS"} --files-from-json "${_T}-rdeps-json-${CSID}" --files-from-json "${_T}-find-symbol-json-${CSID}" --files-from-json "${_T}-ref-batch-json-${CSID}") > "${_T}-residual-${CSID}" || exit 1
+    (cd "$_CM_ROOT" && python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" ${_ALIAS:+--alias-in "$_ALIAS"} --files-from-json "${_T}-rdeps-json-${CSID}" --files-from-json "${_T}-find-symbol-json-${CSID}" --files-from-json "${_T}-ref-batch-json-${CSID}") > "${_T}-residual-${CSID}" || exit 1
 else
-    python "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" ${_ALIAS:+--alias-in "$_CM_ROOT/$_ALIAS"} --scope "$_CM_ROOT" > "${_T}-residual-${CSID}" || exit 1
+    python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" ${_ALIAS:+--alias-in "$_CM_ROOT/$_ALIAS"} --scope "$_CM_ROOT" > "${_T}-residual-${CSID}" || exit 1
 fi
 printf 'RESIDUAL_COUNT='; wc -l < "${_T}-residual-${CSID}" | tr -d ' '
 cat "${_T}-residual-${CSID}"
@@ -685,7 +685,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 _T="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}"
-python - "$_T" "$CSID" "$_CM_ROOT" <<'PY'
+python -I - "$_T" "$CSID" "$_CM_ROOT" <<'PY'
 import json
 import shutil
 import subprocess
@@ -775,7 +775,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 _T="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}"
-python - "$_T" "$CSID" "$_CM_ROOT" <<'PY'
+python -I - "$_T" "$CSID" "$_CM_ROOT" <<'PY'
 import json
 import shutil
 import subprocess
@@ -842,7 +842,7 @@ Run this block even after a post-edit failure. It combines the edit journal with
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 _T="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}"
-python - "$_T" "$CSID" <<'PY'
+python -I - "$_T" "$CSID" <<'PY'
 import sys
 from pathlib import Path
 
@@ -865,18 +865,18 @@ Then settle the journal with exactly one block. `⚠ Rename incomplete` (a post-
 
 ```bash
 # timeout: 120000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/rename_snapshot.py" restore
+python -I "$PLUGIN_ROOT/bin/rename_snapshot.py" restore
 ```
 
 Restore is all-or-nothing: it checks every journaled write first, then puts back every file still holding the run's last recorded edit, deletes a file the run created only while it holds the created bytes, and undoes a `git mv` with `git mv` back. Exit 4 = a conflict: with `NOTHING_RESTORED`, nothing was restored and every file keeps its current bytes; without it, a file changed during the restore, which stopped after its printed lines. Print each `CONFLICT` line and the `RETAINED_JOURNAL` path, where the original bytes stay (`restore --journal` on that path retries once the conflicts are resolved). Exit 3 = restore unavailable: print its `!` line and state that the edits remain in place.
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/rename_snapshot.py" discard
+python -I "$PLUGIN_ROOT/bin/rename_snapshot.py" discard
 ```
 
 Print:

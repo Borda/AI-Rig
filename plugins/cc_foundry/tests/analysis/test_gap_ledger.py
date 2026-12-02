@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +21,7 @@ def _record(**overrides: Any) -> dict[str, Any]:
     """Build a valid gap record of one review run, with top-level keys replaced by ``overrides``."""
     record: dict[str, Any] = {
         "schema": "gap-ledger",
-        "schema_version": 1,
+        "schema_version": 2,
         "id": "opencv-absent",
         "class": "environment-provisionable",
         "summary": "cv2 is not importable in the review environment",
@@ -39,6 +42,15 @@ def _record(**overrides: Any) -> dict[str, Any]:
     return record
 
 
+_INVENTORY = {
+    "resource_class": "cuda",
+    "requested_count": 1,
+    "found_count": 0,
+    "probe_kind": "pci-listing",
+    "cause_class": "physical-absence",
+}
+
+
 def _cuda_record(**overrides: Any) -> dict[str, Any]:
     """Build a valid hardware-absent record for a host without an NVIDIA GPU."""
     fields = {
@@ -46,6 +58,7 @@ def _cuda_record(**overrides: Any) -> dict[str, Any]:
         "class": "hardware-absent",
         "owner": "host",
         "summary": "CUDA kernels not exercised",
+        "absence": _INVENTORY,
         "closable_by": "run on a host with an NVIDIA GPU",
         "hardware_class": "cuda",
         "reason": "This host has no NVIDIA GPU, so the CUDA path cannot run.",
@@ -56,7 +69,7 @@ def _cuda_record(**overrides: Any) -> dict[str, Any]:
 
 def _write_lines(path: Path, records: list[dict[str, Any]]) -> Path:
     """Write records as JSON lines and return the path."""
-    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8", newline="\n")
     return path
 
 
@@ -118,7 +131,7 @@ class TestRecordErrors:
             pytest.param({"deduction": 1.5}, "from 0 to 1", id="deduction-above-one"),
             pytest.param({"id": "OpenCV Absent"}, "kebab-case slug", id="free-form-id"),
             pytest.param({"summary": "line one\nline two"}, "summary must be one line", id="multiline-summary"),
-            pytest.param({"schema_version": 2}, "not supported", id="future-version"),
+            pytest.param({"schema_version": 3}, "not supported", id="future-version"),
             pytest.param({"carried_from": "a/b"}, "carried_from must be", id="carried-from-path"),
             pytest.param({"status": "closed", "deduction": 0.02}, "carries no deduction", id="closing-with-deduction"),
         ],
@@ -219,6 +232,27 @@ class TestAppend:
         assert gap_ledger.main(["append", str(ledger)]) == 1
         assert ledger.read_bytes() == before
         assert (tmp_path / "gaps.jsonl.rec").exists()
+
+    def test_append_refuses_historical_stage_but_reads_existing_history(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Keep old events readable while requiring the current schema for new events."""
+        old = _record(schema_version=1)
+        ledger = _write_lines(tmp_path / "gaps.jsonl", [old])
+        stage = _write_lines(ledger.with_suffix(".jsonl.rec"), [old])
+        original = ledger.read_bytes()
+        staged = stage.read_bytes()
+
+        assert gap_ledger.main(["validate", str(ledger)]) == 0
+        assert gap_ledger.main(["append", str(ledger)]) == 1
+        assert f"{stage}:1: schema_version 1 is not supported (expected 2)" in capsys.readouterr().out
+        assert ledger.read_bytes() == original
+        assert stage.read_bytes() == staged
+
+        current = _record()
+        _write_lines(stage, [current])
+        assert gap_ledger.main(["append", str(ledger)]) == 0
+        assert gap_ledger.load_ledger(ledger).records == [old, current]
 
     def test_appends_parallel_writers_in_name_order(self, tmp_path: Path) -> None:
         """Parallel writers' staged files append together, sorted by file name."""
@@ -400,25 +434,11 @@ class TestKnownLimits:
         _write_lines(tmp_path / "gaps.jsonl.rec", [applied])
         assert gap_ledger.main(["append", str(tmp_path / "gaps.jsonl"), "--known-limits", str(limits)]) == 0
 
-    def test_provisioning_reason_cannot_be_applied_or_loaded(self, tmp_path: Path) -> None:
-        """An ineligible listed reason cannot overwrite a valid device observation."""
-        invalid = {**_CUDA_LIMIT, "reason": "No NVIDIA GPU on this host; the CUDA driver is not installed."}
-        observation = _cuda_record(deduction=0.03)
-        applied = gap_ledger.apply_known_limit(observation, [gap_ledger.KnownLimit(**_known(invalid))])
-        assert applied == observation
-        path = _limits_file(tmp_path, [invalid])
-        with pytest.raises(gap_ledger.LedgerInvalidError, match="reason"):
-            gap_ledger.read_known_limits(path)
-
-    @pytest.mark.parametrize(
-        "reason",
-        ["No TPU on this host.", "No GPU on this host.", "No CUDA TPU.", "rocm-absent: no CUDA GPU."],
-    )
-    def test_listed_reason_must_name_its_own_device_class(self, tmp_path: Path, reason: str) -> None:
+    @pytest.mark.parametrize("reason", ["", "multiline\nreason", 42, None])
+    def test_listed_reason_must_be_single_line_display_text(self, tmp_path: Path, reason: object) -> None:
         """A malformed listed reason cannot waive a valid observation or load from disk."""
         invalid = {**_CUDA_LIMIT, "reason": reason}
         observation = _cuda_record(deduction=0.03)
-
         assert gap_ledger.apply_known_limit(observation, [gap_ledger.KnownLimit(**_known(invalid))]) == observation
         with pytest.raises(gap_ledger.LedgerInvalidError, match="reason"):
             gap_ledger.read_known_limits(_limits_file(tmp_path, [invalid]))
@@ -467,7 +487,7 @@ class TestKnownLimits:
     )
     def test_provisioning_cause_never_matches_a_listed_limit(self, tmp_path: Path, cause: str) -> None:
         """A gap caused by a package or build matches no known limit, so it keeps its deduction."""
-        record = _cuda_record(reason=cause, deduction=0.03)
+        record = _cuda_record(reason=cause, deduction=0.03, absence={**_INVENTORY, "cause_class": "provisionable"})
         assert gap_ledger.matching_limit(record, [gap_ledger.KnownLimit(**_known(_CUDA_LIMIT))]) is None
         assert gap_ledger.apply_known_limit(record, [gap_ledger.KnownLimit(**_known(_CUDA_LIMIT))]) == record
 
@@ -512,43 +532,12 @@ class TestRegistration:
             pytest.param("This host has an NVIDIA GPU and lacks CUDA hardware.", id="free-text-inside-host-clause"),
         ],
     )
-    def test_only_a_stated_absent_device_is_registered(self, tmp_path: Path, reason: str) -> None:
+    def test_prose_cannot_register_a_known_limit(self, tmp_path: Path, reason: str) -> None:
         """A provisioning cause or an unavailable software stack never becomes a permanent hardware limit."""
         path = tmp_path / ".notes" / "known-limits.json"
-        record = _cuda_record(reason=reason, summary=reason, deduction=0.03)
+        record = _cuda_record(reason=reason, summary=reason, deduction=0.03, absence=None)
         assert gap_ledger.register_known_limits(path, "octo/demo", [record]) == ([], None)
         assert not path.exists()
-
-    @pytest.mark.parametrize(
-        "reason",
-        [
-            "No accessible NVIDIA GPU.",
-            "No supported NVIDIA GPU.",
-            "No compatible NVIDIA GPU.",
-            "NVIDIA GPU not detected.",
-            "NVIDIA GPU not found.",
-            "CUDA device unavailable.",
-            "No CUDA device available.",
-            "NVIDIA GPU not installed.",
-            "No NVIDIA GPU installed.",
-            "This runner has no NVIDIA GPU provisioned.",
-        ],
-    )
-    def test_visibility_and_setup_reasons_cannot_create_or_apply_a_limit(self, tmp_path: Path, reason: str) -> None:
-        """Require physical absence when registering, reading a hand-written entry, or matching a limit."""
-        observation = _cuda_record(reason=reason, deduction=0.03)
-        entry = {**_CUDA_LIMIT, "reason": reason}
-        path = tmp_path / "known-limits.json"
-        assert gap_ledger.register_known_limits(path, "octo/demo", [observation]) == ([], None)
-        assert not path.exists()
-        assert gap_ledger._limit_errors(entry) == [
-            "reason must directly state a device absence matching hardware_class"
-        ]
-        with pytest.raises(gap_ledger.LedgerInvalidError, match="reason"):
-            gap_ledger.read_known_limits(_limits_file(tmp_path, [entry]))
-        assert gap_ledger.apply_known_limit(observation, [gap_ledger.KnownLimit(**_known(_CUDA_LIMIT))]) == observation
-        valid = _cuda_record(deduction=0.03)
-        assert gap_ledger.apply_known_limit(valid, [gap_ledger.KnownLimit(**_known(entry))]) == valid
 
     def test_repository_spelling_does_not_block_registration(self, tmp_path: Path) -> None:
         """A record of ``Octo/Demo`` registers into the registry of ``octo/demo``."""
@@ -575,7 +564,19 @@ class TestRegistration:
         """Register and apply a direct reason for each supported hardware class."""
         path = tmp_path / "known-limits.json"
         gap_id = f"{hardware}-absent"
-        observation = _cuda_record(id=gap_id, hardware_class=hardware, reason=reason, summary=reason, deduction=0.03)
+        observation = _cuda_record(
+            id=gap_id,
+            hardware_class=hardware,
+            reason=reason,
+            summary=reason,
+            deduction=0.03,
+            absence={
+                **_INVENTORY,
+                "resource_class": hardware,
+                "requested_count": 2 if hardware == "multi-gpu" else 1,
+                "probe_kind": "system-inventory",
+            },
+        )
 
         assert gap_ledger.register_known_limits(path, "octo/demo", [observation]) == ([gap_id], None)
         repo, limits = gap_ledger.read_known_limits(path)
@@ -595,11 +596,13 @@ class TestRegistration:
             "No AMD GPU.",
         ],
     )
-    def test_qualified_summary_cannot_be_overridden_by_the_reason(self, tmp_path: Path, summary: str) -> None:
+    def test_reason_cannot_override_a_provisionable_probe(self, tmp_path: Path, summary: str) -> None:
         """The exact reason cannot erase software scope recorded in the observation's summary."""
         path = tmp_path / ".notes" / "known-limits.json"
         reason = "This host has no NVIDIA GPU."
-        record = _cuda_record(reason=reason, summary=summary, deduction=0.03)
+        record = _cuda_record(
+            reason=reason, summary=summary, deduction=0.03, absence={**_INVENTORY, "cause_class": "provisionable"}
+        )
         entry = {**_CUDA_LIMIT, "reason": reason}
         limit = gap_ledger.KnownLimit(**_known(entry))
         assert gap_ledger.apply_known_limit(record, [limit]) == record
@@ -635,7 +638,8 @@ class TestCanonicalIds:
 
     def test_contract_table_matches_the_executable_table(self) -> None:
         """Every row of the contract's Canonical gap IDs table equals one ``GAP_IDS`` entry, and none is missing."""
-        contract = Path(gap_ledger.__file__).resolve().parents[1] / "skills" / "_shared" / "gap-ledger.md"
+        # The canonical contract lives in this plugin; other plugins ship the same module under another doc name.
+        contract = Path(__file__).resolve().parents[2] / "skills" / "_shared" / "gap-ledger.md"
         lines = contract.read_text(encoding="utf-8").splitlines()
         start = lines.index("## Canonical gap IDs")
         rows = {}
@@ -666,54 +670,19 @@ class TestCanonicalIds:
 
 
 @pytest.mark.parametrize(
-    ("observation", "hardware"),
+    ("requested", "found", "valid"),
     [
-        pytest.param("Multi-GPU tests skipped: only 1 GPU on this host.", "multi-gpu", id="digit-capacity"),
-        pytest.param("Just one GPU on this host.", "multi-gpu", id="qualified-capacity"),
-        pytest.param("One GPU on this host.", "multi-gpu", id="unqualified-capacity"),
-        pytest.param("No second GPU available.", "multi-gpu", id="ordinal-capacity"),
-        pytest.param("No GPU on this host.", "multi-gpu", id="generic-zero-capacity"),
-        pytest.param("The runner has 0 GPUs.", "multi-gpu", id="numeric-zero-capacity"),
-        pytest.param("Zero NVIDIA GPUs on this host.", "cuda", id="class-zero-capacity"),
-        pytest.param("Only one GPU passed the benchmark.", None, id="test-result"),
-        pytest.param("1 of 8 NVIDIA GPUs was missing from the node.", None, id="partitive-subset"),
-        pytest.param("Two NVIDIA GPUs were absent from the pool.", None, id="numeric-subset"),
-        pytest.param("One of our NVIDIA GPUs is missing.", None, id="partitive-owner"),
-        pytest.param("Not all NVIDIA GPUs were missing.", None, id="negated-universal"),
-        pytest.param("Two discrete NVIDIA GPUs were absent from the pool.", None, id="qualified-subset"),
-        pytest.param("The first NVIDIA GPU is missing.", None, id="ordinal-subset"),
-        pytest.param("No NVIDIA GPUs were missing.", None, id="negated-absence"),
-        pytest.param("cuda-absent: Two NVIDIA GPUs were absent.", None, id="label-with-subset"),
+        pytest.param(2, 0, True, id="empty-inventory"),
+        pytest.param(2, 1, True, id="single-device"),
+        pytest.param(8, 6, False, id="class-present"),
+        pytest.param(1, 0, False, id="single-device-request"),
+        pytest.param(2, True, False, id="boolean-count"),
     ],
 )
-def test_device_inventory_classifies_capacity(observation: str, hardware: str | None) -> None:
-    """Only a class-wide absence or a single-GPU capacity constraint establishes a hardware class."""
-    assert gap_ledger.absent_hardware_class(observation) == hardware
-
-
-@pytest.mark.parametrize(
-    ("observation", "hardware"),
-    [
-        pytest.param("No CUDA device available because torch is a CPU-only build.", None, id="prefix-cause"),
-        pytest.param("NVIDIA GPU unavailable due to a CPU-only torch build.", None, id="postfix-build"),
-        pytest.param("No NVIDIA GPU available because the driver is not installed.", None, id="prefix-driver"),
-        pytest.param("NVIDIA GPU unavailable because the CUDA toolkit is missing.", None, id="postfix-toolkit"),
-        pytest.param("CUDA device unavailable after installing the wrong NVIDIA driver.", None, id="setup-sequence"),
-        pytest.param("CUDA tests skipped: NVIDIA GPU missing because the driver is not installed.", None, id="missing"),
-        pytest.param("cuda-absent: The CUDA dependency is missing.", None, id="label-with-dependency"),
-        pytest.param("NVIDIA GPU unavailable (the driver is not installed).", None, id="parenthetical-cause"),
-        pytest.param("NVIDIA GPU missing — the driver is not installed.", None, id="dash-cause"),
-        pytest.param("NVIDIA driver is missing.", None, id="software-only"),
-        pytest.param("The driver is not installed, so the host has no NVIDIA GPU available.", None, id="leading-cause"),
-        pytest.param("No NVIDIA GPU; the CUDA driver is not installed.", "cuda", id="independent-absence"),
-    ],
-)
-def test_hardware_record_requires_absence_independent_of_provisioning(observation: str, hardware: str | None) -> None:
-    """Classification and staged-record validation use the same device and cause evidence."""
-    assert gap_ledger.absent_hardware_class(observation) == hardware
-    assert bool(gap_ledger.record_errors(_cuda_record(reason=observation))) is (hardware is None)
-    if hardware is None:
-        assert gap_ledger.provisioning_cause(observation)
+def test_multi_gpu_inventory_checks_minimum_capacity(requested: int, found: int, valid: bool) -> None:
+    """A multi-GPU absence means that the host has fewer than two devices."""
+    observation = {**_INVENTORY, "resource_class": "multi-gpu", "requested_count": requested, "found_count": found}
+    assert (gap_ledger.absence_errors(observation) == []) is valid
 
 
 @pytest.mark.parametrize(
@@ -731,16 +700,10 @@ def test_documented_hardware_observation_keeps_waiver(observation: str) -> None:
     assert (applied.get("known_limit"), applied["deduction"]) == (True, None)
 
 
-def test_summary_provisioning_cause_refuses_hardware_record() -> None:
-    """A physical reason cannot replace the summary's explanation for the same gap."""
-    record = _cuda_record(summary="CUDA tests skipped because the CUDA toolkit is missing.")
-    assert "summary names a software provisioning cause for the gap" in gap_ledger.record_errors(record)
-
-
 def test_report_wrapper_preserves_software_qualifier() -> None:
     """A scoped software check does not become a hardware-inventory citation inside a report wrapper."""
     observation = "not reproducible on this host: requires CUDA; no NVIDIA GPU (driver scope check)."
-    record = _cuda_record(reason=observation, summary=observation, deduction=0.03)
+    record = _cuda_record(reason=observation, summary=observation, deduction=0.03, absence=None)
     assert gap_ledger.apply_known_limit(record, [gap_ledger.KnownLimit(**_known(_CUDA_LIMIT))]) == record
 
 
@@ -771,3 +734,209 @@ def test_schema_command_lists_the_closed_sets(capsys: pytest.CaptureFixture[str]
         "human-decision",
     ]
     assert schema["run.route"] == ["direct", "paged", "serial-fallback", "parent-substitute", "none"]
+
+
+def test_structured_inventory_proves_absence_without_keywords() -> None:
+    """A complete probe establishes absence even when the summary and rationale are neutral."""
+    record = _cuda_record(schema_version=2, reason="PCI inventory result", absence=_INVENTORY)
+    assert gap_ledger.record_errors(record) == []
+
+
+def test_provisionable_probe_cannot_prove_absence() -> None:
+    """A zero count reported by a provisionable check cannot establish a physical absence."""
+    record = _cuda_record(absence={**_INVENTORY, "cause_class": "provisionable"})
+    assert any("absence.cause_class" in error for error in gap_ledger.record_errors(record))
+
+
+def test_partial_inventory_cannot_prove_class_absence() -> None:
+    """Finding any device of a hardware class rules out class absence."""
+    record = _cuda_record(absence={**_INVENTORY, "requested_count": 8, "found_count": 6})
+    assert any("absence.found_count" in error for error in gap_ledger.record_errors(record))
+
+
+@pytest.mark.parametrize(
+    ("hardware", "probe_kind", "reason", "admitted"),
+    [
+        pytest.param("cuda", "nvidia-smi", "NVIDIA driver initialization failed", False, id="nvidia-smi"),
+        pytest.param("tensorrt", "nvidia-smi", "NVIDIA driver initialization failed", False, id="tensorrt-smi"),
+        pytest.param("rocm", "amd-smi", "AMD driver initialization failed", False, id="amd-smi"),
+        pytest.param("rocm", "rocm-smi", "AMD driver initialization failed", False, id="rocm-smi"),
+        pytest.param("xpu", "xpu-smi", "Intel driver initialization failed", False, id="xpu-smi"),
+        pytest.param("cuda", "pci-listing", "PCI inventory found no NVIDIA GPU", True, id="pci-inventory"),
+    ],
+)
+def test_physical_absence_requires_driver_independent_inventory(
+    tmp_path: Path, hardware: str, probe_kind: str, reason: str, admitted: bool
+) -> None:
+    """Driver-dependent zeros cannot substantiate a hardware event or registry entry."""
+    observation = {**_INVENTORY, "resource_class": hardware, "probe_kind": probe_kind}
+    record = _cuda_record(id=f"{hardware}-absent", hardware_class=hardware, reason=reason, absence=observation)
+    registry = tmp_path / "known-limits.json"
+
+    assert (gap_ledger.record_errors(record) == []) is admitted
+    assert gap_ledger.register_known_limits(registry, "octo/demo", [record]) == (
+        [record["id"]] if admitted else [],
+        None,
+    )
+    assert registry.exists() is admitted
+
+
+def test_registry_refuses_provisioning_reason(tmp_path: Path) -> None:
+    """A reason that would veto every waiver match is reported while loading the registry."""
+    registry = _limits_file(tmp_path, [{**_CUDA_LIMIT, "reason": "NVIDIA driver missing"}])
+
+    with pytest.raises(gap_ledger.LedgerInvalidError, match=r"reason.*provisioning"):
+        gap_ledger.read_known_limits(registry)
+
+
+@pytest.mark.parametrize("function_name", ["absence_errors", "_hardware_evidence_errors", "matching_limit"])
+def test_hardware_admission_uses_no_prose_cue_tables(function_name: str) -> None:
+    """Keep regexes and word tables out of inventory and waiver admission."""
+    function = getattr(gap_ledger, function_name)
+    nodes = list(ast.walk(ast.parse(inspect.getsource(function))))
+    references = inspect.getclosurevars(function).globals
+    structured_fields = {"_ABSENCE_KEYS", "HARDWARE_PROBE_KINDS", "_HISTORICAL_SMI_PROBE_KINDS"}
+    assert not {name for name, value in references.items() if isinstance(value, re.Pattern) or value is re}
+    assert not {
+        name
+        for name, value in references.items()
+        if name not in structured_fields and isinstance(value, (dict, set, frozenset, list, tuple))
+    }
+    assert not [
+        node
+        for node in nodes
+        if isinstance(node, (ast.List, ast.Set, ast.Tuple))
+        and len(node.elts) > 1
+        and all(isinstance(item, ast.Constant) and isinstance(item.value, str) for item in node.elts)
+    ]
+
+
+def test_historical_waiver_read_uses_latest_open_event(tmp_path: Path) -> None:
+    """A removed live registry entry invalidates an open claim but never resurrects a closed one."""
+    ledger = tmp_path / "gaps.jsonl"
+    waived = _cuda_record(schema_version=1, known_limit=True, deduction=None)
+    del waived["absence"]
+    limits = _limits_file(tmp_path, [])
+    _write_lines(ledger, [waived])
+    arguments = ["validate", str(ledger), "--known-limits", str(limits)]
+    assert gap_ledger.main(arguments) == 1
+    stage = ledger.with_suffix(".jsonl.rec")
+    closing = {key: value for key, value in waived.items() if key != "known_limit"}
+    _write_lines(stage, [{**closing, "schema_version": 2, "status": "closed"}])
+    assert gap_ledger.append_staged(ledger, limits) == (1, [])
+    assert gap_ledger.main(arguments) == 0
+
+
+@pytest.mark.parametrize(
+    ("raw", "diagnostic"),
+    [
+        pytest.param(json.dumps(_record())[:-1] + ',"id":"opencv-absent"}', "duplicate JSON key", id="duplicate-key"),
+        pytest.param(json.dumps(_record(summary="\ud800")), "unpaired Unicode surrogate", id="lone-surrogate"),
+    ],
+)
+def test_validate_refuses_ambiguous_or_unwritable_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], raw: str, diagnostic: str
+) -> None:
+    """Only unambiguous Unicode JSON can enter the ledger and its rendered reports."""
+    ledger = tmp_path / "gaps.jsonl"
+    ledger.write_text(raw + "\n", encoding="utf-8")
+    assert gap_ledger.main(["validate", str(ledger)]) == 1
+    output = capsys.readouterr().out
+    assert f"{ledger}:1:" in output
+    assert diagnostic in output
+
+    _write_lines(ledger, [_record()])
+    assert gap_ledger.main(["validate", str(ledger)]) == 0
+
+
+def test_append_names_the_stage_and_its_local_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A later stage reports its own second line, independent of prior ledger and stage lengths."""
+    ledger = _write_lines(tmp_path / "gaps.jsonl", [_record()])
+    _write_lines(ledger.with_name("gaps.jsonl.first.rec"), [_record()])
+    stage = ledger.with_name("gaps.jsonl.second.rec")
+    stage.write_text("\ninvalid\n", encoding="utf-8")
+    assert gap_ledger.main(["append", str(ledger)]) == 1
+    assert f"{stage}:2: not valid JSON" in capsys.readouterr().out
+    _write_lines(stage, [_record()])
+    assert gap_ledger.main(["append", str(ledger)]) == 0
+
+
+def test_append_discovers_parallel_stages_in_literal_bracketed_directory(tmp_path: Path) -> None:
+    """Bracket characters in a parent directory cannot redirect staged-file discovery."""
+    folder = tmp_path / "run[ab]"
+    neighbor = tmp_path / "runa"
+    folder.mkdir()
+    neighbor.mkdir()
+    ledger = folder / "gaps.jsonl"
+    own = _write_lines(folder / "gaps.jsonl.writer.rec", [_record()])
+    other = _write_lines(neighbor / own.name, [_record(summary="Other run")])
+    assert gap_ledger.main(["append", str(ledger)]) == 0
+    assert gap_ledger.load_ledger(ledger).records == [_record()]
+    assert not own.exists()
+    assert other.exists()
+    assert gap_ledger.main(["append", str(ledger)]) == 1
+
+
+def test_append_refuses_projected_size_above_read_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An oversized append preserves both the ledger and its stage and accepts the exact boundary."""
+    ledger = _write_lines(tmp_path / "gaps.jsonl", [_record()])
+    stage = _write_lines(ledger.with_suffix(".jsonl.rec"), [_record()])
+    baseline = ledger.read_bytes()
+    staged = stage.read_bytes()
+    exact_limit = len(baseline) + len(staged)
+    monkeypatch.setattr(gap_ledger, "MAX_FILE_BYTES", exact_limit - 1)
+    assert gap_ledger.main(["append", str(ledger)]) != 0
+    assert "larger than" in capsys.readouterr().out
+    assert ledger.read_bytes() == baseline
+    assert stage.read_bytes() == staged
+
+    monkeypatch.setattr(gap_ledger, "MAX_FILE_BYTES", exact_limit)
+    assert gap_ledger.main(["append", str(ledger)]) == 0
+    assert gap_ledger.main(["validate", str(ledger)]) == 0
+
+
+def test_validate_reports_the_open_waivers_physical_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Blank lines and superseded events still count toward the latest open claim's line number."""
+    ledger = _write_lines(tmp_path / "gaps.jsonl", [_record()])
+    claims = _write_lines(tmp_path / "claims.jsonl", [_cuda_record(), _cuda_record(known_limit=True)])
+    ledger.write_bytes(ledger.read_bytes() + b"\n" + claims.read_bytes())
+    assert gap_ledger.main(["validate", str(ledger)]) == 1
+    assert f"{ledger}:4: known_limit cuda-absent" in capsys.readouterr().out
+    limits = _limits_file(tmp_path, [_CUDA_LIMIT])
+    assert gap_ledger.main(["validate", str(ledger), "--known-limits", str(limits)]) == 0
+
+
+@_skip_without_symlinks
+@pytest.mark.parametrize(
+    ("linked_argument", "target_exists"),
+    [
+        pytest.param("prior", False, id="dangling-prior"),
+        pytest.param("identity", False, id="dangling-identity"),
+        pytest.param("identity", True, id="linked-valid-identity"),
+    ],
+)
+def test_carry_cli_refuses_linked_inputs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], linked_argument: str, target_exists: bool
+) -> None:
+    """Refuse explicit ledger and identity links, including links to valid receipts."""
+    prior = _write_lines(tmp_path / "prior.jsonl", [_record()])
+    identity = tmp_path / "identity.json"
+    row = _record()
+    identity.write_text(
+        json.dumps({"subject": row["subject"], "run": {**row["run"], "run_id": "run-002"}}), encoding="utf-8"
+    )
+    link = tmp_path / "link"
+    paths = {"prior": prior, "identity": identity}
+    link.symlink_to(paths[linked_argument] if target_exists else tmp_path / "missing")
+    paths[linked_argument] = link
+    target = tmp_path / "gaps.jsonl"
+    assert (
+        gap_ledger.main(["carry", str(target), "--from", str(paths["prior"]), "--identity", str(paths["identity"])])
+        == 4
+    )
+    assert "refusing symlinked file" in capsys.readouterr().out
+    assert not target.exists()
+    assert gap_ledger.main(["carry", str(target), "--from", str(prior), "--identity", str(identity)]) == 0
+    assert gap_ledger.load_ledger(target).records[0]["carried_from"] == "run-001"

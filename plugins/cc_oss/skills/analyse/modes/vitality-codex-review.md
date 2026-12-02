@@ -66,12 +66,12 @@ When the bridge call returns, also Write the returned JSON object verbatim to `$
 - `rate-limited`, `capacity` and every other fault keep today's handling.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REVIEW_DIR < "${TMPDIR:-/tmp}/vitality-review-dir-${CSID}" 2>/dev/null || REVIEW_DIR=""
 [ -n "$REVIEW_DIR" ] || { echo "! BLOCKED — vitality-review-dir sentinel missing; rerun vitality Step 5 setup"; exit 1; }
 # harness incident fault only; a peer-authored blocked reply carries incident null
-_FAULT=$(python "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$REVIEW_DIR/codex-repo-review.json") || _FAULT=none  # timeout: 15000
+_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$REVIEW_DIR/codex-repo-review.json") || _FAULT=none  # timeout: 15000
 [ "$_FAULT" = quota-exhausted ] && echo codex-blocked:quota > "$REVIEW_DIR/codex-quota-blocked.txt"
 if [ -e "$REVIEW_DIR/codex-quota-blocked.txt" ]; then echo "CODEX_QUOTA=codex-blocked:quota — no further bridge:review this run; challenger prompts get --no-codex"; else echo "CODEX_QUOTA=none"; fi
 ```

@@ -1,15 +1,16 @@
 #!/usr/bin/env python
-"""resolve_review_target.py — resolve a review target and its changed Python files.
+"""Resolve the review target and capture the scope admitted at intake.
 
-Extracted from ``skills/review/SKILL.md`` Step 1. One ``git diff`` capture feeds the target
-line, the report-header warnings, and the no-Python early exit.
-
-Everything this prints is read by the model; nothing is persisted, so there are no sentinels.
-The ``--`` separator at the call site keeps argparse from reading a path that starts with a
-dash as an option.
+Purpose: Use one Git diff for target admission, headline warnings, and the admitted path list.
+Scope: Resolve a working-tree diff, the last committed range, or an explicit Python file or directory.
+Outputs: Print the target and warnings. With ``--scope-output``, also stage the admitted paths and dotted
+    modules as JSON for the durable review record. NUL-delimited Git output preserves literal path names.
+Failure: Exit 1 for a missing target, no Python content, or a failed scope write. Argument errors exit 2.
+Used by: ``skills/review/SKILL.md`` Step 1 calls this before any review or codemap dispatch.
 
 Usage:
-    python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_review_target.py" [--committed] [--timeout SECS] -- "$REVIEW_ARGS"
+    python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_review_target.py" [--committed] [--head SHA]
+        [--scope-output PATH] [--timeout SECS] -- "$REVIEW_ARGS"
 
 ``--committed`` swaps the working-tree diff for the last commit (``HEAD~1..HEAD``): a fresh ``--worktree`` checkout
 starts clean at ``HEAD``, so ``git diff HEAD`` is empty there while the change under review is the committed one.
@@ -24,13 +25,15 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-#: Directory entries examined by the Python-presence search before it stops and assumes Python exists.
+#: Directory entries examined before the presence probe stops or scope capture refuses a partial list.
 _MAX_SCAN_ENTRIES = 200_000
 
 #: Matches changed paths that are dependency manifests: pyproject.toml, setup.cfg and requirements files.
@@ -51,7 +54,7 @@ _NO_PYTHON = (
 )
 
 
-def changed_files(timeout: int = 5, committed: bool = False) -> list[str]:
+def changed_files(timeout: int = 5, committed: bool = False, *, head: str = "HEAD") -> list[str]:
     """Return the diff against HEAD (or the last commit) as a list of paths.
 
     A failing or absent git returns an empty list, exactly as the ``2>/dev/null`` capture did.
@@ -59,22 +62,23 @@ def changed_files(timeout: int = 5, committed: bool = False) -> list[str]:
     Args:
         timeout: Maximum seconds to wait for git.
         committed: Diff ``HEAD~1`` against ``HEAD`` instead of the working tree against ``HEAD``.
+        head: Frozen base revision selected at review intake.
 
     Returns:
         Changed path strings, empty when git produced nothing.
     """
-    cmd = ["git", "diff", "--name-only", *(["HEAD~1", "HEAD"] if committed else ["HEAD"])]
+    revisions = [f"{head}~1", head] if committed else [head]
+    cmd = ["git", "diff", "--name-only", "-z", "--no-relative", *revisions, "--"]
     try:
         out = subprocess.run(  # noqa: S603 - fixed argv, git resolved via PATH on purpose
             cmd,
             capture_output=True,
-            text=True,
             timeout=timeout,
-            check=False,
+            check=True,
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return []
-    return [line for line in out.splitlines() if line]
+    return [path for path in os.fsdecode(out).split("\0") if path]
 
 
 def has_python_under(target: str) -> bool:
@@ -136,6 +140,67 @@ def collect_warnings(diff_files: list[str], diff_mode: bool) -> list[str]:
     return warnings
 
 
+def _raise_scan_error(error: OSError) -> None:
+    """Refuse to stage a partial directory scope after a traversal error."""
+    raise error
+
+
+def _directory_paths(target: Path) -> list[str]:
+    """Freeze regular Python files under the selector, without traversing linked directories."""
+    root = Path.cwd()
+    paths = []
+    scanned = 0
+    for parent, dirs, files in os.walk(target.resolve(), onerror=_raise_scan_error):
+        scanned += len(dirs) + len(files)
+        if scanned > _MAX_SCAN_ENTRIES:
+            raise OSError(f"too many directory entries to freeze review scope: {target}")
+        for name in files:
+            path = Path(parent) / name
+            if name.endswith(".py") and not path.is_symlink() and path.is_file():
+                paths.append(path.relative_to(root) if path.is_relative_to(root) else path)
+    return sorted(path.as_posix() for path in paths)
+
+
+def _modules(paths: list[str]) -> list[str]:
+    """Map importable Python paths to distinct modules for the structural batch."""
+    modules = set()
+    for path in paths:
+        if not path.endswith(".py") or Path(path).is_absolute():
+            continue
+        parts = path.removeprefix("src/").removesuffix(".py").split("/")
+        if parts[-1] == "__init__":
+            parts.pop()
+        if parts and all(part.isidentifier() for part in parts):
+            modules.add(".".join(parts))
+    return sorted(modules)
+
+
+def _save_scope(output: Path, target: str, diff_files: list[str]) -> None:
+    """Stage the admitted paths and modules without overwriting an existing entry."""
+    paths = module_paths = diff_files
+    if target:
+        path = Path(target)
+        if path.is_dir():
+            paths = module_paths = _directory_paths(path)
+            if not paths:
+                raise OSError(f"no regular Python files to freeze under {target}")
+        else:
+            paths = [target]
+            root = Path.cwd()
+            resolved = path.resolve()
+            module_paths = [resolved.relative_to(root).as_posix()] if resolved.is_relative_to(root) else []
+    scope = {"paths": paths, "target_modules": _modules(module_paths)}
+    descriptor, name = tempfile.mkstemp(prefix=f".{output.name}.", suffix=".tmp", dir=output.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(scope) + "\n")
+        # Publish only complete bytes. Linking refuses an existing entry, including a dangling symlink.
+        output.hardlink_to(temporary)
+    finally:
+        temporary.unlink()
+
+
 def main(argv: list[str] | None = None) -> int:
     """Print the review target, the diff context, and any non-Python warnings.
 
@@ -151,6 +216,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("review_args", nargs="?", default="", help="Explicit path to review; empty = diff mode.")
     parser.add_argument("--timeout", type=int, default=5, help="Max seconds to wait for git (default: 5).")
+    parser.add_argument("--head", default="HEAD", help="Frozen source revision for the diff.")
+    parser.add_argument("--scope-output", type=Path, help="Stage the admitted scope as JSON.")
     parser.add_argument(
         "--committed",
         action="store_true",
@@ -159,7 +226,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     review_args = args.review_args.strip()
-    diff_files = changed_files(args.timeout, args.committed)
+    if args.head == "HEAD":
+        diff_files = changed_files(args.timeout, args.committed)
+    else:
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.head):
+            parser.error("--head must be a full Git object ID")
+        diff_files = changed_files(args.timeout, args.committed, head=args.head)
     diff_mode = not review_args
 
     if diff_mode:
@@ -181,8 +253,17 @@ def main(argv: list[str] | None = None) -> int:
         print(_NO_PYTHON)
     for line in warnings:
         print(line)
+    if has_python and args.scope_output is not None:
+        try:
+            _save_scope(args.scope_output, review_args, diff_files)
+        except OSError as error:
+            print(f"! Cannot stage review scope: {error}", file=sys.stderr)
+            return 1
     return 0 if has_python else 1
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

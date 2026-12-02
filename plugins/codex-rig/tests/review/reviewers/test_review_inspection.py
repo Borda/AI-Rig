@@ -343,7 +343,7 @@ def _use_spawn_receipts(fixture: dict[str, object]) -> None:
 
 
 def _use_frozen_read_receipts(fixture: dict[str, object]) -> None:
-    """Model encrypted native dispatch and its one audited context read."""
+    """Model encrypted native dispatch with an audited read of every context page."""
     _use_spawn_receipts(fixture)
     fixture["manifest"]["schema_version"] = 6
     fixture["manifest"]["context_reader_python"] = sys.executable
@@ -370,54 +370,36 @@ def _use_frozen_read_receipts(fixture: dict[str, object]) -> None:
         child_rows = read_jsonl(child)
         child_rows[0]["payload"]["agent_role"] = "default"
         child_rows[0]["payload"]["source"]["subagent"]["thread_spawn"]["agent_role"] = "default"
-        context = (fixture["run"] / attempt["context_path"]).read_text(encoding="utf-8")
-        read_output = validator.render_read_output(
-            context,
-            role,
-            fixture["manifest"]["review_run_id"],
-            fixture["manifest"]["review_input_sha256"],
-            attempt["context_sha256"],
-            1,
+        child_rows.append(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "agent_message",
+                    "content": [{"type": "encrypted_content", "encrypted_content": ciphertext}],
+                },
+            }
         )
-        child_rows.extend(
-            [
-                {
-                    "type": "response_item",
-                    "payload": {
-                        "type": "agent_message",
-                        "content": [{"type": "encrypted_content", "encrypted_content": ciphertext}],
-                    },
-                },
-                {
-                    "type": "response_item",
-                    "payload": {
-                        "type": "custom_tool_call",
-                        "name": "exec",
-                        "call_id": f"read-{role}",
-                        "input": validator.render_read_call(plan_path, role, 1, sys.executable, _include_workdir=True),
-                    },
-                },
-                {
-                    "type": "response_item",
-                    "payload": {
-                        "type": "custom_tool_call_output",
-                        "call_id": f"read-{role}",
-                        "output": [
-                            {"type": "input_text", "text": SCRIPT_PREAMBLE},
-                            {"type": "input_text", "text": read_output},
-                        ],
-                    },
-                },
-            ]
-        )
+        context = (fixture["run"] / attempt["context_path"]).read_bytes().decode("utf-8")
+        for page in range(1, len(validator.context_pages(context)) + 1):
+            read_call = validator.render_read_call(
+                plan_path, role, attempt["attempt"], sys.executable, page, _include_workdir=True
+            )
+            read_output = validator.render_read_output(
+                context,
+                role,
+                fixture["manifest"]["review_run_id"],
+                fixture["manifest"]["review_input_sha256"],
+                attempt["context_sha256"],
+                attempt["attempt"],
+                page,
+            )
+            child_rows.extend(_read_call_rows(f"read-{role}-{page}", read_call, read_output))
         _write_jsonl(child, child_rows)
     _write_jsonl(parent, parent_rows)
     _write_manifest(fixture)
 
 
-def _read_call_rows(
-    reader: ModuleType, plan_path: Path, call_id: str, output: str, page: int
-) -> list[dict[str, object]]:
+def _read_call_rows(call_id: str, read_call: str, output: str) -> list[dict[str, object]]:
     """Return the audited read call and its output row for one context page."""
     return [
         {
@@ -426,7 +408,7 @@ def _read_call_rows(
                 "type": "custom_tool_call",
                 "name": "exec",
                 "call_id": call_id,
-                "input": reader.render_read_call(plan_path, ROLES[0], 1, sys.executable, page),
+                "input": read_call,
             },
         },
         {
@@ -465,7 +447,9 @@ def _paged_context(fixture: dict[str, object]) -> SimpleNamespace:
     rows = [
         row
         for page, output in enumerate(rendered, start=1)
-        for row in _read_call_rows(reader, plan_path, f"read-{page}", output, page)
+        for row in _read_call_rows(
+            f"read-{page}", reader.render_read_call(plan_path, ROLES[0], 1, sys.executable, page), output
+        )
     ]
     return SimpleNamespace(
         reader=reader,
@@ -494,7 +478,7 @@ def receipt_run(inspection: dict[str, object]) -> dict[str, object]:
 
 @pytest.fixture
 def frozen_read_run(inspection: dict[str, object]) -> dict[str, object]:
-    """Schema-six inspection run with encrypted dispatch and one audited frozen-context read per child."""
+    """Create a schema-six inspection run with encrypted dispatch and audited reads of all context pages."""
     _use_frozen_read_receipts(inspection)
     return inspection
 

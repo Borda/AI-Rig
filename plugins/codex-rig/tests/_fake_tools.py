@@ -2,8 +2,10 @@
 
 Each fake logs its arguments and environment to ``calls.jsonl`` beside it. ``uv venv`` builds a real virtual
 environment, ``pre-commit`` keeps a copy of the configuration file it was given as ``hook-config-seen.yaml``, and every
-other call prints the configured diagnostic and exits with the configured status. The launchers are a POSIX shell script
-or a native Windows ``.cmd`` file, so ``shutil.which`` finds them on every supported OS.
+other call prints the configured diagnostic and exits with the configured status. A ``uv ... --show-settings`` query
+answers with the index-locations block real uv prints for the command's ``--default-index`` and is not logged, so the
+log holds only the steps a plan runs. The launchers are a POSIX shell script or a native Windows ``.cmd`` file, so
+``shutil.which`` finds them on every supported OS.
 """
 
 from __future__ import annotations
@@ -22,6 +24,13 @@ here = Path(__file__).resolve().parent
 name = Path(__file__).stem
 args = sys.argv[1:]
 config = json.loads((here / "config.json").read_text(encoding="utf-8"))
+if name == "uv" and "--show-settings" in args:
+    index = args[args.index("--default-index") + 1] if "--default-index" in args else ""
+    entry = f'                Index {{\\n                    given: Some(\\n                        "{index}",\\n' if index else ""
+    entry += "                    ),\\n                },\\n" if index else ""
+    sys.stdout.write("        index_locations: IndexLocations {\\n            indexes: [\\n" + entry
+                     + "            ],\\n            flat_index: [],\\n            no_index: false,\\n        },\\n")
+    raise SystemExit(0)
 with (here / "calls.jsonl").open("a", encoding="utf-8") as log:
     log.write(json.dumps({"tool": name, "argv": args, "env": dict(os.environ)}) + "\\n")
 if name == "uv" and args[:1] == ["venv"]:

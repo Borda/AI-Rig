@@ -33,12 +33,12 @@ it.each(["corrupt", "invalid", "missing-run"])("keeps hooks usable with %s activ
   expect(event.system).toEqual([])
 
   const destructive: any = { action: "shell", sessionID: "session-1", resources: ["git reset --hard"], effect: "allow" }
-  await permission(destructive)
+  await permission(destructive, { command: "git reset --hard" })
   expect(destructive.effect).toBe("ask")
   expect(destructive.message).toContain("destructive local operation requires confirmation")
   expect(destructive.message).not.toContain("outside-scope.txt")
   const history: any = { action: "shell", sessionID: "session-1", resources: ["git commit --amend"], effect: "allow" }
-  await permission(history)
+  await permission(history, { command: "git commit --amend" })
   expect(history.effect).toBe("ask")
   expect(history.message).toContain("history rewrite requires confirmation")
   expect(history.message).not.toContain("outside-scope.txt")

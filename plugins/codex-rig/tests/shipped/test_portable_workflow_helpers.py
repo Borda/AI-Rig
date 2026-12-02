@@ -663,7 +663,9 @@ def test_run_gates_times_out_and_terminates_native_process(tmp_path: Path) -> No
         timeout=10,
     )
 
-    payload = json.loads((output / "gates.json").read_text(encoding="utf-8"))
+    manifest = output / "gates.json"
+    assert manifest.exists(), f"exit {completed.returncode}\nstdout: {completed.stdout}\nstderr: {completed.stderr}"
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
     assert completed.returncode == 124
     assert payload["status"] == "timeout"
     assert payload["checks_failed"] == ["lint"]

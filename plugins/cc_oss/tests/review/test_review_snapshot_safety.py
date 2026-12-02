@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from _oss_shell_plugin import render_shell
+from _review_repo_builder import init_repo
 from _skill_source import read_skill_source
 from _text_io import bash_path, native_path
 
@@ -230,13 +231,34 @@ def test_report_allocation_failure_stops_before_publishing(snapshot: Path, tmp_p
 
 @_skip_no_bash
 def test_reply_gate_reads_frozen_output_path(tmp_path: Path) -> None:
-    """A reply written across midnight is checked at the path persisted when it was spawned."""
-    reply = tmp_path / "reply with spaces.md"
-    reply.write_text("| Importance | Confidence | File | Line | Comment |\n", encoding="utf-8", newline="\n")
+    """Validate the settled reply attempt and promote it to the path frozen before dispatch."""
+    init_repo(tmp_path)
+    reply = tmp_path / ".temp" / "reply with spaces.md"
+    reply.parent.mkdir()
+    attempt = reply.with_name(f"attempt-2--{reply.name}")
+    header = "| Importance | Confidence | File | Line | Comment |\n"
+    stale_reply = f"Earlier reply\n{header}"
+    reply.write_text(stale_reply, encoding="utf-8", newline="\n")
     (tmp_path / "oss-review-reply-out-safety").write_text(bash_path(reply) + "\n", encoding="utf-8", newline="\n")
-    result = _run(tmp_path, _block("modes/reply.md", "PART2_PRESENT="))
+    watch = reply.with_name(f"{reply.name}.watch")
+    watch.mkdir()
+    (watch / "agent-watch-reply-attempt-2.tsv").write_text(
+        f"shepherd-reply\t{attempt.as_posix()}\t1800\n", encoding="utf-8", newline="\n"
+    )
+    gate = _block("modes/reply.md", "PART2_PRESENT=")
+
+    attempt.write_text("Current reply missing the table\n", encoding="utf-8", newline="\n")
+    result = _run(tmp_path, gate, ROLE_ATTEMPT="2")
+    assert result.returncode == 0, result.stderr
+    assert "PART2_PRESENT=false" in result.stdout
+    assert reply.read_text(encoding="utf-8") == stale_reply
+
+    current_reply = f"Current reply\n{header}"
+    attempt.write_text(current_reply, encoding="utf-8", newline="\n")
+    result = _run(tmp_path, gate, ROLE_ATTEMPT="2")
     assert result.returncode == 0, result.stderr
     assert "PART2_PRESENT=true" in result.stdout
+    assert reply.read_text(encoding="utf-8") == current_reply
 
 
 @_skip_no_bash
@@ -438,12 +460,14 @@ def _point_ci_at_snapshot(snapshot: Path, tmp_path: Path) -> None:
     _grant_initial_ci(tmp_path)
 
 
-def _observe_initial_ci(snapshot: Path, tmp_path: Path, outcome: str) -> subprocess.CompletedProcess[str]:
+def _observe_initial_ci(
+    snapshot: Path, tmp_path: Path, outcome: str, *, writable: bool = True
+) -> subprocess.CompletedProcess[str]:
     """Run the Step 0 observation into the snapshot directory, as the preflight snapshot block points it."""
     _point_ci_at_snapshot(snapshot, tmp_path)
     checks, last_head = _INITIAL_CI[outcome]
     result = _observe_ci(tmp_path, "", checks, [], last_head)
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert (result.returncode == 0) is writable, result.stdout + result.stderr
     return result
 
 
@@ -491,19 +515,20 @@ def test_consolidation_refreshes_ci(
 
 @_skip_no_bash
 @pytest.mark.parametrize(
-    ("initial", "refresh", "gate"),
+    ("initial", "refresh", "gate", "held"),
     [
-        pytest.param("failing", "head-changed", "BLOCK", id="failure-then-moved-head"),
-        pytest.param("failing", "snapshot-lost", "BLOCK", id="failure-then-lost-snapshot"),
-        pytest.param("passing", "head-changed", "PASS", id="green-then-moved-head"),
-        pytest.param("unavailable", "head-changed", "PASS", id="unavailable-then-moved-head"),
-        pytest.param("unavailable", "snapshot-lost", "PASS", id="unavailable-then-lost-snapshot"),
+        pytest.param("failing", "head-changed", "BLOCK", _HELD_FAILURE, id="failure-then-moved-head"),
+        pytest.param("failing", "snapshot-lost", "BLOCK", "missing", id="failure-then-lost-snapshot"),
+        pytest.param("passing", "head-changed", "PASS", "", id="green-then-moved-head"),
+        pytest.param("passing", "snapshot-lost", "BLOCK", "missing", id="green-then-lost-snapshot"),
+        pytest.param("unavailable", "head-changed", "BLOCK", "missing", id="unavailable-then-moved-head"),
+        pytest.param("unavailable", "snapshot-lost", "BLOCK", "missing", id="unavailable-then-lost-snapshot"),
     ],
 )
-def test_unavailable_refresh_keeps_only_an_established_failure(
-    snapshot: Path, tmp_path: Path, initial: str, refresh: str, gate: str
+def test_unavailable_refresh_holds_only_a_complete_same_head_observation(
+    snapshot: Path, tmp_path: Path, initial: str, refresh: str, gate: str, held: str
 ) -> None:
-    """An unreadable final observation blocks only when the reviewed head already failed earlier in the run."""
+    """An unreadable refresh holds a gate only when its earlier observation matches the snapshot."""
     _observe_initial_ci(snapshot, tmp_path, initial)
     if refresh == "snapshot-lost":
         (tmp_path / "oss-review-snap-dir-safety").unlink()
@@ -512,8 +537,9 @@ def test_unavailable_refresh_keeps_only_an_established_failure(
         prefix, reason = _block("modes/post-agent.md", "BRANCH=$(git branch"), "unavailable (PR head changed)"
     result = _observe_ci(tmp_path, prefix, [{"name": "unit", "bucket": "pass"}], [], "b" * 40)
     assert result.returncode == 0, result.stdout + result.stderr
-    held = f" · {_HELD_FAILURE}" if gate == "BLOCK" else ""
-    assert f"CI_STATUS={reason}{held}\nCI_GATE={gate}\n" in result.stdout
+    held_note = _MISSING_RECORD if held == "missing" else held
+    status = " · ".join(filter(None, (reason, held_note)))
+    assert f"CI_STATUS={status}\nCI_GATE={gate}\n" in result.stdout
 
 
 @_skip_no_bash
@@ -561,8 +587,9 @@ def test_unwritten_gate_record_is_reported_and_blocks_an_unavailable_refresh(
     """A gate record that cannot be written is named at once, and a later unreadable refresh never reports PASS."""
     record = tmp_path / "oss-review-ci-gate-safety"
     record.mkdir()  # a directory in its place makes the write fail without root-dependent permissions
-    observed = _observe_initial_ci(snapshot, tmp_path, initial)
+    observed = _observe_initial_ci(snapshot, tmp_path, initial, writable=False)
     gate = "BLOCK" if initial == "failing" else "PASS"
+    assert observed.returncode != 0
     assert f" · gate record not written\nCI_GATE={gate}\n" in observed.stdout
     if not still_unwritable:
         record.rmdir()
@@ -573,7 +600,7 @@ def test_unwritten_gate_record_is_reported_and_blocks_an_unavailable_refresh(
         [],
         "b" * 40,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert (result.returncode != 0) is still_unwritable, result.stdout + result.stderr
     unwritten = " · gate record not written" if still_unwritable else ""
     expected = f"CI_STATUS=unavailable (PR head changed) · {_MISSING_RECORD}{unwritten}\nCI_GATE=BLOCK\n"
     assert expected in result.stdout
@@ -585,9 +612,9 @@ def test_unavailable_observation_that_cannot_record_blocks_without_a_separate_de
 ) -> None:
     """An unreadable observation whose own record write fails blocks, even when it still points at the snapshot."""
     (tmp_path / "oss-review-ci-gate-safety").mkdir()
-    _observe_initial_ci(snapshot, tmp_path, "failing")
+    _observe_initial_ci(snapshot, tmp_path, "failing", writable=False)
     result = _observe_ci(tmp_path, "", [{"name": "unit", "bucket": "pass"}], [], "b" * 40)
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode != 0, result.stdout + result.stderr
     expected = f"CI_STATUS=unavailable (PR head changed) · {_MISSING_RECORD} · gate record not written\nCI_GATE=BLOCK\n"
     assert expected in result.stdout
 

@@ -140,11 +140,11 @@ After the Step 7 selection or existing scoped authorization: finding count > 10,
 **Gate failure fallback**: for each fixed file outside `fast_path`, require both approved `<RUN_DIR>/fix-pass-<N>/gate-<file-slug>-<actor>.md` verdicts for its pass; if either is absent, surface `⚠ GATE-SKIPPED — sub-agent did not perform adversarial gate; review fixes manually before merging.` in the Step 11 final report, not only as reply text before further tool calls. Gate files are not required for files recorded under `fast_path` in `fix-summary.md` (mechanical, single-file, no CRITICAL/HIGH — see `audit-fix-prompt.md` §Gate fast path).
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
-IFS= read -r AUDIT_TPL < "${TMPDIR:-/tmp}/audit-state-${CSID}/audit-tpl" 2>/dev/null || AUDIT_TPL=$(python "$PLUGIN_ROOT/bin/resolve_skill_subdir.py" audit templates $( [ "$LOCAL_MODE" = true ] && echo "--local" ))
-python "$PLUGIN_ROOT/bin/load_mode.py" audit templates audit-fix-prompt.md $( [ "$LOCAL_MODE" = true ] && echo "--local" )
+IFS= read -r AUDIT_TPL < "${TMPDIR:-/tmp}/audit-state-${CSID}/audit-tpl" 2>/dev/null || AUDIT_TPL=$(python -I "$PLUGIN_ROOT/bin/resolve_skill_subdir.py" audit templates $( [ "$LOCAL_MODE" = true ] && echo "--local" ))
+python -I "$PLUGIN_ROOT/bin/load_mode.py" audit templates audit-fix-prompt.md $( [ "$LOCAL_MODE" = true ] && echo "--local" )
 echo "AUDIT_TPL=$AUDIT_TPL"
 ```
 
@@ -193,13 +193,13 @@ After inline fix agents complete, collect results and run Steps 9–10. The dedi
 After Step 8 fix agents complete, before foundry:curator re-audit:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status"  # timeout: 5000
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null && [ -n "$RUN_DIR" ] && [ -s "$RUN_DIR/codex-blocked.txt" ] && echo "codex-blocked:quota" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status"  # quota stop holds for the whole run
 IFS= read -r CODEX_STATUS < "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" || CODEX_STATUS="absent"
 [ "$CODEX_STATUS" = "available" ] && printf 'CODEX_AVAILABLE=%s\n' true || printf 'CODEX_AVAILABLE=%s\n' false  # timeout: 5000
-[ "$CODEX_STATUS" = "available" ] && python "$PLUGIN_ROOT/bin/load_shared_doc.py" --optional foundry skills/_shared codex-prepass.md  # timeout: 5000
+[ "$CODEX_STATUS" = "available" ] && python -I "$PLUGIN_ROOT/bin/load_shared_doc.py" --optional foundry skills/_shared codex-prepass.md  # timeout: 5000
 ```
 
 Printed `CODEX_AVAILABLE=true` and the codex-prepass.md text printed above (a `⚠ WARNING` line instead = doc missing → skip, as Otherwise): follow codex-prepass.md instructions above, applied to combined diff of Step 8 fixes. Otherwise: `echo "⚠ codex plugin not available — skipping codex pass"`

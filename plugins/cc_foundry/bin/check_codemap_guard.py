@@ -52,7 +52,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from check_bin_test_coverage import read_manifest
+# Isolated Python omits the script directory; resolve siblings shipped with this CLI.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from check_bin_test_coverage import read_manifest  # noqa: E402
 
 #: Lines that derive a codemap index location. A consumer that calls the provider's CLI
 #: instead never matches this, and is therefore invisible to the check by construction.
@@ -149,6 +154,11 @@ REGISTRY: dict[str, Guard] = {
     # --- cc_oss ---
     "plugins/cc_oss/bin/detect_codemap.py": Guard(
         "python-local", "oss-owned detector with its own --prefix/--strict CLI; resolves in Python, not bash"
+    ),
+    "plugins/cc_oss/skills/review/modes/codemap-context.md": Guard(
+        "inline-index-path",
+        "uses the verified structural-context record's index directory, exact index path and anchored source root; "
+        "the provider keeps the raw project name",
     ),
     "plugins/cc_oss/skills/resolve/modes/dispatch-closeout.md": Guard(
         "bash-preamble", "skill-local pre-flight; fragment"
@@ -340,4 +350,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

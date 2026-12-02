@@ -256,8 +256,6 @@ def main(argv: list[str] | None = None) -> int:
         description="Preflight checks (codex, gh auth, remote state) for /oss:resolve Step 1.",
     ).parse_args(argv)
 
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
-
     stale = get_plugin_install_path.stale_root_warning(Path(__file__).resolve().parents[1])
     if stale:
         print(stale, file=sys.stderr)
@@ -279,4 +277,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

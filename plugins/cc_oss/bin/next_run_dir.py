@@ -31,12 +31,33 @@ from typing import Final
 
 #: Matches run directory names ``run-<NNN>`` with at least three digits, capturing the index.
 _RUN_RE: Final = re.compile(r"^run-(\d{3,})$")
+_PR_DIR_RE: Final = re.compile(r"pr-([0-9]+)")
 #: How many times to retry creating a run directory after losing the exclusive-create race.
 _MAX_ATTEMPTS: Final = 50
 
 
+def pr_run_dirs(pr_dir: Path, run_pattern: re.Pattern[str] = _RUN_RE) -> list[Path]:
+    """Find numbered runs in the PR directory and its zero-padded aliases."""
+    match = _PR_DIR_RE.fullmatch(pr_dir.name)
+    if match is None:
+        parents = [pr_dir]
+    else:
+        number = match[1].lstrip("0")
+        parents = [
+            path
+            for path in pr_dir.parent.glob("pr-*")
+            if (alias := _PR_DIR_RE.fullmatch(path.name)) and alias[1].lstrip("0") == number and path.is_dir()
+        ]
+    return [
+        path
+        for parent in parents
+        for path in parent.glob("run-*")
+        if run_pattern.fullmatch(path.name) and path.is_dir()
+    ]
+
+
 def next_index(pr_dir: Path) -> int:
-    """Return one past the highest existing ``run-<NNN>`` index under ``pr_dir``.
+    """Return one past the highest existing run index across spellings of the PR.
 
     Args:
         pr_dir: The ``pr-<N>`` directory to scan for existing runs.
@@ -46,9 +67,7 @@ def next_index(pr_dir: Path) -> int:
         plus one. A malformed or non-directory sibling (an operator's stray file, a symlink) is
         ignored rather than raised on — it must never block allocation of the next run.
     """
-    indexes = [
-        int(match.group(1)) for child in pr_dir.glob("run-*") if child.is_dir() and (match := _RUN_RE.match(child.name))
-    ]
+    indexes = [int(child.name.removeprefix("run-")) for child in pr_run_dirs(pr_dir)]
     return max(indexes, default=0) + 1
 
 
@@ -91,9 +110,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pr-dir", required=True, type=Path, help="Parent pr-<N> directory (created if absent).")
     args = parser.parse_args(argv)
 
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
-
     try:
         print(allocate_run_dir(args.pr_dir))
     except RuntimeError as exc:
@@ -103,4 +119,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

@@ -41,7 +41,7 @@ def test_bridge_preflight_persists_and_exposes_a_single_status(
         [
             "bash",
             "-c",
-            f'python() {{ case "$1" in */check_bridge.py) {helper_result};; *) "$TEST_PYTHON" "$@";; esac; }}\n'
+            f'python() {{ case "$2" in */check_bridge.py) {helper_result};; *) "$TEST_PYTHON" "$@";; esac; }}\n'
             + script,
         ],
         cwd=tmp_path,
@@ -171,7 +171,7 @@ def test_preflight_inherits_a_sibling_pipelines_quota_stop(
         [
             "bash",
             "-c",
-            'python() { case "$1" in */check_bridge.py) printf \'available\\n\';; *) "$TEST_PYTHON" "$@";; esac; }\n'
+            'python() { case "$2" in */check_bridge.py) printf \'available\\n\';; *) "$TEST_PYTHON" "$@";; esac; }\n'
             + script,
         ],
         cwd=tmp_path,

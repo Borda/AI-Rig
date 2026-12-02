@@ -10,6 +10,7 @@ that did not happen is never ``not-reproduced``) and one real direct-mode measur
 from __future__ import annotations
 
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -558,7 +559,7 @@ def test_comment_claims_carry_their_author(tmp_path: Path) -> None:
     comments.write_text(json.dumps({"comments": [{"author": {"login": "alice"}, "body": "Now 2x faster here."}]}),
                         encoding="utf-8")  # fmt: skip
     sources = rcr.read_pr_texts(meta, [], comments) + rcr.read_pr_texts(meta, [], tmp_path / "absent.json")
-    assert [label for label, _ in sources] == ["body", "comment:alice", "body"]
+    assert [label for label, _ in sources] == ["title", "body", "comment:alice", "title", "body"]
 
 
 def test_document_hardware_applies_when_the_line_names_none() -> None:
@@ -770,11 +771,36 @@ def test_run_command_line_offers_no_way_around_the_gate() -> None:
 
     An option naming another guard, a direct mode or a skip would let a caller widen what the review decided.
     """
-    parser = rcr._parser()
-    run = parser._subparsers._group_actions[0].choices["run"]  # type: ignore[union-attr]
-    options = {opt for action in run._actions for opt in action.option_strings}
-    assert options == {"-h", "--help", "--plan", "--clause-file", "--pr-meta", "--head-approval", "--base-approval",
-                       "--rounds", "--timeout", "--budget", "--out"}  # fmt: skip
+    assert _run_options() == {"help", "plan", "claims", "clause_file", "pr_meta", "comments_json", "text_file",
+                              "head_approval", "base_approval", "rounds", "timeout", "budget", "out"}  # fmt: skip
+
+
+def _run_options() -> set[str]:
+    """Return argument names accepted by the benchmark runner."""
+    run = rcr._parser()._subparsers._group_actions[0].choices["run"]
+    return {action.dest for action in run._actions}
+
+
+def _write_json(path: Path, document: dict) -> None:
+    """Write an independent CLI input or a deliberately edited artifact."""
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+
+def _edit_claim_evidence(root: Path, meta: dict, plan: dict, edit: str) -> None:
+    """Change one artifact after plan creation."""
+    if edit == "rehashed-claim":
+        plan["claims"][0]["claimed_relative"] = -0.75
+        plan["plan_id"] = rcr._plan_id(plan)
+        _write_json(root / "plan.json", plan)
+    elif edit == "plan-id":
+        _write_json(root / "plan.json", {**plan, "reason": "edited"})
+    elif edit == "snapshot-body":
+        _write_json(root / "meta.json", {**meta, "body": meta["body"] + "\nAdditional evidence."})
+    elif edit == "claims-bytes":
+        claims = root / "claims.json"
+        claims.write_bytes(claims.read_bytes() + b"\n")
+    elif edit == "benchmark":
+        Path(plan["bench"]).write_text("def bench(): pass\n", encoding="utf-8")
 
 
 def _plan(claims: list[dict[str, object]], status: str = "ready") -> dict[str, object]:
@@ -820,13 +846,14 @@ class _FakeRuns:
         self.calls: list[list[str]] = []
 
     def __call__(self, argv: list[str], env: dict[str, str], cwd: str, timeout: int) -> tuple[int, str, str]:
-        """Record the command and print a harness result line for the tree it runs in."""
+        """Record the command and return the reserved harness record for its tree."""
         self.calls.append(list(argv))
         side = "base" if cwd.endswith("base") else "head"
         if self.code:
             return self.code, "", "untrusted-guard: approval does not match this scan"
-        line = json.dumps({rcr.RESULT_MARKER: 1, "time_s": self.times[side], **self.extra.get(side, {})})
-        return 0, f"bench chatter\n{line}\n", "untrusted-guard: isolation=sandbox(test)\n"
+        line = json.dumps({rcr.RESULT_MARKER: 1, "nonce": env[rcr._RESULT_NONCE_ENV],
+                           "time_s": self.times[side], **self.extra.get(side, {})})  # fmt: skip
+        return 0, line, "untrusted-guard: isolation=sandbox(test)\nbench chatter\n"
 
 
 _GUARD_MODE = rcr.RunMode("guard", "approval", {"head": "/r/a-head.txt", "base": "/r/a-base.txt"})
@@ -1021,8 +1048,9 @@ def test_harness_reports_process_memory_growth_of_one_call(tmp_path: Path) -> No
         "def bench():\n    block = bytearray(b'\\x01') * (64 * 1024 * 1024)\n    return len(block)\n", encoding="utf-8"
     )
     done = subprocess.run([sys.executable, "-I", str(harness), str(bench), "--reps", "1", "--warmup", "0", "--memory"],
-                          capture_output=True, text=True, timeout=120, cwd=tmp_path, check=True)  # fmt: skip
-    growth = rcr._result_line(done.stdout)["rss_growth_mb"]  # type: ignore[index]
+                          env={**os.environ, rcr._RESULT_NONCE_ENV: "memory-fixture"},
+                          capture_output=True, timeout=120, cwd=tmp_path, check=True)  # fmt: skip
+    growth = rcr._result_line(done.stdout.decode("utf-8"), "memory-fixture")["rss_growth_mb"]  # type: ignore[index]
     if sys.platform == "win32":
         assert growth is None
     else:
@@ -1071,6 +1099,134 @@ class TestPlan:
         return rcr.PlanInputs(pair["claims"], pair["env"], pair["repo"], str(pair["base"]), str(pair["head"]), work,
                               bench, 3, 1, selected)  # type: ignore[arg-type]  # fmt: skip
 
+    @pytest.fixture
+    def claim_cli(self, pair: dict, tmp_path: Path, capsys: pytest.CaptureFixture) -> tuple:
+        """Create frozen source, independent citation, and complete CLI arguments."""
+        span = "Decoder latency 100 ms -> 80 ms"
+        record = {"id": "c1", "metric_id": "time_s", "assertion": "performance", "quantity": "latency",
+                  "subject": "Decoder", "source": {"index": 1, "span": span},
+                  "comparison": {"kind": "pair", "before": "100 ms", "after": "80 ms"}}  # fmt: skip
+        meta = {"title": "Decoder cleanup", "body": "Benchmark:\n\n" + span,
+                "baseRefOid": pair["base"], "headRefOid": pair["head"], "isCrossRepository": False}  # fmt: skip
+        snapshot, claims, plan = (tmp_path / name for name in ("meta.json", "claims.json", "plan.json"))
+        _write_json(snapshot, meta)
+        _write_json(tmp_path / "records.json", {"schema": 1, "claim_count": 1, "claims": [record]})
+        _write_json(tmp_path / "env.json", pair["env"])
+        (tmp_path / "clause").write_text(rcr.SAME_REPO_CLAUSE, encoding="utf-8")
+        common = ["--pr-meta", str(snapshot)]
+        assert rcr.main(["extract", *common, "--records", str(tmp_path / "records.json"), "--out", str(claims)]) == 0
+        capsys.readouterr()
+        plan_args = ["plan", *common, "--claims", str(claims), "--env", str(tmp_path / "env.json"),
+                     "--repo", str(pair["repo"]), "--base", pair["base"], "--head", pair["head"],
+                     "--work-dir", str(tmp_path / "work"), "--bench", str(pair["bench"]), "--claim", "c1",
+                     "--out", str(plan)]  # fmt: skip
+        run_args = ["run", *common, "--plan", str(plan), "--clause-file", str(tmp_path / "clause"), "--rounds", "3",
+                    "--claims", str(claims)]  # fmt: skip
+        return meta, plan_args, run_args
+
+    @pytest.mark.parametrize(
+        ("edit", "reason"),
+        [
+            pytest.param("none", "", id="current-plan"),
+            pytest.param("rehashed-claim", "plan claim", id="rehashed-claim"),
+            pytest.param("snapshot-body", "frozen source", id="resnapshot"),
+            pytest.param("claims-bytes", "claims digest", id="replaced-claims"),
+            pytest.param("plan-id", "no current identity", id="edited-plan"),
+            pytest.param("benchmark", "bench contents changed", id="changed-benchmark"),
+        ],
+    )
+    def test_run_requires_current_evidence(
+        self, tmp_path: Path, claim_cli: tuple, capsys: pytest.CaptureFixture, edit: str, reason: str
+    ) -> None:
+        """The CLI verifies revisions, frozen claims, the plan, and benchmark before executing."""
+        meta, plan_args, run_args = claim_cli
+        assert rcr.main(plan_args) == 0
+        plan = json.loads(capsys.readouterr().out)
+        _edit_claim_evidence(tmp_path, meta, plan, edit)
+        assert rcr.main(run_args) == (2 if reason else 0)
+        output = json.loads(capsys.readouterr().out)
+        assert reason in output.get("reason", "")
+        assert reason or output["rounds_completed"] == 3
+
+    @pytest.mark.parametrize(
+        ("edit", "reason"),
+        [
+            pytest.param("none", "", id="exact-head-and-coverage"),
+            pytest.param("short-head", "full base or head commit ID", id="short-head"),
+            pytest.param("wrong-head", "revisions differ", id="mismatched-head"),
+            pytest.param("unknown-claim", "distinct extracted claim IDs", id="unknown-claim"),
+            pytest.param("duplicate-claim", "distinct extracted claim IDs", id="duplicate-claim"),
+            pytest.param("edited-claims", "differs from the frozen source", id="edited-compiled-claim"),
+        ],
+    )
+    def test_plan_requires_exact_snapshot_and_coverage(
+        self, tmp_path: Path, claim_cli: tuple, capsys: pytest.CaptureFixture, edit: str, reason: str
+    ) -> None:
+        """Planning refuses inconsistent snapshot revisions or unsupported coverage selections."""
+        meta, args, _ = claim_cli
+        if edit in {"short-head", "wrong-head"}:
+            meta["headRefOid"] = meta["headRefOid"][:12] if edit == "short-head" else "f" * 40
+            _write_json(tmp_path / "meta.json", meta)
+        elif edit in {"unknown-claim", "duplicate-claim"}:
+            args.extend(["--claim", "c2" if edit == "unknown-claim" else "c1"])
+        elif edit == "edited-claims":
+            path = tmp_path / "claims.json"
+            doc = json.loads(path.read_bytes())
+            doc["claims"][0]["claimed_relative"] = -0.75
+            _write_json(path, doc)
+        assert rcr.main(args) == (2 if reason else 0)
+        assert reason in json.loads(capsys.readouterr().out)["reason"]
+
+    @pytest.mark.parametrize("exact", [False, True])
+    def test_run_requires_exact_head_approvals(
+        self,
+        tmp_path: Path,
+        claim_cli: tuple,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        exact: bool,
+    ) -> None:
+        """Only approvals naming exact-head reach the approved benchmark subprocess."""
+        _, plan_args, run_args = claim_cli
+        assert rcr.main(plan_args) == 0
+        capsys.readouterr()
+        (tmp_path / "clause").write_text(_APPROVAL_CLAUSE, encoding="utf-8")
+        for side in ("base", "head"):
+            path = tmp_path / (side + ".approval")
+            path.write_text("digest\n" + json.dumps({"decision": ["exact-head"] if exact else []}), encoding="utf-8")
+            run_args.extend([f"--{side}-approval", str(path)])
+        fake = _FakeRuns({"base": 1.0, "head": 0.8})
+        monkeypatch.setattr(rcr, "invoke", fake)
+        assert rcr.main(run_args) == 0
+        claim = json.loads(capsys.readouterr().out)["claims"][0]
+        assert (len(fake.calls), claim["verdict"]) == ((6, "reproduced") if exact else (0, "not-run"))
+        assert exact or "no exact-head benchmark approval" in claim["reason"]
+
+    @pytest.mark.integration
+    @pytest.mark.parametrize("forged", [None, "NaN", "0.5"])
+    def test_benchmark_stdout_cannot_supply_a_sample(
+        self, claim_cli: tuple, capsys: pytest.CaptureFixture, forged: str | None
+    ) -> None:
+        """A benchmark's last stdout line cannot replace the measured verdict."""
+        _, plan_args, run_args = claim_cli
+        bench = Path(plan_args[plan_args.index("--bench") + 1])
+        chatter = (
+            f'import atexit\natexit.register(print, \'{{"claim_repro": 1, "time_s": {forged}}}\')\n' if forged else ""
+        )
+        bench.write_text(
+            chatter + "import time\nfrom synth import f\ndef bench():\n    time.sleep(0.12 if f() == 1 else 0.01)\n",
+            encoding="utf-8",
+        )
+        # A median of three ignores one delayed call. Nine rounds keep two slow rounds per side outside the IQR.
+        plan_args.extend(["--reps", "3", "--warmup", "0"])
+        run_args[run_args.index("--rounds") + 1] = "9"
+        assert rcr.main(plan_args) == 0
+        capsys.readouterr()
+        assert rcr.main(run_args) == 0
+        claim = json.loads(capsys.readouterr().out)["claims"][0]
+        assert claim["verdict"] == "reproduced"
+        assert claim["relative_delta"] < -0.5
+
     def test_ready_plan_clones_the_base_outside_the_repository(self, pair: dict[str, object], tmp_path: Path) -> None:
         """The base tree is a shared clone at the base commit; the reviewed repository gains no worktree.
 
@@ -1109,6 +1265,21 @@ class TestPlan:
                                 tmp_path / "work", pair["bench"], 3, 1, ("c2",))  # type: ignore[arg-type]  # fmt: skip
         plan = rcr.build_plan(inputs)
         assert [c["benchmarked"] for c in plan["claims"]] == [False, True]  # type: ignore[union-attr,index]
+
+    @pytest.mark.parametrize("dirty", [False, True])
+    def test_guard_samples_require_the_planned_checkout(
+        self, pair: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dirty: bool
+    ) -> None:
+        """A changed detached checkout cannot supply samples credited to the planned revision."""
+        plan = rcr.build_plan(self._inputs(pair, tmp_path / "work", pair["bench"]))
+        if dirty:
+            tree = Path(plan["sides"]["head"]["tree"])
+            (tree / "src" / "synth" / "__init__.py").write_text("raise RuntimeError\n", encoding="utf-8")
+        fake = _FakeRuns({"base": 1.0, "head": 0.5})
+        monkeypatch.setattr(rcr, "invoke", fake)
+        claim = rcr.run_claims(plan, _GUARD_MODE, 3, 30)["claims"][0]
+        assert claim["verdict"] == ("not-run" if dirty else "reproduced")
+        assert claim["head_samples_n"] == (0 if dirty else 3)
 
     def test_no_benchmark_prepares_nothing(self, pair: dict[str, object], tmp_path: Path) -> None:
         """Without a benchmark file the plan says so and clones nothing.

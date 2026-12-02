@@ -44,7 +44,12 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from resolve_commit_hooks import CallBudget
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from resolve_commit_hooks import CallBudget  # noqa: E402
 
 #: Seconds allowed for each local git call.
 _GIT_TIMEOUT = 5
@@ -315,8 +320,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--impl-dir", default="", help="the run's working directory holding its records")
     parser.add_argument("--stash-before", default="", help="file holding the stash commit ids saved at run start")
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n", errors="backslashreplace")  # type: ignore[union-attr]
     leftovers: list[Leftover] = []
     budget = CallBudget.starting_now(BUDGET_SECONDS)
     if args.impl_dir:
@@ -342,4 +345,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

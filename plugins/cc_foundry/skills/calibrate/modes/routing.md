@@ -15,13 +15,13 @@ Thresholds (from SKILL.md constants): `ROUTING_ACCURACY_THRESHOLD=0.90`, `ROUTIN
 Mark "Calibrate routing" in_progress. Load routing pipeline template via Bash (not Read tool — Bash grant is version-proof):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/calibrate-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 if [ "$LOCAL_MODE" = "true" ]; then
-    python "$PLUGIN_ROOT/bin/load_mode.py" calibrate templates routing-pipeline-prompt.md --local --fallback-source  # timeout: 5000
+    python -I "$PLUGIN_ROOT/bin/load_mode.py" calibrate templates routing-pipeline-prompt.md --local --fallback-source  # timeout: 5000
 else
-    python "$PLUGIN_ROOT/bin/load_mode.py" calibrate templates routing-pipeline-prompt.md --fallback-source  # timeout: 5000
+    python -I "$PLUGIN_ROOT/bin/load_mode.py" calibrate templates routing-pipeline-prompt.md --fallback-source  # timeout: 5000
 fi
 ```
 

@@ -110,11 +110,11 @@ Follow above and execute.
 <!-- loads: modes/release-draft-template.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload SKILL_DIR (Check 41)
 IFS= read -r SKILL_DIR < "${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR" 2>/dev/null || SKILL_DIR=""
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$SKILL_DIR/modes/release-draft-template.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$SKILL_DIR/modes/release-draft-template.md"  # timeout: 5000
 ```
 
 Follow above and execute (format templates, semantic consistency review, polish, shepherd spawn, write to disk).

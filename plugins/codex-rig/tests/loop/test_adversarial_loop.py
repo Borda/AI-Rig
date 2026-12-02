@@ -43,6 +43,10 @@ def _load_module() -> ModuleType:
     return load_module("codex_rig_adversarial_loop", LEDGER_PATH)
 
 
+#: The ``found:``, ``evidence:`` and ``why:`` entries every finding of a current-schema ledger carries.
+_FINDING_ENTRIES = ("found: guard absent", "evidence: fixture line 1", "why: defect stays reachable")
+
+
 def _finding(
     signature: str,
     tier: str = "high",
@@ -50,9 +54,14 @@ def _finding(
     structural: bool = False,
     evidence: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Build a recorded finding with explicit disposition and evidence."""
+    """Build a recorded finding with explicit disposition and evidence.
+
+    The default evidence carries the three entries a current-schema finding needs, so a default finding records at every
+    schema; an explicit ``evidence`` list is used as given.
+    """
     if evidence is None:
-        evidence = ["review evidence"] if disposition in {"rejected", "verified-fixed"} else []
+        closure = ["review evidence"] if disposition in {"rejected", "verified-fixed"} else []
+        evidence = [*_FINDING_ENTRIES, *closure]
     return {
         "signature": signature,
         "tier": tier,
@@ -203,9 +212,9 @@ def _legacy_metrics_record(**overrides: Any) -> dict[str, Any]:
 
 
 def _write_header(path: Path, digest: str = _DIGEST_A) -> None:
-    """Write a current schema-2 ledger header with no completed round."""
+    """Write a current schema-3 ledger header with no completed round; a new loop records at schema 3."""
     write_json(
-        path, {key: value for key, value in _ledger(digest=digest).items() if key != "rounds"} | {"schema_version": 2}
+        path, {key: value for key, value in _ledger(digest=digest).items() if key != "rounds"} | {"schema_version": 3}
     )
 
 
@@ -652,12 +661,14 @@ class TestValidateLedger:
                 id="unexpected-disposition",
             ),
             pytest.param(
-                lambda ledger: ledger["rounds"][0]["findings"][0].update({"disposition": "rejected"}),
+                lambda ledger: ledger["rounds"][0]["findings"][0].update({"disposition": "rejected", "evidence": []}),
                 "round-1-rejected-finding-evidence-required",
                 id="rejection-without-evidence",
             ),
             pytest.param(
-                lambda ledger: ledger["rounds"][0]["findings"][0].update({"disposition": "verified-fixed"}),
+                lambda ledger: ledger["rounds"][0]["findings"][0].update(
+                    {"disposition": "verified-fixed", "evidence": []}
+                ),
                 "round-1-verified-fixed-finding-evidence-required",
                 id="verified-fix-without-evidence",
             ),
@@ -687,6 +698,49 @@ class TestValidateLedger:
         assert expected_error in loop.validate_ledger(ledger)
         with pytest.raises(ValueError, match=expected_error):
             loop.summarize_ledger(ledger)
+
+    @pytest.mark.parametrize("schema", [1, 2])
+    def test_earlier_schemas_do_not_require_finding_entries(self, loop: ModuleType, schema: int) -> None:
+        """A finding with no ``found:``, ``evidence:`` or ``why:`` entry stays valid in schemas 1 and 2.
+
+        Only schema 3 asks for the three entries, so archived and in-flight ledgers must keep validating unchanged.
+        """
+        ledger = _ledger(_round(1, [_finding("finding-a", evidence=["plain prose evidence"])])) | {
+            "schema_version": schema
+        }
+
+        assert loop.validate_ledger(ledger) == []
+
+    @pytest.mark.parametrize(
+        ("evidence", "missing"),
+        [
+            pytest.param(["evidence: proof", "why: consequence"], ["finding-missing-found"], id="no-found"),
+            pytest.param(["found: wrong", "why: consequence"], ["finding-missing-evidence"], id="no-evidence"),
+            pytest.param(["found: wrong", "evidence: proof"], ["finding-missing-why"], id="no-why"),
+            pytest.param(
+                ["plain prose evidence"],
+                ["finding-missing-found", "finding-missing-evidence", "finding-missing-why"],
+                id="no-entries",
+            ),
+        ],
+    )
+    def test_schema_three_finding_must_carry_all_three_entries(
+        self, loop: ModuleType, evidence: list[str], missing: list[str]
+    ) -> None:
+        """A schema-3 ledger with no prior link names each entry a finding lacks and only those entries."""
+        ledger = _ledger(_round(1, [_finding("finding-a", evidence=evidence)])) | {"schema_version": 3}
+
+        errors = "\n".join(loop.validate_ledger(ledger))
+
+        every = ["finding-missing-found", "finding-missing-evidence", "finding-missing-why"]
+        assert [code for code in every if code in errors] == missing
+
+    def test_schema_three_control_ledger_validates(self, loop: ModuleType) -> None:
+        """A schema-3 ledger whose every finding carries found, evidence and why validates with no error."""
+        entries = ["found: wrong", "evidence: proof", "why: consequence"]
+        ledger = _ledger(_round(1, [_finding("finding-a", evidence=entries)])) | {"schema_version": 3}
+
+        assert loop.validate_ledger(ledger) == []
 
 
 class TestCliSummary:
@@ -1081,7 +1135,7 @@ class TestAppendRound:
         assert log.startswith(first_line)
         assert len(log.splitlines()) == 2
         assert not rounds_rec.exists()
-        assert loop.load_ledger(ledger_path) == _ledger(first, second) | {"schema_version": 2}
+        assert loop.load_ledger(ledger_path) == _ledger(first, second) | {"schema_version": 3}
         assert json.loads(final.stdout) == loop.summarize_ledger(_ledger(first, second))
         assert "| 2 | 0 + 0 |" in final.stderr
 
@@ -1139,10 +1193,12 @@ class TestAppendRound:
                 [
                     _finding("finding-a", disposition="verified-fixed"),
                     _finding("finding-b", "medium"),
-                    _finding("finding-c", "medium", evidence=["origin: resolver-edit"]),
-                    _finding("finding-f", "medium", evidence=["origin: Resolver-Edit (round 2 diff)"]),
-                    _finding("finding-d", "medium", evidence=["origin:"]),
-                    _finding("finding-e", "medium", evidence=["origin: banana"]),
+                    _finding("finding-c", "medium", evidence=[*_FINDING_ENTRIES, "origin: resolver-edit"]),
+                    _finding(
+                        "finding-f", "medium", evidence=[*_FINDING_ENTRIES, "origin: Resolver-Edit (round 2 diff)"]
+                    ),
+                    _finding("finding-d", "medium", evidence=[*_FINDING_ENTRIES, "origin:"]),
+                    _finding("finding-e", "medium", evidence=[*_FINDING_ENTRIES, "origin: banana"]),
                 ],
             ),
         )
@@ -1396,7 +1452,11 @@ class TestAppendMetrics:
         ("header", "expected_error"),
         [
             pytest.param([], "append-metrics-requires-current-schema", id="header-is-a-list"),
-            pytest.param({"schema_version": 3}, "append-metrics-requires-current-schema", id="other-schema"),
+            pytest.param(
+                {"schema_version": _load_module().SCHEMA_VERSION + 1},
+                "append-metrics-requires-current-schema",
+                id="other-schema",
+            ),
         ],
     )
     def test_refuses_a_ledger_it_cannot_bind_to(
@@ -1958,6 +2018,16 @@ class TestLedgerStorage:
         assert loop.ledger_digest(historical) == hashlib.sha256(historical.read_bytes()).hexdigest()
         assert len({empty_digest, one_round_digest, loop.ledger_digest(current)}) == 3
 
+    def test_schema_two_digest_is_the_framed_header_and_round_log_hash(self, loop: ModuleType, tmp_path: Path) -> None:
+        """Pin the schema-2 digest formula so adding schema 3 cannot change what archived continuations recorded."""
+        current = tmp_path / "loop-ledger.json"
+        _write_header(current)
+        _seed_rounds(current, _round(1, [_finding("finding-a")]))
+        header = current.read_bytes()
+        log = current.with_name("loop-rounds.jsonl").read_bytes()
+
+        assert loop.ledger_digest(current) == hashlib.sha256(len(header).to_bytes(8, "big") + header + log).hexdigest()
+
 
 @pytest.mark.integration
 class TestImprovingRounds:
@@ -1992,7 +2062,9 @@ class TestImprovingRounds:
         ]
         assert all(new.startswith(old) for old, new in pairwise(logs))
         assert [len(log.splitlines()) for log in logs[1:]] == [1, 2, 3, 4, 5]
-        assert loop.load_ledger(ledger_path)["schema_version"] == loop.SCHEMA_VERSION == 2
+        loaded = loop.load_ledger(ledger_path)
+        assert loaded["schema_version"] in (2, loop.SCHEMA_VERSION), loaded["schema_version"]
+        assert len(loaded["rounds"]) == 5
 
     def test_clean_ledger_passes_the_require_clean_gate(self, ledger_path: Path) -> None:
         """A ledger whose five rounds end with nothing open passes ``--require-clean``."""

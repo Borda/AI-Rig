@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 import os
+import site
 import subprocess
 import sys
+import tempfile
 import venv
 from argparse import Namespace
 from pathlib import Path
@@ -26,6 +28,18 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 HELPER_PATH = PLUGIN_ROOT / "shared" / "gate_env_provision.py"
 TRAILER = "Co-authored-by: Codex <codex@openai.com>"
 _ROUTING_TABLE = json.loads(Path(__file__).with_name("routing_cases.json").read_text(encoding="utf-8"))
+
+
+def _can_symlink() -> bool:
+    """Check whether the host permits a file symlink in the test directory."""
+    with tempfile.TemporaryDirectory() as directory:
+        target = Path(directory) / "target"
+        target.touch()
+        try:
+            target.with_name("link").symlink_to(target)
+        except (OSError, NotImplementedError):
+            return False
+    return True
 
 
 @pytest.fixture
@@ -729,6 +743,143 @@ def test_failed_install_records_its_cause(
     assert record["steps"][-1]["exit_code"] == 2
 
 
+def test_gate_receipt_redacts_credentials_before_truncation(
+    helper: ModuleType, repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the useful end of the installer output after redacting its complete URL."""
+    url = f"https://{'u' * 4200}:first@second@proxy.invalid/simple?token=other"
+    plan, _, _ = _planned_install(
+        helper, repository, tmp_path, monkeypatch, output=f"Failed to fetch {url}", exit_code=2
+    )
+
+    receipt = helper.apply_plan(plan, _approval(plan))
+
+    assert receipt["steps"][-1]["output_tail"] == "Failed to fetch https://***@proxy.invalid/simple?token=***"
+
+
+def test_gate_receipt_redacts_installer_permission_errors(helper: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Record an installer launch refusal without exposing credentials from the diagnostic."""
+    url = "https://first@second@proxy.invalid/simple?token=other"
+
+    def denied(_argv: list[str], **_kwargs: object) -> None:
+        """Refuse to start the selected installer."""
+        raise PermissionError(f"could not start installer from failed to fetch {url}")
+
+    monkeypatch.setattr(helper.subprocess, "run", denied)
+    step = helper._run_step({"id": "install", "argv": ["uv", "pip", "install"], "env": {}}, {}, 30)
+
+    assert step["cause"] == "permission-denied"
+    assert (
+        step["output_tail"]
+        == "could not start installer from failed to fetch https://***@proxy.invalid/simple?token=***"
+    )
+
+
+@pytest.mark.parametrize(
+    ("presence_lookup_succeeds", "diagnostic_suffix"),
+    [
+        pytest.param(True, "?token=***", id="present"),
+        pytest.param(False, "could not confirm absence: tree lookup failed", id="tree-lookup-failed"),
+    ],
+)
+def test_gate_plan_refuses_a_present_unreadable_pyproject(
+    helper: ModuleType,
+    repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    presence_lookup_succeeds: bool,
+    diagnostic_suffix: str,
+) -> None:
+    """Reject the plan with a named Git read cause instead of planning an empty lane."""
+    head = _commit(repository, {"pyproject.toml": _pyproject("numpy")}, "base")
+    out = tmp_path / "plan.json"
+    git = helper.guard._git
+    lookup = ("ls-tree", "-z", "--full-tree", head, "--", ":(literal)pyproject.toml")
+
+    def unreadable(repo: str, *args: str) -> bytes:
+        """Fail the blob read and optionally fail the fallback presence lookup."""
+        if args == ("cat-file", "blob", f"{head}:pyproject.toml"):
+            raise helper.guard.GuardError("read failed at https://first@second@proxy.invalid/simple?token=other")
+        if not presence_lookup_succeeds and args == lookup:
+            raise helper.guard.GuardError("tree lookup failed")
+        return git(repo, *args)
+
+    monkeypatch.setattr(helper.guard, "_git", unreadable)
+    argv = ["plan", "--repo", str(repository), "--base", head, "--head", head, "--python", sys.executable]
+
+    assert helper.main([*argv, "--env-root", str(tmp_path / "envs"), "--out", str(out)]) == 2
+    diagnostic = capsys.readouterr().err
+    assert "git-blob-read-failed:pyproject.toml" in diagnostic
+    assert "https://***@proxy.invalid/simple?token=***" in diagnostic
+    assert diagnostic.rstrip().endswith(diagnostic_suffix)
+    assert not out.exists()
+
+
+def test_gate_refuses_a_checkout_interpreter_before_probing(
+    helper: ModuleType, repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """Reject a launcher in the reviewed tree before its first interpreter probe."""
+    head = _commit(repository, {"pyproject.toml": _pyproject("numpy")}, "base")
+    python = repository / Path(sys.executable).name
+    out = tmp_path / "plan.json"
+
+    def unexpected_probe(_python: str) -> None:
+        """Fail if the checkout launcher would run."""
+        pytest.fail("the checkout launcher reached the interpreter probe")
+
+    monkeypatch.setattr(helper, "_probe_python", unexpected_probe)
+    argv = ["plan", "--repo", str(repository), "--base", head, "--head", head, "--python", str(python)]
+
+    assert helper.main([*argv, "--env-root", str(tmp_path / "envs"), "--out", str(out)]) == 2
+    assert "selected-interpreter-inside-reviewed-tree" in capsys.readouterr().err
+    assert not out.exists()
+
+
+@pytest.mark.skipif(not _can_symlink(), reason="file symlinks are unavailable")
+@pytest.mark.parametrize(
+    "launcher_inside", [pytest.param(True, id="checkout-launcher"), pytest.param(False, id="checkout-target")]
+)
+def test_gate_refuses_interpreter_symlinks_crossing_the_checkout(
+    helper: ModuleType, tmp_path: Path, launcher_inside: bool
+) -> None:
+    """Reject the launcher or its resolved target when either is in the reviewed tree."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    inside = checkout / "python.exe"
+    outside = tmp_path / "python.exe"
+    launcher, target = (inside, outside) if launcher_inside else (outside, inside)
+    target.touch()
+    launcher.symlink_to(target)
+    arguments = Namespace(repo=checkout, python=launcher, base="base", head="head", env_root=tmp_path / "envs")
+
+    with pytest.raises(ValueError, match="selected-interpreter-inside-reviewed-tree"):
+        helper.build_plan(arguments, {})
+
+
+def test_gate_requirements_bom_wins_over_the_encoding_cookie(helper: ModuleType) -> None:
+    """Keep the selected requirements lane when a BOM takes precedence over an encoding cookie."""
+    dependencies, marks = helper._lane_file(b"\xef\xbb\xbf# coding: latin-1\nidna==3.7\n")
+
+    assert dependencies == {"idna": ("==3.7", False)}
+    assert marks == set()
+
+
+def test_gate_pip_probe_refuses_checkout_site_packages(helper: ModuleType, tmp_path: Path) -> None:
+    """Refuse before importing the inert pip package found at the active checkout prefix."""
+    checkout = tmp_path / "checkout"
+    prefix = checkout / "active"
+    pip = Path(site.getsitepackages([str(prefix)])[0]) / "pip" / "_internal"
+    _write_files(pip.parent.parent, {"pip/__init__.py": "", "pip/_internal/__init__.py": ""})
+    (pip / "configuration.py").write_text("def get_configuration_files(): return {}\n", encoding="utf-8")
+
+    with pytest.raises(subprocess.CalledProcessError) as raised:
+        helper._pip_config_files(sys.executable, prefix, dict(os.environ), checkout)
+
+    assert raised.value.returncode != 0
+    assert "pip configuration discovery would load code from the reviewed tree" in raised.value.stderr
+
+
 def test_missing_installer_is_named(
     helper: ModuleType, repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -870,6 +1021,34 @@ def test_reused_environment_needs_its_interpreter(
     assert record["steps"][0]["id"] == "venv"
     assert record["steps"][0].get("status") != "reused"
     assert [call["argv"][0] for call in _calls(fake_bin)][:1] == ["venv"]
+
+
+@pytest.mark.skipif(not _can_symlink(), reason="file symlinks are unavailable")
+def test_cached_interpreter_cannot_point_into_checkout(
+    helper: ModuleType, repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refuse a cached interpreter whose target lies in the reviewed checkout before starting it."""
+    plan, _, fake_bin = _planned_install(helper, repository, tmp_path, monkeypatch)
+    checkout_python = repository / Path(sys.executable).name
+    checkout_python.touch()
+    cached_python = Path(plan["env_python"])
+    cached_python.parent.mkdir(parents=True, mode=0o700)
+    (Path(plan["env"]) / "pyvenv.cfg").touch()
+    cached_python.symlink_to(checkout_python)
+    probe_python = helper._probe_python
+
+    def checked_probe(python: str) -> tuple[str, Path, Path]:
+        """Run the selected host probe only."""
+        assert Path(python) != cached_python, "the cached checkout target reached the interpreter probe"
+        return probe_python(python)
+
+    monkeypatch.setattr(helper, "_probe_python", checked_probe)
+    record = helper.apply_plan(plan, _approval(plan))
+
+    assert (record["status"], record["cause"]) == ("failed", "env-root-unsafe")
+    assert "cached interpreter points into the reviewed tree" in record["detail"]
+    assert record["steps"] == []
+    assert not [call for call in _calls(fake_bin) if "--show-settings" not in call["argv"]]
 
 
 def test_cache_key_binds_the_full_version_and_selected_executable(

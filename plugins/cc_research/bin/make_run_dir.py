@@ -55,7 +55,6 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         0 on success, 1 on argument error, 2 on validation error.
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     parser = argparse.ArgumentParser(
         prog="make_run_dir.py",
         description="Create a slug-prefixed UTC-timestamped run directory.",
@@ -82,4 +81,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

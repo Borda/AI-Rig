@@ -71,7 +71,7 @@ def test_codemap_gate_asks_only_for_the_lazy_preference() -> None:
     The skill loads the shared gates document; that document must keep the automatic default, the explicit lazy
     preference, the autobuild opt-out and the force-off detection command.
     """
-    assert 'python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_SHARED/codemap-gates.md"' in _skill()
+    assert 'python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_SHARED/codemap-gates.md"' in _skill()
     gates = (_SHARED / "codemap-gates.md").read_text(encoding="utf-8")
     assert "Gate A prepares automatically by default" in gates
     assert "`LAZY_CODEMAP` is the explicit confirm-first preference" in gates
@@ -94,7 +94,7 @@ def test_review_preflight_reloads_gate_state_and_freezes_stale_queries() -> None
         line for line in context.splitlines() if "codemap-py query" in line and not line.lstrip().startswith("#")
     ]
     assert query_lines
-    assert all("$_CODEMAP_NO_HEAL" in line for line in query_lines)
+    assert all("$_CODEMAP_NO_HEAL" in line or "--no-heal" in line for line in query_lines)
 
 
 class TestNoPolling:
@@ -219,6 +219,18 @@ def test_fix_scope_trim_is_gated_on_impact_tier() -> None:
     assert 'echo "FULL · impact unknown: codemap unavailable"' in skill
     assert 'IFS= read -r IMPACT_LINE < "${TMPDIR:-/tmp}/oss-review-impact-' in skill
     assert "review_impact_tier.py" in (_REVIEW / "modes" / "codemap-context.md").read_text(encoding="utf-8")
+
+
+def test_impact_tier_documents_the_configuration_limit() -> None:
+    """Keep the LIGHT tier's documented exception for test-only Python changes alongside configuration changes."""
+    lines = (_REVIEW / "modes" / "scope-context.md").read_text(encoding="utf-8").splitlines()
+    light = next(line for line in lines if line.startswith("- `LIGHT`"))
+    sentence = (
+        "A diff whose Python changes are limited to tests can still receive `LIGHT` when it also changes "
+        "build or test configuration (such as `pyproject.toml` or a CI workflow) because the `unmapped_files` "
+        "check gates only `.py` paths."
+    )
+    assert sentence in light
 
 
 @_skip_no_bash

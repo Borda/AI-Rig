@@ -6,15 +6,28 @@
 
 ## Step 11: Final report
 
+First, always run **Retire the run approval** in `push.md`, including on resume, without a push decision, or on a direct jump to this step. If retirement refuses, report the blocker and stop.
+
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # boundary3: pre-final-report write (compaction-contract.md §Lifecycle)
+IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR=""
+if [ -n "$_IMPL_DIR" ] && [ "$_IMPL_DIR" != n/a ]; then
+    _SAVED=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$_IMPL_DIR") || { echo "! BLOCKED — cannot recover the final report boundary"; exit 1; }
+else
+    _IMPL_DIR=n/a
+    _SAVED='{"skill":"resolve"}'
+fi
 IFS= read -r _PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || _PR_NUMBER="n/a"
-IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR="n/a"
 IFS= read -r PUSH_STATUS < "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" 2>/dev/null || PUSH_STATUS="unknown"
+_PR_NUMBER=$(printf '%s\n' "$_SAVED" | jq -ber --arg fallback "${_PR_NUMBER:-n/a}" 'select(.skill == "resolve") | (.decisions["boundary-final-report"].value.pr // .scope.pr // $fallback) | strings | select(length > 0)') || { echo "! BLOCKED — cannot read the final report PR number from the resolve record"; exit 1; }
+PUSH_STATUS=$(printf '%s\n' "$_SAVED" | jq -ber --arg fallback "${PUSH_STATUS:-unknown}" '(.decisions["push-status"].value // .decisions["boundary-final-report"].value.push_status // $fallback) | strings | select(length > 0)') || { echo "! BLOCKED — cannot read recorded push status"; exit 1; }
+printf '%s\n' "$_PR_NUMBER" > "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" && printf '%s\n' "$PUSH_STATUS" > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" || { echo "! BLOCKED — cannot restore the final report PR number or push status"; exit 1; }
 _PRESERVE="pr=${_PR_NUMBER}, final-report=pending-write, impl-dir=${_IMPL_DIR}, challenge-log=${_IMPL_DIR}/challenge-log.txt, item-tasks=${_IMPL_DIR}/item-tasks.tsv, push-status=${PUSH_STATUS}, push-unblock=${_IMPL_DIR}/push-unblock.txt"
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel resolve-keep-items "oss:resolve" "final-report (after push)" "$_IMPL_DIR" "${_PRESERVE}" "write final report → post-PR action gate"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel resolve-keep-items "oss:resolve" "final-report (after push)" "$_IMPL_DIR" "${_PRESERVE}" "write final report → post-PR action gate" || exit $?  # timeout: 5000
+[ "$_IMPL_DIR" = n/a ] || jq -bcn --arg pr "$_PR_NUMBER" --arg push_status "$PUSH_STATUS" '{phase: "final-report", pr: $pr, push_status: $push_status}' |
+    python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$_IMPL_DIR" --decision boundary-final-report --step step-11 --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); the compaction contract stays the live state"; exit 1; }  # timeout: 5000
 echo "PUSH_STATUS=$PUSH_STATUS"
 if [[ "$_PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
     IFS= read -r _URL < "${TMPDIR:-/tmp}/resolve-pr-html-url-${CSID}" 2>/dev/null || _URL=""
@@ -43,23 +56,63 @@ Report template (loaded above) — use for section structure. Its `### Push` sec
 
 `skipped-by-user` records the user's own answer (Step 3d "don't push" or Step 10 "Decline"): report it as that decision, never as a failure, a defect or a Confidence gap.
 
-**Report file — required.** Step 9 left an incomplete stub at `<run dir>/resolve-report.md` the moment the run dir existed, and Step 10 updated it. This block names the run dir (minting one when Step 9 never ran), marks the stub as having reached Step 11 and prints `RESOLVE_REPORT=<path>` — the path the full report is written to below:
+**Resume — run record.** After a compaction, spawn failure or restart in Step 11, retire the run approval, then run this block before the report boundary above or any other Step 11 write. After it passes, prefer the `push-status` decision for the outcome and take the PR number and fallback outcome from `boundary-final-report` when recorded. Before the boundary is recorded, take the PR number from `scope.pr`. The report dir comes from `scope.run_dir` and the last step reached from the `report-stub` decision. If the check refuses, stop with the named reason and offer a fresh start:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; no run to resume"; exit 1; }
+_PIN_SHA=""
+if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
+    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
+fi
+python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
+_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
+[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+printf '%s\n' "$_RECORD" | jq -bS --arg s scope '.[$s]'  # timeout: 5000
+printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]'  # timeout: 5000
+```
+
+**Report file — required.** Step 9 left an incomplete stub at `<run dir>/resolve-report.md` the moment the run dir existed, and Step 10 updated it. This block restores the recorded run directory or creates one when no directory has been recorded. It marks the stub as having reached Step 11 and prints `RESOLVE_REPORT=<path>` and `QA_POLICY` for the full report below. If the policy is unavailable, state the refusal and use the observed commit evidence for the report.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR=""
+if [ -n "$_IMPL_DIR" ] && [ "$_IMPL_DIR" != n/a ]; then
+    _SAVED=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$_IMPL_DIR") || { echo "! BLOCKED — cannot recover the final report state"; exit 1; }
+    RUN_DIR=$(printf '%s\n' "$_SAVED" | jq -ber 'select(.skill == "resolve") | (.scope.run_dir // "") | strings') || { echo "! BLOCKED — cannot read the report directory from the resolve record"; exit 1; }
+else
+    _IMPL_DIR=""
+    _SAVED='{"skill":"resolve"}'
+    IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
+fi
 IFS= read -r _PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || _PR_NUMBER="n/a"
 IFS= read -r PUSH_STATUS < "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" 2>/dev/null || PUSH_STATUS="unknown"
-IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
-[ -n "$RUN_DIR" ] || RUN_DIR=".reports/resolve/$(date -u +%Y-%m-%dT%H-%M-%SZ)"  # Step 9 never ran: this run's dir starts here
-echo "$RUN_DIR" > "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}"
-python "$PLUGIN_ROOT/bin/resolve_report_stub.py" mark --run-dir "$RUN_DIR" --pr "$_PR_NUMBER" --impl-dir "$_IMPL_DIR" --step "Step 11 — final report being written (push status $PUSH_STATUS)"  # timeout: 5000
+_PR_NUMBER=$(printf '%s\n' "$_SAVED" | jq -ber --arg fallback "${_PR_NUMBER:-n/a}" '(.decisions["boundary-final-report"].value.pr // .scope.pr // $fallback) | strings | select(length > 0)') || { echo "! BLOCKED — cannot read the final report PR number"; exit 1; }
+PUSH_STATUS=$(printf '%s\n' "$_SAVED" | jq -ber --arg fallback "${PUSH_STATUS:-unknown}" '(.decisions["push-status"].value // .decisions["boundary-final-report"].value.push_status // $fallback) | strings | select(length > 0)') || { echo "! BLOCKED — cannot read recorded push status"; exit 1; }
+_QA_POLICY=unavailable
+if [ -n "$_IMPL_DIR" ]; then
+    _REPORT_POLICY=selection
+    if [ "$PUSH_STATUS" = pushed ]; then _REPORT_POLICY=checkout; fi
+    _QA_POLICY=$(python -I "$PLUGIN_ROOT/bin/run_record.py" qa-commit-policy --run-dir "$_IMPL_DIR" --report "$_REPORT_POLICY") || _QA_POLICY=unavailable
+fi
+printf 'QA_POLICY=%s\n' "$_QA_POLICY"
+if [ -z "$RUN_DIR" ]; then
+    RUN_DIR=".reports/resolve/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+    [ -z "$_IMPL_DIR" ] || jq -bcn --arg run_dir "$RUN_DIR" '{run_dir: $run_dir}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$_IMPL_DIR" --section scope --value-stdin || { echo "! BLOCKED — run record refused the report directory (reason above)"; exit 1; }  # timeout: 5000
+fi
+printf '%s\n' "$_PR_NUMBER" > "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" && printf '%s\n' "$PUSH_STATUS" > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" && printf '%s\n' "$RUN_DIR" > "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" || { echo "! BLOCKED — cannot restore the final report sentinels"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/resolve_report_stub.py" mark --run-dir "$RUN_DIR" --pr "$_PR_NUMBER" --impl-dir "$_IMPL_DIR" --step "Step 11 — final report being written (push status $PUSH_STATUS)" || { echo "! BLOCKED — report stub not marked; the run record is not advanced"; exit 1; }  # timeout: 5000
+[ -z "$_IMPL_DIR" ] || jq -bcn --arg push_status "$PUSH_STATUS" '{last_step: "step-11", push_status: $push_status}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$_IMPL_DIR" --decision report-stub --step step-11 --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); the report stub stays the live state"; exit 1; }  # timeout: 5000
 # gap ledger identity keyed on the head this run started from, so a rerun on the same head carries its open gaps
 IFS= read -r _PR_URL < "${TMPDIR:-/tmp}/resolve-pr-html-url-${CSID}" 2>/dev/null || _PR_URL=""
-IFS= read -r _START_HEAD < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/null || _START_HEAD=""
+_START_HEAD=$(printf '%s\n' "$_SAVED" | jq -br '.frozen_head // ""') || { echo "! BLOCKED — cannot read recorded starting head"; exit 1; }
+[ -n "$_START_HEAD" ] || IFS= read -r _START_HEAD < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/null || _START_HEAD=""
 [ -n "$_START_HEAD" ] || IFS= read -r _START_HEAD < "${TMPDIR:-/tmp}/resolve-saved-sha-${CSID}" 2>/dev/null || _START_HEAD=""
-python "$PLUGIN_ROOT/bin/gap_emit.py" prepare --kind resolve --dir "$RUN_DIR" --plugin-root "$PLUGIN_ROOT" --pr "$_PR_NUMBER" --pr-url "$_PR_URL" --head "$_START_HEAD"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/gap_emit.py" prepare --kind resolve --dir "$RUN_DIR" --plugin-root "$PLUGIN_ROOT" --pr "$_PR_NUMBER" --pr-url "$_PR_URL" --head "$_START_HEAD"  # timeout: 15000
 IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/resolve-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""
 cat "$_OSS_SHARED/gap-emission.md" 2>/dev/null || echo "⚠ gap-emission.md absent — record no gap ledger this run"
 ```
@@ -67,7 +120,7 @@ cat "$_OSS_SHARED/gap-emission.md" 2>/dev/null || echo "⚠ gap-emission.md abse
 **Remote branch and run leftovers** — read once here, before the worktree exit below, so both lines describe the checkout that holds the run's commits:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PUSH_STATUS < "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" 2>/dev/null || PUSH_STATUS="unknown"
 IFS= read -r FORK_REMOTE < "${TMPDIR:-/tmp}/resolve-fork-remote-${CSID}" 2>/dev/null || FORK_REMOTE=""
@@ -128,12 +181,13 @@ if [ -s "$_IMPORTS" ]; then
     _BOUNDS=$(read_remote_bounds < "$_IMPORTS") || _BOUNDS=""
 fi
 read -r BASE_HEAD POST_PULL_HEAD <<< "$_BOUNDS"
-python "$PLUGIN_ROOT/bin/resolve_remote_state.py" --push-status "$PUSH_STATUS" --remote "$FORK_REMOTE" --branch "$HEAD_REF" --start-head "$START_HEAD" --imports-file "$_IMPORTS"  # timeout: 45000
-python "$PLUGIN_ROOT/bin/resolve_leftovers.py" --impl-dir "$_IMPL_DIR" --stash-before "${TMPDIR:-/tmp}/resolve-stash-before-${CSID}"  # timeout: 20000
+python -I "$PLUGIN_ROOT/bin/resolve_remote_state.py" --push-status "$PUSH_STATUS" --remote "$FORK_REMOTE" --branch "$HEAD_REF" --start-head "$START_HEAD" --imports-file "$_IMPORTS"  # timeout: 45000
+python -I "$PLUGIN_ROOT/bin/resolve_leftovers.py" --impl-dir "$_IMPL_DIR" --stash-before "${TMPDIR:-/tmp}/resolve-stash-before-${CSID}"  # timeout: 20000
 [ ! -s "$_IMPL_DIR/group-replay-fallbacks.txt" ] || sed 's/^/GROUP_REPLAY_FALLBACK=/' "$_IMPL_DIR/group-replay-fallbacks.txt"
 ```
 
 - `REMOTE_STATE` other than `n/a` → one `**Remote branch**:` line under `### Push`, after the status line. Use the printed `REMOTE_DETAIL` to give the observed head and distinguish all, some, or none of the run's commits. `pushed-externally` can mean all or part of the run. `moved` means the run made no commits, `absent` means the branch is missing, and `unknown` means the comparison was inconclusive. Attribute no branch movement to a specific actor or cause.
+- If `QA_POLICY=stage` and the full suite ran on staged edits while the merge commit was pushed, add this under `### Push`. The full suite ran on the merge plus staged edits. The pushed commits alone have no suite result. If the tested edits were unstaged, describe them as local edits.
 - Missing import bounds leave commit delivery unverified when the remote moved and requires an ancestry comparison. A fast-forward that includes earlier run commits cannot be used as a whole-tip exclusion.
 - `LEFTOVER_BRANCH`, `LEFTOVER_WORKTREE` and `LEFTOVER_STASH` → list each entry under `### Run leftovers`, followed by every `CLEANUP=` command verbatim in one fenced block, in the printed order, and the `STASH_DROP=` text when present. Force-delete suggestions require branch ancestry or identical content on the paths changed since the merge base. An unproven branch may hold unique work. Its `git cherry -v HEAD` output is diagnostic and may omit merge resolutions. The user decides whether to run the listed commands. A stash is named by commit id and only known to have appeared during the run.
 - `LEFTOVER_CHECK=incomplete` → include the printed reason under `### Run leftovers` even if `LEFTOVERS=none`. Otherwise `LEFTOVERS=none` omits the section. `STASH_CHECK=unavailable` → say stashes were not compared.
@@ -161,14 +215,16 @@ A printed `C1 codex-blocked:quota source=challenger` → the same `codex-blocked
 - Append-only and idempotent per run; the script builds records from this run's own files, never from recollection:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REPORT_FILE < "${TMPDIR:-/tmp}/resolve-report-file-${CSID}" 2>/dev/null || REPORT_FILE=""
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
-IFS= read -r BASE_SHA < "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" 2>/dev/null || BASE_SHA=""
-IFS= read -r COMMIT_MODE < "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" 2>/dev/null || COMMIT_MODE="unset"
-if [ -n "$REPORT_FILE" ] && [ -f "$REPORT_FILE" ] && [ -f "$IMPL_DIR/action-items.jsonl" ]; then
-    python "$PLUGIN_ROOT/bin/append_resolution.py" --impl-dir "$IMPL_DIR" --review-dir "$(dirname "$REPORT_FILE")" --base-sha "$BASE_SHA" --commit-mode "$COMMIT_MODE"  # timeout: 30000
+if [ -n "$REPORT_FILE" ] && [ -f "$REPORT_FILE" ] && [ -n "$IMPL_DIR" ] && [ -f "$IMPL_DIR/action-items.jsonl" ]; then
+    _DECISIONS=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR" --section decisions) || exit $?
+    BASE_SHA=$(jq -br '.["base-sha"].value // empty' <<< "$_DECISIONS") || exit $?
+    [ -n "$BASE_SHA" ] || IFS= read -r BASE_SHA < "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" 2>/dev/null || BASE_SHA=""
+    COMMIT_MODE=$(jq -br '.["step-3d-answers"].value.commit_mode // "unset"' <<< "$_DECISIONS") || exit $?
+    python -I "$PLUGIN_ROOT/bin/append_resolution.py" --impl-dir "$IMPL_DIR" --review-dir "$(dirname "$REPORT_FILE")" --base-sha "$BASE_SHA" --commit-mode "$COMMIT_MODE"  # timeout: 30000
 else
     echo "→ no review report consumed — resolution ledger skipped"
 fi
@@ -206,12 +262,12 @@ TaskUpdate(task_id=TASK_CLOSE, status="completed")
 Then confirm the file on disk is the final report, not the stub, and append the staged gaps:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
 [ -n "$_RUN_DIR" ] || { echo "REPORT_STATE=missing (no run dir recorded — run the Report file block above)"; exit 0; }
-python "$PLUGIN_ROOT/bin/resolve_report_stub.py" status --run-dir "$_RUN_DIR"  # timeout: 5000
-python "$PLUGIN_ROOT/bin/gap_emit.py" append --dir "$_RUN_DIR"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/resolve_report_stub.py" status --run-dir "$_RUN_DIR"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/gap_emit.py" append --dir "$_RUN_DIR"  # timeout: 15000
 ```
 
 `REPORT_STATE` → what to do; the block asks nothing and never stops the run:
@@ -232,7 +288,7 @@ python "$PLUGIN_ROOT/bin/gap_emit.py" append --dir "$_RUN_DIR"  # timeout: 15000
 - `Status`: ✓ implemented · ⊘ skipped · ✗ challenge-rejected
 - `Resolution`: `implemented` · `self-resolved` (challenger provided alternative) · `skipped` · `challenge-rejected`
 - `Change`: action type — `code` / `test` / `docs` / `config` / `ci` / `style` / `refactor` / `perf` / `architecture`
-- `Commit`: short SHA (7 chars); `—` when `COMMIT_MODE=stage`
+- `Commit`: short SHA (7 chars). For `QA_POLICY=stage`, use `—` for staged or local items and exclude them from the item commit count. Count distinct verified item commit SHAs. Report a pushed merge commit separately.
 - For `location: discussion` rows append `· thread (no GH resolve)` to Status — no GitHub Resolve button exists for PR main-thread comments
 
 Include `### Challenge Log` section in report.
@@ -254,26 +310,33 @@ Every cell must be self-contained — reader gets full context from that row alo
 Omit section when `--no-challenge`.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r SAVED_BRANCH < "${TMPDIR:-/tmp}/resolve-saved-branch-${CSID}" 2>/dev/null || SAVED_BRANCH=""
 case "$SAVED_BRANCH" in HEAD) SAVED_BRANCH="" ;; esac
 IFS= read -r SAVED_SHA < "${TMPDIR:-/tmp}/resolve-saved-sha-${CSID}" 2>/dev/null || SAVED_SHA="unknown"
-IFS= read -r COMMIT_MODE < "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" 2>/dev/null || COMMIT_MODE="unset"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 IFS= read -r PUSH_STATUS < "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" 2>/dev/null || PUSH_STATUS="none"
-# stage mode: skip restore, else staged work lost
-if [ "$COMMIT_MODE" = "stage" ]; then
-    echo "⚠ COMMIT_MODE=stage: changes are staged on $(git branch --show-current) — caller restore skipped to preserve staged work (saved HEAD=$SAVED_SHA). Commit on this PR branch first; then restore the caller's branch or detached HEAD."
+_QA_POLICY=unavailable
+if [ -n "$IMPL_DIR" ] && [ "$IMPL_DIR" != n/a ]; then
+    _REPORT_POLICY=selection
+    if [ "$PUSH_STATUS" = pushed ] && [ -n "$SAVED_BRANCH" ]; then _REPORT_POLICY=checkout; fi
+    _QA_POLICY=$(python -I "$PLUGIN_ROOT/bin/run_record.py" qa-commit-policy --run-dir "$IMPL_DIR" --report "$_REPORT_POLICY") || exit $?
+fi
+if [ "$_QA_POLICY" = stage ]; then
+    echo "⚠ QA_POLICY=stage: caller restore skipped to keep local work on $(git branch --show-current) (saved HEAD=$SAVED_SHA). Commit on this PR branch first if changes remain, then restore the caller's branch or detached HEAD."
 # Keep the checkout available for review when this run did not push.
 elif [ -n "$SAVED_BRANCH" ] && [ "$PUSH_STATUS" != "pushed" ]; then
     echo "→ Staying on $(git branch --show-current) (PUSH_STATUS=$PUSH_STATUS). Return later with: git switch $SAVED_BRANCH"
 elif [ -n "$SAVED_BRANCH" ]; then
+    [ "$_QA_POLICY" != unavailable ] || { echo "! BLOCKED — QA policy unavailable; caller restore skipped"; exit 1; }
     if git switch "$SAVED_BRANCH" 2>/dev/null; then echo "→ Restored to $SAVED_BRANCH"; else echo "⚠ Could not restore $SAVED_BRANCH — staying on $(git branch --show-current); saved caller HEAD=$SAVED_SHA"; fi  # timeout: 5000
 else
     echo "⚠ Caller had detached HEAD at $SAVED_SHA — staying on $(git branch --show-current); restore that saved commit manually when ready"
 fi
 ```
 
-**Branch after the run** — the block above returns to `SAVED_BRANCH` only when `PUSH_STATUS=pushed`. Other attempt statuses leave the session on the PR branch for inspection. The block prints how to switch back.
+**Branch after the run** — the block restores `SAVED_BRANCH` only after a push and a checkout policy check. The policy uses the suite snapshot's recorded by-product exclusions. Without a restorable push, the block reads the recorded selection to show any `stage` guidance. A `stage` policy or a refusal leaves the checkout in place.
 
 **Worktree exit** — if `WT_ENABLED=true` and a worktree was entered at Step 4, follow `worktree-isolation.md` §Exit — `git branch --show-current`, then `ExitWorktree(action="keep")` to return the session to the main tree. Append the `Worktree` block with the path to any local work. Describe the worktree as disposable only when the push was verified and all changes were committed. The `SAVED_BRANCH` restore above was a no-op — the main tree was never switched. Never auto-merge.
 

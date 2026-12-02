@@ -41,7 +41,7 @@ def test_setup_bridge_check_persists_one_status(tmp_path: Path, probe: str, stat
         [
             "bash",
             "-c",
-            f'python() {{ case "$1" in */check_bridge.py) {probe};; *) "$TEST_PYTHON" "$@";; esac; }}\n'
+            f'python() {{ case "$2" in */check_bridge.py) {probe};; *) "$TEST_PYTHON" "$@";; esac; }}\n'
             + _bridge_block(),
         ],
         cwd=tmp_path,

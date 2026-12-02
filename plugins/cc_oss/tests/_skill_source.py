@@ -27,7 +27,7 @@ def read_skill_source(path: Path) -> str:
         return text
     variable = f"_OSS_{path.parent.name.upper()}"
     for name in _RELOCATED.get(path.parent.name, ()):
-        marker = f'python "$PLUGIN_ROOT/bin/render_plugin_root.py" "${variable}/modes/{name}.md"'
+        marker = f'python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "${variable}/modes/{name}.md"'
         position = text.index(marker)
         begin = text.rindex("```bash\n", 0, position)
         end = text.index("```", position) + len("```")

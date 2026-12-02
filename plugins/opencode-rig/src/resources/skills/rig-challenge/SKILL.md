@@ -18,15 +18,15 @@ description: Run a bounded adversarial convergence loop with an independent chal
 
 1. **Freeze the baseline.** Detect gates using `rig_gate` with `action: "detect"`. If there is no configured gate, pass `gate_exemption` naming the reason and manual substitute at start. Start a run with `rig_evidence` (`action: "start"`, `skill: "rig-challenge"`, and `paths` naming the exact target source files) and record the exact source and acceptance criteria.
 
-2. **Round 1 — independent challenge.** Dispatch `rig-challenger` with the complete source and criteria. The challenger returns structured findings: invariant, counterexample, severity, and file reference. The parent does not challenge its own work. Ensure correctness is covered (the challenger must examine logic/control flow).
+2. **Round 1 — independent challenge.** Dispatch `rig-challenger` with the complete source and criteria. The challenger returns structured findings: invariant, counterexample, severity, file reference, and for each finding `found` (what is wrong), `evidence` (file and line, or command output) and `why` (the consequence if left). The parent does not challenge its own work. Ensure correctness is covered (the challenger must examine logic/control flow).
 
-3. **Validate.** Check each finding against the source. Record a stable signature: file plus normalized invariant. Use `rig_loop` with `action: "start"` and `reviewer` naming the independent challenger; the baseline round's weighted total is `W0`. If `W0` is zero, print the returned progress table and proceed directly to step 8.
+3. **Validate.** Check each finding against the source. Reject back to the challenger any finding lacking `found`, `evidence` or `why`. Record a stable signature: file plus normalized invariant. Use `rig_loop` with `action: "start"` and `reviewer` naming the independent challenger; the baseline round's weighted total is `W0`. If `W0` is zero, print the returned progress table and proceed directly to step 8.
 
 4. **Fix.** Address validated findings only. One writer per path. Refresh the run scope with `rig_evidence` (`action: "refresh"`, `message` giving the reason) after the last fix, then run configured gates.
 
-5. **Re-assess.** A fresh challenger receives the prior findings, the complete required source, and the changed paths. It marks resolved signatures `fixed` or `rejected`, retains unresolved signatures as `open`, and may report new signatures.
+5. **Re-assess.** A fresh challenger receives the prior findings, the complete required source, and the changed paths. It marks resolved signatures `fixed` or `rejected`, retains unresolved signatures as `open`, and may report new signatures. Each finding, open, fixed or rejected, carries `found`, `evidence` and `why`, unless it repeats its previous occurrence exactly (same status, severity and entries).
 
-6. **Score and decide.** Append the round with `rig_loop` (`action: "append"`, `reviewer`, and every prior signature assessed). Score per [Convergence](../../references/convergence.md), using the tool's decision.
+6. **Score and decide.** Append the round with `rig_loop` (`action: "append"`, `reviewer`, and every prior signature assessed; findings carry `found`, `evidence`, `why`). Score per [Convergence](../../references/convergence.md), using the tool's decision.
 
    - Strictly decreasing total: continue or stop as converged.
    - Equal total: plateau; stop.

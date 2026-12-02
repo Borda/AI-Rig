@@ -66,22 +66,22 @@ Resolved in Step 1's setup block — the `--reply` hard-fail branch needs `REPLY
 ## Step 1: Flag parsing
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # flags: --reply, --quick (vitality fast-path: skips codex review + adversarial rework; ignored for N/ecosystem), --keep; evolution-only: --full, --break-lock, --adjudicate, --bug-labels, --tag-prefix (modes/evolution.md reads their sentinels)
 # shared flag/--keep parser (C5; also resolve/review SKILL.md); --keep-state: no eval, writes analyse-{reply,quick,full,break-lock,adjudicate,bug-labels,tag-prefix,clean-args,keep-items}-${CSID} (compaction-contract.md §keep: semantics), owner-safe clear of a crashed run's stale contract (§Lifecycle)
-python "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags reply,quick,full,break-lock,adjudicate --value-flags bug-labels,tag-prefix --keep-state analyse -- "$ARGUMENTS" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags reply,quick,full,break-lock,adjudicate --value-flags bug-labels,tag-prefix --keep-state analyse -- "$ARGUMENTS" >/dev/null  # timeout: 5000
 IFS= read -r REPLY_MODE < "${TMPDIR:-/tmp}/analyse-reply-${CSID}" 2>/dev/null || REPLY_MODE=false
 IFS= read -r QUICK_MODE < "${TMPDIR:-/tmp}/analyse-quick-${CSID}" 2>/dev/null || QUICK_MODE=false
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/analyse-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
-python "$PLUGIN_ROOT/bin/parse_analyse_args.py" --mode classify --args "$CLEAN_ARGS" || exit 1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse_analyse_args.py" --mode classify --args "$CLEAN_ARGS" || exit 1  # timeout: 5000
 IFS= read -r DIRECT_PATH_MODE < "${TMPDIR:-/tmp}/analyse-direct-path-mode-${CSID}" 2>/dev/null || DIRECT_PATH_MODE="false"
 if [[ ! "${CLEAN_ARGS#\#}" =~ ^[0-9]+$ ]] && [ "$DIRECT_PATH_MODE" != "true" ]; then
     REPLY_MODE=false
 fi
 # loads: compaction-contract.md
 # cold-start fallback
-_OSS_SHARED=$(python "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
+_OSS_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
 # empty _OSS_SHARED → resolve_shared_path.py failed (no python/script/oss plugin) — downstream `[ -f ... ]` silently expands, Step7 fails after full analysis
 # --reply: hard fail; non-reply: degrade gracefully
 if [ -z "$_OSS_SHARED" ]; then
@@ -97,7 +97,7 @@ fi
 # loads: terminal-summaries.md (ships in this plugin's _shared); consumed by modes/thread.md, modes/vitality.md, modes/ecosystem.md
 echo "${_OSS_SHARED:-}" > "${TMPDIR:-/tmp}/analyse-oss-shared-${CSID}"
 # cold-resolve skill dir once; thread.md/vitality.md warm-read this sentinel, skip re-globbing (Check 41)
-_OSS_ANALYSE=$(python "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/analyse 2>/dev/null)  # timeout: 5000
+_OSS_ANALYSE=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/analyse 2>/dev/null)  # timeout: 5000
 [ -z "$_OSS_ANALYSE" ] && _OSS_ANALYSE="plugins/cc_oss/skills/analyse"
 echo "$_OSS_ANALYSE" > "${TMPDIR:-/tmp}/analyse-oss-analyse-${CSID}"
 # persist REPLY_MODE/QUICK_MODE/CLEAN_ARGS (Check 41); CLEAN_ARGS stored with leading '#' stripped
@@ -113,7 +113,7 @@ printf '' > "${TMPDIR:-/tmp}/analyse-comments-${CSID}"
 printf '' > "${TMPDIR:-/tmp}/analyse-thread-title-${CSID}"
 printf '' > "${TMPDIR:-/tmp}/analyse-fetch-started-${CSID}"
 printf '' > "${TMPDIR:-/tmp}/analyse-reply-repo-${CSID}"
-python "$PLUGIN_ROOT/bin/parse_analyse_args.py" --args "$CLEAN_ARGS"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/parse_analyse_args.py" --args "$CLEAN_ARGS"  # timeout: 15000
 ```
 
 `REPLY_MODE` only meaningful when `$CLEAN_ARGS` is a number or direct report path — silently ignored for other modes.
@@ -164,13 +164,13 @@ Remaining fast-path logic (TODAY, REPORT_FILE auto-construction, drift check) on
 When `REPLY_MODE=true`, check if fresh report already exists before any API calls:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload vars (Check 41)
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/analyse-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 IFS= read -r TODAY < "${TMPDIR:-/tmp}/analyse-today-${CSID}" 2>/dev/null || TODAY=$(date +%Y-%m-%d)
 # Numeric mode only — vitality/ecosystem set REPORT_FILE in their mode files; DIRECT_PATH_MODE already set above.
-python "$PLUGIN_ROOT/bin/build_analyse_paths.py" --clean-args "$CLEAN_ARGS" --today "$TODAY"  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/build_analyse_paths.py" --clean-args "$CLEAN_ARGS" --today "$TODAY"  # timeout: 10000
 ```
 
 - `FAST_PATH_TENTATIVE=true` → continue to Steps 3–4 for type detection and type-aware drift check. If no new activity confirmed (issues/discussions only): `FAST_PATH=true` → print `[resume] reusing existing report for #$CLEAN_ARGS` → jump to Step 7.
@@ -181,12 +181,12 @@ python "$PLUGIN_ROOT/bin/build_analyse_paths.py" --clean-args "$CLEAN_ARGS" --to
 Check local cache before API calls — prevents redundant fetches, avoids GitHub rate limits when re-analysing same item same day.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload vars (Check 41)
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/analyse-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 IFS= read -r TODAY < "${TMPDIR:-/tmp}/analyse-today-${CSID}" 2>/dev/null || TODAY=$(date +%Y-%m-%d)
-python "$PLUGIN_ROOT/bin/build_analyse_paths.py" --mode cache --clean-args "$CLEAN_ARGS" --today "$TODAY"  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/build_analyse_paths.py" --mode cache --clean-args "$CLEAN_ARGS" --today "$TODAY"  # timeout: 10000
 printf '%s\n' false > "${TMPDIR:-/tmp}/analyse-cache-valid-${CSID}"
 printf '%s\n' false > "${TMPDIR:-/tmp}/analyse-drift-${CSID}"
 ```
@@ -288,7 +288,7 @@ Issues, PRs, discussions share unified running index — given number is exactly
 Cache miss:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload drift state (Check 41)
 IFS= read -r DRIFT < "${TMPDIR:-/tmp}/analyse-drift-${CSID}" 2>/dev/null || DRIFT="false"
@@ -297,9 +297,9 @@ IFS= read -r REPORT_MTIME < "${TMPDIR:-/tmp}/analyse-report-mtime-${CSID}" 2>/de
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/analyse-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 # One call covers all types; writes TYPE/UPDATED_AT/DRIFT to ${TMPDIR:-/tmp}/oss-detect-<var>-${CSID}
 if [ "$FAST_PATH_TENTATIVE" = "true" ]; then
-    python "$PLUGIN_ROOT/bin/detect_thread_type.py" --number "$CLEAN_ARGS" --report-mtime "$REPORT_MTIME" 2>/dev/null  # timeout: 15000
+    python -I "$PLUGIN_ROOT/bin/detect_thread_type.py" --number "$CLEAN_ARGS" --report-mtime "$REPORT_MTIME" 2>/dev/null  # timeout: 15000
 else
-    python "$PLUGIN_ROOT/bin/detect_thread_type.py" --number "$CLEAN_ARGS" 2>/dev/null  # timeout: 15000
+    python -I "$PLUGIN_ROOT/bin/detect_thread_type.py" --number "$CLEAN_ARGS" 2>/dev/null  # timeout: 15000
 fi
 IFS= read -r TYPE < "${TMPDIR:-/tmp}/oss-detect-type-${CSID}" 2>/dev/null || TYPE="unknown"
 IFS= read -r DRIFT < "${TMPDIR:-/tmp}/oss-detect-drift-${CSID}" 2>/dev/null || DRIFT="false"
@@ -328,29 +328,29 @@ Load and execute the selected mode file through the plugin renderer. Run only th
 Number (any type):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/analyse/modes/thread.md"
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/analyse/modes/thread.md"
 ```
 
 `vitality`:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/analyse/modes/vitality.md"
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/analyse/modes/vitality.md"
 ```
 
 `ecosystem`:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/analyse/modes/ecosystem.md"
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/analyse/modes/ecosystem.md"
 ```
 
 `evolution …`:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/analyse/modes/evolution.md"
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/analyse/modes/evolution.md"
 ```
 
 > loads: vitality-report.md (used by modes/vitality.md as REPORT_TPL) loads: evolution.md (evolution mode; drives `bin/evolution_scan.py`)
@@ -358,7 +358,7 @@ python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/analyse/mod
 Run the boundary block below after the mode file's gather/fetch finishes, before synthesis — not before dispatch:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # boundary: post-gather/fetch (Step5), pre-synthesis gate (compaction-contract.md §Lifecycle)
 IFS= read -r _CLEAN_ARGS < "${TMPDIR:-/tmp}/analyse-clean-args-${CSID}" 2>/dev/null || _CLEAN_ARGS=""
@@ -366,7 +366,7 @@ IFS= read -r _REPORT_FILE < "${TMPDIR:-/tmp}/analyse-report-file-${CSID}" 2>/dev
 IFS= read -r _REPLY_MODE < "${TMPDIR:-/tmp}/analyse-reply-mode-${CSID}" 2>/dev/null || _REPLY_MODE="false"
 _CACHE_DIR=.cache/gh  # literal python arg ending /gh: gh-write-guard asks, and blocks when a $var arg follows
 _PRESERVE="target=#${_CLEAN_ARGS}, cache-dir=${_CACHE_DIR}, report=${_REPORT_FILE}, reply-mode=${_REPLY_MODE}"
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel analyse-keep-items "oss:analyse" "synthesis (after gather/fetch)" "$_CACHE_DIR" "${_PRESERVE}" "final report (Step 6) or shepherd reply (Step 7)"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel analyse-keep-items "oss:analyse" "synthesis (after gather/fetch)" "$_CACHE_DIR" "${_PRESERVE}" "final report (Step 6) or shepherd reply (Step 7)"  # timeout: 5000
 ```
 
 ## Step 6: Final report — STOP CHECK
@@ -476,9 +476,9 @@ If `DRIFT=true`: append `[analysis refreshed — new activity since last report]
 **Health monitoring** (CLAUDE.md §6) — every spawn in this skill and its modes: agent spawns run in the background — spawn, end the turn, resume on the completion notification (shared rule: `rules/task-lifecycle.md` §After spawning); no filler call, no "waiting" line, no sleep, and never `ScheduleWakeup`, `ListAgents` or a `Monitor` loop. Create the watch directory before the first spawn (block above for the reply; mode files do the same for theirs) and in each spawn response write `<WATCH_DIR>/agent-watch-<batch>.tsv` with the Write tool — one row per agent, `<name><TAB><expected output path, or - for an envelope-only agent><TAB>1800`. At every wake-up run the block below once before reading agent output: `done` → consume; `timed_out`, or a notification that arrived without the deliverable → read `tail -100` of the expected path; if none, use `{"verdict":"timed_out"}`; surface with ⏱ now. Never silently omit, and a ⏱ never skips a user question.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "${TMPDIR:-/tmp}/oss-analyse-watch-${CSID}"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "${TMPDIR:-/tmp}/oss-analyse-watch-${CSID}"  # timeout: 5000
 ```
 
 End response with `## Confidence` block per CLAUDE.md — always **absolute last thing**.

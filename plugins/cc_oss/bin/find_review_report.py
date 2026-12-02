@@ -80,20 +80,29 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
-from _sentinel_io import write_private_text
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _sentinel_io import write_private_text  # noqa: E402
+from agent_watch import msys_to_native  # noqa: E402
+from mint_finding_ids import read_jsonl  # noqa: E402
+from next_run_dir import pr_run_dirs  # noqa: E402
 
 #: Label that prefixes the gate text in the one-line report summary.
 _GATE_PREFIX: Final = "Gate:"
 #: A recorded commit id can be an abbreviation, a full SHA-1 or a full SHA-256 id.
 _COMMIT_ID_PATTERN: Final = r"[0-9a-f]{64}|[0-9a-f]{7,40}"
-_SHA_RE: Final = re.compile(rf"@({_COMMIT_ID_PATTERN})(?!\w)")
+_FULL_COMMIT_ID_PATTERN: Final = r"[0-9a-f]{40}|[0-9a-f]{64}"
+FULL_COMMIT_ID_RE: Final = re.compile(_FULL_COMMIT_ID_PATTERN)
+_REJECT_HEAD_RE: Final = re.compile(rf"Gate: REJECT_[A-Z]+ @({_COMMIT_ID_PATTERN})")
 #: Matches review run directory names of the form ``run-<N>``.
 _RUN_RE: Final = re.compile(r"^run-(\d+)$")
 #: Accepts only digit-only PR numbers, guarding the path glob against injection.
@@ -110,12 +119,12 @@ _OUTCOME_VERDICT_RE: Final = re.compile(
 )
 #: A gate line resolve can act on (full match): PASS or BLOCK, or a ``REJECT_<GROUND>`` it re-checks against the PR
 #: head. Anything else (``Gate: REJECTED``, a lowercase ``reject_scope``) is an ambiguous verdict, never a pass.
-_ACTIONABLE_GATE_RE: Final = re.compile(r"Gate: (?:PASS|BLOCK)(?:\s+.*)?|Gate: REJECT_[A-Z]+(?:\s+.*)?")
+_ACTIONABLE_GATE_RE: Final = re.compile(r"Gate: (?P<verdict>PASS|BLOCK|REJECT_[A-Z]+)(?:\s+.*)?")
 #: A recorded commit id (full match): the abbreviated or full lowercase hex SHA a review run writes to ``head-sha.txt``,
 #: a full SHA-256 id included.
 COMMIT_ID_RE: Final = re.compile(_COMMIT_ID_PATTERN)
 #: Fields every ``findings.jsonl`` row must carry as non-empty text before ``oss:resolve`` can merge it into an action
-#: item. ``merge_action_items`` imports this list and ``finding_row_problem``, so the producer gate and the merge can
+#: item. ``merge_action_items`` imports this list and ``findings_problem``, so the producer gate and the merge can
 #: never disagree on what a mergeable row is.
 FINDING_FIELDS: Final = ("id", "section", "severity", "title", "change", "author")
 #: Severity words a ``findings.jsonl`` row may carry, compared after stripping and lower-casing exactly as the merge
@@ -171,7 +180,7 @@ def _legacy_report_for_pr(pr_number: str, base: Path, *, usable: bool = False) -
     Returns:
         The newest matching legacy report, or ``None`` when none names this PR.
     """
-    header = re.compile(rf"^PR: *#{re.escape(pr_number)}$")
+    header = re.compile(r"\s*PR\s*:\s*#([0-9]+)\s*")
     reports = sorted(base.glob(_LEGACY_REPORT_GLOB), key=lambda p: p.stat().st_mtime, reverse=True)
     for report in reports:
         try:
@@ -180,11 +189,11 @@ def _legacy_report_for_pr(pr_number: str, base: Path, *, usable: bool = False) -
             continue
         if not lines or lines[0].strip() != "---":
             continue
-        try:
-            end = next(index for index, line in enumerate(lines[1:], 1) if line.strip() == "---")
-        except StopIteration:
-            continue
-        if any(header.fullmatch(line) for line in lines[1:end]) and (not usable or _usable_publication(report)):
+        end = next((index for index, line in enumerate(lines[1:], 1) if line.strip() == "---"), len(lines))
+        names_pr = any(
+            (match := header.fullmatch(line)) and _canonical_pr_number(match[1]) == pr_number for line in lines[1:end]
+        )
+        if names_pr and (not usable or _usable_publication(report)):
             return report
     return None
 
@@ -213,13 +222,9 @@ def newest_report_for_pr(pr_number: str, root: Path | None = None) -> Path | Non
 
 
 def _pr_runs(base: Path, pr_number: str) -> list[Path]:
-    """Return allocated run directories in descending run number."""
+    """Return allocated runs across PR spellings in descending run number."""
     pr_dir = base / ".reports" / "review" / f"pr-{pr_number}"
-    return sorted(
-        (path for path in pr_dir.glob("run-*") if _RUN_RE.fullmatch(path.name) and path.is_dir()),
-        key=_run_sort_key,
-        reverse=True,
-    )
+    return sorted(pr_run_dirs(pr_dir, _RUN_RE), key=lambda path: (*_run_sort_key(path), path.parent.name), reverse=True)
 
 
 def _usable_publication(report: Path) -> bool:
@@ -233,7 +238,7 @@ def _review_reuse(pr_number: str, path_out: str) -> int:
     report = pending = None
     for run in _pr_runs(base, pr_number):
         candidate = run / "review-report.md"
-        if _usable_publication(candidate):
+        if _usable_publication(candidate) and _report_matches_pr(candidate, pr_number):
             report = candidate
             break
         if pending is None and (not candidate.is_file() or publication_state_problem(candidate)):
@@ -611,8 +616,8 @@ def finding_row_problem(finding: object, n: int) -> str | None:
     These are the row rules the merge applies before anything else, kept here so ``oss:review``'s producer gate refuses
     a row the merge would refuse, instead of delivering a report as finished that resolve then cannot merge: every
     ``FINDING_FIELDS`` entry is present as non-empty text, no field the merge reads has a JSON type it cannot use, and
-    the severity is one of ``FINDING_SEVERITIES`` once stripped and lower-cased. The merge's own rules on contract
-    version and validation status stay in the merge; ``findings_problem`` adds the cross-row id rule.
+    the severity is one of ``FINDING_SEVERITIES`` once stripped and lower-cased. ``findings_problem`` also checks
+    actionability and unique IDs.
 
     Args:
         finding: One parsed ``findings.jsonl`` row.
@@ -687,18 +692,29 @@ def _duplicate_id_problem(findings: list, positions: tuple[int, int]) -> str:
     )
 
 
-def findings_problem(
-    findings: list, row_problem: Callable[[object, int], str | None] = finding_row_problem
-) -> str | None:
+def _actionable_finding_problem(finding: object, n: int) -> str | None:
+    """Require mergeable fields and a confirmed finding when validation metadata is present."""
+    if problem := finding_row_problem(finding, n):
+        return problem
+    if "contract_version" in finding and (
+        type(finding["contract_version"]) is not int
+        or finding["contract_version"] != 1
+        or finding.get("validation_status") != "CONFIRMED"
+    ):
+        return f"finding {finding['id']} is not confirmed under a supported review contract — upgrade or revalidate the review"
+    if finding.get("validation_status", "CONFIRMED") != "CONFIRMED":
+        return f"finding {finding['id']} is an open concern, not an actionable finding"
+    return None
+
+
+def findings_problem(findings: list) -> str | None:
     """Name why a ``findings.jsonl`` row set cannot become ``oss:resolve`` action items, or return ``None``.
 
-    Applies ``row_problem`` to every row in order, then requires every id to be unique (``duplicate_finding_id``).
-    ``oss:review``'s producer gate and the merge's verdict re-check use the shared row rule; the merge passes its own,
-    which adds the contract and validation-status rules on top of it.
+    Checks each row's fields and actionability, then requires every ID to be unique. The producer gate, resolve's
+    report handoff, merge and verdict recheck all use this predicate.
 
     Args:
         findings: Parsed ``findings.jsonl`` rows.
-        row_problem: Per-row rule taking the row and its 1-based position.
 
     Returns:
         The first problem, naming the row or the two rows sharing an id, or ``None`` when the whole set is mergeable.
@@ -710,9 +726,9 @@ def findings_problem(
         >>> findings_problem([row, {**row, "id": "a-2"}]) is None
         True
     """
-    problem = next((problem for n, row in enumerate(findings, 1) if (problem := row_problem(row, n))), None)
-    if problem:
-        return problem
+    for n, row in enumerate(findings, 1):
+        if problem := _actionable_finding_problem(row, n):
+            return problem
     repeated = duplicate_finding_id(findings)
     return _duplicate_id_problem(findings, repeated) if repeated else None
 
@@ -751,17 +767,16 @@ def _check_envelope_header(data: object, fields: dict[str, str]) -> str:
 
 
 def _read_findings(report: Path) -> list:
-    """Parse the ``findings.jsonl`` beside a report, one value per non-blank line, exactly as written.
+    """Parse the bounded ``findings.jsonl`` beside a report with resolve's merge reader.
 
     Raises:
         OSError: the file cannot be read.
         ValueError: a line is not JSON.
     """
-    lines = report.with_name("findings.jsonl").read_text(encoding="utf-8").split("\n")
-    return [json.loads(line) for line in lines if line.strip()]
+    return read_jsonl(report.with_name("findings.jsonl"))
 
 
-def _validation_gate(report: Path, fields: dict[str, str], producer: bool = False) -> tuple[str, str]:
+def _validation_gate(report: Path, fields: dict[str, str], producer: bool, check_mergeability: bool) -> tuple[str, str]:
     """Validate the publication envelope before normalizing its legacy-incompatible gate prefix.
 
     Returns:
@@ -773,12 +788,12 @@ def _validation_gate(report: Path, fields: dict[str, str], producer: bool = Fals
         data = json.loads(report.with_name("review-validation.json").read_text(encoding="utf-8"))
         findings = _read_findings(report)
         gate = _check_envelope_header(data, fields)
-        current_producer = producer and fields.get("Rating scale") == _SCALE_V2
-        reviewed_revision = _read_reviewed_revision(
-            report, required=current_producer and not gate.startswith("REJECT_")
-        )
+        needs_head = fields["Rating scale"] == _SCALE_V2 and (not producer or not gate.startswith("REJECT_"))
+        reviewed_revision = _read_reviewed_revision(report, required=needs_head)
         _check_assessments(data)
         _check_candidates(data, findings, reviewed_revision)
+        if check_mergeability and (problem := findings_problem(findings)):
+            return "", f"findings.jsonl {problem}"
     except _GateRejected as exc:
         return "", str(exc)
     # RecursionError: a pathologically nested sidecar value is malformed input, never a traceback.
@@ -790,7 +805,7 @@ def _validation_gate(report: Path, fields: dict[str, str], producer: bool = Fals
 
 
 def _read_reviewed_revision(report: Path, *, required: bool = False) -> str:
-    """Read the frozen head and require a valid regular sidecar for a producer."""
+    """Read the frozen head and, when required, reject a missing or invalid sidecar."""
     head = report.with_name("head-sha.txt")
     if required and (head.is_symlink() or not head.is_file()):
         raise _GateRejected("head-sha.txt missing or is not a regular file")
@@ -851,12 +866,13 @@ def publication_state_problem(report: Path) -> str:
     return ""
 
 
-def gate_verdict(report: Path, *, producer: bool = False) -> tuple[str, str]:
+def gate_verdict(report: Path, *, producer: bool = False, check_mergeability: bool = False) -> tuple[str, str]:
     """Return the decision from a complete, unambiguous report header, or why there is none.
 
     Args:
         report: Path to a review report.
         producer: Inspect a staged report while the parent still owns the publication marker.
+        check_mergeability: Require mergeable rows from versioned reviews handed off to resolve.
 
     Returns:
         ``(gate line, "")`` for a usable publication, or ``("", reason)`` naming why it is missing or incomplete.
@@ -876,14 +892,13 @@ def gate_verdict(report: Path, *, producer: bool = False) -> tuple[str, str]:
     if fields is None:
         return "", "header missing, unterminated, duplicated, or lacks Title/PR/Gate/Outcome/Summary"
     if _is_versioned(fields):
-        return _validation_gate(report, fields, producer)
+        return _validation_gate(report, fields, producer, check_mergeability)
     outcome = _VERDICT_SYMBOL_RE.sub("", fields["Outcome"])
     if fields["Gate"].startswith("REJECT_"):
-        if not outcome.startswith("N/A"):
-            return "", "legacy REJECT_ gate requires Outcome N/A"
-    elif _OUTCOME_VERDICT_RE.match(outcome) is None:
-        return "", f"legacy Outcome {outcome!r} is not a verdict"
-    return f"{_GATE_PREFIX} {fields['Gate']}", ""
+        problem = "" if outcome.startswith("N/A") else "legacy REJECT_ gate requires Outcome N/A"
+    else:
+        problem = "" if _OUTCOME_VERDICT_RE.match(outcome) else f"legacy Outcome {outcome!r} is not a verdict"
+    return ("", problem) if problem else (f"{_GATE_PREFIX} {fields['Gate']}", "")
 
 
 def gate_line(report: Path) -> str:
@@ -901,11 +916,9 @@ def gate_line(report: Path) -> str:
 def _producer_problem(report: Path, fill_gaps: bool = False) -> str:
     """Name the first producer rule a publication that passed intake still breaks, or return an empty string.
 
-    Intake must keep reading archives, so it accepts a legacy header and checks rows only for the strict envelope rules.
-    The producer always writes the version-one contract, and resolve's merge needs more from every row than the envelope
-    rules ask, so ``oss:review`` holds its own fresh publication to both before delivering it. Evidence a rule reads
-    (the lineup record, a candidate's capability kind) is required, never skipped when absent; ``fill_gaps`` names the
-    one documented exemption, read from the run's own ``fill-gaps.json``.
+    The producer writes the current contract and verifies rows, coverage and verdict state before release. Intake
+    applies the merge rules when handing a versioned report to resolve. The ``fill_gaps`` exemption comes from the run's
+    own ``fill-gaps.json``.
     """
     try:
         fields = _parse_header_fields(report.read_text(encoding="utf-8").splitlines()) or {}
@@ -1328,7 +1341,9 @@ def _verdict_state_problem(
     )
 
 
-def publication_verdict(report: Path, producer: bool = False, fill_gaps: bool = False) -> tuple[str, str]:
+def publication_verdict(
+    report: Path, producer: bool = False, fill_gaps: bool = False, *, check_mergeability: bool = False
+) -> tuple[str, str]:
     """Return the gate decision for a report, with the producer's own rules applied on top when asked.
 
     Args:
@@ -1338,6 +1353,7 @@ def publication_verdict(report: Path, producer: bool = False, fill_gaps: bool = 
             publishes a rejection as finished work, so it keeps the reject route whatever its rows hold.
         fill_gaps: The publication is a fill-gaps run (``--fill-gaps``): it writes no lineup record, and candidates its
             ``fill-gaps.json`` carries verbatim may lack a capability kind. Ignored without ``producer``.
+        check_mergeability: A consumer will receive the report path and needs rows that the merge accepts.
 
     Returns:
         ``(gate line, "")`` when the report may be used, or ``("", reason)`` naming the first rule it breaks.
@@ -1347,10 +1363,11 @@ def publication_verdict(report: Path, producer: bool = False, fill_gaps: bool = 
         >>> publication_verdict(Path("no-such-dir/review-report.md"), producer=True)
         ('', 'report unreadable or absent')
     """
-    line, reason = gate_verdict(report, producer=producer)
+    line, reason = gate_verdict(report, producer=producer, check_mergeability=check_mergeability and not producer)
     # Same rejection test as _evaluate_gate: a row rule must not turn a consolidator-published rejection into an
     # incomplete-review-report, which the review would route to a row repair instead of its rejection handling.
-    if producer and _ACTIONABLE_GATE_RE.fullmatch(line) and "REJECT_" not in line:
+    gate = _ACTIONABLE_GATE_RE.fullmatch(line)
+    if producer and gate and not gate["verdict"].startswith("REJECT_"):
         problem = _producer_problem(report, fill_gaps)
         if problem:
             return "", problem
@@ -1724,7 +1741,8 @@ def _assess_versioned(report: Path, fields: dict[str, str], result: GapAssessmen
         return
     if (
         not isinstance(data, dict)
-        or data.get("contract_version") != 1
+        or type(data.get("contract_version")) is not int
+        or data["contract_version"] != 1
         or not _source_assessment(data)
         or not _scale_consistent(data)
     ):
@@ -1735,8 +1753,11 @@ def _assess_versioned(report: Path, fields: dict[str, str], result: GapAssessmen
     except _GateRejected as exc:
         result.add("envelope-header", GapSeverity.CRITICAL, "-", str(exc))
         gate = ""
-    head_file = report.with_name("head-sha.txt")
-    reviewed_revision = head_file.read_text(encoding="utf-8").strip() if head_file.exists() else ""
+    try:
+        reviewed_revision = _read_reviewed_revision(report, required=fields.get("Rating scale") == _SCALE_V2)
+    except _GateRejected as exc:
+        result.add("reviewed-head-invalid", GapSeverity.CRITICAL, "-", str(exc))
+        reviewed_revision = ""
     _assess_assessments(data, result)
     known, open_ids, confirmed = _assess_candidates(data, reviewed_revision, result)
     _assess_concerns(data, known, open_ids, result)
@@ -1817,21 +1838,24 @@ def _assess_accepted_findings(report: Path, line: str, result: GapAssessment) ->
 
 
 def reject_sha(line: str) -> str:
-    """Extract the commit SHA a rejection was recorded against.
+    """Extract the exact revision token from a rejection gate, including archived abbreviations.
 
     Args:
-        line: A ``Gate:`` line, e.g. ``Gate: REJECT_SCOPE @a1b2c3d``.
+        line: A normalized ``Gate:`` line.
 
     Returns:
-        The bare SHA, or an empty string when the line carries none.
+        The revision token, or an empty string when the line does not record one exactly.
 
     Examples:
+        >>> sha = "a" * 40
+        >>> reject_sha(f"Gate: REJECT_SCOPE @{sha}") == sha
+        True
         >>> reject_sha("Gate: REJECT_SCOPE @a1b2c3d4e5")
         'a1b2c3d4e5'
         >>> reject_sha("Gate: PASS")
         ''
     """
-    match = _SHA_RE.search(line)
+    match = _REJECT_HEAD_RE.fullmatch(line)
     return match.group(1) if match else ""
 
 
@@ -1919,25 +1943,26 @@ def _evaluate_gate(
     Returns:
         Exit code — 0 when resolve may proceed, 1 when the report boundary is blocked.
     """
-    line, reason = publication_verdict(report, producer, fill_gaps)
-    if _ACTIONABLE_GATE_RE.fullmatch(line) is None:
+    line, reason = publication_verdict(report, producer, fill_gaps, check_mergeability=bool(path_out))
+    gate = _ACTIONABLE_GATE_RE.fullmatch(line)
+    if gate is None:
         _write_path_out(path_out, None)
         _print_incomplete_report(report, reason or f"unrecognized gate line {line!r}")
         return 1
     if not _write_path_out(path_out, report):
         return 1
-    if "REJECT_" not in line:
+    if not gate["verdict"].startswith("REJECT_"):
         print(f"[gate] {line or 'no Gate: field'} ({report}) — no restriction")
         return 0
 
-    recorded = reject_sha(line)
-    current = current_head_sha(pr_number, timeout) if pr_number else ""
-    # `recorded` may be an abbreviated SHA while `current` is
-    # always the full head SHA from `gh pr view --json headRefOid` — a prefix match is required,
-    # never string equality (policy-sibling: review/SKILL.md's own reject-gate comment states the
-    # same rule). String equality would read every abbreviated recorded SHA as "head moved" even
-    # when it did not, failing the reject gate open.
-    if recorded and current and not current.startswith(recorded):
+    return _evaluate_rejection(line, report, pr_number, timeout)
+
+
+def _evaluate_rejection(line: str, report: Path, pr_number: str, timeout: int) -> int:
+    """Release a rejection only against a moved head for the verified PR."""
+    recorded = _bound_rejection_sha(line, report)
+    current = current_head_sha(pr_number, timeout) if pr_number and recorded else ""
+    if FULL_COMMIT_ID_RE.fullmatch(current) and current.strip("0") and current != recorded:
         print(
             f"⚠ PR #{pr_number} rejected ({line}), head moved {recorded}→{current} — state changed, proceeding. "
             f"Re-run /oss:review {pr_number} after to confirm the ground is gone."
@@ -1948,6 +1973,40 @@ def _evaluate_gate(
         f"resolve can't fix it. Address the ground, then /oss:review {pr_number} again."
     )
     return 1
+
+
+def _report_matches_pr(report: Path, pr_number: str) -> bool | None:
+    """Match the parsed header and allocated directory, leaving invalid headers to intake validation."""
+    try:
+        fields = _parse_header_fields(report.read_text(encoding="utf-8").splitlines())
+    except (OSError, ValueError):
+        return None
+    if fields is None:
+        return None
+    allocated = _allocated_pr(report)
+    try:
+        resolved = _allocated_pr(report.resolve())
+    except (OSError, ValueError, RuntimeError):
+        return False
+    header = fields["PR"]
+    return (
+        header.startswith("#")
+        and _canonical_pr_number(header[1:]) == pr_number
+        and allocated == resolved
+        and (not allocated or _canonical_pr_number(allocated) == pr_number)
+    )
+
+
+def _bound_rejection_sha(line: str, report: Path) -> str:
+    """Return a rejection's full commit ID only when it matches the run's reviewed revision."""
+    recorded = reject_sha(line)
+    if not FULL_COMMIT_ID_RE.fullmatch(recorded) or not recorded.strip("0"):
+        return ""
+    try:
+        reviewed = _read_reviewed_revision(report, required=True)
+    except _GateRejected:
+        return ""
+    return recorded if recorded == reviewed else ""
 
 
 def _nothing_to_gate(path_out: str, message: str) -> int:
@@ -1990,7 +2049,7 @@ def _allocated_release_run(report: Path) -> Path:
         sentinel = _release_artifact(temp / f"oss-review-run-dir-{session}").decode("utf-8").strip()
         if not sentinel:
             raise ValueError("empty run-dir sentinel")
-        run = Path(sentinel)
+        run = Path(msys_to_native(sentinel, os.name == "nt"))
         original = _release_artifact(run / "report-dir.txt").decode("utf-8").strip()
         if not original or Path(original).resolve() != report.parent.resolve():
             raise ValueError("selected report directory disagrees with the Step 2 run record")
@@ -2086,7 +2145,8 @@ def _publish_rejection(report: Path) -> int:
     if not _carry_allows_release(report, fill_gaps):
         return 1
     line, reason = gate_verdict(report, producer=True)
-    if not (_ACTIONABLE_GATE_RE.fullmatch(line) and "REJECT_" in line):
+    gate = _ACTIONABLE_GATE_RE.fullmatch(line)
+    if not gate or not gate["verdict"].startswith("REJECT_"):
         print(f"! BLOCKED — invalid terminal rejection: {reason or line}")
         return 1
     return _release_publication(report)
@@ -2107,8 +2167,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         description="Enforce the oss:review reject gate for a PR before oss:resolve starts.",
     )
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--pr", default="", help="PR number (empty or 'n/a' skips the check).")
+    source.add_argument("--pr", default="", help="PR number required in PR modes.")
     source.add_argument("--report", type=Path, help="Validate the selected report-only input before consuming it.")
+    parser.add_argument("--mode", default="pr", help="Parsed resolve mode (pr, pr+report, report or comment-dispatch).")
     parser.add_argument("--timeout", type=int, default=6, help="Max subprocess wait in seconds (default: 6).")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
@@ -2191,32 +2252,43 @@ def main(argv: list[str] | None = None) -> int:
     """
     args = _parse_args(argv)
 
-    # Both streams carry gate verdicts and report paths that shell consumers decode as UTF-8; a Windows
-    # console code page would otherwise encode "—" or a non-ASCII path as bytes no consumer can read.
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
+    if args.report is not None:
+        return _run_report_command(args.report, args, "")
+    return _run_pr_command(args)
 
-    pr_number = args.pr.strip()
-    if args.report is None and (not pr_number or pr_number == "n/a"):
+
+def _run_pr_command(args: argparse.Namespace) -> int:
+    """Validate PR identity before looking up a review or declaring the gate inapplicable."""
+    mode = args.mode.strip()
+    if mode in {"report", "comment-dispatch"}:
         return _nothing_to_gate(args.path_out, "[gate] no PR number — reject-gate check skipped")
-
-    if args.report is None and not _PR_NUMBER_RE.fullmatch(pr_number):
+    pr_number = _canonical_pr_number(args.pr.strip())
+    if not pr_number or mode not in {"pr", "pr+report"}:
         _write_path_out(args.path_out, None)
-        print(f"find_review_report: --pr must be digits only, got {pr_number!r}", file=sys.stderr)
+        print("! BLOCKED — PR identity unavailable")
+        if not pr_number:
+            print(f"find_review_report: --pr must be digits only, got {args.pr!r}", file=sys.stderr)
         return 1
-
     if args.reuse:
         return _review_reuse(pr_number, args.path_out)
-    report = args.report if args.report is not None else newest_report_for_pr(pr_number)
+    report = newest_report_for_pr(pr_number)
     if report is None:
         return _nothing_to_gate(args.path_out, f"[gate] no review report names PR #{pr_number} — no restriction")
 
     return _run_report_command(report, args, pr_number)
 
 
+def _canonical_pr_number(value: str) -> str:
+    """Return one spelling of an ASCII digit-only PR number or an empty string."""
+    return (value.lstrip("0") or "0") if _PR_NUMBER_RE.fullmatch(value) else ""
+
+
 def _run_report_command(report: Path, args: argparse.Namespace, pr_number: str) -> int:
     """Run the selected review operation on the resolved input report path."""
+    if pr_number and _report_matches_pr(report, pr_number) is False:
+        _write_path_out(args.path_out, None)
+        print(f"! BLOCKED — PR identity mismatch for PR #{pr_number} ({report})")
+        return 1
     if args.report_action:
         return args.report_action(report)
     if args.publish:
@@ -2231,7 +2303,7 @@ def _run_report_command(report: Path, args: argparse.Namespace, pr_number: str) 
 def _head_moved(report: Path, pr_number: str, timeout: int) -> bool | None:
     """Tell whether the PR head moved past the revision the review run recorded.
 
-    A prefix match, as in the reject gate: ``head-sha.txt`` may hold an abbreviated SHA while ``gh`` returns the full
+    Gap assessment accepts a prefix match: ``head-sha.txt`` may hold an abbreviated SHA while ``gh`` returns the full
     one. ``gh`` is called only when both a recorded commit id and a PR number are known.
 
     Args:
@@ -2284,4 +2356,7 @@ def _print_assessment(report: Path, path_out: str, pr_number: str = "", timeout:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

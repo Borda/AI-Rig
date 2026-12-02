@@ -30,7 +30,7 @@
 
 <!-- Change: code / test / docs / config / ci / style / refactor / perf / architecture -->
 
-<!-- Commit: short SHA or "—" when COMMIT_MODE=stage -->
+<!-- Commit: short SHA for verified item commits. For QA_POLICY=stage, use "—" for local items and exclude them from the item commit count. Count distinct verified item commit SHAs. Report a pushed merge commit separately. -->
 
 | # | Type | Change | Status | Resolution | Commit |
 | -- | -- | -- | -- | -- | -- |
@@ -104,6 +104,8 @@
 
 > Only when Step 11 printed a `REMOTE_STATE` other than `n/a`. Describe what the branch holds (`unchanged`, `pushed-externally`, `diverged`, `moved`, `absent`, `unknown`); never call it a safety problem and never name who moved it.
 
+> If `QA_POLICY=stage` and the suite ran on local edits while the merge commit was pushed, identify the tested local candidate and the pushed merge separately.
+
 ### GitHub writes for you
 
 | # | Item | Write |
@@ -130,7 +132,7 @@
 
 ## Confidence
 
-<!-- format per quality-gates.md: Score 0.N, Gaps bullets, Refinements N passes (omit if 0); Step 9 DOCS_ONLY=true adds `- (-0.00) full test suite not run — documentation-only change` -->
+<!-- format per quality-gates.md: Score 0.N, Gaps bullets, Refinements N passes (omit if 0); a recorded documentation-only suite skip adds `- (-0.00) full test suite not run — documentation-only change` -->
 
 **Score**: 0.NN — [high ≥0.9 | moderate 0.85–0.9 | low \<0.85 ⚠]
 

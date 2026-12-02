@@ -119,7 +119,7 @@ class TestCommandValidation:
         ``eval`` of a sentinel value.
         """
         source = (Path(__file__).parents[2] / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
-        runner = 'python "$PLUGIN_ROOT/bin/dev_run_tests.py"'
+        runner = 'python -I "$PLUGIN_ROOT/bin/dev_run_tests.py"'
         assert ('eval "$PYTEST_CMD' in source, 'eval "$TEST_CMD' in source, f"{runner} pytest" in source) == (
             False,
             False,

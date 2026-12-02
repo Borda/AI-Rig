@@ -48,7 +48,12 @@ import sys
 from pathlib import Path
 from typing import Final
 
-from resolve_group_replay import ABSORBED_RECORD, CommitReceipt, ReplayError
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from resolve_group_replay import ABSORBED_RECORD, CommitReceipt, ReplayError  # noqa: E402
 
 #: challenge-log ``resolution=`` value → verdict reported back to the review.
 VERDICT_BY_RESOLUTION: Final = {
@@ -282,7 +287,6 @@ def build_records(
 
 def main(argv: list[str] | None = None) -> int:
     """Append this resolve run's per-finding outcomes to the review directory's resolution ledger."""
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]  # the summary line carries an arrow
     parser = argparse.ArgumentParser(description="Append oss:resolve outcomes to the review's resolution.jsonl.")
     parser.add_argument("--impl-dir", required=True, help="resolve $IMPL_DIR holding the run's records")
     purpose = parser.add_mutually_exclusive_group(required=True)
@@ -328,4 +332,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

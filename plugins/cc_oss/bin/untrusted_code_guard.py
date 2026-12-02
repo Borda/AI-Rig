@@ -104,7 +104,6 @@ import json
 import os
 import posixpath
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -113,6 +112,12 @@ import tokenize
 from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath
 from typing import cast
+
+# The shared declaration reader ships beside this file; ``python -I`` leaves the script directory off ``sys.path``.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import _env_plan as env_plan
 
 SCHEMA = 2
 #: A file larger than this is listed but not read; a changed code file left unread is itself a finding.
@@ -362,12 +367,20 @@ def _tree_entries(repo: str, sha: str) -> dict[str, tuple[str, str]]:
     return out
 
 
-def _blob(repo: str, sha: str, path: str) -> bytes | None:
-    """Return the file bytes at ``sha``, or ``None`` when it does not exist there (or is a submodule)."""
+def _blob(repo: str, sha: str, path: str, *, present: bool = False) -> bytes | None:
+    """Return committed bytes or confirm absence from the tree after a failed Git read."""
     try:
         return _git(repo, "cat-file", "blob", f"{sha}:{path}")
-    except GuardError:
-        return None
+    except GuardError as error:
+        detail = f"git-blob-read-failed:{path}: {error}"
+        if not present:
+            try:
+                entry = _git(repo, "ls-tree", "-z", "--full-tree", sha, "--", f":(literal){path}")
+            except GuardError as lookup_error:
+                raise GuardError(f"{detail}; could not confirm absence: {lookup_error}") from lookup_error
+            if not entry:
+                return None
+        raise GuardError(detail) from error
 
 
 def _blob_sha(data: bytes) -> str:
@@ -396,8 +409,9 @@ def is_surface(path: str) -> bool:
 
 
 def _excerpt(line: str) -> str:
-    """Shorten a matched line and drop control characters so a finding is safe to print."""
-    text = "".join(ch if ch.isprintable() else " " for ch in line.strip())
+    """Redact URL credentials and strip control characters before shortening a finding."""
+    redacted = env_plan.redact_credentials(line)
+    text = "".join(ch if ch.isprintable() else " " for ch in redacted.strip())
     return text[:_EXCERPT_CHARS]
 
 
@@ -491,9 +505,12 @@ def _scan_text(path: str, text: str) -> list[dict[str, object]]:
 
 def _read_candidate(repo: str, head: str, path: str) -> tuple[bytes | None, str]:
     """Read one file at the head; the second value names why it was left unread (empty when it was read)."""
-    data = _blob(repo, head, path)
+    try:
+        data = _blob(repo, head, path, present=True)
+    except GuardError as error:
+        return None, env_plan.redact_credentials(str(error))
     if data is None:
-        return None, "unreadable or submodule"
+        return None, "unreadable"
     if len(data) > MAX_FILE_BYTES:
         return None, f"larger than {MAX_FILE_BYTES // 1024} KiB"
     if b"\0" in data[:8192]:
@@ -552,7 +569,10 @@ def _scan_files(
             findings.append(
                 _finding("agent_instruction_change", "high", path, "changes a file an agent host loads as instructions")
             )
-        data, why = (None, "symlink") if mode == "120000" else _read_candidate(repo, head, path)
+        if mode in {"120000", "160000"}:
+            data, why = None, "symlink" if mode == "120000" else "submodule"
+        else:
+            data, why = _read_candidate(repo, head, path)
         extra = _structural(path, mode, why)
         if extra:
             findings.append(extra)
@@ -568,27 +588,11 @@ def _scan_files(
 
 _REQ_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 _DIRECT_REF = re.compile(r"@|(?:git|hg|svn|bzr)\+|://|^\s*(?:\.{1,2}/|/|file:)", re.IGNORECASE)
-#: Options pip reads from a requirements file, by canonical long spelling: the class this guard gives each and whether
-#: it takes a value. ``route`` sends names to another index or source (or trusts another host), ``include`` reads
-#: another file, ``editable`` names a local or direct project, ``neutral`` only picks wheels, pre-releases or hashes.
-#: The table mirrors pip's own requirements-file option set, so a prefix that is unique here is unique for pip too.
-_REQUIREMENTS_OPTIONS: dict[str, tuple[str, bool]] = {
-    "--index-url": ("route", True), "--pypi-url": ("route", True), "--extra-index-url": ("route", True),
-    "--find-links": ("route", True), "--trusted-host": ("route", True), "--no-index": ("route", False),
-    "--requirement": ("include", True), "--constraint": ("include", True), "--editable": ("editable", True),
-    "--no-binary": ("neutral", True), "--only-binary": ("neutral", True), "--prefer-binary": ("neutral", False),
-    "--require-hashes": ("neutral", False), "--no-require-hashes": ("neutral", False), "--pre": ("neutral", False),
-    "--all-releases": ("neutral", True), "--only-final": ("neutral", True), "--use-feature": ("neutral", True),
-    "--hash": ("neutral", True), "--config-settings": ("neutral", True), "--global-option": ("neutral", True),
-}  # fmt: skip
-#: Short spellings pip accepts in a requirements file; every one takes a value, attached (``-iURL``) or separate.
-_REQUIREMENTS_SHORT_OPTIONS = {
-    "-i": "--index-url", "-f": "--find-links", "-r": "--requirement", "-c": "--constraint", "-e": "--editable",
-    "-C": "--config-settings",
-}  # fmt: skip
+#: Options pip reads from a requirements file, by canonical long spelling, with their class and whether each takes a
+#: value; owned by the shared declaration reader so every provisioner classifies an option the same way.
+_REQUIREMENTS_OPTIONS = env_plan.REQUIREMENTS_OPTIONS
 #: A comment as pip strips it: ``#`` at the line start or after whitespace (a URL fragment keeps its ``#``).
 _REQUIREMENTS_COMMENT = re.compile(r"(^|\s+)#.*$")
-_REQUIREMENTS_ENCODING = re.compile(r"coding[:=][ \t]*([-\w.]+)", re.ASCII)
 _REQUIREMENTS_VARIABLE = re.compile(r"\$\{[A-Z0-9_]+\}")
 _DependencyDeclaration = tuple[str, str, bool]
 
@@ -603,35 +607,7 @@ def requirements_logical_lines(text: str) -> list[str]:
         >>> requirements_logical_lines("requests==2.32.3 \\\n    --hash=sha256:aa\n# note\nidna==3.7  # pinned\n")
         ['requests==2.32.3     --hash=sha256:aa', 'idna==3.7']
     """
-    lines: list[str] = []
-    pending = ""
-    for raw in text.removeprefix("\ufeff").splitlines():
-        comment = _REQUIREMENTS_COMMENT.match(raw)
-        if raw.endswith("\\") and not comment:
-            pending += raw.strip("\\")
-            continue
-        line = _REQUIREMENTS_COMMENT.sub("", pending + (" " if comment else "") + raw).strip()
-        pending = ""
-        if line:
-            lines.append(line)
-    tail = _REQUIREMENTS_COMMENT.sub("", pending).strip()
-    return lines + ([tail] if tail else [])
-
-
-def _canonical_requirements_option(token: str) -> tuple[str, str | None]:
-    """Return a token's canonical option and its attached value (``None`` when the value is the next token).
-
-    A long option resolves by exact name or, as Python's option parser does, by a prefix that names one option; an
-    unknown or ambiguous one is returned unchanged.
-    """
-    if token.startswith("--"):
-        name, equals, value = token.partition("=")
-        if name not in _REQUIREMENTS_OPTIONS:
-            matches = [option for option in _REQUIREMENTS_OPTIONS if option.startswith(name)]
-            name = matches[0] if len(matches) == 1 and len(name) > 2 else name
-        return name, (value if equals else None)
-    short = _REQUIREMENTS_SHORT_OPTIONS.get(token[:2])
-    return (short, token[2:] or None) if short else (token, None)
+    return env_plan.logical_lines(text)
 
 
 def requirements_line_options(line: str) -> list[tuple[str, str, str]]:
@@ -653,23 +629,7 @@ def requirements_line_options(line: str) -> list[tuple[str, str, str]]:
         >>> requirements_line_options("--frobnicate")
         [('--frobnicate', 'route', '')]
     """
-    try:
-        tokens = shlex.split(line)
-    except ValueError:
-        return [("", "route", "")]
-    options: list[tuple[str, str, str]] = []
-    index = 0
-    while index < len(tokens):
-        token = tokens[index]
-        index += 1
-        if not token.startswith("-"):
-            continue  # a stray value; its option, if any, was already classified
-        option, value = _canonical_requirements_option(token)
-        kind, takes_value = _REQUIREMENTS_OPTIONS.get(option, ("route", False))
-        if takes_value and value is None and index < len(tokens):
-            value, index = tokens[index], index + 1
-        options.append((option, kind, value or ""))
-    return options
+    return env_plan.line_options(line)
 
 
 def requirements_line_kinds(line: str) -> set[str]:
@@ -698,12 +658,12 @@ def requirement_part(line: str) -> str:
         >>> requirement_part("numpy>=1.21; python_version >= '3.10'")
         "numpy>=1.21; python_version >= '3.10'"
     """
-    return re.split(r"\s+(?=-)", line, maxsplit=1)[0].strip()
+    return env_plan.requirement_part(line)
 
 
 def _norm(name: str) -> str:
     """Normalize a distribution name the way PEP 503 does, so ``Foo_Bar`` and ``foo-bar`` compare equal."""
-    return re.sub(r"[-_.]+", "-", name).lower()
+    return env_plan.normalize_name(name)
 
 
 def _requirement(line: str) -> tuple[str, str, bool] | None:
@@ -725,10 +685,8 @@ def _named_requirement(line: str) -> _DependencyDeclaration | None:
         return None
     _, rest, _ = req
     if rest and not rest.startswith(("[", "(", ";", "@", "<", ">", "=", "!", "~")):
-        return None
-    if line.lower().endswith((".whl", ".zip", ".tar", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz")) and (
-        not rest or rest[0] not in "([@<>=!~"
-    ):
+        return None  # trailing name characters after the name are never read as that name
+    if "@" not in rest.partition(";")[0] and env_plan.is_archive_requirement(_REQUIREMENTS_COMMENT.sub("", line)):
         return None
     return req
 
@@ -758,16 +716,14 @@ def _retained_declarations(declarations: Iterable[_DependencyDeclaration]) -> di
     return deps
 
 
-def _requirements_file(text: str) -> tuple[list[_DependencyDeclaration], list[str]]:
-    """Read all requirement lines and relevant option lines in a requirements file.
+def _parse_requirements_text(text: str) -> tuple[list[_DependencyDeclaration], list[str]]:
+    """Read requirement declarations and relevant options from decoded requirements text.
 
     Lines are read as pip reads them (continuations joined, per-requirement options dropped). An option line marks its
     routing, include or editable classes; an option this guard does not model counts as routing.
     """
     declarations: list[_DependencyDeclaration] = []
     marks: list[str] = []
-    if not _requirements_utf8(text):
-        return [], ["unmodeled requirements input"]
     for line in requirements_logical_lines(text):
         if _REQUIREMENTS_VARIABLE.search(line):
             marks.append(f"unmodeled requirements input: {line}")
@@ -789,23 +745,30 @@ def _requirements_file(text: str) -> tuple[list[_DependencyDeclaration], list[st
     return declarations, marks
 
 
+def _decode_requirements(source: bytes | str) -> str | None:
+    """Decode original file bytes, accepting a UTF-8 string for callers with literal input."""
+    data = source.encode("utf-8", "surrogatepass") if isinstance(source, str) else source
+    return env_plan.decode_requirements(data)
+
+
+def _requirements_file(source: bytes | str) -> tuple[list[_DependencyDeclaration], list[str]]:
+    """Read requirement lines and report unsupported encodings as unmodeled input."""
+    text = _decode_requirements(source)
+    return ([], ["unmodeled requirements input"]) if text is None else _parse_requirements_text(text)
+
+
 def _requirements_utf8(text: str) -> bool:
-    """Refuse a file that pip might interpret using a different encoding."""
-    headers = text.removeprefix("\ufeff").split("\n", 2)[:2]
-    return "\0" not in text and all(
-        match[1].lower().replace("_", "-") in {"utf-8", "utf8"}
-        for line in headers
-        if line.lstrip().startswith("#") and (match := _REQUIREMENTS_ENCODING.search(line))
-    )
+    """Check standalone text for an encoding pip would interpret differently."""
+    return _decode_requirements(text) is not None
 
 
-def _read_requirements_txt(text: str) -> tuple[list[_DependencyDeclaration], set[str]]:
+def _read_requirements_txt(text: bytes | str) -> tuple[list[_DependencyDeclaration], set[str]]:
     """Read requirements and distinct routing marks for callers that only need their presence."""
     declarations, marks = _requirements_file(text)
     return declarations, set(marks)
 
 
-def _from_requirements_txt(text: str) -> tuple[dict[str, tuple[str, bool]], set[str]]:
+def _from_requirements_txt(text: bytes | str) -> tuple[dict[str, tuple[str, bool]], set[str]]:
     """Return retained requirements and option marks from a requirements file."""
     declarations, marks = _read_requirements_txt(text)
     return _retained_declarations(declarations), marks
@@ -1096,8 +1059,19 @@ def is_requirements_file(path: str) -> bool:
     return name.endswith((".txt", ".in")) and (name.startswith("requirements") or "requirements" in parts[:-1])
 
 
-def _read_dependency_file(path: str, text: str) -> tuple[list[_DependencyDeclaration], _RoutingMarks, bool]:
+def _read_dependency_file(path: str, source: bytes | str) -> tuple[list[_DependencyDeclaration], _RoutingMarks, bool]:
     """Read every declaration and option mark before reducing specs to one per name."""
+    if is_requirements_file(path):
+        decoded = _decode_requirements(source)
+        if decoded is None:
+            return [], {("unmodeled requirements input", "")}, False
+        declarations, marks = _parse_requirements_text(decoded)
+        fingerprint = _routing_fingerprint(marks)
+        return declarations, {(requirement_routing_label(mark), fingerprint) for mark in marks}, True
+    try:
+        text = source.decode("utf-8-sig") if isinstance(source, bytes) else source
+    except UnicodeDecodeError:
+        return [], {("unparsed", "")}, False
     name = PurePosixPath(path).name.lower()
     if name == "pyproject.toml":
         got = _read_pyproject(text)
@@ -1110,20 +1084,10 @@ def _read_dependency_file(path: str, text: str) -> tuple[list[_DependencyDeclara
     if name in _INSTALLER_CONFIGS or name == ".npmrc" or path.lower() in _UNMODELED_ROOT_CONFIGS:
         marks, parsed = _installer_config_routing(name, text)
         return [], marks, parsed
-    if is_requirements_file(path):
-        declarations, marks = _requirements_file(text)
-        fingerprint = _routing_fingerprint(marks)
-        return declarations, {(requirement_routing_label(mark), fingerprint) for mark in marks}, True
     return [], set(), True
 
 
-def _parse_dependency_file(path: str, text: str) -> tuple[dict[str, tuple[str, bool]], _RoutingMarks, bool]:
-    """Return the retained dependencies, marks and parser availability for one file."""
-    declarations, marks, parsed = _read_dependency_file(path, text)
-    return _retained_declarations(declarations), marks, parsed
-
-
-def _direct_specs_in_file(path: str, text: str) -> dict[str, set[str]]:
+def _direct_specs_in_file(path: str, text: bytes | str) -> dict[str, set[str]]:
     r"""Return every distinct direct spec declared for each name in one file.
 
     Examples:
@@ -1181,23 +1145,31 @@ def _dependency_ecosystem(path: str) -> str:
 
 
 def _collect(
-    repo: str, sha: str | None, paths: Sequence[str]
+    repo: str,
+    sha: str | None,
+    paths: Sequence[str],
+    *,
+    direct: dict[tuple[str, str], set[str]] | None = None,
 ) -> tuple[dict[tuple[str, str], tuple[str, bool]], set[tuple[str, str, str]], list[str]]:
-    """Merge declarations by ecosystem and name, and scope routing fingerprints to their manifest paths."""
+    """Read each present manifest once and retain requested direct specs alongside declarations and routing marks."""
     deps: dict[tuple[str, str], tuple[str, bool]] = {}
     marks: set[tuple[str, str, str]] = set()
     unparsed: list[str] = []
-    for path in paths if sha else []:
-        data = _blob(repo, sha, path)
-        if data is None:
-            continue
+    if sha is None:
+        return deps, marks, unparsed
+    for path in paths:
         try:
-            got, over, parsed = _parse_dependency_file(path, data.decode("utf-8-sig"))
-        except UnicodeDecodeError:
-            got, over, parsed = {}, {("unparsed", "")}, False
-        for name, declared in got.items():
+            data = _blob(repo, sha, path, present=True)
+        except GuardError:
+            marks.add((path, "git-blob-read-failed", ""))
+            unparsed.append(path)
+            continue
+        declarations, over, parsed = _read_dependency_file(path, data or b"")
+        for name, spec, is_direct in declarations:
             key = (_dependency_ecosystem(path), name)
-            deps[key] = _preferred_declaration(deps.get(key), declared)
+            deps[key] = _preferred_declaration(deps.get(key), (spec, is_direct))
+            if direct is not None and is_direct:
+                direct.setdefault(key, set()).add(spec)
         marks.update((path, label, fingerprint) for label, fingerprint in over)
         if not parsed:
             unparsed.append(path)
@@ -1211,7 +1183,7 @@ def _direct_declarations(repo: str, sha: str | None, paths: Sequence[str]) -> di
         data = _blob(repo, sha, path)
         if data is None:
             continue
-        for name, specs in _direct_specs_in_file(path, data.decode("utf-8-sig", "replace")).items():
+        for name, specs in _direct_specs_in_file(path, data).items():
             direct.setdefault((_dependency_ecosystem(path), name), set()).update(specs)
     return direct
 
@@ -1236,9 +1208,10 @@ def _included_requirements(repo: str, sha: str, roots: Sequence[str]) -> set[str
             continue
         seen.add(path)
         data = _blob(repo, sha, path)
-        if not data:
+        text = env_plan.decode_requirements(data) if data else None
+        if text is None:
             continue
-        for target in _requirement_includes(path, data.decode("utf-8-sig", "replace")):
+        for target in _requirement_includes(path, text):
             included.add(target)
             pending.append(target)
     return included
@@ -1329,23 +1302,33 @@ def _dependency_report(
     repo: str, base: str | None, head: str, tree: Sequence[str], changed: dict[str, str]
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
     """Compare declared dependencies between the base and the head and report what the contribution introduces."""
-    paths = set(tree) | (_tree_entries(repo, base).keys() if base else set())
+    head_paths = set(tree)
+    base_paths = set(_tree_entries(repo, base)) if base else set()
+    paths = head_paths | base_paths
     files = sorted(p for p in paths if is_dependency_manifest(p) and PurePosixPath(p).name.lower() not in LOCKFILES)
-    head_deps, head_marks, unparsed = _collect(repo, head, files)
-    base_deps, base_marks, _ = _collect(repo, base, files)
+    base_direct: dict[tuple[str, str], set[str]] = {}
+    head_direct: dict[tuple[str, str], set[str]] = {}
+    head_deps, head_marks, unparsed = _collect(repo, head, [p for p in files if p in head_paths], direct=head_direct)
+    base_deps, base_marks, _ = _collect(repo, base, [p for p in files if p in base_paths], direct=base_direct)
+    read_failed = {path for path, label, _ in head_marks | base_marks if label == "git-blob-read-failed"}
+    unparsed = sorted(set(unparsed) | read_failed)
     findings = [
-        _finding("dependency_unparsed", "medium", p, "could not parse dependency manifest: changes not compared")
+        _finding(
+            "dependency_unparsed",
+            "medium",
+            p,
+            "git-blob-read-failed: dependency manifest changes not compared"
+            if p in read_failed
+            else "could not parse dependency manifest: changes not compared",
+        )
         for p in unparsed
     ]
     added_keys = head_deps.keys() - base_deps.keys()
     added = sorted({name for _, name in added_keys})
-    base_direct = _direct_declarations(repo, base, files)
-    direct_keys = {
-        key for key, specs in _direct_declarations(repo, head, files).items() if specs - base_direct.get(key, set())
-    }
+    direct_keys = {key for key, specs in head_direct.items() if specs - base_direct.get(key, set())}
     direct = sorted({name for _, name in direct_keys})
     removed_routes = {route for route in base_marks - head_marks if is_requirements_file(route[0])}
-    new_routes = (head_marks - base_marks) | removed_routes
+    new_routes = {mark for mark in (head_marks - base_marks) | removed_routes if mark[1] != "git-blob-read-failed"}
     new_marks = sorted({label for _, label, _ in new_routes})
     includes = [m for m in new_marks if m.startswith("include: ")]
     overrides = [m for m in new_marks if m not in includes]
@@ -1358,7 +1341,7 @@ def _dependency_report(
         for n in direct
     ]
     changed_includes = (
-        _changed_includes(repo, base, head, files)
+        _changed_includes(repo, base, head, [path for path in files if path not in read_failed])
         if base and any(label.startswith("include: ") for _, label, _ in head_marks | base_marks)
         else set()
     )
@@ -1547,11 +1530,23 @@ def build_report(
     entries = _tree_entries(repo, head)
     tree = list(entries)
     changed = {p: "A" for p in tree} if base is None else _changed_paths(repo, base, head)
-    surface = {p: _sha256(_blob(repo, head, p) or b"") for p in tree if is_surface(p)}
     findings, skipped, scanned = _scan_files(repo, base, head, changed, entries)
     deps, dep_findings = _dependency_report(repo, base, head, tree, changed)
+    unparsed = set(cast("list[str]", deps["unparsed"]))
+    surface: dict[str, str] = {}
+    for path in tree:
+        if not is_surface(path):
+            continue
+        try:
+            data = _blob(repo, head, path, present=True) if entries[path][0] != "160000" else None
+        except GuardError as error:
+            data = None
+            if path not in unparsed:
+                findings.append(_finding("structural", "medium", path, str(error)))
+        surface[path] = _sha256(data or b"")
     bound_findings, bound_hashes = _bound_findings(bound)
-    ranked = _rank(findings + dep_findings + _lifecycle_findings(repo, base, head, tree) + bound_findings)
+    lifecycle = _lifecycle_findings(repo, base, head, [path for path in tree if path not in unparsed])
+    ranked = _rank(findings + dep_findings + lifecycle + bound_findings)
     body: dict[str, object] = {
         "schema": SCHEMA,
         "head": head,
@@ -2243,9 +2238,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(report["prompt_summary"] if args.text else json.dumps(report, indent=2))
         return 0
     except GuardError as exc:
-        print(f"untrusted-guard: {exc}", file=sys.stderr)
+        print(f"untrusted-guard: {env_plan.redact_credentials(str(exc))}", file=sys.stderr)
         return exc.code
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors=_stream.errors, newline="\n")
     sys.exit(main())

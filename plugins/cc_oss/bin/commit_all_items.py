@@ -28,8 +28,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from shutil import which
 
-from commit_action_item import _sanitize_field
-from resolve_commit_hooks import commit_with_hooks
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from commit_action_item import _sanitize_field  # noqa: E402
+from resolve_commit_hooks import commit_with_hooks  # noqa: E402
 
 #: Seconds allowed for the cheap ``git diff --cached`` staged check.
 _PLUMBING_TIMEOUT = 30
@@ -193,7 +198,6 @@ def main(argv: list[str] | None = None) -> int:
     Examples:
         No doctest — requires subprocess; covered by pytest with monkeypatch.
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     args = list(sys.argv[1:] if argv is None else argv)
 
     # Honour only ``-h/--help`` via argparse; every other token flows through the manual
@@ -240,4 +244,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

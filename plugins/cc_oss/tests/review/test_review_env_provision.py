@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import site
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,25 @@ def _can_symlink() -> bool:
 
 
 requires_symlinks = pytest.mark.skipif(not _can_symlink(), reason="symbolic links not permitted on this host")
+
+
+def test_pip_probe_refuses_review_tree_site_packages(tmp_path: Path) -> None:
+    """Refuse the review tree's inert pip package through OSS's real probe."""
+    checkout = tmp_path / "checkout"
+    prefix = checkout / "active"
+    package = Path(site.getsitepackages([str(prefix)])[0]) / "pip"
+    (package / "_internal").mkdir(parents=True)
+    (package / "__init__.py").touch()
+    (package / "_internal" / "__init__.py").touch()
+    (package / "_internal" / "configuration.py").write_text(
+        "def get_configuration_files(): return {}\n", encoding="utf-8"
+    )
+
+    with pytest.raises(subprocess.CalledProcessError) as raised:
+        rep._pip_config_files(sys.executable, prefix, dict(os.environ), checkout)
+
+    assert raised.value.returncode != 0
+    assert b"pip configuration discovery would load code from the reviewed tree" in raised.value.stderr
 
 
 @pytest.fixture(autouse=True)
@@ -246,6 +266,29 @@ class TestIndexRouting:
         repo, base, head = _repo(tmp_path, files, {})
         plan = _plan(repo, base, head)
         assert (set(plan.install), set(_gated(plan))) == (set(), {_PRIVATE_NAME, _PUBLIC_NAME})
+
+    @pytest.mark.parametrize("path", ["requirements.txt", "pins.txt"])
+    def test_requirements_utf8_bom_wins_over_encoding_cookie(self, tmp_path: Path, path: str) -> None:
+        """Plan a requirement from BOM-prefixed UTF-8 despite a contradictory cookie."""
+        files = {"requirements.txt": "-r pins.txt\n", path: "\ufeff# coding: latin-1\ndemo==1\n"}
+        repo, base, head = _repo(tmp_path, files, {})
+
+        plan = _plan(repo, base, head)
+
+        assert {name: item.texts for name, item in plan.install.items()} == {"demo": ["demo==1"]}
+
+    def test_requirements_include_refuses_alternate_encoding_without_bom(self, tmp_path: Path) -> None:
+        """Apply requirements decoding to an include with an arbitrary filename."""
+        files = {
+            "requirements.txt": "demo==1\n-r pins.txt\n",
+            "pins.txt": "# coding: latin-1\nother==2\n",
+        }
+        repo, base, head = _repo(tmp_path, files, {})
+
+        plan = _plan(repo, base, head)
+
+        assert not plan.install
+        assert set(_gated(plan)) == {"demo"}
 
     def test_requirements_comment_ends_continuation_without_changing_the_name(self, tmp_path: Path) -> None:
         """A continued requirement remains a plain installer argument when the next line is a comment."""
@@ -1058,6 +1101,23 @@ class TestProvisioning:
         assert [r["name"] for r in outcome.installed] == ["numpy"]
         assert outcome.batch_failure == {"cause": "unsupported-platform", "error_tail": _NO_WHEEL}
 
+    def test_installer_failure_receipt_redacts_routing_credentials(
+        self, fake: _FakeInstaller, request_dir: rep.ProvisionRequest
+    ) -> None:
+        """Keep the installer failure cause and source host without disclosing URL credentials in either tail."""
+        plan = _install_plan(("demo", "demo"), ("other", "other"))
+        fake.fail["demo"] = "Failed to fetch https://alice:part1@part2@proxy.invalid/simple?token=other"
+
+        outcome = rep.provision(plan, _UV, request_dir)
+        document = rep.build_document(request_dir.env_dir, "base", "head", plan, outcome, {})
+
+        expected = "Failed to fetch https://***@proxy.invalid/simple?token=***"
+        assert [(item["cause"], item["error_tail"]) for item in document["failed"]] == [
+            ("network", expected),
+            ("network", expected),
+        ]
+        assert document["joint_install_failure"] == {"cause": "network", "error_tail": expected}
+
     def test_complete_environment_is_reused_without_installing(
         self, fake: _FakeInstaller, request_dir: rep.ProvisionRequest
     ) -> None:
@@ -1582,3 +1642,15 @@ def test_host_spec_reports_os_and_arch_as_observed_facts(monkeypatch: pytest.Mon
     assert (host["os"], host["machine"], host["accelerators"]) == (platform.system(), platform.machine(), [])
     assert host["absent_accelerators"]["cuda"] == "nvidia-smi not on PATH"  # type: ignore[index]
     assert host["absent_accelerators"]["tensorrt"] == "needs CUDA: nvidia-smi not on PATH"  # type: ignore[index]
+
+
+def test_cached_environment_matches_selected_interpreter() -> None:
+    """The same launcher over another interpreter binary keys another environment, so none is reused across them."""
+    plan = rep.Plan(install={"requests": rep.Planned("requests", ["requests==2.32.3"])})
+    installer = rep.Installer("uv", "/usr/bin/uv")
+    launcher = "/home/user/.pyenv/shims/python"
+    first = rep.PythonIdentity("3.12.1", "/opt/a/bin/python3.12", 1, 2, 3, 4)
+    second = rep.PythonIdentity("3.13.0", "/opt/b/bin/python3.13", 5, 6, 7, 8)
+
+    assert rep.plan_digest(plan, installer, launcher, first) != rep.plan_digest(plan, installer, launcher, second)
+    assert rep.plan_digest(plan, installer, launcher, first) == rep.plan_digest(plan, installer, launcher, first)

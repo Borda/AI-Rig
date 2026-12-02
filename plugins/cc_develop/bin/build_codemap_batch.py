@@ -43,10 +43,18 @@ import json
 import sys
 from pathlib import Path, PureWindowsPath
 
-# Sibling import: resolved by Python's script-dir sys.path entry on direct execution,
-# and by plugins/cc_develop/conftest.py during pytest --doctest-modules collection.
-from codemap_scan import _git_diff_files, derive_module_from_path, derive_modules_from_diff, is_valid_module
-from run_pytest_short import within_run_directory  # same output-path fence as --log/--record-dir
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from codemap_scan import (  # noqa: E402
+    _git_diff_files,
+    derive_module_from_path,
+    derive_modules_from_diff,
+    is_valid_module,
+)
+from run_pytest_short import within_run_directory  # noqa: E402  # same output-path fence as --log/--record-dir
 
 #: Most modules taken from the git diff when the caller passes no explicit --modules list.
 FALLBACK_LIMIT = 10
@@ -217,4 +225,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     raise SystemExit(main())

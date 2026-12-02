@@ -16,6 +16,7 @@ import append_resolution as ar
 import find_review_report as frr
 import merge_action_items as mai
 import pytest
+import run_record
 from _review_fixtures import assessment, concern, finding_row, without
 from _text_io import flat, write_lf
 
@@ -24,7 +25,8 @@ _skip_bash_unavailable = pytest.mark.skipif(_BASH is None, reason="bash unavaila
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SIDECAR = "review-validation.json"
-_HEAD = "abcdef1234567"
+_SHORT_HEAD = "abcdef1234567"
+_HEAD = _SHORT_HEAD + "0" * 27
 _ONLINE_ITEM = {"id": 1, "type": "[gh][req]", "summary": "independent online obligation"}
 
 Mutation = Callable[[dict, list], None]
@@ -141,6 +143,7 @@ def _publication(tmp_path: Path, outcome: str | None = "APPROVE", readiness: str
     }
     _save_envelope(tmp_path, envelope)
     write_lf(tmp_path / "findings.jsonl", "")
+    _write_head(tmp_path)
     # a fresh ranked run's Step 2 lineup record; the review's publication gate requires it outside fill-gaps
     write_lf(tmp_path / "lineup.md", "qa-specialist | spawned | roles: QA\n")
     return report
@@ -645,6 +648,46 @@ class TestPublicationIntake:
 class TestFindingConsumers:
     """Resolve's consumers of validated findings, merged items and resolver verdicts."""
 
+    @pytest.mark.parametrize("version", [pytest.param(True, id="boolean"), pytest.param(1.0, id="float")])
+    def test_merge_requires_integer_contract_version(self, version: object) -> None:
+        """Reject rows carrying values that compare equal to the integer contract version."""
+        problem = mai.findings_problem([finding_row("backend-one") | {"contract_version": version}])
+        assert problem is not None
+        assert "supported review contract" in problem
+
+    def test_intake_and_merge_read_unicode_line_separator_inside_a_row(self, confirmed_publication: Path) -> None:
+        """Keep a raw Unicode line separator in the finding title as part of one JSONL record."""
+        review = confirmed_publication.parent
+        _write_head(review)
+        findings = review / "findings.jsonl"
+        row = finding_row("backend-one") | {"title": "first\u2028second"}
+        write_lf(findings, json.dumps(row, ensure_ascii=False) + "\n")
+        items = review / "items.jsonl"
+        assert frr.publication_verdict(confirmed_publication, check_mergeability=True) == ("Gate: PASS", "")
+        assert mai.main(["--items", str(items), "--findings", str(findings)]) == 0
+        item = json.loads(items.read_text(encoding="utf-8"))
+        assert item["finding_id"] == row["id"]
+        assert item["summary"] == "first second"
+
+    def test_intake_enforces_the_merge_ledger_size_bound(self, tmp_path: Path) -> None:
+        """Refuse an oversized JSONL sidecar even when it contains only blank space."""
+        report = _publication(tmp_path)
+        _write_head(tmp_path)
+        write_lf(tmp_path / "findings.jsonl", " " * (10 * 1024 * 1024 + 1))
+        line, reason = frr.publication_verdict(report, check_mergeability=True)
+        assert line == ""
+        assert "byte cap" in reason
+
+    def test_recheck_drops_confirmation_with_only_a_shared_head_prefix(self, tmp_path: Path) -> None:
+        """Drop a cached confirmation when a short head cannot identify the exact reviewed commit."""
+        evidence = tmp_path / "evidence.md"
+        evidence.touch()
+        items = tmp_path / "items.jsonl"
+        _write_rows(items, [{"id": 1, "verify_verdict": "CONFIRMED", "verify_file": evidence.as_posix()}])
+        _write_head(tmp_path, "aaaaaaa")
+        assert _recheck(items, tmp_path, "aaaaaaa" + "b" * 33) == 0
+        assert "verify_verdict" not in _read_rows(items)[0]
+
     def test_unknown_finding_disposition_cannot_become_action(self, tmp_path: Path) -> None:
         """The actionable finding consumer rejects uncertainty even when the record has all legacy fields.
 
@@ -729,7 +772,7 @@ class TestFindingConsumers:
         ("current_head", "expected_status"),
         [
             pytest.param(_HEAD, "CONFIRMED", id="head-unchanged-keeps-proof"),
-            pytest.param("bbbbbbb1234567", None, id="head-moved-drops-shortcut"),
+            pytest.param("b" * 40, None, id="head-moved-drops-shortcut"),
         ],
     )
     def test_recheck_follows_the_reviewed_head(
@@ -859,6 +902,11 @@ class TestFindingConsumers:
                 "! BLOCKED — duplicate finding id f-backend-one on findings 1 and 2",
                 id="rows-sharing-an-id",
             ),
+            pytest.param(
+                _row_without("validation_status"),
+                "! BLOCKED — finding f-backend-one is not confirmed under a supported review contract",
+                id="row-without-confirmation",
+            ),
         ],
     )
     def test_recheck_blocks_on_a_publication_row_the_merge_refuses(
@@ -868,15 +916,11 @@ class TestFindingConsumers:
         damage: Callable[[Path], None],
         message: str,
     ) -> None:
-        """The verdict re-check refuses a validated publication holding rows the merge could not use, writing nothing.
-
-        The intake gate checks neither row ids nor their uniqueness, so such a publication counts as valid; the re-check
-        keys parent proof by finding id, so a missing id used to stop with a ``KeyError`` traceback and a repeated id
-        would map one item's proof through whichever row came last. It now blocks before writing anything.
-        """
+        """Refuse an unmergeable released row before changing the action items."""
         review = confirmed_publication.parent
         damage(confirmed_publication)
         _write_head(review)
+        confirmed_publication.with_name("review-publication.published").touch()
         items = review / "items.jsonl"
         item = {"id": 1, "type": "[report][req]", "finding_id": "f-backend-one", "validation_status": "CONFIRMED"}
         _write_rows(items, [item])
@@ -987,7 +1031,7 @@ class TestReviewShellGates:
     ) -> None:
         """The terminal release requires the canonical rejection to identify the exact allocated head."""
         report = _publication(tmp_path, outcome)
-        text = report.read_text(encoding="utf-8").replace(f"REVIEW_V1_REJECT_SCOPE @{_HEAD}", gate)
+        text = report.read_text(encoding="utf-8").replace(f"REVIEW_V1_REJECT_SCOPE @{_SHORT_HEAD}", gate)
         write_lf(report, text)
         self._stage_allocation(tmp_path, "terminal-release")
         monkeypatch.setenv("CSID", "terminal-release")
@@ -1004,6 +1048,8 @@ class TestReviewShellGates:
         session = "empty-findings"
         impl = run_dir / "impl"
         impl.mkdir()
+        # Step 3 creates the run record before any report merge mirrors into it
+        run_record.init_record(impl, skill="resolve", frozen_head="a" * 40)
         _seed(impl, seed)
         write_lf(run_dir / f"resolve-impl-dir-{session}", impl.as_posix() + "\n")
         write_lf(run_dir / f"resolve-report-file-{session}", (run_dir / "review-report.md").as_posix() + "\n")
@@ -1510,41 +1556,39 @@ class TestAssess:
         gaps = [(gap.rule, gap.severity.value, gap.subject) for gap in frr.assess_report(report).gaps]
         assert gaps == [("assessment-not-complete", "critical", role)]
 
-    @mock.patch("find_review_report.current_head_sha", autospec=True)
     @pytest.mark.parametrize(
-        ("head_file", "recorded", "current", "head_moved", "calls"),
+        ("head_file", "recorded", "current", "expected"),
         [
-            pytest.param("head-sha.txt", _HEAD, _HEAD + "0" * 27, False, ["7"], id="same-head-abbreviated"),
-            pytest.param("head-sha.txt", _HEAD, "1234567abcdef" + "0" * 27, True, ["7"], id="head-moved"),
-            pytest.param("head-sha.txt", "c" * 64, "c" * 64, False, ["7"], id="same-sha256-head"),
-            pytest.param("head-sha.txt", _HEAD, "", None, ["7"], id="head-unfetchable"),
-            pytest.param("unrelated.txt", _HEAD, _HEAD, None, [], id="no-head-file-no-gh-call"),
-            pytest.param("head-sha.txt", "not-a-sha", _HEAD, None, [], id="garbage-head-file-no-gh-call"),
+            pytest.param("head-sha.txt", _SHORT_HEAD, _HEAD, (False, 0, ["7"]), id="same-head-abbreviated"),
+            pytest.param("head-sha.txt", _SHORT_HEAD, "1" * 40, (True, 0, ["7"]), id="head-moved"),
+            pytest.param("head-sha.txt", "c" * 64, "c" * 64, (False, 0, ["7"]), id="same-sha256-head"),
+            pytest.param("head-sha.txt", _HEAD, "", (None, 0, ["7"]), id="head-unfetchable"),
+            pytest.param("unrelated.txt", _HEAD, _HEAD, (None, 1, []), id="no-head-file-no-gh-call"),
+            pytest.param("head-sha.txt", "not-a-sha", _HEAD, (None, 1, []), id="garbage-head-file-no-gh-call"),
         ],
     )
     def test_reports_whether_the_head_moved(
         self,
-        current_head_sha: mock.Mock,
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
         head_file: str,
         recorded: str,
         current: str,
-        head_moved: bool | None,
-        calls: list[str],
+        expected: tuple[bool | None, int, list[str]],
     ) -> None:
         """``--assess`` adds ``head_moved`` so triage never recommends a fill-gaps rerun that would refuse a moved head.
 
         The PR number comes from the report header when ``--pr`` is absent; ``gh`` is asked only when the run recorded a
         commit id, and a prefix match tolerates the abbreviated id. The exit code stays that of the graded gaps.
         """
-        current_head_sha.return_value = current
         report = _publication(tmp_path, "MAJOR_REVISION")
+        (tmp_path / "head-sha.txt").unlink()
         write_lf(tmp_path / head_file, f"{recorded}\n")
-        assert frr.main(["--report", str(report), "--assess"]) == 0
+        with mock.patch("find_review_report.current_head_sha", autospec=True, return_value=current) as current_head_sha:
+            assert frr.main(["--report", str(report), "--assess"]) == 2 * expected[1]
         payload = json.loads(capsys.readouterr().out)
         asked = [call.args[0] for call in current_head_sha.call_args_list]
-        assert (payload["head_moved"], payload["critical"], asked) == (head_moved, 0, calls)
+        assert (payload["head_moved"], payload["critical"], asked) == expected
 
     @pytest.mark.parametrize(
         ("readiness", "extra", "gate", "reason"),
@@ -1681,7 +1725,7 @@ class TestProducerGate:
         returncode: int,
         expected: str,
     ) -> None:
-        """``--producer`` refuses a report resolve would accept at intake but then fail to merge, or read as an archive.
+        """Refuse a new publication with unmergeable findings or an archive-shaped header.
 
         Regression: a version-one publication whose row lacked ``author``, ``change`` or ``id``, carried a severity word
         the merge does not score, or reused another row's id passed the review's own gate, was delivered as finished,
@@ -1707,7 +1751,7 @@ class TestProducerGate:
     def test_intake_without_producer_still_accepts_archives_and_bare_rows(
         self, confirmed_publication: Path, damage: Callable[[Path], None]
     ) -> None:
-        """Resolve's intake still reads legacy reports and minimal rows; only the producer gate adds the extra rules."""
+        """Read archive headers and envelope-valid bare rows from detached reports."""
         damage(confirmed_publication)
         assert frr.main(["--report", str(confirmed_publication)]) == 0
 
@@ -1811,3 +1855,23 @@ class TestRatingScaleVersions:
         line, why = frr.publication_verdict(report, producer=True)
         assert line == ""
         assert "Rating scale: source-5-v2" in why
+
+    def test_archived_intake_refuses_a_finding_without_an_author(self, confirmed_publication: Path) -> None:
+        """Apply the merge row schema to a valid archived publication before handing off its path."""
+        report = confirmed_publication
+        for path in (report, report.with_name(_SIDECAR)):
+            body = path.read_text(encoding="utf-8").replace("source-5-v2", "source-5-v1")
+            write_lf(path, body.replace("MAJOR_REVISION", "NEEDS_WORK"))
+        _row_without("author")(report)
+        line, reason = frr.publication_verdict(report, check_mergeability=True)
+        assert line == ""
+        assert "missing author" in reason
+
+    def test_current_intake_requires_the_frozen_head(self, tmp_path: Path) -> None:
+        """Refuse a current publication with a missing head in both strict intake and gap triage."""
+        report = _publication(tmp_path)
+        (tmp_path / "head-sha.txt").unlink(missing_ok=True)
+        line, reason = frr.publication_verdict(report, check_mergeability=True)
+        assert line == ""
+        assert "head-sha.txt missing" in reason
+        assert frr.assess_report(report).critical

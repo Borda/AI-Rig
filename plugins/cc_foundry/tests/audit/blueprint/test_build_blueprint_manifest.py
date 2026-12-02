@@ -32,10 +32,11 @@ BOOTSTRAP = (
     ],
 )
 @pytest.mark.parametrize("script_root", ["$PLUGIN_ROOT", "${PLUGIN_ROOT}"])
-def test_guarded_bootstrap_admits_complete_block_only(label: str, script_root: str) -> None:
+@pytest.mark.parametrize("python", [pytest.param("python", id="legacy"), pytest.param("python -I", id="isolated")])
+def test_guarded_bootstrap_admits_complete_block_only(label: str, script_root: str, python: str) -> None:
     """The resolver guard establishes provenance only within its complete block."""
-    script = f'python "{script_root}/bin/check.py" --status'
-    command = bbm.normalize("\n".join((BOOTSTRAP, label, script)))
+    script = f'{python} "{script_root}/bin/check.py" --status'
+    command = bbm.normalize("\n".join((BOOTSTRAP.replace("$(python", f"$({python}", 1), label, script)))
     entries, dropped = bbm.block_entries(command, "skills/demo/SKILL.md:1")
     assert dropped == 1
     assert entries[bbm.sha256_text(command)]["template"] == command
@@ -72,9 +73,10 @@ def test_unguarded_or_overwritten_root_stays_unlisted(command: str, script_root:
     assert bbm.sha256_text(workload) not in bbm.block_entries(workload, "f.md:1")[0]
 
 
-def test_bootstrap_cannot_select_another_plugin(tmp_path: Path) -> None:
+@pytest.mark.parametrize("python", [pytest.param("python", id="legacy"), pytest.param("python -I", id="isolated")])
+def test_bootstrap_cannot_select_another_plugin(tmp_path: Path, python: str) -> None:
     """An owning plugin cannot bind its template to a sibling resolver request."""
-    command = BOOTSTRAP.replace("--plugin-name foundry", "--plugin-name oss")
+    command = BOOTSTRAP.replace("$(python", f"$({python}", 1).replace("--plugin-name foundry", "--plugin-name oss")
     plugin = _make_plugin(tmp_path, "cc_foundry", skill_md=f"```bash\n{command}\n```\n")
     manifest, _ = bbm.build_plugin(plugin)
     assert bbm.sha256_text(command) not in manifest["entries"]

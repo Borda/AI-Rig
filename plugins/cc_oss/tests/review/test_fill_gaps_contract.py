@@ -563,9 +563,9 @@ def test_publish_routes_carry_refusal_to_its_evidence_owner(
 def test_carry_check_proves_untouched_records(prior: Path, tmp_path: Path, mutate, returncode: int, expected: str):
     """The shipped carry check passes a verbatim merge with additions and names every altered or dropped record.
 
-    The consolidator merges carried prior records by instruction only; this deterministic check is what keeps a fill-
-    gaps run from silently rewriting evidence it was told to leave alone. V1b gaining its missing row is an addition and
-    must pass.
+    The consolidator merges carried prior records by instruction only; this deterministic check is what keeps a later
+    run from silently rewriting evidence it was told to leave alone. V1b gaining its missing row is an addition and must
+    pass.
     """
     report = _publish_fill_run(prior, tmp_path)
     (mutate or (lambda _run: None))(report.parent)

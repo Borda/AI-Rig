@@ -218,8 +218,6 @@ def main(argv: list[str] | None = None) -> int:
     status_parser = sub.add_parser("status", help="print what the report path holds")
     status_parser.add_argument("--run-dir", required=True, help="the run's report directory")
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     run_dir = Path(args.run_dir)
     report = run_dir / REPORT_NAME
     if args.mode == "mark":
@@ -235,4 +233,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

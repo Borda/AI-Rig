@@ -11,12 +11,35 @@ from pathlib import Path
 
 import pytest
 from _develop_shell_plugin import shell_path
-from _develop_text import bash_blocks
+from _develop_text import bash_blocks, load_module
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILL = _PLUGIN / "skills/review/SKILL.md"
 _BASH = shutil.which("bash")
 _skip_no_bash = pytest.mark.skipif(_BASH is None, reason="bash unavailable")
+_RECORD = load_module(_PLUGIN / "bin/run_record.py", "develop_review_target_record")
+_PYTHON = 'python() { command "$TEST_PYTHON" "$@"; }\n'
+
+
+def _record(run_dir: Path, tmp_path: Path, **scope: object) -> None:
+    """Arrange the durable inputs an earlier phase would leave for the selected fence."""
+    _RECORD.init_record(run_dir, skill="review", frozen_head="a" * 40, run_id="target-contract")
+    _RECORD.set_section(
+        run_dir,
+        "scope",
+        {
+            "target": "",
+            "worktree": False,
+            "codemap_currency": "current",
+            "codemap_enabled": True,
+            "paths": ["module.py"],
+            "target_modules": ["selected", "package.child"],
+            "impact": "FULL · unknown",
+            **scope,
+        },
+    )
+    _RECORD.set_decision(run_dir, "classification", "FIX", step="intake")
+    (tmp_path / "dev-review-run-dir-target-contract").write_bytes(f"{run_dir.as_posix()}\n".encode())
 
 
 def _block(marker: str) -> str:
@@ -52,9 +75,7 @@ def test_compaction_contract_preserves_coverage_inputs(tmp_path: Path) -> None:
     run_dir.mkdir()
     (run_dir / "lineup.md").write_text("No cap omissions\n", encoding="utf-8")
     (run_dir / "codex-review-reply.md").write_text("peer-unavailable\n", encoding="utf-8")
-    (tmp_path / "dev-review-run-dir-target-contract").write_text(
-        f"{run_dir.as_posix()}\n", encoding="utf-8", newline="\n"
-    )
+    _record(run_dir, tmp_path, report_dir=run_dir.as_posix())
     (tmp_path / "dev-shared-target-contract").write_text(
         _PLUGIN.joinpath("skills/_shared").as_posix() + "\n", encoding="utf-8", newline="\n"
     )
@@ -72,21 +93,14 @@ def test_compaction_contract_preserves_coverage_inputs(tmp_path: Path) -> None:
 
 @_skip_no_bash
 @pytest.mark.parametrize("target", ["src/selected.py", "src/package"])
-@pytest.mark.parametrize("line_ending", ["\n", ""])
-def test_path_context_queries_selected_modules_and_keeps_full_tier(
-    tmp_path: Path, target: str, line_ending: str
-) -> None:
+def test_path_context_queries_selected_modules_and_keeps_full_tier(tmp_path: Path, target: str) -> None:
     """Explicit file and directory reviews ignore unrelated diff impact and query only the bound module set."""
     run_dir = tmp_path / ".developments" / "review target"
     run_dir.mkdir(parents=True)
-    (tmp_path / "dev-review-run-dir-target-contract").write_text(
-        run_dir.as_posix() + "\n", encoding="utf-8", newline="\n"
-    )
-    (tmp_path / "dev-review-clean-args-target-contract").write_text(target + "\n", encoding="utf-8", newline="\n")
+    _record(run_dir, tmp_path, target=target)
     (tmp_path / "dev-review-target-modules-target-contract").write_text(
-        "selected package.child" + line_ending, encoding="utf-8", newline="\n"
+        "unrelated.dirty\n", encoding="utf-8", newline="\n"
     )
-    (tmp_path / "dev-review-codemap-enabled-target-contract").write_text("true\n", encoding="utf-8", newline="\n")
     result = _run(
         _block('CODEMAP_CONTEXT_STAGE="'),
         tmp_path,
@@ -97,7 +111,7 @@ def test_path_context_queries_selected_modules_and_keeps_full_tier(
     request = json.loads((run_dir / "dev-review-codemap-batch.json-target-contract").read_text(encoding="utf-8"))
     assert [item["args"] for item in request if item["cmd"] == "rdeps"] == [["selected"], ["package.child"]]
     assert "diff-impact" not in (tmp_path / "queries").read_text(encoding="utf-8")
-    assert (tmp_path / "dev-review-impact-target-contract").read_text(encoding="utf-8").startswith("FULL")
+    assert _RECORD.load_record(run_dir)["scope"]["impact"].startswith("FULL")
 
 
 @_skip_no_bash
@@ -108,19 +122,25 @@ def test_review_run_directory_survives_preflight_and_step_two(tmp_path: Path, ow
     (tmp_path / f"dev-{owner}-dev-dir-target-contract").write_text(
         root.as_posix() + "\n", encoding="utf-8", newline="\n"
     )
-    setup = _run(_block('RUN_BASE=""'), tmp_path)
+    (tmp_path / "dev-review-classification-target-contract").write_bytes(b"FIX\n")
+    (tmp_path / "dev-review-codemap-enabled-target-contract").write_bytes(b"true\n")
+    (tmp_path / "dev-review-clean-args-target-contract").write_bytes(b"selected.py\n")
+    (tmp_path / "selected.py").touch()
+    capture = _run(_block("REVIEWED_COMMIT_SHA=$(git"), tmp_path)
+    assert capture.returncode == 0, capture.stderr
+    admission = _run(_block('COMMITTED=""'), tmp_path, _PYTHON)
+    assert admission.returncode == 0, admission.stderr
+    setup = _run(_block('RUN_BASE=""'), tmp_path, _PYTHON)
     assert setup.returncode == 0, setup.stderr
     sentinel = tmp_path / "dev-review-run-dir-target-contract"
     run_dir = (tmp_path / sentinel.read_text(encoding="utf-8").strip()).resolve()
     expected_root = tmp_path / ".developments" if owner == "standalone" else root
     assert run_dir.parent == expected_root / "review"
-    (tmp_path / "dev-review-target-modules-target-contract").write_text("selected\n", encoding="utf-8", newline="\n")
-    (tmp_path / "dev-review-codemap-enabled-target-contract").write_text("true\n", encoding="utf-8", newline="\n")
     prefix = 'python() { command "$TEST_PYTHON" "$@"; }\ncodemap-py() { printf \'{"batch":[]}\\n\'; }\n'
     preflight = _run(_block('CODEMAP_CONTEXT_STAGE="'), tmp_path, prefix)
     assert preflight.returncode == 0, preflight.stderr
     assert (run_dir / "dev-review-codemap-batch.json-target-contract").is_file()
-    staged = (tmp_path / "dev-review-codemap-context.md-target-contract").read_bytes()
+    staged = (run_dir / "codemap-context.stage.md").read_bytes()
     step_two = _run(_block("REPORT_DIR_LITERAL="), tmp_path, prefix)
     assert step_two.returncode == 0, step_two.stderr
     assert (tmp_path / sentinel.read_text(encoding="utf-8").strip()).resolve() == run_dir
@@ -234,16 +254,15 @@ def test_dependency_audit_targets_changed_specification() -> None:
 @_skip_no_bash
 @pytest.mark.parametrize("line_ending", ["\n", ""])
 def test_matched_plan_path_is_preserved_at_end_of_file(tmp_path: Path, line_ending: str) -> None:
-    """Write-tool plan claims remain readable even when their sentinel ends without LF."""
+    """A staged plan claim survives into a new shell with or without a terminal newline."""
     plan = tmp_path / "matched plan.md"
     plan.write_text("# Intended feature\n", encoding="utf-8", newline="\n")
-    (tmp_path / "dev-review-plan-target-contract").write_text(
-        plan.as_posix() + line_ending, encoding="utf-8", newline="\n"
-    )
-    (tmp_path / "dev-review-run-dir-target-contract").write_text(
-        tmp_path.as_posix() + "\n", encoding="utf-8", newline="\n"
-    )
-    result = _run(_block('echo "blind-solve input:'), tmp_path)
+    _record(tmp_path, tmp_path)
+    decision = {"name": "matched-plan", "value": {"path": plan.as_posix(), "reason": "matched"}}
+    (tmp_path / "review-decision.json").write_bytes((json.dumps(decision) + line_ending).encode())
+    staged = _run(_block("# Review decision transition"), tmp_path, _PYTHON)
+    assert staged.returncode == 0, staged.stderr
+    result = _run(_block('echo "blind-solve input:'), tmp_path, _PYTHON + 'git() { printf "module.py\\n"; }\n')
     assert result.returncode == 0, result.stderr
     assert "# Intended feature" in (tmp_path / "blind-solve-input.md").read_text(encoding="utf-8")
 

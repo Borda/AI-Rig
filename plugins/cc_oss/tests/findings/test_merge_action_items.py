@@ -19,6 +19,7 @@ import mint_finding_ids as mfi
 import pytest
 
 _TAXONOMY = Path(__file__).parents[2] / "skills" / "_shared" / "review-section-taxonomy.md"
+_HEAD = "abc1234" + "d" * 33
 
 
 def _write_jsonl(path: Path, records: list[dict]) -> Path:
@@ -111,8 +112,8 @@ def _recheck_argv(items: Path, review_dir: Path, head: str) -> list[str]:
 
 @pytest.fixture
 def review_dir(tmp_path: Path) -> Path:
-    """Return a review directory that recorded head ``abc1234``."""
-    _write_files(tmp_path, {"review/head-sha.txt": "abc1234\n"})
+    """Return a review directory that recorded the full reviewed head."""
+    _write_files(tmp_path, {"review/head-sha.txt": f"{_HEAD}\n"})
     return tmp_path / "review"
 
 
@@ -428,6 +429,7 @@ class TestMerge:
         [
             pytest.param([_gh(1), _gh(1)], "duplicate", id="duplicate-id"),
             pytest.param([_gh(1, id="1")], "non-positive or non-integer", id="string-id"),
+            pytest.param([_gh(1, id=True)], "non-positive or non-integer", id="boolean-id"),
         ],
     )
     def test_bad_item_ids_block(
@@ -549,6 +551,29 @@ class TestMerge:
         links = _write_jsonl(tmp_path / "links.jsonl", [{"finding_id": minted[0]["id"], "item_id": 9}])
         assert mai.main(["--items", str(items), "--findings", str(findings), "--links", str(links)]) == 1
 
+    @pytest.mark.parametrize(
+        ("item_id", "code"),
+        [
+            pytest.param("1", 0, id="ascii-decimal"),
+            pytest.param("²", 1, id="superscript"),
+            pytest.param("\u0661", 1, id="non-ascii-decimal"),
+            pytest.param(True, 1, id="boolean"),
+        ],
+    )
+    def test_semantic_link_accepts_only_integer_or_ascii_decimal_id(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], item_id: object, code: int
+    ) -> None:
+        """Check accepted and refused link IDs at CLI intake before the queue is written."""
+        items = _write_jsonl(tmp_path / "action-items.jsonl", [_gh(1)])
+        before = items.read_bytes()
+        minted = mfi.mint([_finding(line=5)])
+        findings = _write_jsonl(tmp_path / "f.jsonl", minted)
+        links = _write_jsonl(tmp_path / "links.jsonl", [{"finding_id": minted[0]["id"], "item_id": item_id}])
+
+        assert mai.main(["--items", str(items), "--findings", str(findings), "--links", str(links)]) == code
+        assert ("link 1 is not a" in capsys.readouterr().err) is bool(code)
+        assert (items.read_bytes() == before) is bool(code)
+
     def test_two_findings_on_one_line_never_share_an_item(self, tmp_path: Path) -> None:
         """The worst finding claims the GitHub item; the other becomes its own item with its own evidence.
 
@@ -659,13 +684,31 @@ class TestRecheckVerdicts:
         ("files", "current_head", "kept"),
         [
             pytest.param(
-                {"review/head-sha.txt": "abc1234\n", "verify-1.md": "CONFIRMED"}, "abc1234def", True, id="same-head"
+                {"review/head-sha.txt": f"{_HEAD}\n", "verify-1.md": "CONFIRMED"}, _HEAD, True, id="same-head"
             ),
             pytest.param(
-                {"review/head-sha.txt": "abc1234\n", "verify-1.md": "CONFIRMED"}, "fff9999", False, id="head-moved"
+                {"review/head-sha.txt": "abc1234\n", "verify-1.md": "CONFIRMED"},
+                _HEAD,
+                False,
+                id="unresolved-abbreviation",
             ),
-            pytest.param({"verify-1.md": "CONFIRMED"}, "abc1234", False, id="review-head-unknown"),
-            pytest.param({"review/head-sha.txt": "abc1234\n"}, "abc1234", False, id="verifier-file-swept"),
+            pytest.param(
+                {"review/head-sha.txt": "a" * 40 + "\n", "verify-1.md": "CONFIRMED"},
+                "a" * 40 + "junk",
+                False,
+                id="current-head-with-non-hex-suffix",
+            ),
+            pytest.param(
+                {"review/head-sha.txt": "a" * 40 + "junk\n", "verify-1.md": "CONFIRMED"},
+                "a" * 40,
+                False,
+                id="review-head-with-non-hex-suffix",
+            ),
+            pytest.param(
+                {"review/head-sha.txt": f"{_HEAD}\n", "verify-1.md": "CONFIRMED"}, "f" * 40, False, id="head-moved"
+            ),
+            pytest.param({"verify-1.md": "CONFIRMED"}, _HEAD, False, id="review-head-unknown"),
+            pytest.param({"review/head-sha.txt": f"{_HEAD}\n"}, _HEAD, False, id="verifier-file-swept"),
         ],
     )
     def test_keeps_verdict_only_when_evidence_still_holds(
@@ -714,7 +757,7 @@ class TestRecheckVerdicts:
         mock_run.return_value = subprocess.CompletedProcess([], 0, stdout=str(review_dir / "verify result.md") + "\n")
         monkeypatch.setattr(mai.sys, "platform", "win32")
 
-        assert mai.main(_recheck_argv(items, review_dir, "abc1234")) == 0
+        assert mai.main(_recheck_argv(items, review_dir, _HEAD)) == 0
 
         row = mfi.read_jsonl(items)[0]
         assert (row.get("verify_verdict"), row["verify_file"]) == (verdict, pointer)
@@ -742,7 +785,7 @@ class TestRecheckVerdicts:
         before = items.read_bytes()
         monkeypatch.setattr(mai.sys, "platform", "win32")
 
-        assert mai.main(_recheck_argv(items, review_dir, "abc1234")) == 1
+        assert mai.main(_recheck_argv(items, review_dir, _HEAD)) == 1
 
         assert items.read_bytes() == before
         mock_run.assert_called_once()

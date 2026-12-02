@@ -15,7 +15,7 @@ from _codemap_skill_text import between, flat, missing
 _PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 _CLAUDE = _PLUGIN_ROOT / "claude-skills" / "rename-refs" / "SKILL.md"
 _CODEX = _PLUGIN_ROOT / "codex-skills" / "rename-refs" / "SKILL.md"
-_CLAUDE_CALL = 'python "$PLUGIN_ROOT/bin/rename_snapshot.py"'
+_CLAUDE_CALL = 'python -I "$PLUGIN_ROOT/bin/rename_snapshot.py"'
 _CODEX_CALL = '"PLUGIN_ROOT/bin/python" "PLUGIN_ROOT/bin/rename_snapshot.py" --runtime codex'
 _RUNTIMES = [
     pytest.param(_CLAUDE, _CLAUDE_CALL, "## Step 2", "## Step 7", id="claude"),

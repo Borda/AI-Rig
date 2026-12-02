@@ -2899,7 +2899,7 @@ function renderedEntries(parsed, root) {
     if (typeof template !== "string" || normalize(template) !== template || sha256Text(template) !== digest) continue;
     if (!template.includes("${CLAUDE_PLUGIN_ROOT}")) continue;
     const bootstrap =
-      /^PLUGIN_ROOT=\$\(python "\$\{CLAUDE_PLUGIN_ROOT\}\/bin\/resolve_plugin_root\.py" --plugin-name ([A-Za-z0-9_-]+)\) \|\| exit \$\?; export PLUGIN_ROOT(?:\n|$)/.exec(
+      /^PLUGIN_ROOT=\$\(python(?: -I)? "\$\{CLAUDE_PLUGIN_ROOT\}\/bin\/resolve_plugin_root\.py" --plugin-name ([A-Za-z0-9_-]+)\) \|\| exit \$\?; export PLUGIN_ROOT(?:\n|$)/.exec(
         template,
       );
     if (bootstrap && bootstrap[1] !== plugin) continue;

@@ -6,41 +6,52 @@ import { writeGrant } from "../../src/git-grant.ts"
 import { resolveGitCommonDir } from "../../src/paths.ts"
 import { Project, createHarness } from "../helpers/harness.ts"
 
-function shellEvent(resources: string[], effect: "allow" | "ask" = "allow"): any {
-  return { action: "shell", resources, effect }
-}
-
-async function evaluate(harness: Awaited<ReturnType<typeof createHarness>>, event: any): Promise<any> {
+async function evaluate(
+  harness: Awaited<ReturnType<typeof createHarness>>,
+  event: any,
+  command?: string,
+): Promise<any> {
   const hook = harness.permissionHooks.get("evaluate")
   if (!hook) throw new Error("no evaluate hook registered")
-  await hook(event)
+  await hook(event, command === undefined ? undefined : { command })
   return event
+}
+
+/** Deliver a shell command with its independently specified host resources for command lists. */
+async function evaluateShell(
+  harness: Awaited<ReturnType<typeof createHarness>>,
+  command: string,
+  effect: "allow" | "ask" = "allow",
+  resources = [command],
+): Promise<any> {
+  return evaluate(harness, { action: "shell", resources, effect }, command)
 }
 
 describe("permission evaluate hook", () => {
   it.each([
-    { action: "shell", resources: ["git push"] },
+    { action: "shell", resources: ["git push"], command: "git push" },
     { action: "execute", resources: ["git reset --hard HEAD"] },
-    { action: "shell", resources: ["git commit -m x"] },
+    { action: "shell", resources: ["git commit -m x"], command: "git commit -m x" },
     { action: "execute", resources: ["git unknown-action"] },
-    { action: "shell", resources: [null] },
-  ])("keeps a configured deny and its message for $action $resources", async (request) => {
+    { action: "shell", resources: [null], command: "git status" },
+  ])("keeps a configured deny and its message for $action $resources", async ({ command, ...request }) => {
     const harness = await createHarness(Project.withCommit())
     const event = { ...request, effect: "deny", message: "Configured deny" }
-    expect(await evaluate(harness, event)).toMatchObject({ effect: "deny", message: "Configured deny" })
+    expect(await evaluate(harness, event, command)).toMatchObject({ effect: "deny", message: "Configured deny" })
   })
 
-  it.each(["git checkout Makefile", 'git checkout --quiet "Makefile"', "git status && git checkout Makefile"])(
-    "warns before restoring an implicitly named modified tracked path: %s",
-    async (command) => {
-      const project = Project.withCommit({ Makefile: "all:\n" })
-      project.write("Makefile", "all:\n\ntest:\n")
-      const harness = await createHarness(project)
-      const event = await evaluate(harness, shellEvent([command], "ask"))
-      expect(event.message).toMatch(/destructive local operation requires confirmation/)
-      expect(project.read("Makefile")).toBe("all:\n\ntest:\n")
-    },
-  )
+  it.each([
+    { command: "git checkout Makefile" },
+    { command: 'git checkout --quiet "Makefile"' },
+    { command: "git status && git checkout Makefile", resources: ["git status", "git checkout Makefile"] },
+  ])("warns before restoring an implicitly named modified tracked path: %s", async ({ command, resources }) => {
+    const project = Project.withCommit({ Makefile: "all:\n" })
+    project.write("Makefile", "all:\n\ntest:\n")
+    const harness = await createHarness(project)
+    const event = await evaluateShell(harness, command, "ask", resources)
+    expect(event.message).toMatch(/destructive local operation requires confirmation/)
+    expect(project.read("Makefile")).toBe("all:\n\ntest:\n")
+  })
 
   it.each(["git checkout topic", "git checkout Untracked", "git checkout Makefile"])(
     "keeps the configured prompt for a branch, untracked path or clean path: %s",
@@ -49,21 +60,21 @@ describe("permission evaluate hook", () => {
       project.git("branch", "topic")
       project.write("Untracked", "local\n")
       const harness = await createHarness(project)
-      expect((await evaluate(harness, shellEvent([command], "ask"))).message).toBeUndefined()
+      expect((await evaluateShell(harness, command, "ask")).message).toBeUndefined()
     },
   )
 
   it("escalates a remote mutation that the configured rules allowed", async () => {
     const harness = await createHarness(Project.withCommit())
-    const event = await evaluate(harness, shellEvent(["git push origin main"]))
+    const event = await evaluateShell(harness, "git push origin main")
     expect(event.effect).toBe("ask")
     expect(event.message).toMatch(/remote mutations are never automatic/)
   })
 
   it("escalates a destructive command and a history rewrite", async () => {
     const harness = await createHarness(Project.withCommit())
-    expect((await evaluate(harness, shellEvent(["git reset --hard HEAD~1"]))).effect).toBe("ask")
-    expect((await evaluate(harness, shellEvent(["git commit --amend"]))).effect).toBe("ask")
+    expect((await evaluateShell(harness, "git reset --hard HEAD~1")).effect).toBe("ask")
+    expect((await evaluateShell(harness, "git commit --amend")).effect).toBe("ask")
   })
 
   it("escalates a destructive command arriving as the v2 execute action", async () => {
@@ -84,12 +95,16 @@ describe("permission evaluate hook", () => {
     const harness = await createHarness(project)
     await harness.call("rig_evidence", { action: "start", skill: "rig-investigate", paths: ["src"] })
 
-    const event = await evaluate(harness, {
-      action: "shell",
-      resources: ["git checkout -- Makefile"],
-      effect: "allow",
-      sessionID: "session-1",
-    })
+    const event = await evaluate(
+      harness,
+      {
+        action: "shell",
+        resources: ["git checkout -- Makefile"],
+        effect: "allow",
+        sessionID: "session-1",
+      },
+      "git checkout -- Makefile",
+    )
     expect(event.effect).toBe("ask")
     expect(event.message).toMatch(/not part of this run: Makefile\./)
     expect(event.message).not.toContain("src/a.ts")
@@ -97,7 +112,7 @@ describe("permission evaluate hook", () => {
 
   it("keeps the original message when the working-tree lookup fails", async () => {
     const harness = await createHarness(new Project())
-    const event = await evaluate(harness, shellEvent(["git checkout -- Makefile"]))
+    const event = await evaluateShell(harness, "git checkout -- Makefile")
     expect(event.effect).toBe("ask")
     expect(event.message).toBe(
       "opencode-rig: destructive local operation requires confirmation (git checkout -- Makefile). No approval grant covers it.",
@@ -106,7 +121,7 @@ describe("permission evaluate hook", () => {
 
   it("escalates a plain commit without a grant", async () => {
     const harness = await createHarness(Project.withCommit())
-    const event = await evaluate(harness, shellEvent(["git commit -m 'feat: x'"]))
+    const event = await evaluateShell(harness, "git commit -m 'feat: x'")
     expect(event.effect).toBe("ask")
     expect(event.message).toMatch(/no local Git grant/)
   })
@@ -118,20 +133,20 @@ describe("permission evaluate hook", () => {
     writeGrant(commonDir)
     const harness = await createHarness(project)
 
-    const allowed = await evaluate(harness, shellEvent(["git commit -m 'feat: x'"], "allow"))
+    const allowed = await evaluateShell(harness, "git commit -m 'feat: x'", "allow")
     expect(allowed.effect).toBe("allow")
     expect(allowed.message).toBeUndefined()
 
-    const asked = await evaluate(harness, shellEvent(["git commit -m 'feat: x'"], "ask"))
+    const asked = await evaluateShell(harness, "git commit -m 'feat: x'", "ask")
     expect(asked.effect).toBe("ask")
   })
 
   it("answers a configured ask only for positively modelled inspection", async () => {
     const harness = await createHarness(Project.withCommit())
-    const inspection = await evaluate(harness, shellEvent(["git status"], "ask"))
+    const inspection = await evaluateShell(harness, "git status", "ask")
     expect(inspection.effect).toBe("allow")
     expect(inspection.message).toMatch(/inspection/)
-    const script = await evaluate(harness, shellEvent(["python script.py"], "ask"))
+    const script = await evaluateShell(harness, "python script.py", "ask")
     expect(script.effect).toBe("ask")
   })
 
@@ -140,32 +155,36 @@ describe("permission evaluate hook", () => {
     project.write("src/a.ts", "export const a = 2\n")
     const harness = await createHarness(project)
     for (const effect of ["ask", "allow"] as const) {
-      const event = await evaluate(harness, shellEvent(['git add src/a.ts && echo "exit=$?"'], effect))
+      const event = await evaluateShell(harness, 'git add src/a.ts && echo "exit=$?"', effect, [
+        "git add src/a.ts",
+        'echo "exit=$?"',
+      ])
       expect(event.effect, effect).toBe("allow")
       expect(event.message).toMatch(/designed Git write with proven inspection fragments/)
     }
   })
 
-  it.each([
-    'git add src/a.ts && echo "exit=$TMPROOT"',
-    "git add src/a.ts && echo $(pwd)",
-    "git add src/a.ts && unlisted-reader --config=../file",
-  ])("does not compose an unproven tail past the designed write: %s", async (command) => {
-    const project = Project.withCommit({ "src/a.ts": "export const a = 1\n" })
-    project.write("src/a.ts", "export const a = 2\n")
-    const harness = await createHarness(project)
-    const event = await evaluate(harness, shellEvent([command], "ask"))
-    expect(event.effect).toBe("ask")
-    expect(event.message).not.toMatch(/designed Git write with proven inspection fragments/)
-  })
-
-  it.each(["git add src/a.ts && rm -rf build", "git add src/a.ts && git push origin main"])(
-    "keeps a guarded tail asking beside the designed write: %s",
-    async (command) => {
+  it.each(['echo "exit=$TMPROOT"', "echo $(pwd)", "unlisted-reader --config=../file"])(
+    "does not compose an unproven tail past the designed write: %s",
+    async (tail) => {
       const project = Project.withCommit({ "src/a.ts": "export const a = 1\n" })
       project.write("src/a.ts", "export const a = 2\n")
       const harness = await createHarness(project)
-      const event = await evaluate(harness, shellEvent([command]))
+      const event = await evaluateShell(harness, `git add src/a.ts && ${tail}`, "ask", ["git add src/a.ts", tail])
+      expect(event.effect).toBe("ask")
+      expect(event).not.toMatchObject({
+        message: expect.stringContaining("designed Git write with proven inspection fragments"),
+      })
+    },
+  )
+
+  it.each(["rm -rf build", "git push origin main"])(
+    "keeps a guarded tail asking beside the designed write: %s",
+    async (tail) => {
+      const project = Project.withCommit({ "src/a.ts": "export const a = 1\n" })
+      project.write("src/a.ts", "export const a = 2\n")
+      const harness = await createHarness(project)
+      const event = await evaluateShell(harness, `git add src/a.ts && ${tail}`, "allow", ["git add src/a.ts", tail])
       expect(event.effect).toBe("ask")
     },
   )
@@ -175,25 +194,25 @@ describe("permission evaluate hook", () => {
     const edit = await evaluate(harness, { action: "edit", resources: ["src/a.ts"], effect: "allow" })
     expect(edit.effect).toBe("allow")
 
-    const empty = await evaluate(harness, { action: "shell", resources: [], effect: "allow" })
+    const empty = await evaluateShell(harness, "", "allow", [])
     expect(empty.effect).toBe("allow")
   })
 
   it("escalates when any resource in a batch is guarded", async () => {
     const harness = await createHarness(Project.withCommit())
-    const event = await evaluate(harness, shellEvent(["npm test", "git push"]))
+    const event = await evaluateShell(harness, "npm test && git push", "allow", ["npm test", "git push"])
     expect(event.effect).toBe("ask")
   })
 
   it("does nothing when guardrails are off", async () => {
     const harness = await createHarness(Project.withCommit(), { guardrails: "off" })
-    const event = await evaluate(harness, shellEvent(["git push"]))
+    const event = await evaluateShell(harness, "git push")
     expect(event.effect).toBe("allow")
   })
 
   it("escalates integration operations in strict mode", async () => {
     const harness = await createHarness(Project.withCommit(), { guardrails: "strict" })
-    const event = await evaluate(harness, shellEvent(["git merge feature"]))
+    const event = await evaluateShell(harness, "git merge feature")
     expect(event.effect).toBe("ask")
   })
 })
@@ -246,9 +265,9 @@ describe("journal hooks", () => {
     expect(JSON.parse(lines[0]!).tool).toBe("read")
   })
 
-  it("are not registered when journaling is disabled", async () => {
+  it("are not registered when journaling is disabled beyond the shell directory tracker", async () => {
     const harness = await createHarness(Project.withCommit(), { journal: false, compactionPreserve: false })
-    expect(harness.toolHooks.size).toBe(0)
+    expect([...harness.toolHooks.keys()]).toEqual(["execute.before", "execute.after"])
     expect(harness.sessionHooks.size).toBe(0)
   })
 })

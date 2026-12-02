@@ -1151,6 +1151,81 @@ def check_workflow_outcomes(run: CalibrationRun) -> None:
     else:
         run.append_check("workflow-outcome:review-progress-bound=ok:6->5->1->0")
 
+    check_review_progress_outcomes(run, modules["adversarial_loop"])
+
+
+#: Ledger schema revisions the review outcomes replay: the current finding-entry schema, then the previous one.
+#: Schema 1 keeps its original replay above.
+REVIEW_LEDGER_SCHEMAS = (3, 2)
+#: Entries every schema 3 review finding carries; older schemas accept them as ordinary evidence lines.
+REVIEW_FINDING_ENTRIES = ("found: guard absent", "evidence: calibration fixture", "why: defect stays reachable")
+#: Review findings as ``(signature, tier, structural)``: one structural medium and two nits.
+REVIEW_FINDINGS = (("remaining", "medium", True), ("remaining-low", "nit", False), ("corrected", "nit", False))
+#: Signatures independently verified fixed by round, so the weighted score runs 6, 5, 1, 0.
+REVIEW_FIXED_BY_ROUND = (
+    frozenset(),
+    frozenset({"corrected"}),
+    frozenset({"corrected", "remaining"}),
+    frozenset({"corrected", "remaining", "remaining-low"}),
+)
+
+
+def review_finding(signature: str, tier: str, structural: bool, fixed: bool) -> dict[str, Any]:
+    """Build one review finding whose evidence is valid under every schema in ``REVIEW_LEDGER_SCHEMAS``."""
+    return {
+        "signature": signature,
+        "tier": tier,
+        "structural": structural,
+        "disposition": "verified-fixed" if fixed else "open",
+        "evidence": [*REVIEW_FINDING_ENTRIES, "independent verification"] if fixed else list(REVIEW_FINDING_ENTRIES),
+    }
+
+
+def review_rounds(snapshot: dict[str, str], count: int) -> list[dict[str, Any]]:
+    """Build ``count`` independent review rounds of the same findings, closing them by ``REVIEW_FIXED_BY_ROUND``."""
+    return [
+        {
+            "index": index,
+            "reviewer": {"identity": "independent-reviewer", "independent": True},
+            "snapshot": snapshot,
+            "report_path": f"review-{index}.json",
+            "findings": [
+                review_finding(signature, tier, structural, signature in REVIEW_FIXED_BY_ROUND[index - 1])
+                for signature, tier, structural in REVIEW_FINDINGS
+            ],
+        }
+        for index in range(1, count + 1)
+    ]
+
+
+def check_review_progress_outcomes(run: CalibrationRun, loop: Any) -> None:
+    """Replay the incremental and progress-bounded review outcomes under every readable ledger schema."""
+    snapshot = {"revision": "HEAD", "diff_digest": "a" * 64}
+    # Retain structural and repeated signatures while one nit is independently verified fixed; strict score descent,
+    # rather than elapsed round count, bounds the same-scope continuation.
+    stages = (
+        ("incremental-review", 2, ("active", "converging", [6, 5]), "6->5"),
+        ("review-progress-bound", 4, ("stopped", "clean", [6, 5, 1, 0]), "6->5->1->0"),
+    )
+    for label, count, expected, progression in stages:
+        rounds = review_rounds(snapshot, count)
+        for schema in REVIEW_LEDGER_SCHEMAS:
+            ledger = {
+                "schema_version": schema,
+                "implementation_author": "parent",
+                "current_snapshot": snapshot,
+                "rounds": rounds,
+            }
+            try:
+                result = loop.summarize_ledger(ledger)
+                if (result["status"], result["reason"], result["scores"]) != expected:
+                    raise ValueError(f"{label}-rejected:{result}")
+            except ValueError as error:
+                run.fail_and_leak("workflow-prevention", f"workflow-outcome:{label}:schema-{schema}:{error}")
+            else:
+                # Each schema replay records its own label, distinct from the historical inline replay's.
+                run.append_check(f"workflow-outcome:{label}:schema-{schema}=ok:{progression}")
+
 
 def check_workflow_prevention(run: CalibrationRun) -> None:
     """Compose active policy checks with executable workflow outcomes in ordinary calibration."""

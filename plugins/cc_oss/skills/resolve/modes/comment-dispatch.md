@@ -21,19 +21,41 @@ TaskCreate(
 Publish the run state the lint/QA gate (12c) and the 12a watch file reload in their own shells — this entry point skips Steps 3–4, which write it for PR and report runs:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IMPL_DIR=$(mktemp -d)  # timeout: 3000
 printf '%s\n' "$IMPL_DIR" > "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}"
+HEAD_SHA=$(git rev-parse HEAD 2>/dev/null) || HEAD_SHA=""  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/run_record.py" init --run-dir "$IMPL_DIR" --skill resolve --head "$HEAD_SHA" && jq -bcn '{entry: "comment"}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section scope --value-stdin || { echo "! BLOCKED — comment run record not created (reason above)"; exit 1; }  # timeout: 5000
 : > "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}"  # no PR branch: Step 9.0 takes its n/a path
 echo targeted > "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}"  # no per-item effort classification here
 : > "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}"  # a helper that fails early must not leave an earlier run's false readable
-python "$PLUGIN_ROOT/bin/resolve_pr_refs.py" --local-base  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/resolve_pr_refs.py" --local-base  # timeout: 15000
 IFS= read -r _XREPO < "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" 2>/dev/null || _XREPO=true
 [ "$_XREPO" != false ] || echo "PR code: run tests directly in the checkout; no guard." > "$IMPL_DIR/pr-code-clause.txt"  # own-code branch only; 12a and 12b read this file, so it exists before them
 ```
 
-Exit 1 → surface the printed message and stop before 12a: the gate cannot run without a base. `$IMPL_DIR` is the directory 12a's `agent-watch-comment.tsv` lives in.
+Exit 1 → surface the printed message and stop before 12a: the gate cannot run without a base. `$IMPL_DIR` is the directory 12a's `agent-watch-comment.tsv` lives in, and the run record `run-record.json` lives there too (the block above creates it; this entry point skips the Steps 3–4 that create it for PR and report runs).
+
+**Resume** — on entry after a compaction, spawn failure or restart, run this block before any later 12 step, never infer state from the comment text, branch names or conversation. Pass → use the printed `scope`, `decisions`, `roles_spawned` and `roles_returned`. Fail → stop with the printed reason (`run-record-missing`, `run-record-unreadable`, `run-record-version-unsupported`, `run-record-wrong-skill`) and offer a fresh `/oss:resolve` start, never guess. No `--head` check: the head moves as the run commits. For a recorded spawn, use its attempt's watch row and saved return. With no return, run the deadline check (`agent_watch.py`) and the return recorder for that attempt. A row still open is in flight. Re-spawn only after the current attempt is recorded `timed_out`, once.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
+_PIN_SHA=""
+if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
+    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
+fi
+python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record refused (reason above); start a fresh /oss:resolve run, never guess state"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
+_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
+[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+printf '%s\n' "$_RECORD" | jq -bS --arg s scope '.[$s]'  # timeout: 5000
+printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]'  # timeout: 5000
+printf '%s\n' "$_RECORD" | jq -bS '{roles_spawned, roles_returned}'  # timeout: 5000
+```
 
 If `CODEX_AVAILABLE=false`: degrade gracefully — match `dispatch-prelude.md` routing. Classify comment by intended `change` type (infer from comment text: mentions tests → `test`; docs/README → `docs`; style/lint → `style`; configuration/CI → `config`/`ci`; default → `code`). Route to internal agent:
 
@@ -60,19 +82,19 @@ Print `⚠ bridge@borda-ai-rig is absent or disabled — falling back to <agent>
 - `rate-limited`, `capacity` and every other fault keep today's handling.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; run the Step 12 setup block first"; exit 1; }
 # harness incident fault only; a peer-authored blocked reply carries incident null
-_FAULT=$(python "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$IMPL_DIR/comment-bridge-reply.json") || _FAULT=none  # timeout: 15000
+_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$IMPL_DIR/comment-bridge-reply.json") || _FAULT=none  # timeout: 15000
 [ "$_FAULT" = quota-exhausted ] && echo codex-blocked:quota > "$IMPL_DIR/codex-quota-blocked.txt"
 if [ -e "$IMPL_DIR/codex-quota-blocked.txt" ]; then echo "COMMENT_QUOTA=codex-blocked:quota — Codex quota exhausted; no further bridge call this run"; else echo "COMMENT_QUOTA=none"; fi
 ```
 
 ### 12a: Dispatch
 
-> **Agent waits** — SKILL.md §Agent wait discipline: arm `$IMPL_DIR/agent-watch-comment.tsv` (one row per spawned agent) in each batch's spawn response and resume on completion notifications; never `ScheduleWakeup`, `ListAgents` or a `Monitor` loop.
+> **Agent waits** — SKILL.md §Agent wait discipline: for the fallback Agent, write `$IMPL_DIR/agent-watch-comment.tsv` with `comment-impl<TAB><absolute path to $IMPL_DIR/comment-impl-attempt-1.md><TAB>900`. Run **Roles spawned** from `run-coordination.md` before dispatch in the same response with `WATCH_BATCH` = `comment` and `WATCH_ATTEMPT` = `1`. On the one allowed retry retain the earlier watch file and use `comment.attempt-2`, attempt `2`, and `comment-impl-attempt-2.md`. A recorder refusal stops dispatch. Resume on completion notifications; never `ScheduleWakeup`, `ListAgents` or a `Monitor` loop.
 
 **BATCH_SIZE=3** — dispatch at most 3 `Agent()` calls per response turn; wait for all to return before next batch. More comment items than that (multi-comment dispatch) → process first 3, wait, continue with next 3. Prevents rate-limit hits and unbounded parallel spawn. Lowered from 5 on cost evidence: each spawn carries the fixed overhead in `agent-resolution.md` §Agent budget regardless of item size, so a wide batch of small comments pays far more in overhead than the work is worth — batching narrower costs wall-clock, not tokens.
 
@@ -95,6 +117,8 @@ Skill(skill="bridge:implement", args="--task-file <$IMPL_DIR>/comment-task.md")
 When CODEX_AVAILABLE=false — $IMPL_AGENT holds the fallback subagent chosen from the Step 12 table:
 Agent(subagent_type="$IMPL_AGENT", name="comment-impl", description="Apply review comment", prompt="Read <$IMPL_DIR>/comment-task.md and carry out the task it describes.")
 ```
+
+On the fallback Agent's matching completion notification, save its returned outcome verbatim at that attempt's watched path when present, then run the watch check and **Roles returned** from `run-coordination.md` with the matching `WATCH_BATCH`, `WATCH_ATTEMPT` and `WATCH_ROLE=comment-impl`. Require a recorded `returned` before proceeding. On a deadline check without a notification, leave `WATCH_ROLE` unset so an open row stays in flight. A superseded notification cannot settle the current attempt.
 
 Record initial dispatch outcome (code changed or no change + reason). Bridge route: run the quota check first; `COMMENT_QUOTA=codex-blocked:quota` → dispatch the Step 12 fallback agent instead and skip 12b.
 
@@ -140,10 +164,10 @@ if REVIEW_PASS == 5 and ISSUES_FOUND > 0:
 If code changed, delegate to the gate (it reads `resolve-change-scope`, set to `targeted` at Step 12 entry, and `resolve-base-ref`):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_RESOLVE < "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" 2>/dev/null || _OSS_RESOLVE=""  # reload (Check 43)
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/lint-qa-gate.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/lint-qa-gate.md"  # timeout: 5000
 ```
 
 Execute its steps (loaded above).

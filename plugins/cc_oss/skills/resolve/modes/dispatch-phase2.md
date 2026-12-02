@@ -67,7 +67,7 @@ Snapshot the worktree list before dispatch — Phase 3's cleanup accounts for wo
 Persist Phase 1 reports and challenge-log verdicts before this refresh.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # boundary1: Phase 1 challenge done, before Phase 2 dispatch (compaction-contract.md §Lifecycle) —
 # Phase 1 runs parallel challenge agents (minutes) and Phase 2 holds worktrees open longer still;
@@ -83,13 +83,33 @@ case "$DISPATCH_MODE" in auto|sequential|per-specialist|preview) ;; *) DISPATCH_
 echo "DISPATCH_MODE=$DISPATCH_MODE"  # bash state does not persist; the split + firing rules above read this line
 IFS= read -r _PUSH_AUTH < "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" 2>/dev/null || _PUSH_AUTH="unset"
 _PRESERVE="pr=${_PR_NUMBER}, impl-dir=${IMPL_DIR}, dispatch-mode=${DISPATCH_MODE}, push-auth=${_PUSH_AUTH} (Step 3d answer),  selected-items=${IMPL_DIR}/selected-items.txt, challenge-log=${IMPL_DIR}/challenge-log.txt, skipped-items=${IMPL_DIR}/skipped-items.txt, item-tasks=${IMPL_DIR}/item-tasks.tsv, phase2-groups=${IMPL_DIR}/phase2-groups.tsv, phase2-base=${IMPL_DIR}/phase2-base-sha, spawn-now=${IMPL_DIR}/phase2-spawn-now.txt (still present = tags declared, spawn-base block not yet run), spawned=${IMPL_DIR}/phase2-spawned.tsv (links already spawned), merge-plan=${IMPL_DIR}/merge-plan.json, merge-result=${IMPL_DIR}/merge-result.json (Phase 3: present = merge pass already ran)"
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel resolve-keep-items "oss:resolve" "Phase 2 dispatch (after Phase 1 challenge verdicts)" "$IMPL_DIR" "${_PRESERVE}; phase-reports=${IMPL_DIR}/challenge-domain-*.md" "resume: re-cat own agent-resolution.md, worktree-isolation.md, modes/conflict-resolution.md, modes/dispatch-prelude.md plus the phase file of the first unfinished phase (current phase only): modes/dispatch-phase2.md, or modes/dispatch-phase3.md once every group's envelope is in phase2-commits.jsonl; re-read challenge-log.txt for verdicts + item-tasks.tsv for created tasks (report mode: item-tasks.tsv does not exist — use selected-items.txt as scope instead), continue Phase 2 implementation for items not yet in phase2-commits.jsonl, else re-enter Phase 3 (its fences resume from merge-plan.json / merge-result.json); group tags and per-link items come from phase2-groups.tsv, never re-derived; a chained group resumes at its next link from chain-<tag>.tsv via the spawn-base block, never re-formed; a link listed in phase2-spawned.tsv is in flight or done, never spawned again — never re-issue Step 3d, item selection already answered" -- calls_ahead=40 "drop=expanded challenge analysis"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel resolve-keep-items "oss:resolve" "Phase 2 dispatch (after Phase 1 challenge verdicts)" "$IMPL_DIR" "${_PRESERVE}; phase-reports=${IMPL_DIR}/challenge-domain-*.md" "resume: re-cat own agent-resolution.md, worktree-isolation.md, modes/conflict-resolution.md, modes/dispatch-prelude.md plus the phase file of the first unfinished phase (current phase only): modes/dispatch-phase2.md, or modes/dispatch-phase3.md once every group's envelope is in phase2-commits.jsonl; re-read challenge-log.txt for verdicts + item-tasks.tsv for created tasks (report mode: item-tasks.tsv does not exist — use selected-items.txt as scope instead), continue Phase 2 implementation for items not yet in phase2-commits.jsonl, else re-enter Phase 3 (its fences resume from merge-plan.json / merge-result.json); group tags and per-link items come from phase2-groups.tsv, never re-derived; a chained group resumes at its next link from chain-<tag>.tsv via the spawn-base block, never re-formed; a link listed in phase2-spawned.tsv is in flight or done, never spawned again — never re-issue Step 3d, item selection already answered" -- calls_ahead=40 "drop=expanded challenge analysis"  # timeout: 5000
 IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/resolve-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""
-python "$PLUGIN_ROOT/bin/compaction_boundary.py" "$_OSS_SHARED"
+python -I "$PLUGIN_ROOT/bin/compaction_boundary.py" "$_OSS_SHARED"
 git worktree list --porcelain | sed -n 's/^worktree //p' > "$IMPL_DIR/worktrees-before.txt"  # timeout: 5000
 ```
 
 Follow the Boundary step printed above before Phase 2 dispatch; reports are `challenge-domain-*.md` and `challenge-log.txt` in the preserved impl-dir. On resume, continue with the persisted groups and task map.
+
+**Resume — run record.** After a compaction, spawn failure or restart, run this block before any spawn decision. A role listed as spawned and not as returned is unfinished: run `agent_watch.py`, mark it ⏱ when it timed out, never spawn it again. Never infer which links ran from conversation or fences. Check refused → stop with the named reason, offer a fresh start:
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; no run to resume"; exit 1; }
+_PIN_SHA=""
+if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
+    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
+fi
+python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
+_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
+[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+printf '%s\n' "$_RECORD" | jq -bS --arg s roles_spawned '.[$s]' | jq -c 'map("\(.role)=\(.status)")'
+printf '%s\n' "$_RECORD" | jq -bS --arg s roles_returned '.[$s]' | jq -c 'map("\(.role)=\(.status)")'
+printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]' | jq -c '{phase2_base: (.["phase2-base"].value // null)}'  # timeout: 5000
+```
 
 **Group-preview gate — `DISPATCH_MODE=preview` only; every other mode skips this section entirely.** The user asked at Step 3d to see the real groups before anything spawns, which is why this is the one gate the default path never pays.
 
@@ -114,7 +134,7 @@ Follow the Boundary step printed above before Phase 2 dispatch; reports are `cha
 
    Then re-run the boundary-1 block: it is idempotent here (`worktrees-before.txt` is still empty, nothing spawned), and without it `skill-contract.md` keeps `dispatch-mode=preview` while the sentinel holds a width, so a compaction inside Phase 2's multi-minute window resumes from two disagreeing sources.
 
-6. (d) Stop → leave every worktree unspawned, mark no item `in_progress`, and run the stop-path release fence in `dispatch-prelude.md` (it releases the branch mutex this run took at the prelude — skipping it leaks the lock until the healer's 30-min cap; no worktree exists yet, so Phase 3 stays unloaded). Report the formed groups, and the Phase 2 items as pending; items already committed by C1 in `each` mode stay resolved and are reported as such. Then jump to Step 11. Never partially dispatch a stopped run.
+6. (d) Stop → leave every worktree unspawned, mark no item `in_progress`, and run **Retire the run approval** in `push.md`, then the stop-path release fence in `dispatch-prelude.md` (it releases the branch mutex this run took at the prelude — skipping it leaks the lock until the healer's 30-min cap; no worktree exists yet, so Phase 3 stays unloaded). Report the formed groups, and the Phase 2 items as pending; items already committed by C1 in `each` mode stay resolved and are reported as such. Then jump to Step 11. Never partially dispatch a stopped run.
 
 Derive `<group_tag>` per group as a short kebab-case slug naming its shared file/theme (e.g. `tflite`, `changelog`, `tests`, `core`) that never ends in `link<k>` (a cost report reads that ending as a chain continuation) — the delta between groups, reused as `name="impl-<group_tag>"`, as `description`, and as prompt line 1's lead.
 
@@ -132,6 +152,7 @@ Derive `<group_tag>` per group as a short kebab-case slug naming its shared file
 
 1. In each spawn response, first create `$IMPL_DIR/phase2-spawn-now.txt` with the Write tool — the group tags spawning now (this wave's groups, or the one chain whose next link is due), space-separated, taken from `phase2-groups.tsv` — then run this block once; per tag it prints the link number, base and that link's items from `phase2-groups.tsv`.
 2. Spawn every `→ spawn` link in the very next response, writing its watch row (§Health monitoring) in that same response.
+3. In that same response run the **Run record — roles** block at the end of this file: it records every link as spawned.
 
 What the block guarantees:
 
@@ -225,7 +246,7 @@ are restaged only within this item's selected paths and retried once. A changed 
 validation failure without edits, or a second rejection stops this item; preserve the dirty tree, report the failure
 and skip its commit. Never use --no-verify or an improvised retry. A worktree with different hooks needs parent approval.
 CODEMAP: use the parent-supplied exact resolve enabled/currency sentinel paths in every fresh shell. Disabled means no Codemap queries; stale means export SCAN_NO_AUTOBUILD=1 before any querying helper. Never clear an inherited freeze.
-TESTS: run only the tests this item touches — IFS= read -r CODEMAP_ENABLED < \"${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}\" 2>/dev/null || CODEMAP_ENABLED=false; export CODEMAP_ENABLED; python \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_test_plan.py\" targeted --files <files you changed>
+TESTS: run only the tests this item touches — IFS= read -r CODEMAP_ENABLED < \"${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}\" 2>/dev/null || CODEMAP_ENABLED=false; export CODEMAP_ENABLED; python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_test_plan.py\" targeted --files <files you changed>
 prints a JSON plan; run exactly its \"command\" (null = no targeted tests exist; say so in your findings). Never run the
 whole test suite, not even once: the orchestrator runs it at the final Step 9 gate.
 WRITES: create or edit test and source files with Write/Edit, never Bash heredocs: a long Bash command naming git trips commit-guard and prompts the user.
@@ -236,8 +257,8 @@ a shell variable via jq first (no `.[]` — action-items.jsonl is JSONL, one obj
 applies directly), then pass the variable, double-quoted; write your own commit summary in your own
 words, never copy-pasted review text, and pass it the same way:
 _ITEM_DATA=$(jq -c 'select((.id|tostring)==\"<id>\")' \"<absolute path — substitute $IMPL_DIR/action-items.jsonl>\")
-_COMMENT=$(printf '%s' \"$_ITEM_DATA\" | jq -r '.full_comment_text')
-_AUTHOR=$(printf '%s' \"$_ITEM_DATA\" | jq -r '.author')
+_COMMENT=$(printf '%s' \"$_ITEM_DATA\" | jq -br '.full_comment_text')
+_AUTHOR=$(printf '%s' \"$_ITEM_DATA\" | jq -br '.author')
 _PR_NUMBER_FILE=\"<absolute path — substitute ${TMPDIR:-/tmp}/resolve-pr-number-${CSID}>\"
 _PR_REF_FILE=\"<absolute path — substitute ${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}>\"
 IFS= read -r _PR_NUMBER < \"$_PR_NUMBER_FILE\" || _PR_NUMBER=\"\"
@@ -256,7 +277,7 @@ your own summary happens to quote something from the comment above. Then read it
 _SUMMARY=$(cat \"<absolute path — substitute $IMPL_DIR>/summary-<id>.txt\")
 export RESOLVE_APPROVED_HOOKS=\"\"
 IFS= read -r RESOLVE_APPROVED_HOOKS < \"<absolute path — substitute $IMPL_DIR/approved-hooks.txt>\" 2>/dev/null || [ -n \"$RESOLVE_APPROVED_HOOKS\" ] || RESOLVE_APPROVED_HOOKS=\"\"
-python \"${CLAUDE_PLUGIN_ROOT}/bin/commit_action_item.py\" --build --summary \"$_SUMMARY\" \\
+python -I \"${CLAUDE_PLUGIN_ROOT}/bin/commit_action_item.py\" --build --summary \"$_SUMMARY\" \\
     --item-id \"<id>\" --author \"$_AUTHOR\" --pr \"$_PR_REF\" --comment \"$_COMMENT\" \\
     --challenge \"evidence=VALID suggestion=<VALID|REJECT> resolution=<as-suggested|self-resolved>\" \\
     --files <files-changed-by-this-item>
@@ -335,11 +356,11 @@ if [ "$_ROWS" -ge "$_LINK" ]; then
     exit 0
 fi
 [ "$_ROWS" -eq $((_LINK - 1)) ] || { echo "! BLOCKED — chain-${_GROUP_TAG}.tsv records $_ROWS link(s) but link $_LINK's envelope is the newest; an earlier link's fences never ran — inspect before ingesting"; exit 1; }
-_BAD=$(jq -r '.commits[]? | select(((.item_id|type)!="number") or ((.sha|type)!="string") or ((.sha|test("^[0-9a-f]{7,40}$"))|not)) | @json' "$_ENVELOPE")
+_BAD=$(jq -br '.commits[]? | select(((.item_id|type)!="number") or ((.sha|type)!="string") or ((.sha|test("^[0-9a-f]{7,40}$"))|not)) | @json' "$_ENVELOPE")
 [ -z "$_BAD" ] || { echo "! BLOCKED — malformed commit entry in $_ENVELOPE (bad item_id/sha shape): $_BAD"; exit 1; }
 jq -c --arg g "$_GROUP_TAG" '.commits[]? | . + {group:$g}' "$_ENVELOPE" >> "$IMPL_DIR/phase2-commits.jsonl"  # timeout: 5000 — never gate this append on the worktree field below: the commits ledger must land regardless, or a missing worktree path (specialist envelope bug, not a merge-correctness issue) would silently drop this group's items from Phase 3's plan
-_WORKTREE_PATH=$(jq -r '.worktree // empty' "$_ENVELOPE")
-_LAST_SHA=$(jq -r '.commits[-1].sha // empty' "$_ENVELOPE")
+_WORKTREE_PATH=$(jq -br '.worktree // empty' "$_ENVELOPE")
+_LAST_SHA=$(jq -br '.commits[-1].sha // empty' "$_ENVELOPE")
 _TIP=""
 if [ -n "$_WORKTREE_PATH" ] && [ -d "$_WORKTREE_PATH" ]; then
     printf '%s\n' "$_WORKTREE_PATH" >> "$IMPL_DIR/specialist-worktrees.txt"  # timeout: 3000
@@ -393,9 +414,10 @@ while [ "$_K" -le "$_LINK" ]; do
         [ -s "$_ENVELOPE" ] || { echo "! BLOCKED — $_ENVELOPE missing/empty; persist this group's raw JSON envelope via the Write tool before running this block"; exit 1; }
         jq -e . "$_ENVELOPE" >/dev/null 2>&1 || { echo "! BLOCKED — $_ENVELOPE is not valid JSON"; exit 1; }
         _SKIP_COUNT_BEFORE=$(jq '.skipped? | length // 0' "$_ENVELOPE" 2>/dev/null || echo 0)
-        jq -r '.skipped[]? | select((.item_id|type)=="number") | "\(.item_id)\t\((.reason // "no reason given") | gsub("[\n\t]"; " "))"' "$_ENVELOPE" >> "$IMPL_DIR/skipped-items.txt"  # timeout: 3000
-        printf '%s\t%s\n' "$_GROUP_TAG" "$_K" >> "$_SKIP_DONE"
-        _SKIP_COUNT_WRITTEN=$(jq -r '.skipped[]? | select((.item_id|type)=="number") | .item_id' "$_ENVELOPE" | wc -l | tr -d ' ')
+        _SKIPPED=$(jq -br '.skipped[]? | select((.item_id|type)=="number") | "\(.item_id)\t\((if .reason == null then "no reason given" else .reason end) | gsub("[\n\t]"; " "))"' "$_ENVELOPE") || { echo "! BLOCKED — cannot extract skipped items from $_ENVELOPE"; exit 1; }  # timeout: 3000
+        [ -z "$_SKIPPED" ] || printf '%s\n' "$_SKIPPED" >> "$IMPL_DIR/skipped-items.txt" || exit $?
+        printf '%s\t%s\n' "$_GROUP_TAG" "$_K" >> "$_SKIP_DONE" || exit $?
+        _SKIP_COUNT_WRITTEN=$(jq -br '.skipped[]? | select((.item_id|type)=="number") | .item_id' "$_ENVELOPE" | wc -l | tr -d ' ')
         [ "$_SKIP_COUNT_BEFORE" = "$_SKIP_COUNT_WRITTEN" ] || echo "⚠ group $_GROUP_TAG: $_SKIP_COUNT_BEFORE skipped entries in envelope but only $_SKIP_COUNT_WRITTEN had a numeric item_id — malformed row(s) dropped, inspect $_ENVELOPE"
         [ "$_K" -eq "$_LINK" ] || echo "→ group $_GROUP_TAG link $_K: skipped items backfilled — its own skipped-items fence never ran"
         _NEW=$((_NEW + 1))
@@ -403,4 +425,25 @@ while [ "$_K" -le "$_LINK" ]; do
     _K=$((_K + 1))
 done
 [ "$_NEW" -gt 0 ] || echo "✓ group $_GROUP_TAG link $_LINK: skipped items already recorded"
+```
+
+**Run record — roles.** Run this block in each spawn response (beside the `Agent()` calls and after the spawn-base block: records every link in `phase2-spawned.tsv` as spawned) and again at each wake-up after both envelope fences (records every persisted envelope as returned). Each link has its own role at dispatch attempt 1 (a chain link is a new role), so replay changes no role state, and it also stores the pinned base as the `phase2-base` decision. `phase2-spawned.tsv`, the envelopes and `phase2-base-sha` stay the files the spawn-base block and Phase 3 read:
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
+[ -s "$IMPL_DIR/phase2-spawned.tsv" ] || { echo "! BLOCKED — phase2-spawned.tsv missing; run the spawn-base block first"; exit 1; }
+IFS= read -r _BASE < "$IMPL_DIR/phase2-base-sha" 2>/dev/null || _BASE=""
+case "$_BASE" in ''|*[!0-9a-f]*) echo "! BLOCKED — phase2-base-sha missing or invalid"; exit 1 ;; esac
+jq -bcn --arg v "$_BASE" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision phase2-base --step phase2-dispatch --value-stdin || exit $?
+while IFS=$'\t' read -r _TAG _LINK _REST || [ -n "$_TAG" ]; do
+    case "$_TAG" in ''|*[!a-z0-9-]*) continue ;; esac
+    case "$_LINK" in ''|*[!0-9]*) continue ;; esac
+    _ROLE="impl-$_TAG"; _ENV="$IMPL_DIR/phase2-envelope-${_TAG}.json"
+    [ "$_LINK" -le 1 ] || { _ROLE="impl-${_TAG}-link${_LINK}"; _ENV="$IMPL_DIR/phase2-envelope-${_TAG}.link${_LINK}.json"; }
+    jq -bcn --arg role "$_ROLE" '{role: $role, status: "spawned", attempt: 1}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section roles_spawned --value-stdin || exit $?
+    [ ! -s "$_ENV" ] || jq -bcn --arg role "$_ROLE" '{role: $role, status: "returned", attempt: 1}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section roles_returned --value-stdin || exit $?
+done < "$IMPL_DIR/phase2-spawned.tsv"  # timeout: 30000
 ```

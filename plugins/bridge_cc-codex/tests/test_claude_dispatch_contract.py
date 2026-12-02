@@ -38,7 +38,7 @@ def test_task_scratch_stays_outside_peer_workspace(skill_lines: list[str]) -> No
     resolver = next(line for line in skill_lines if "Run this fixed resolver block" in line)
     assert "absolute selected workspace" in resolver
     assert "stop before Write or bridge dispatch" in resolver
-    assert 'python "${CLAUDE_PLUGIN_ROOT}/bin/bridge_task_path.py" --workspace "<absolute workspace>"' in skill_lines
+    assert 'python -I "${CLAUDE_PLUGIN_ROOT}/bin/bridge_task_path.py" --workspace "<absolute workspace>"' in skill_lines
     transport = next(line for line in skill_lines if "create the scratch file" in line)
     assert "Write tool at the printed absolute path unchanged" in transport
     assert not any("select another temporary directory" in line for line in skill_lines)
@@ -49,7 +49,7 @@ def test_task_scratch_is_removed_after_transport_returns(skill_lines: list[str])
     cleanup = next(line for line in skill_lines if "best effort" in line)
     assert "once the call returns" in cleanup
     assert "only if this skill created it" in cleanup
-    assert 'python "${CLAUDE_PLUGIN_ROOT}/bin/bridge_task_path.py" --cleanup "<printed scratch path>"' in skill_lines
+    assert 'python -I "${CLAUDE_PLUGIN_ROOT}/bin/bridge_task_path.py" --cleanup "<printed scratch path>"' in skill_lines
     assert "without masking the bridge result" in cleanup
 
 

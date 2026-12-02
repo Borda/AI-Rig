@@ -36,6 +36,8 @@ import sys
 
 def answer(cmd, args):
     module = args[-1]
+    if os.environ.get("SHIM_STALE"):
+        return {"cmd": cmd, "module": module, "index": {"stale": True}}
     if module == "missing.mod":
         return {"error": "module not indexed", "module": module, "suggestions": []}
     return {"cmd": cmd, "module": module, "flags": args[:-1], "names": [module, "calf\\u00e9"]}
@@ -53,17 +55,22 @@ if os.environ.get("SHIM_LOG"):
         handle.write(json.dumps(rest) + "\\n")
 assert rest[0] == "query", rest
 rest = rest[1:]
-if rest[0] == "--timeout":
-    rest = rest[2:]
+while rest[0] in {"--index", "--root", "--timeout", "--no-heal"}:
+    rest = rest[1 if rest[0] == "--no-heal" else 2:]
 if rest[0] == "batch":
-    if os.environ.get("SHIM_BATCH") == "timeout":
-        alarm(20)
     items = json.load(sys.stdin)
+    if os.environ.get("SHIM_REQUESTS"):
+        with open(os.environ["SHIM_REQUESTS"], "a", encoding="utf-8", newline="\\n") as handle:
+            handle.write(json.dumps(items) + "\\n")
+    if len(items) > 1 and os.environ.get("SHIM_BATCH") == "timeout":
+        alarm(20)
     out = []
     for position, item in enumerate(items):
+        if len(items) == 1 and item["args"][-1] == os.environ.get("SHIM_SLOW_MODULE"):
+            alarm(5)
         result = answer(item["cmd"], item["args"])
         out.append({"ok": "error" not in result, "index": position, "cmd": item["cmd"], "result": result})
-    if os.environ.get("SHIM_BATCH") == "drop-last":
+    if len(items) > 1 and os.environ.get("SHIM_BATCH") == "drop-last":
         out = out[:-1]
     print(json.dumps({"batch": out, "count": len(out), "index": {"query_complete": True}}))
 else:
@@ -71,9 +78,6 @@ else:
         alarm(5)
     print(json.dumps(answer(rest[0], rest[1:])))
 """
-
-#: argv the shipped block gives the batch call for two modules: the whole-process alarm is 10 s per module.
-_BATCH_CALL = ["query", "--timeout", "20", "batch", "-"]
 
 #: What ``render --fallback qa`` stages for module ``pkg.a`` when the batch answered nothing, one shim answer per line.
 _FALLBACK_QA_PKG_A = "".join(
@@ -140,7 +144,25 @@ def _stage(work: Path, modules: str) -> Path:
         f"{stage.as_posix()}\n", encoding="utf-8", newline="\n"
     )
     (work / "oss-review-changed-mods-pr7-t").write_text(modules, encoding="utf-8", newline="\n")
+    head = "a" * 40
+    (work / "oss-review-snap-dir-t").write_text(f"{work.as_posix()}\n", encoding="utf-8", newline="\n")
+    (work / "pr-meta.json").write_text(json.dumps({"headRefOid": head}), encoding="utf-8")
+    context = {
+        "schema": "codemap-py.structural-context",
+        "status": "available",
+        "head": head,
+        "expected_head": head,
+        "index": {"path": (work / "index/project.json").as_posix(), "dir": (work / "index").as_posix()},
+        "root": work.as_posix(),
+        "diff_impact": {"changed_modules": [{"module": module} for module in modules.splitlines() if module]},
+    }
+    (work / "oss-review-codemap-structural-pr7-t.json").write_text(json.dumps(context), encoding="utf-8")
     return stage
+
+
+def _reviewed_query(work: Path) -> list[str]:
+    """Return the common argv bound to the fixture's reviewed index and root."""
+    return ["query", "--index", (work / "index/project.json").as_posix(), "--root", work.as_posix(), "--no-heal"]
 
 
 def _stage_pair(tmp_path: Path, modules: str) -> tuple[Path, Path]:
@@ -190,6 +212,7 @@ def _environment(work: Path, shim: Path, extra: dict[str, str] | None = None) ->
             "CLAUDE_PLUGIN_ROOT": _PLUGIN.as_posix(),
             "PATH": str(work / "bin") + os.pathsep + environment.get("PATH", ""),
             "SHIM_LOG": str(work / "calls.jsonl"),
+            "SHIM_REQUESTS": str(work / "requests.jsonl"),
         }
     )
     environment.update(extra or {})
@@ -202,14 +225,14 @@ def _calls(work: Path) -> list[list[str]]:
     return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
 
-def _run(block: str, work: Path, shim: Path, extra: dict[str, str] | None = None) -> None:
-    """Execute a supplement block under Bash with ``codemap-py`` and ``python`` bound to the test interpreter."""
+def _run(block: str, work: Path, shim: Path, extra: dict[str, str] | None = None, *, shell: str = "bash") -> None:
+    """Execute a block with Codemap and Python bound to the test interpreter."""
     prelude = (
         f'codemap-py() {{ "{Path(sys.executable).as_posix()}" "{shim.as_posix()}" "$@"; }}\n'
         f'python() {{ "{Path(sys.executable).as_posix()}" "$@"; }}\n'
     )
     completed = subprocess.run(
-        [shutil.which("bash"), "-c", prelude + block],
+        [shutil.which(shell), "-c", prelude + block],
         cwd=work,
         env=_environment(work, shim, extra),
         capture_output=True,
@@ -218,6 +241,33 @@ def _run(block: str, work: Path, shim: Path, extra: dict[str, str] | None = None
         timeout=60,
     )
     assert completed.returncode == 0, completed.stderr
+
+
+@_skip_shell_unavailable
+@pytest.mark.parametrize("family", ["qa", "docs"])
+@pytest.mark.parametrize("batch", ["complete", "timeout"])
+@pytest.mark.parametrize(
+    "shell",
+    ["bash", pytest.param("zsh", marks=pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh is unavailable"))],
+)
+def test_supplement_never_heals_index(tmp_path: Path, shim: Path, family: str, batch: str, shell: str) -> None:
+    """With a current index and freeze off, the batch and each fallback must still pass no-heal."""
+    stage = _stage(tmp_path / "stage", "pkg.alpha\n")
+    _run(_new_block(family), stage.parent, shim, {"SHIM_BATCH": batch, "SCAN_NO_AUTOBUILD": "0"}, shell=shell)
+    queries = _calls(stage.parent)
+    assert len(queries) == (3 if batch == "timeout" else 1)
+    assert all("--no-heal" in query for query in queries)
+    assert '"module": "pkg.alpha"' in stage.read_text(encoding="utf-8")
+
+
+@_skip_shell_unavailable
+@pytest.mark.parametrize("family", ["qa", "docs"])
+@pytest.mark.parametrize("batch", ["complete", "timeout"])
+def test_stale_supplement_reports_unavailable(tmp_path: Path, shim: Path, family: str, batch: str) -> None:
+    """Report a stale answer as unavailable whether it came from the batch or a fallback."""
+    stage = _stage(tmp_path / "stage", "pkg.alpha\n")
+    _run(_new_block(family), stage.parent, shim, {"SHIM_BATCH": batch, "SHIM_STALE": "1"})
+    assert stage.read_text(encoding="utf-8").count("evidence unavailable: index stale") == 2
 
 
 @_skip_shell_unavailable
@@ -263,7 +313,7 @@ def test_complete_batch_issues_no_single_query(tmp_path: Path, shim: Path, famil
 
     _run(_new_block(family), stage.parent, shim)
 
-    assert _calls(stage.parent) == [_BATCH_CALL]
+    assert _calls(stage.parent) == [[*_reviewed_query(stage.parent), "--timeout", "20", "batch", "-"]]
 
 
 @_skip_shell_unavailable
@@ -302,12 +352,12 @@ def test_closed_gate_runs_no_supplement(tmp_path: Path, shim: Path, family: str,
 def test_failed_batch_reruns_only_unanswered_queries(
     tmp_path: Path, shim: Path, family: str, batch_failure: str, rerun: slice
 ) -> None:
-    """A dead or short batch reruns just the unanswered queries as old-style single calls and stages the old bytes.
+    """A dead or short batch reruns just the unanswered queries and stages the old bytes.
 
     The real tool exits 2 from its SIGALRM handler before it prints, so a whole-batch alarm leaves stdout empty and the
-    pipe hides the status; every query must then rerun with the exact old argv (``query --timeout 5 <cmd> <flags>
-    <module>``) in the old order. A batch missing only its last item reruns exactly that query, since answered positions
-    are never repeated.
+    pipe hides the status. Each retry carries one original query, with its exact subcommand and arguments, against the
+    reviewed index. A batch missing only its last item reruns exactly that query, since answered positions are never
+    repeated.
     """
     old_stage, new_stage = _stage_pair(tmp_path, "pkg.alpha\npkg.beta\n")
 
@@ -315,7 +365,12 @@ def test_failed_batch_reruns_only_unanswered_queries(
     _run(_new_block(family), new_stage.parent, shim, {"SHIM_BATCH": batch_failure})
 
     assert new_stage.read_bytes() == old_stage.read_bytes()
-    assert _calls(new_stage.parent) == [_BATCH_CALL, *_calls(old_stage.parent)[rerun]]
+    query = _reviewed_query(new_stage.parent)
+    requests = [{"cmd": call[3], "args": call[4:]} for call in _calls(old_stage.parent)]
+    expected = [[*query, "--timeout", "5", "batch", "-"]] * len(requests[rerun])
+    assert _calls(new_stage.parent) == [[*query, "--timeout", "20", "batch", "-"], *expected]
+    sent = (new_stage.parent / "requests.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line) for line in sent] == [requests, *([item] for item in requests[rerun])]
 
 
 @_skip_shell_unavailable
@@ -361,8 +416,8 @@ def test_cli_fallback_reruns_every_query_when_the_batch_printed_nothing(tmp_path
     assert rendered.returncode == 0, rendered.stderr
     assert rendered.stdout.decode("utf-8") == _FALLBACK_QA_PKG_A
     assert _calls(tmp_path) == [
-        ["query", "--timeout", "5", "mock-rdeps", "pkg.a"],
-        ["query", "--timeout", "5", "uncovered", "--top", "20", "pkg.a"],
+        ["query", "--timeout", "5", "--no-heal", "mock-rdeps", "pkg.a"],
+        ["query", "--timeout", "5", "--no-heal", "uncovered", "--top", "20", "pkg.a"],
     ]
 
 

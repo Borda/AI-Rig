@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -46,9 +47,19 @@ class TestRunFnBlastQnameGuard:
         The guard must not over-block: a plain ``module::function`` name reaches ``codemap-py fn-blast`` and the parsed
         blast radius comes back to the caller.
         """
-        run.return_value = subprocess.CompletedProcess(
-            [], 0, stdout=json.dumps({"blast_radius": []}).encode(), stderr=b""
-        )
+        answer = {"blast_radius": [], "index": {"query_complete": True}}
+        run.return_value = subprocess.CompletedProcess([], 0, stdout=json.dumps(answer).encode(), stderr=b"")
 
-        assert rit.run_fn_blast("pkg.mod::run") == {"blast_radius": []}
+        assert rit.run_fn_blast("pkg.mod::run") == answer
         assert run.call_args.args[0][-1] == "pkg.mod::run"
+
+    def test_external_index_is_selected_for_context_query(self, run: mock.Mock, tmp_path: Path) -> None:
+        """Tell the provider resolver where to find the explicit per-head index."""
+        external = tmp_path / "per-head index"
+        root = tmp_path / "project"
+        argv = ("--index", str(external / "project.json"), "--root", str(root), "--no-heal")
+        answer = {"blast_radius": [], "index": {"query_complete": True}}
+        run.return_value = subprocess.CompletedProcess([], 0, stdout=json.dumps(answer).encode(), stderr=b"")
+
+        assert rit.run_fn_blast("pkg.mod::run", argv) == answer
+        assert run.call_args.kwargs["env"]["CODEMAP_INDEX_DIR"] == str(external)

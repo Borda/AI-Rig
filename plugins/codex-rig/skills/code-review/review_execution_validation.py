@@ -69,6 +69,9 @@ from review_context import context_pages, dispatch_message, render_read_call, re
 #: Severity values a reviewer finding record may use.
 FINDING_SEVERITIES = ("critical", "high", "medium", "low")
 
+#: Finding schema a reviewer response is checked against: shape only, without the ledger's finding entries (schema 3).
+RESPONSE_FINDING_SCHEMA = 2
+
 #: Attempt error types treated as transient, so a failed attempt may be retried.
 TRANSIENT_RETRY_ERRORS = {"rate_limited", "timeout", "transport_error"}
 
@@ -2868,7 +2871,7 @@ def _challenge_disposition_payload(raw: str, role: str) -> dict[str, Any]:
                 raise SystemExit(f"review-repair-ineligible-disposition:{role}")
             eligible = True
             candidate = {**finding, "disposition": "open"}
-        _validate_finding(candidate, 1, errors)
+        _validate_finding(candidate, 1, errors, RESPONSE_FINDING_SCHEMA)
         if errors or not finding["evidence"] or finding["signature"] in signatures:
             raise SystemExit(f"review-repair-ineligible-disposition:{role}")
         signatures.add(finding["signature"])
@@ -2886,7 +2889,7 @@ def _validate_challenge_disposition_correction(original_raw: str, corrected_raw:
         raise SystemExit(f"review-repair-claims-changed:{role}")
     for before, after in zip(original["findings"], findings, strict=True):
         errors: list[str] = []
-        _validate_finding(after, 1, errors)
+        _validate_finding(after, 1, errors, RESPONSE_FINDING_SCHEMA)
         if errors:
             raise SystemExit(f"review-repair-claims-changed:{role}")
         if before["disposition"] == "resolved":
@@ -2981,7 +2984,7 @@ def _retained_reviewer_rating(
                 ):
                     # Eligibility checks shape only; the correction reviewer must decide the actual disposition.
                     candidate = {**finding, "disposition": "open"}
-                _validate_finding(candidate, 1, errors)
+                _validate_finding(candidate, 1, errors, RESPONSE_FINDING_SCHEMA)
                 if errors or not finding["evidence"]:
                     if (
                         errors == ["round-1-finding-disposition-invalid"]

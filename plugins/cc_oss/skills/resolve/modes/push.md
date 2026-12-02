@@ -6,10 +6,39 @@
 
 ## Step 10: Push
 
+**Resume — run this block first only after a compaction, spawn failure or restart; an ordinary run skips it.** A printed `PUSH_ALREADY_RECORDED` is terminal for Step 10: jump to Step 11 without dispatching or asking. Otherwise it restores the durable Step 3d intent when present. `check` fails → stop with the printed reason (`run-record-missing`, `run-record-unreadable`, `run-record-version-unsupported`, `run-record-stale-head`, `run-record-wrong-skill`), offer a fresh start, never guess an intent, never push. A restored `push-run` is intent only: the guard still spends the token, and an expired one asks Q1.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; the run record cannot be located"; exit 1; }
+_PIN_SHA=""
+if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
+    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
+fi
+python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above): start the run fresh, never guess a push intent"; exit 1; }  # timeout: 5000
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
+_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
+[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+if printf '%s\n' "$_RECORD" | jq -be '.decisions | has("push-status")' >/dev/null; then
+    _OUTCOME=$(printf '%s\n' "$_RECORD" | jq -ber '.decisions["push-status"].value | strings | select(length > 0)') || { echo "! BLOCKED — recorded push outcome unreadable"; exit 1; }
+    printf 'PUSH_ALREADY_RECORDED=%s\n' "$_OUTCOME"
+    exit 0
+fi
+_REC=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["step-3d-answers"].value.push_auth // empty') || { echo "! BLOCKED — recorded push intent unreadable"; exit 1; }
+case "$_REC" in
+    skip|push|push-run|unset) printf '%s\n' "$_REC" > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" || { echo "! BLOCKED — cannot restore the recorded push intent"; exit 1; } ;;
+    "") ;;
+    *) echo "! BLOCKED — recorded push intent invalid"; exit 1 ;;
+esac
+echo "PUSH_AUTH_RESUMED=${_REC:-none}"
+```
+
 **Push intent from Step 3d, confirmation here — with the full scope.** One call reads the recorded Step 3d intent back and computes the push scope the confirmation must show:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PUSH_AUTH < "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" 2>/dev/null || PUSH_AUTH="unset"
 echo "PUSH_AUTH=$PUSH_AUTH"
@@ -17,7 +46,8 @@ echo "PUSH_AUTH=$PUSH_AUTH"
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
 IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR=""
 IFS= read -r _PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || _PR_NUMBER="n/a"
-[ -z "$_RUN_DIR" ] || python "$PLUGIN_ROOT/bin/resolve_report_stub.py" mark --run-dir "$_RUN_DIR" --pr "$_PR_NUMBER" --impl-dir "$_IMPL_DIR" --step "Step 10 — push step reached (push intent $PUSH_AUTH)"  # timeout: 5000
+[ "$PUSH_AUTH" = skip ] || python -I "$PLUGIN_ROOT/bin/run_record.py" suite-tree --run-dir "$_IMPL_DIR" --phase push >/dev/null || { echo "! BLOCKED — Step 9 candidate does not match the commits to push"; exit 1; }  # timeout: 120000
+[ -z "$_RUN_DIR" ] || python -I "$PLUGIN_ROOT/bin/resolve_report_stub.py" mark --run-dir "$_RUN_DIR" --pr "$_PR_NUMBER" --impl-dir "$_IMPL_DIR" --step "Step 10 — push step reached (push intent $PUSH_AUTH)"  # timeout: 5000
 # fresh shell (Check 43) — unbound here → empty push scope
 IFS= read -r FORK_REMOTE < "${TMPDIR:-/tmp}/resolve-fork-remote-${CSID}" 2>/dev/null || FORK_REMOTE=""
 IFS= read -r HEAD_REF < "${TMPDIR:-/tmp}/resolve-remote-head-ref-${CSID}" 2>/dev/null || HEAD_REF=""
@@ -36,11 +66,20 @@ if [ "$_WTON" = true ]; then
 fi
 printf 'WT_PUSH='; cat "$_WTF"
 # target may have moved since Step 9 (push question idles for hours); runs first so derive_fork_remote's exit stays the block's
-python "$PLUGIN_ROOT/bin/check_base_fresh.py" --base-ref "$BASE_REF"  # timeout: 90000
-python "$PLUGIN_ROOT/bin/derive_fork_remote.py" --fork-remote "$FORK_REMOTE" --head-ref "$HEAD_REF" --base-ref "$BASE_REF" --fork-repo "$FORK_REPO"  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/check_base_fresh.py" --base-ref "$BASE_REF"  # timeout: 90000
+python -I "$PLUGIN_ROOT/bin/derive_fork_remote.py" --fork-remote "$FORK_REMOTE" --head-ref "$HEAD_REF" --base-ref "$BASE_REF" --fork-repo "$FORK_REPO"  # timeout: 10000
 ```
 
-The block exits non-zero (`! BLOCKED` — fork remote or head ref unresolved, push scope not computable) → never push and never ask about an unknown scope; record `not-attempted` (**Record the push outcome** below) and continue to Step 11. If the current local branch differs from the remote `HEAD_REF`, use the explicit-refspec manual-push hand-off below without attempting plain `git push`; the alias must never become a new remote branch. Otherwise note the printed `BASE_FRESH` for the push confirmation and the printed `WT_PUSH`, then branch on the printed `PUSH_AUTH`.
+The block exits non-zero (`! BLOCKED` — uncommitted changes or stale suite pass, fork remote or head ref unresolved, push scope not computable) → never push and never ask about an unknown scope; record `not-attempted` (**Record the push outcome** below, which retires the run approval) and continue to Step 11. If the current local branch differs from the remote `HEAD_REF`, use the explicit-refspec manual-push hand-off below without attempting plain `git push`; the alias must never become a new remote branch. Otherwise note the printed `BASE_FRESH` for the push confirmation and the printed `WT_PUSH`, then branch on the printed `PUSH_AUTH`.
+
+**Recheck the candidate before pushing.** In the same checkout as the scope block, run this after any approval or drift question and immediately before every push command below, including the fallback after a blocked run push. A refusal records `not-attempted` and continues to Step 11.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+python -I "$PLUGIN_ROOT/bin/run_record.py" suite-tree --run-dir "$IMPL_DIR" --phase push >/dev/null || { echo "! BLOCKED — candidate changed after push scope was computed"; exit 1; }  # timeout: 120000
+```
 
 **`WT_PUSH`** — the push spelling for the rest of this step. `none` → `git push …` as written below. A path → the run works in the session worktree, so every push, push question and guard-refusal retry below is written `git -C <WT_PUSH> push <remote> <branch>` (the path as literal words, unquoted) and each question's first line reads `Push <branch> from worktree <WT_PUSH> (not this session's checkout) to <remote>?`; a plain `git push` there is refused by the guard, and the approval from Step 3d covers only that spelling. `unusable` → never push and never ask, since no approval can cover that path: use the explicit-refspec manual-push hand-off below and record `blocked-needs-manual-push`, unless `PUSH_AUTH` is `skip`.
 
@@ -213,8 +252,28 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 echo not-attempted > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}"  # timeout: 3000
 ```
 
-**Retire the run approval** — `PUSH_AUTH=push-run` only, once the outcome above is recorded and whatever it is. The `git-push-run` token lasts 12 h and is single-use. An unspent token could authorize a later lead push of this branch. The revocation command removes the primary pending run-push token and pending run-push slots in the git common directory across worktrees. It leaves spent claims and the active reservation in place.
+**Retire the run approval** — run this fence after the outcome block and before the record mirror, whatever the outcome. Also run before every terminal stop after the Step 3d push question and at Step 11 entry. Pending primary and slot grants are revoked across worktrees; spent claims and active reservations stay intact. A refusal leaves retirement unverified: report it as the blocker.
 
 ```bash
-rm -f "$(git rev-parse --git-common-dir)"/claude-push-run-approval.json{,.slot-*}  # timeout: 5000
+_GIT_COMMON=$(git -C "$PWD" rev-parse --path-format=absolute --git-common-dir) && [ -n "$_GIT_COMMON" ] && [ -d "$_GIT_COMMON" ] || { echo "! BLOCKED — cannot resolve Git common directory to retire run-push approval"; exit 1; }
+rm -f -- "$_GIT_COMMON/claude-push-run-approval.json" || { echo "! BLOCKED — cannot remove primary run-push approval"; exit 1; }  # timeout: 5000
+# Read exact names, then delete via rm: approval guard admits each verb.
+(set -o pipefail; find "$_GIT_COMMON" -maxdepth 1 -name 'claude-push-run-approval.json.slot-*' -print0 | xargs -0 rm -f --) || { echo "! BLOCKED — cannot remove pending run-push slots"; exit 1; }
+_REMAINING=$(find "$_GIT_COMMON" -maxdepth 1 -name 'claude-push-run-approval.json.slot-*' -print) && [ -z "$_REMAINING" ] && [ ! -e "$_GIT_COMMON/claude-push-run-approval.json" ] && [ ! -L "$_GIT_COMMON/claude-push-run-approval.json" ] || { echo "! BLOCKED — run-push approval retirement could not be verified"; exit 1; }
+```
+
+**Mirror the outcome into the run record** — after the outcome block and the run-approval retirement above, in order, run this once, unedited. It reads the sentinel back, so the record never names a different status than the final report. Step 10 left without a recorded status → nothing to mirror: the block stops, and the record holds no `push-status` (the report says `none`).
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
+IFS= read -r _PS < "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" 2>/dev/null || _PS=""
+case "$_PS" in
+    pushed|blocked-guard|blocked-permission|blocked-needs-manual-push|rejected-non-ff|rejected-remote|skipped-by-user|not-attempted) ;;
+    ""|none) echo "→ no push outcome recorded this run — nothing to mirror"; exit 0 ;;
+    *) echo "! BLOCKED — push status '$_PS' is not a recorded outcome; run the matching block above first"; exit 1 ;;
+esac
+jq -bcn --arg v "$_PS" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision push-status --step push --value-stdin || { echo "! BLOCKED — run record not updated (reason above); the push status stays in the sentinel only"; exit 1; }  # timeout: 5000
 ```

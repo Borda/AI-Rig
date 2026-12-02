@@ -267,6 +267,18 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
+const {
+  asPush,
+  ghPositionalReadings,
+  ghRunReason,
+  ghScopeId,
+  parsePushWords,
+  pushRemoteOperand,
+  readingScopeProblem,
+  repeatProblem,
+  substitutePushBranch,
+} = require(path.join(__dirname, "command-classifier.js"));
+const { gitSubcommandArgs, namesProgram } = require(path.join(__dirname, "shell-git.js"));
 
 const RECORD_FAMILY = "approval-record";
 const RECORD_VERSION = 1;
@@ -283,8 +295,6 @@ const GH_RUN_TOKEN_TTL_MS = 15 * 60 * 1000;
 const GH_API_TOKEN_TTL_MS = 15 * 60 * 1000;
 // Scope ids whose question names one plain gh command (`questionGhCommand`).
 const GH_COMMAND_SCOPES = new Set(["gh-write-once", "gh-run-once", "gh-api-once"]);
-// `<group> <verb>` of the gh commands the `gh-run` scope covers.
-const GH_RUN_COMMANDS = new Set(["workflow run", "run rerun", "run cancel"]);
 
 /**
  * Freeze a scope row and the arrays it holds.
@@ -293,8 +303,41 @@ const GH_RUN_COMMANDS = new Set(["workflow run", "run rerun", "run cancel"]);
  * @returns {object}
  */
 function frozenRow(row) {
-  for (const value of Object.values(row)) if (Array.isArray(value)) Object.freeze(value);
-  return Object.freeze(row);
+  // `version` is what the writer records; `historical` maps each older version the reader still accepts to its fields.
+  const full = { version: RECORD_VERSION, historical: {}, ...row };
+  full.historicalVersions = Object.keys(full.historical).map(Number);
+  for (const value of [...Object.values(full), ...Object.values(full.historical)]) {
+    if (Array.isArray(value)) Object.freeze(value);
+  }
+  Object.freeze(full.historical);
+  return Object.freeze(full);
+}
+
+/**
+ * The fields a record of `row` holds beyond COMMON_FIELDS at record version `version`, or null for a version this
+ * reader does not know.
+ *
+ * @param {object} row Scope row.
+ * @param {unknown} version The record's `version` value.
+ * @returns {string[]|null}
+ */
+function recordFields(row, version) {
+  if (version === row.version) return row.fields;
+  return Number.isInteger(version) && Object.prototype.hasOwnProperty.call(row.historical, version)
+    ? row.historical[version]
+    : null;
+}
+
+/**
+ * The versions a reader of `row` knows, for refusal text: `2 (historical 1)`.
+ *
+ * @param {object} row Scope row.
+ * @returns {string}
+ */
+function knownVersions(row) {
+  return row.historicalVersions.length
+    ? `${row.version} (historical ${row.historicalVersions.join(", ")})`
+    : `${row.version}`;
 }
 
 // The scope table. `options` are the exact labels the question offers; `recordAnswer` is the one
@@ -334,7 +377,11 @@ const SCOPES = Object.freeze([
       "a spawned agent's call",
     ],
     revokeAnswer: "Decline",
-    fields: ["question_id", "branch", "head", "expires_at"],
+    // Version 2 binds the remote the question showed; a version-1 token has no remote field and the spend takes the
+    // remote from its approving question instead.
+    version: 2,
+    historical: { 1: ["question_id", "branch", "head", "expires_at"] },
+    fields: ["question_id", "branch", "head", "remote", "expires_at"],
     singleUse: true,
     ttlMs: PUSH_TOKEN_TTL_MS,
     discloseFile: false,
@@ -822,17 +869,29 @@ function pushTokenFields(data, verdict, { now, env }) {
       reason: `the question does not name branch ${here.branch}; the git-push question shows the branch it pushes`,
     };
   }
+  const remote = questionPushRemote(String(verdict.question), here.branch);
+  if (remote.reason) return remote;
+  const [program, ...words] = remote.reading;
+  if (program.toLowerCase() === "push" && parsePushWords(words).namedRepo) {
+    return { reason: "the question's push picks its remote with --repo" };
+  }
+  if (!RUN_REMOTE.test(remote.name)) return { reason: "the question's push names no plain configured remote name" };
   const expires = new Date(now.getTime() + PUSH_TOKEN_TTL_MS).toISOString();
-  return { fields: { question_id: data.tool_use_id, branch: here.branch, head: here.head, expires_at: expires } };
+  return {
+    fields: {
+      question_id: data.tool_use_id,
+      branch: here.branch,
+      head: here.head,
+      remote: remote.name,
+      expires_at: expires,
+    },
+  };
 }
 
 // ── Push run token ────────────────────────────────────────────────────────────
 
 // A push named in an inline code span, and the plain remote and branch words it may hold.
 const PUSH_COMMAND = /^git (?:-C \S+ )?push /;
-// Any span that reads as a push in spelling (extra or tab spaces, a leading space, a `-C <dir>`): a second one makes the
-// question ambiguous.
-const PUSH_LIKE = /^\s*git\s+(?:-C\s+\S+\s+)?push\b/i;
 const RUN_REMOTE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const RUN_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 // Branch words the guard can never spend: `HEAD` and a full ref name are not a plain branch name.
@@ -854,9 +913,9 @@ function questionPushRun(question) {
     return { reason: "the question shows a fenced block; name the push and the PR head in inline code spans" };
   }
   const spans = inlineCodeSpans(question);
-  const pushes = spans.filter((span) => PUSH_COMMAND.test(span.content));
+  const pushes = spans.filter((span) => questionPush(span.content));
   const heads = spans.filter((span) => COMMIT_ID.test(span.content));
-  if (pushes.length !== 1 || spans.filter((span) => PUSH_LIKE.test(span.content)).length !== 1) {
+  if (pushes.length !== 1 || !PUSH_COMMAND.test(pushes[0].content)) {
     return {
       reason:
         "the question must name exactly one push in an inline code span (`git push <remote> <branch>`, or " +
@@ -1415,67 +1474,7 @@ function ghCommandTokenFields(data, command, ttlMs, now) {
 }
 
 /**
- * The first two words of a gh invocation that are no flag, lower-cased, under both readings of an unknown flag: it
- * stands alone, or takes the next word as its value (`-R`/`--repo` always do; gh follows the second reading). Words
- * after `--` are positional.
- *
- * @param {string[]} args The words after the program word.
- * @returns {string[][]} One list of at most two words per reading, bare reading first.
- */
-function ghPositionalReadings(args) {
-  return [false, true].map((unknownTakesValue) => {
-    const positional = [];
-    for (let i = 0; i < args.length && positional.length < 2; i += 1) {
-      const arg = args[i];
-      if (arg === "--") {
-        positional.push(...args.slice(i + 1, i + 3 - positional.length).map((word) => word.toLowerCase()));
-        break;
-      }
-      if (arg.length > 1 && arg.startsWith("-")) {
-        // A flag takes the next word only when written alone: `--flag` or `-f`, never `--flag=v` or a cluster.
-        const bare = arg.startsWith("--") ? !arg.includes("=") : arg.length === 2;
-        if (bare && (arg === "-R" || arg === "--repo" || unknownTakesValue)) i += 1;
-      } else {
-        positional.push(arg.toLowerCase());
-      }
-    }
-    return positional;
-  });
-}
-
-/**
- * The `gh-write-guard.js` reason (`gh workflow run`, `gh run rerun`, `gh run cancel`) of a gh invocation that is a CI
- * run action, or null. Either reading naming a run action makes the invocation one: gh follows the value-taking
- * reading, so a flag value equal to a sibling verb must not hide the run action.
- *
- * @param {string[]} args The words after the program word.
- * @returns {string|null}
- */
-function ghRunReason(args) {
-  for (const positional of ghPositionalReadings(args)) {
-    // Exactly a group word and a verb word: one quoted word holding a space (`gh "workflow run"`) is no command.
-    if (positional.length === 2 && GH_RUN_COMMANDS.has(positional.join(" "))) return `gh ${positional.join(" ")}`;
-  }
-  return null;
-}
-
-/**
- * The approval scope id (`gh-run-once`, `gh-api-once` or `gh-write-once`) a gh invocation belongs to. The one place
- * that decides the scope: the guard asks it for the invocation it blocks and the writer for every approved command,
- * so the two never disagree. A run action wins; `gh api` counts only when both readings of an unknown flag make `api`
- * the command word, so an ambiguous spelling keeps the scope it had at `HEAD`, `gh-write-once`.
- *
- * @param {string[]} args The words after the program word.
- * @returns {string}
- */
-function ghScopeId(args) {
-  if (ghRunReason(args) !== null) return "gh-run-once";
-  const readings = ghPositionalReadings(args);
-  return readings.every((positional) => positional[0] === "api") ? "gh-api-once" : "gh-write-once";
-}
-
-/**
- * The approval scope id of one approved plain gh command by `ghScopeId`; a command whose words cannot be read belongs
+ * The approval scope id of one approved plain gh command by `ghScopeId` (lib/command-classifier.js); a command whose words cannot be read belongs
  * to `gh-write-once`.
  *
  * @param {string} command One plain gh command, trimmed.
@@ -1557,20 +1556,21 @@ function locationProblem(dir, row, requireFile, name = row.file) {
 function recordProblem(row, record, now) {
   const label = recordLabel(row);
   if (record === null || typeof record !== "object" || Array.isArray(record)) return `${label} is not a JSON object`;
-  if (record.version !== RECORD_VERSION) return `${label} holds an unknown record version (this reader knows 1)`;
+  const fields = recordFields(row, record.version);
+  if (!fields) return `${label} holds an unknown record version (this reader knows ${knownVersions(row)})`;
   if (record.scope !== row.id) return `${label} holds an unknown scope (expected ${row.id})`;
   if (record.answer !== row.recordAnswer) return `${label} does not hold answer ${row.recordAnswer}`;
   if (typeof record.created_at !== "string" || !ISO_TIMESTAMP.test(record.created_at)) {
     return `${label} has no ISO created_at`;
   }
   if (typeof record.question !== "string") return `${label} has no question text`;
-  const missing = row.fields.filter((field) => record[field] === undefined || record[field] === null);
+  const missing = fields.filter((field) => record[field] === undefined || record[field] === null);
   if (missing.length) return `${label} lacks ${missing.join(", ")}`;
-  const empty = row.fields.find(
+  const empty = fields.find(
     (field) => TEXT_FIELDS.has(field) && (typeof record[field] !== "string" || record[field] === ""),
   );
   if (empty) return `${label} has no ${empty} text`;
-  if (row.fields.includes("expires_at")) {
+  if (fields.includes("expires_at")) {
     if (typeof record.expires_at !== "string" || !ISO_TIMESTAMP.test(record.expires_at)) {
       return `${label} has no ISO expires_at`;
     }
@@ -1703,7 +1703,8 @@ function recordStatus(scopeId, { cwd, env = process.env, now = new Date(), match
  * @returns {object}
  */
 function buildRecord(scopeId, question, answer, now, extra = {}) {
-  return { version: RECORD_VERSION, scope: scopeId, created_at: now.toISOString(), question, answer, ...extra };
+  const version = scopeById(scopeId)?.version ?? RECORD_VERSION;
+  return { version, scope: scopeId, created_at: now.toISOString(), question, answer, ...extra };
 }
 
 /**
@@ -2145,7 +2146,7 @@ function pushOrigin(dir) {
  * @returns {string}
  */
 function recordedMessage(row, record, target) {
-  const written = `approval record recorded at ${target} (${RECORD_FAMILY} version ${RECORD_VERSION}, scope ${row.id}). `;
+  const written = `approval record recorded at ${target} (${RECORD_FAMILY} version ${record.version}, scope ${row.id}). `;
   const never = `never covered: ${row.neverCovers.join(", ")}. Revoke: ${revokeCommand(row)}.`;
   if (GH_COMMAND_SCOPES.has(row.id)) {
     return (
@@ -2164,8 +2165,8 @@ function recordedMessage(row, record, target) {
   }
   if (row.id === "push-once") {
     return (
-      `${written}One non-force push of branch ${record.branch} at ${record.head.slice(0, 12)} to the configured ` +
-      `remote shown in the question may run once, until ${record.expires_at}, from ${pushOrigin(questionPushWorktree(record.question).dir)}, ` +
+      `${written}One non-force push of branch ${record.branch} at ${record.head.slice(0, 12)} to remote ` +
+      `${record.remote} may run once, until ${record.expires_at}, from ${pushOrigin(questionPushWorktree(record.question).dir)}, ` +
       `as the only push in its Bash command; a ` +
       `second push, a new commit or another branch needs a new ${row.header} question; ${never}`
     );
@@ -2431,7 +2432,7 @@ function claimRecord(claim, row) {
     const stat = fs.lstatSync(claim);
     if (!stat.isFile() || stat.size > RECORD_MAX_BYTES) return null;
     const record = JSON.parse(fs.readFileSync(claim, "utf8"));
-    const known = record !== null && typeof record === "object" && record.version === RECORD_VERSION;
+    const known = record !== null && typeof record === "object" && recordFields(row, record.version) !== null;
     return known && record.scope === row.id ? record : null;
   } catch (_) {
     return null;
@@ -2597,20 +2598,41 @@ function checkoutProblem(row, question, checkout) {
     : null;
 }
 
-/** Extract the remote from the question already stored in a push-once record. */
-function questionPushRemote(question, branch, readPush) {
-  if (HIDDEN_IN_QUESTION.test(question) || FENCE.test(question)) return null;
+/** Read the displayed push using the same lexer and operand parser as the spending guard. */
+function questionPush(command, branch) {
+  if (!namesProgram(command, "git")) return null;
+  const scoped = substitutePushBranch(command, branch);
+  const info = {};
+  const all = gitSubcommandArgs(scoped, info);
+  const pushes = info.exactReadings.filter((args) => asPush(args) !== null);
+  if (pushes.length === 0 && !all.some((args) => asPush(args) !== null)) return null;
+  if (info.unreadable || !pushes.length || repeatProblem(scoped, pushes)) return { ambiguous: true };
+  const reading = pushes[0];
+  return { reading, remote: pushRemoteOperand(reading) };
+}
+
+/** Resolve the remote the push-once question names, for both recording and spending. */
+function questionPushRemote(question, branch) {
+  if (HIDDEN_IN_QUESTION.test(question) || FENCE.test(question)) {
+    return { reason: "the git-push question must show its command in one plain inline code span" };
+  }
   const shown = inlineCodeSpans(question)
-    .filter((span) => !span.multiline && /^git\s/.test(span.content))
-    .map((span) => readPush(span.content, branch))
+    .filter((span) => !span.multiline)
+    .map((span) => questionPush(span.content, branch))
     .filter(Boolean);
-  if (shown.length !== 1 || shown[0].ambiguous) return null;
+  if (shown.length !== 1 || shown[0].ambiguous) {
+    return { reason: "the question shows no single covered push command in an inline code span" };
+  }
   const ask = question.trimEnd().split("\n").at(-1).trim();
   const prefix = `Push ${branch} to `;
-  const named = ask.startsWith(prefix) && ask.endsWith("?") ? ask.slice(prefix.length, -1) : undefined;
-  const { remote } = shown[0];
-  if (remote !== undefined && named !== undefined && remote !== named) return null;
-  return remote ?? named ?? null;
+  const asked = ask.startsWith(prefix) ? /^([^\s?]+)\?$/.exec(ask.slice(prefix.length))?.[1] : undefined;
+  const { reading, remote } = shown[0];
+  const name = remote ?? asked;
+  if (name === undefined) return { reason: "the question names no remote; name the remote the push goes to" };
+  if (remote !== undefined && asked !== undefined && remote !== asked) {
+    return { reason: "the question's push command and its final ask name different remotes" };
+  }
+  return { name, reading, remote };
 }
 
 /**
@@ -2622,7 +2644,10 @@ function questionPushRemote(question, branch, readPush) {
  * @returns {string|null}
  */
 function spendProblem(scope, record, { dir, transcriptPath, now, checkout, push }) {
-  const { row, claim, expected, problem } = scope;
+  const { row, claim, problem } = scope;
+  // A historical record binds only the fields its version has; the checks below still bind the rest.
+  const bound = recordFields(row, record.version) || [];
+  const expected = Object.fromEntries(Object.entries(scope.expected).filter(([name]) => bound.includes(name)));
   const field = fieldMismatch(record, expected);
   if (field === "branch" && push) {
     return `the current branch is not the one the ${row.id === "push-run" ? "run's " : ""}push was approved on (approval names ${record.branch})`;
@@ -2630,14 +2655,21 @@ function spendProblem(scope, record, { dir, transcriptPath, now, checkout, push 
   if (field === "head" && push) return "HEAD moved since the push was approved";
   if (field === "remote" && row.id === "push-run")
     return "the push is not exactly the command the run's question showed";
+  if (field === "remote" && push) return "the push's remote is not the remote the push was approved for";
   if (field) return `${recordLabel(row)} ${MISMATCH_REASONS[field] || `approves another ${field}`}`;
   if (problem) return problem;
   if (row.id === "push-once" && push) {
     if (!record.question.includes(record.branch)) {
       return "the approving question does not name the token's branch";
     }
-    const remote = questionPushRemote(record.question, record.branch, push.readPush);
-    if (!remote || remote !== push.remote) return "the push's remote is not the one the approving question showed";
+    const remote = questionPushRemote(record.question, record.branch);
+    if (
+      remote.reason ||
+      remote.name !== push.remote ||
+      readingScopeProblem(remote.reading, { branch: record.branch, remotes: [remote.remote] })
+    ) {
+      return "the push's remote is not the one the approving question showed";
+    }
   }
   if (row.id === "push-run" && push && !isAncestor(push.cwd, record.base_head, push.head, push.env)) {
     return "HEAD is not on the line of the PR head the run's push was approved from";
@@ -2838,8 +2870,9 @@ const RECORD_FILE_NAME = new RegExp(
 const WRITER_FILES = Object.freeze([
   { name: "approval-guard.js", home: "hooks" },
   { name: "approval-grants.js", home: "lib" },
+  { name: "approval-store.js", home: "lib" },
 ]);
-const WRITER_NAME = /approval-(?:guard|grants)\.js(?!on)|approv~\d+\.js(?!o)/;
+const WRITER_NAME = /approval-(?:guard|grants|store)\.js(?!on)|approv~\d+\.js(?!o)/;
 // Brace expansions one word may stand for before it counts as naming a record or the git dir untested.
 const MAX_BRACE_EXPANSIONS = 1024;
 // A brace sequence body: numeric (`1..9`, `01..10..2`) or one letter to another (`a..z`).
@@ -3887,7 +3920,10 @@ function bashRecordProblem(command) {
     );
   }
   if (segments.some((s) => s.writer && !writerSegmentSafe(s))) {
-    return "a segment naming the approval writer (approval-guard.js, lib/approval-grants.js) could execute it";
+    return (
+      "a segment naming the approval writer (approval-guard.js, lib/approval-store.js, lib/approval-grants.js) could " +
+      "execute it"
+    );
   }
   return null;
 }

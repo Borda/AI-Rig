@@ -86,7 +86,6 @@ def main(argv: list[str] | None = None) -> int:
         0 when the flag is absent or resolves to a regular file inside the current project;
         1 for malformed quoting, an out-of-project path, or a missing/non-regular file.
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     raw = list(sys.argv[1:] if argv is None else argv)
 
     # Handle -h/--help via argparse, then treat argv[0] as the opaque blob. The blob may
@@ -139,4 +138,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

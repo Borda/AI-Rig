@@ -658,7 +658,6 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         Exit code (always 0; argparse exits 2 on bad/missing args).
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     args = _build_parser().parse_args(argv)
     guard_error = _check_marker_guards(args.branch, getattr(args, "marker_dir", None))
     if guard_error is not None:
@@ -676,4 +675,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

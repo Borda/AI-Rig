@@ -31,12 +31,12 @@ Artifact keys, pass directories and spawn deadlines:
 On each child completion notification, re-read the persisted pass count and run the watch check for this sub-agent's children:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" || exit 1
 [ -n "$RUN_DIR" ] || exit 1
 IFS= read -r PASS_COUNT < "$RUN_DIR/fix-passes.txt"
-python "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "$RUN_DIR/fix-pass-$PASS_COUNT"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "$RUN_DIR/fix-pass-$PASS_COUNT"  # timeout: 5000
 ```
 
 **Dependency classification**: (1) Coalesce all same-file findings into one group first. (2) Classify each coalesced group: parallel-safe = category in PARALLEL_SAFE_CATEGORIES {hardcoded-path, missing-confidence-block, typo, heading-hierarchy, duplicate-lines, broken-bash-fence, stale-version-ref, missing-frontmatter-field, verbose-bash-block} AND fix writes only to its own file AND no other group writes to a file this group reads. All others sequential.
@@ -124,7 +124,7 @@ Run gates, Phase 1/2, the Step 9 Codex cross-file check from fix.md (when more t
 
 - Before judging clean, delegate the applicable fix.md Step 10 cross-file re-validation checks (1, 2, 14a, 14b, 17, 25, 27 under their stated file-change conditions), writing `<RUN_DIR>/crossfile-revalidation-pass<N>.md`.
 - Merge their findings with R1/R2/Codex results and filter through the unchanged selection contract.
-- Stage net-new rows in `<RUN_DIR>/summary.jsonl.fix-pass-<N>.rec`, then run `python "${CLAUDE_PLUGIN_ROOT}/bin/append_ledger.py" "<RUN_DIR>/summary.jsonl" --run-root "<RUN_DIR>"`; retain the current unresolved set separately so resolved historical ledger rows are not fixed again.
+- Stage net-new rows in `<RUN_DIR>/summary.jsonl.fix-pass-<N>.rec`, then run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/append_ledger.py" "<RUN_DIR>/summary.jsonl" --run-root "<RUN_DIR>"`; retain the current unresolved set separately so resolved historical ledger rows are not fixed again.
 
 Set `re_audit_clean: true` only when all changed files were re-audited, all fixes held, residual_criticals = 0, all applicable cross-file checks completed, and no eligible fixable findings remain.
 

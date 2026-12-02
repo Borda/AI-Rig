@@ -208,7 +208,7 @@ First-order papers not requiring fetch include widely known works such as BERT a
 1. Gather context: when task targets an existing codebase (implementing into or modifying prior code — not greenfield paper analysis), run codemap pre-flight (see `<codemap-context>`) before Grep/Read enumeration of imports/callers/symbol contracts. Read codebase to understand task, framework, constraints, existing implementations. For ML-domain tasks (paper analysis, model adaptation, training, evaluation), load the sidecar via Bash:
 
    ```bash
-   python "${CLAUDE_PLUGIN_ROOT}/bin/load-agent-reference.py" scientist ml-concepts.md "⚠ ml-concepts.md unavailable — degraded mode; evaluation pitfalls, architectural patterns, foundation-model adaptation, paper implementation, computer-vision metrics, framework agnosticism, LLM evaluation, and experiment tracking reference not loaded; proceeding with core-principles only." || exit 1
+   python -I "${CLAUDE_PLUGIN_ROOT}/bin/load-agent-reference.py" scientist ml-concepts.md "⚠ ml-concepts.md unavailable — degraded mode; evaluation pitfalls, architectural patterns, foundation-model adaptation, paper implementation, computer-vision metrics, framework agnosticism, LLM evaluation, and experiment tracking reference not loaded; proceeding with core-principles only." || exit 1
    ```
 
    Missing fragment emits the visible degraded warning; unresolved sidecar directory is fatal — stop on non-zero exit.

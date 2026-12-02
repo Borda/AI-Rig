@@ -80,8 +80,8 @@ Manage lifecycle of agents, skills, rules, hooks in `.claude/`; plugin-source Ma
 Every spawn in this skill (Step 4 mode files, Step 5 cross-ref curator, Step 9 targeted curator, challenger gate) follows `_shared/agent-spawn-protocol.md` §Deadlines. Spawns here are sequential, one agent in flight at a time, so every spawn response **overwrites** `.temp/manage/agent-watch-manage.tsv` with that one agent's row (`<name>\t<deliverable or ->\t<deadline>`) via the Write tool — never a waiting tool (`ScheduleWakeup`, `ListAgents`, `Monitor`), probe, or sleep. On its completion notification run the check block once, before reading its output:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir ".temp/manage"  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir ".temp/manage"  # timeout: 5000
 ```
 
 `done` → continue · notification arrived but row not `done` (deliverable empty/missing, or idle without its envelope) → ⏱ `timed_out` now: surface it in the Step 10 report; a web-explorer ⏱ means default frontmatter fields (the existing missing-schema fallback). A ⏱ never answers, skips or defaults any question or gate below.
@@ -103,10 +103,10 @@ Colors in use are read from live Grep in Step 3 (authoritative) — no static us
 Extract operation, type, name, optional arguments from `$ARGUMENTS`.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # --keep-state: no eval, persists manage-skip-audit-${CSID} (Check 43) + clean-args; --inlined: manage keeps no compaction contract, so it clears none
-python "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-audit,local --keep-state manage --inlined -- "$ARGUMENTS" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-audit,local --keep-state manage --inlined -- "$ARGUMENTS" >/dev/null  # timeout: 5000
 IFS= read -r ARGUMENTS < "${TMPDIR:-/tmp}/manage-clean-args-${CSID}" 2>/dev/null || ARGUMENTS=""
 IFS= read -r LOCAL < "${TMPDIR:-/tmp}/manage-local-${CSID}" 2>/dev/null || LOCAL="false"
 printf "Local source mode: %s\n" "$LOCAL"
@@ -230,10 +230,10 @@ Load the mode file for `MODE` (`<MODE_FILE>` from the table), then execute the `
 | `add-perm`, `remove-perm` | `perm.md` |
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 MODE_FILE='<MODE_FILE>'
 case "$MODE_FILE" in *'<'*'>'*|"") echo "! BLOCKED — <MODE_FILE> not substituted (create.md | rename.md | content-edit.md | delete.md | perm.md)"; exit 1;; esac
-python "$PLUGIN_ROOT/bin/load_mode.py" manage modes "$MODE_FILE" --fallback-source  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/load_mode.py" manage modes "$MODE_FILE" --fallback-source  # timeout: 5000
 ```
 
 ## Step 5: Propagate cross-references
@@ -275,8 +275,8 @@ Return ONLY: {"status":"done","files_updated":N}
 
 ```bash
 # loads: rename-validation.md
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/load_mode.py" manage modes rename-validation.md --fallback-source  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/load_mode.py" manage modes rename-validation.md --fallback-source  # timeout: 5000
 ```
 
 Execute the mode loaded above.

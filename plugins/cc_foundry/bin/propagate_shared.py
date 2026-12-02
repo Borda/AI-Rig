@@ -99,10 +99,21 @@ MANIFEST: list[dict[str, object]] = [
     {
         # Contributor-code scan, approval binding and contained runner: the oss review and resolve gates run PR code
         # through it, and a plugin may be installed alone, so the copy ships with each plugin that needs it.
-        "canonical": "plugins/cc_foundry/bin/untrusted_code_guard.py",
+        "canonical": "plugins/codex-rig/shared/untrusted_code_guard.py",
         "copies": [
+            "plugins/cc_foundry/bin/untrusted_code_guard.py",
             "plugins/cc_oss/bin/untrusted_code_guard.py",
-            "plugins/codex-rig/shared/untrusted_code_guard.py",
+        ],
+    },
+    {
+        # Dependency-declaration reader (PEP 508 requirement grammar, pip's requirements-file reading, name trust,
+        # credential redaction): the guard and every environment provisioner read declarations through it, and a
+        # plugin may be installed alone, so a copy sits beside each consumer.
+        "canonical": "plugins/codex-rig/shared/_env_plan.py",
+        "copies": [
+            "plugins/cc_foundry/bin/_env_plan.py",
+            "plugins/cc_oss/bin/_env_plan.py",
+            "plugins/cc_develop/bin/_env_plan.py",
         ],
     },
     {
@@ -465,6 +476,10 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/cc_develop/bin/agent_watch.py",
             "plugins/cc_research/bin/agent_watch.py",
         ],
+    },
+    {
+        "canonical": "plugins/cc_oss/bin/run_record.py",
+        "copies": ["plugins/cc_develop/bin/run_record.py"],
     },
     {
         # Private sentinel writer: removes whatever sits at a predictable ${TMPDIR} name, then creates

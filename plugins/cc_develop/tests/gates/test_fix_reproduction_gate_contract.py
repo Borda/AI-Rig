@@ -30,7 +30,9 @@ _REPRODUCTION = ("dev-fix-gate-p1", "GATE_P1=$?")
 _STOP_GATE = ('IFS= read -r GATE_P1 < "${TMPDIR:-/tmp}/dev-fix-gate-p1', 'if [ "$GATE_P1" = 0 ]')
 _OUTCOME_B = ("GATE_EXIT=$?", "Outcome B gate not satisfied")
 _CANDIDATE = ("pytest_gate.py", "CANDIDATE_EXIT=$?")
-_BROKEN_PYTHON = {"PYTHONHOME": "/nonexistent"}
+_BROKEN_PYTHON = (
+    'python() { if [ "$1" = -I ] && [[ "${2:-}" == */dev_run_tests.py ]]; then return 1; fi; command python "$@"; }\n'
+)
 
 _skip_no_bash = pytest.mark.skipif(_BASH is None, reason="bash unavailable")
 
@@ -57,9 +59,7 @@ def _block(*markers: str) -> str:
     return re.sub(r"<[a-z_]+>", "x", block)
 
 
-def _run(
-    block: str, tmp_path: Path, runner: str | int | None, extra_env: dict[str, str] | None = None
-) -> subprocess.CompletedProcess[str]:
+def _run(block: str, tmp_path: Path, runner: str | int | None) -> subprocess.CompletedProcess[str]:
     """Run ``block`` with ``runner`` as the ``dev-pytest-cmd`` sentinel (``None`` = sentinel missing)."""
     sentinel = tmp_path / f"dev-pytest-cmd-{_CSID}"
     sentinel.unlink(missing_ok=True)
@@ -78,7 +78,6 @@ def _run(
         "CLAUDE_PLUGIN_ROOT": _PLUGIN.as_posix(),
         "PYTHONIOENCODING": "utf-8",
         "PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", ""),
-        **(extra_env or {}),
     }
     return subprocess.run(
         [_BASH, "-c", render_shell(block, Path(env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN))), "develop")],
@@ -226,11 +225,11 @@ class TestPartBReproductionGate:
     def test_interpreter_dying_before_the_wrapper_is_not_a_reproduction(self, stale: str, tmp_path: Path) -> None:
         """A Python that cannot start exits 1 before the wrapper runs; without its ``failed`` verdict that is no red.
 
-        ``PYTHONHOME`` pointing nowhere makes the interpreter abort during start-up with status 1, the same status as a
-        failing test. A ``failed`` verdict left by an earlier run must not vouch for it either.
+        The launcher double returns exit 1 before running the isolated wrapper. A ``failed`` verdict left by an earlier
+        run must not vouch for it either.
         """
         (tmp_path / f"dev-tests-verdict-{_CSID}").write_text(f"{stale}\n", encoding="utf-8", newline="\n")
-        result = _run(_block(*_REPRODUCTION), tmp_path, 1, _BROKEN_PYTHON)
+        result = _run(_BROKEN_PYTHON + _block(*_REPRODUCTION), tmp_path, 1)
         stop = _run(_block(*_STOP_GATE), tmp_path, None)
         assert ("GATE OK" in result.stdout, _gate_sentinels(tmp_path)) == (False, ("70", "70"))
         assert (stop.returncode, "! GATE ERROR:" in stop.stdout) == (1, True)
@@ -274,9 +273,9 @@ class TestOutcomeBGate:
     def test_interpreter_dying_before_the_wrapper_stops_the_gate(self, tmp_path: Path) -> None:
         """Exit 1 from an interpreter that never reached the wrapper has no ``failed`` verdict, so Outcome B stops.
 
-        Same ``PYTHONHOME`` abort as in Part B: status 1 alone cannot count as a corrected, failing test.
+        The launcher returns status 1 before running the isolated wrapper.
         """
-        result = _run(_block(*_OUTCOME_B), tmp_path, 1, _BROKEN_PYTHON)
+        result = _run(_BROKEN_PYTHON + _block(*_OUTCOME_B), tmp_path, 1)
         assert (result.returncode, "GATE OK" in result.stdout, "(exit 70)" in result.stdout) == (1, False, True)
 
 

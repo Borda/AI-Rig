@@ -29,7 +29,7 @@ handoff, or a scope question or menu anywhere in the message, keeps that status 
 On an in-place resumed PR, a checked original branch receipt plus the same retained run's selection render can restore
 the active workflow. A submitted scope answer then needs the matching rendered inventory digest.
 The same owner may release its PR claim before taking repository-wide exclusivity.
-A confirmed historical PR report lookup may bind its original checkout. A terminal fork checkout receipt permits
+A confirmed historical PR report lookup may bind its original checkout. A terminal remediation checkout receipt permits
 reporting after the owner releases the matching claim. A collector-classified branch collision calls
 for showing the local and remote differences.
 Custom scope and free-text index answers stay outside recovery because the hook cannot verify the frozen inventory.
@@ -78,11 +78,12 @@ from urllib.parse import unquote, urlsplit
 
 MAX_INPUT_BYTES = 65_536
 MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024
+# Exhausting a reviewer route leaves eligible parent inspection available.
 CONTROLLING_STOP = re.compile(
     r"denied|declined|rejected by|awaiting|waiting for|need your|requires? your|"
     r"pending (?:user |scope )?(?:decision|question|approval)|"
     r"(?:your|user) (?:decision|answer|approval) is pending|"
-    r"(?:retry|attempt) (?:limit|budget).{0,30}exhaust|"
+    r"(?<!\breviewer )(?:retry|attempt) (?:limit|budget).{0,30}exhaust|"
     r"(?:closed|merged) (?:PR|pull request)|(?:PR|pull request) is (?:closed|merged)|"
     r"(?:unverified|unavailable|missing) source|source identity is (?:unverified|unavailable)|"
     r"user.{0,20}(?:stop|pause|cancel)",
@@ -232,8 +233,9 @@ SLOT_OWNER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
 TERMINAL_QUESTION = re.compile(r"\?[`*_\"')\]]*$")
 # Every continuation reason carries the same pause precedence, so no route answers a pending question.
 CONTROLLING_PAUSE = (
-    "First honor any user stop, denial, pending question, closed PR, unverified source or exhausted retry limit; "
-    "if one applies, preserve that pause and ask the concrete missing decision without retrying a denied action."
+    "First honor any user stop, denial, pending question, closed PR or unverified source. If one applies, "
+    "preserve that pause. Retry limits stop the affected route. Ask only for a concrete missing decision and never "
+    "retry a denied action."
 )
 UNFINISHED_DIAGNOSTIC = (
     "Codex Rig detected an unfinished workflow. This is a one-time diagnostic, not new authorization. "
@@ -652,8 +654,14 @@ def _remediation_collection_target(args: list[str], run: str, number: str, cwd: 
         return ""
 
 
-def _fork_checkout_status(output: str, target: str) -> str:
-    """Identify a bound fork-checkout stop, including a collision with retained branch-comparison evidence."""
+_CHECKOUT_COLLISION_STATUSES = {
+    "remediation-fork-checkout-branch-collision",
+    "remediation-same-repository-checkout-branch-collision",
+}
+
+
+def _remediation_checkout_status(output: str, target: str) -> str:
+    """Identify a bound remediation stop with retained checkout evidence."""
     try:
         receipt = json.loads(_host_output(output))
     except ValueError:
@@ -665,7 +673,8 @@ def _fork_checkout_status(output: str, target: str) -> str:
         isinstance(reported, str)
         and PR_URL.fullmatch(reported)
         and reported.lower() == target
-        and status in ("remediation-fork-checkout-stopped", "remediation-fork-checkout-branch-collision")
+        and isinstance(status, str)
+        and (status == "remediation-fork-checkout-stopped" or status in _CHECKOUT_COLLISION_STATUSES)
     ):
         return status
     return ""
@@ -1217,7 +1226,7 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 return {}
         # A validated helper receipt is routed by its fields: owner IDs and slot paths may contain these words.
         if exit_code != 0 and slot_receipt is None:
-            if re.search(r"denied|not permitted|approval|retry.{0,30}exhaust", output, re.I):
+            if re.search(r"denied|not permitted|approval|(?<!\breviewer )retry.{0,30}exhaust", output, re.I):
                 return {}
         if exit_code != 0 and not (slot_helper or (collector and exit_code == 2)):
             args = []
@@ -1385,10 +1394,10 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                     and (not historical_pr or target == historical_pr)
                     and (not pr_reports or target == pr_reports[1])
                     and exit_code == 2
-                    and (status := _fork_checkout_status(output, target))
+                    and (status := _remediation_checkout_status(output, target))
                 ):
                     terminal_checkout = "failed"
-                    if status == "remediation-fork-checkout-branch-collision":
+                    if status in _CHECKOUT_COLLISION_STATUSES:
                         terminal_checkout = "collision"
             continue
         if slot_helper:
@@ -1889,13 +1898,13 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             if terminal_checkout == "collision":
                 followup = (
                     "Show the local and remote branch differences from checkout-state.json. Identify the local-only "
-                    "commits, explain how the user can back up the verified local tip, and show how to try deleting "
-                    "only that local branch with git branch -d. Leave deletion to the user. "
+                    "commits and follow Source recovery to show how the user can free the branch name while "
+                    "preserving the verified local tip. Leave renaming or deletion to the user. "
                 )
             return {
                 "decision": "block",
                 "reason": (
-                    "The remediation collector stopped at fork checkout. Release only the matching checkout claim "
+                    "The remediation collector stopped at PR checkout. Release only the matching checkout claim "
                     f"using its retained slot and owner. {writer_cleanup}{followup}"
                 ),
             }
@@ -1917,11 +1926,13 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             )
     else:
         next_step = (
-            f"{CONTINUE_REVIEW} Prepare eligible dependencies and continue independent inspection despite "
-            "failed tests. Use disposable source copies for autofixing hooks. If reviewer inspection and gates are "
-            "already recorded, finish report finalization using those receipts, including failed check results. "
+            f"{CONTINUE_REVIEW} If reviewer recovery is exhausted and the workflow permits parent inspection, "
+            "complete that fallback across all required review axes and disclose its coverage. Prepare eligible "
+            "dependencies and run feasible checks. Use disposable source copies for autofixing hooks. "
+            "Disclose missed blind ordering and proceed with the remaining inspection. "
+            "Include confirmed findings and failed checks in the report, then run normal validation, promotion and completion. "
             "For standalone delivery emit successful --complete-run stdout "
-            "verbatim, including its validated tables. Disclose any missed blind checkpoint during finalization."
+            "verbatim, including its validated tables."
         )
         if released_slot and released_slot == ordinary_slot and PR_URL.fullmatch(review_scope):
             next_step = REACQUIRE_PR + next_step
@@ -1929,7 +1940,7 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
         "The bound PR review reacquired its slot without completing. This is the final diagnostic, not new authorization. "
         "Check current slot status before using the claim. Restore only the same locator and owner if it was released. "
         "If a parent fallback was already promoted for the same PR, confirm its exact run with the retained lookup "
-        "and finish its pending finalization and completion checks. Reuse the verified inspection and gate evidence. "
+        "and resume its first unmet checkpoint. Reuse the verified inspection and gate evidence. "
         if continued
         else UNFINISHED_DIAGNOSTIC
     )

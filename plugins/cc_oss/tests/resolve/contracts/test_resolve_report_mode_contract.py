@@ -14,10 +14,12 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from _fence_harness import init_record
 from _oss_shell_plugin import render_shell
 from _resolve_source import read_resolve_source
 from _skill_source import read_skill_source
 from _text_io import bash_block_after, bash_path, write_lf
+from run_record import set_decision, set_section
 
 _RESOLVE = Path(__file__).resolve().parents[3] / "skills" / "resolve"
 _PLUGIN = _RESOLVE.parents[1]
@@ -114,6 +116,7 @@ def _stub_plugin(tmp_path: Path, script: str, body: str) -> Path:
     """Create a fake plugin root whose ``bin/<script>`` holds ``body``; return the root."""
     plugin = tmp_path / "plugin"
     (plugin / "bin").mkdir(parents=True)
+    shutil.copy2(_PLUGIN / "bin" / "run_record.py", plugin / "bin" / "run_record.py")
     write_lf(plugin / "bin" / script, body)
     return plugin
 
@@ -127,7 +130,10 @@ def _at_pr_head(tmp_path: Path, session: str, *, is_cross_repo: bool) -> Path:
     subprocess.run(["git", "init", "-q", "-b", "feature", str(repo)], check=True)
     _git(repo, "commit", "--allow-empty", "-m", "PR head")
     head = _git(repo, "rev-parse", "HEAD")
+    impl = tmp_path / "impl"
+    init_record(impl, "resolve", head)
     sentinels = {
+        "impl-dir": bash_path(impl),
         "head-ref": "feature",
         "pr-head-oid": head,
         "local-sha": head,
@@ -150,7 +156,7 @@ def _step_4_path(tmp_path: Path, gh_body: str) -> str:
 class TestReportHeaderState:
     """Pin report-header state across fresh shells and PR reference resolution."""
 
-    @_requires_bash
+    @_requires_bash_jq
     def test_reaches_step_4_in_fresh_shell(self, tmp_path: Path) -> None:
         """A bare report invocation persists its header PR for the one Step 4 checkout block.
 
@@ -215,7 +221,7 @@ class TestReportHeaderState:
         persisted = (tmp_path / f"resolve-pr-number-{session}").read_text(encoding="utf-8")
         assert persisted == (f"{expected_pr}\n" if expected_pr else "")
 
-    @_requires_bash
+    @_requires_bash_jq
     @pytest.mark.parametrize(
         ("resolved_pr", "expected_status", "expected_ref"),
         [
@@ -273,7 +279,7 @@ class TestReportHeaderState:
 class TestBaseRefState:
     """Pin how the base ref persists and clears across report-mode steps."""
 
-    @_requires_bash
+    @_requires_bash_git_jq
     def test_local_report_persists_base_for_step_9(self, tmp_path: Path) -> None:
         """A local report carries its actual default base ref into the later QA shell.
 
@@ -291,6 +297,10 @@ class TestBaseRefState:
         write_lf(tmp_path / "note.txt", "changed\n")
         _git(tmp_path, "commit", "-qam", "change")
         session = "report-base-state-test"
+        impl = tmp_path / "impl"
+        init_record(impl, "resolve", _git(tmp_path, "rev-parse", "HEAD"))
+        set_section(impl, "scope", {"pr": "n/a"})
+        _write_sentinels(tmp_path, session, {"impl-dir": f"{bash_path(impl)}\n"})
         env = _env(tmp_path, session, CLAUDE_PLUGIN_ROOT=str(_RESOLVE.parents[1]), PATH=_python_path())
         producer = _run(bash_block_after(_doc(_REPORT_MODE), "**`BASE_REF` derivation (no-PR path)**"), tmp_path, env)
         assert producer.returncode == 0, producer.stderr
@@ -522,10 +532,10 @@ class TestStep8Guards:
         selected id absent from the file must stop instead of dispatching another item under that id.
         """
         dispatch = _dispatch()
-        block = bash_block_after(dispatch, "Substitute the Step 3d selection")
-        prelude = block.replace('SELECTED_ITEMS="<space-separated selected ids>"', f'SELECTED_ITEMS="{selected}"')
+        prelude = bash_block_after(dispatch, "Read the confirmed Step 3d selection from the run record")
         impl_dir = tmp_path / "implementation"
-        impl_dir.mkdir()
+        init_record(impl_dir, "resolve")
+        set_decision(impl_dir, "step-3d-answers", {"selected_items": [int(selected)]}, step="item-selection")
         write_lf(impl_dir / "action-items.jsonl", '{"id":1}\n')
         session = "report-step-8-test"
         _write_sentinels(
@@ -652,7 +662,10 @@ class TestFinalReport:
         _git(repo, "commit", "-q", "--allow-empty", "-m", "base")
         _git(repo, "switch", "-q", "-c", "pr-7")
         session = "final-branch-restore-test"
-        sentinels = {"saved-branch": "main\n", "commit-mode": "each\n", "push-status": f"{push_status}\n"}
+        impl = tmp_path / "impl"
+        init_record(impl, "resolve")
+        set_decision(impl, "step-3d-answers", {"commit_mode": "each"}, step="item-selection")
+        sentinels = {"saved-branch": "main\n", "impl-dir": bash_path(impl) + "\n", "push-status": f"{push_status}\n"}
         _write_sentinels(tmp_path, session, sentinels)
         block = bash_block_after(_doc("SKILL.md"), "Omit section when `--no-challenge`.")
         result = _run(block, repo, _env(tmp_path, session))

@@ -6,7 +6,7 @@ In `bin/run_audit_checks.py` — emits sectioned output (`--- check: <name> ---`
 
 ```bash
 # loads: run_audit_checks.py, parse_audit_json.py
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # Mode Detection's parse-skill-flags.py run (same flag list) left CLEAN_ARGS in its sentinel; no re-parse
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/release-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
@@ -22,7 +22,7 @@ IFS= read -r SHIPPED_TAGS < "${TMPDIR:-/tmp}/release-setup-${CSID}/SHIPPED_ELSEW
 [ -z "$SHIPPED_TAGS" ] || echo "! off-branch tags already shipped: $SHIPPED_TAGS - unreleased-commit and changed-file sections below include their backports; read them against release-shipped-${CSID}"
 # slug on its own line: gh text inside python args makes gh-write-guard ask
 REPO_SLUG=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null)
-AUDIT_OUT=$(python "$PLUGIN_ROOT/bin/run_audit_checks.py" \
+AUDIT_OUT=$(python -I "$PLUGIN_ROOT/bin/run_audit_checks.py" \
     --repo "$REPO_SLUG" \
     ${TARGET:+--tag "$TARGET"} \
     ${RANGE:+--range "$RANGE"})  # timeout: 300000

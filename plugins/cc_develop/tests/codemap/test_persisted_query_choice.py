@@ -20,18 +20,19 @@ from typing import NamedTuple
 
 import pytest
 from _develop_shell_plugin import render_shell
-from _develop_text import bash_fences
+from _develop_text import bash_fences, load_module
 
 ROOT = Path(__file__).resolve().parents[4]
 BASH = shutil.which("bash")
 _ENTRY = ROOT / "plugins/codemap-py/scripts/codemap_py_entry.py"
+_OSS_PRIMARY_BATCH = ("--timeout", "10", "batch", "-")
 
-#: Logging shim in front of the real provider entry point; ``FAIL_BATCH=1`` makes ``batch`` fail to force fallbacks.
+#: Logging shim in front of the real provider entry point; ``FAIL_BATCH=1`` makes the primary batch fail.
 _PROVIDER_SCRIPT = (
     "import json,os,subprocess,sys\n"
     "with open(os.environ['QUERY_LOG'],'a') as f:\n"
     " f.write(json.dumps({'args':sys.argv[1:],'freeze':os.environ.get('SCAN_NO_AUTOBUILD')})+'\\n')\n"
-    "if os.environ.get('FAIL_BATCH') == '1' and 'batch' in sys.argv: raise SystemExit(1)\n"
+    f"if os.environ.get('FAIL_BATCH') == '1' and tuple(sys.argv[-4:]) == {_OSS_PRIMARY_BATCH!r}: raise SystemExit(1)\n"
     f"result=subprocess.run([sys.executable,{str(_ENTRY)!r},*sys.argv[1:]],capture_output=True)\n"
     "with open(os.environ['QUERY_RESULTS_LOG'],'a',encoding='utf-8') as f:\n"
     " f.write(json.dumps({'args':sys.argv[1:],'returncode':result.returncode,'stdout':result.stdout.decode('utf-8',errors='backslashreplace'),'stderr':result.stderr.decode('utf-8',errors='backslashreplace')})+'\\n')\n"
@@ -119,14 +120,33 @@ def _stale_index(tmp_path: Path, project: Path, caller: Path, provider_script: P
 
 
 def _wire_oss(tmp_path: Path, env: dict[str, str], enabled: str, mode: str) -> tuple[str, str, str]:
-    """Wire an oss review block; its batch always fails so the renderer's per-query fallback children run."""
+    """Wire an oss review block and fail its primary batch so the fence retries each query."""
     text = (ROOT / "plugins/cc_oss/skills/review/modes/codemap-context.md").read_text(encoding="utf-8")
     block = text.split(f"{mode} block (", 1)[1].split("```bash\n", 1)[1].split("\n```", 1)[0]
     stage = tmp_path / "stage.md"
     _write(stage, "context\n")
     _write(tmp_path / "oss-review-pr-tag-choice", "target\n")
-    _write(tmp_path / "oss-review-codemap-context-stage-target-choice", str(stage) + "\n")
-    _write(tmp_path / "oss-review-changed-mods-target-choice", "leaf\n")
+    _write(tmp_path / "oss-review-codemap-context-stage-target-choice", stage.as_posix() + "\n")
+    head = "a" * 40
+    snap = tmp_path / "snapshot"
+    snap.mkdir()
+    _write(tmp_path / "oss-review-snap-dir-choice", snap.as_posix() + "\n")
+    _write(snap / "pr-meta.json", json.dumps({"headRefOid": head}))
+    index_dir = tmp_path / "index"
+    _write(
+        tmp_path / "oss-review-codemap-structural-target-choice.json",
+        json.dumps(
+            {
+                "schema": "codemap-py.structural-context",
+                "status": "available",
+                "head": head,
+                "expected_head": head,
+                "index": {"path": (index_dir / "project.json").as_posix(), "dir": index_dir.as_posix()},
+                "root": (tmp_path / "project").as_posix(),
+                "diff_impact": {"changed_modules": [{"module": "leaf"}]},
+            }
+        ),
+    )
     env["FAIL_BATCH"] = "1"
     return "cc_oss", "review", block
 
@@ -170,10 +190,28 @@ def _wire_develop_review(tmp_path: Path, env: dict[str, str], enabled: str):
     block = _develop_block(tmp_path, "review", enabled, "codemap_available=false")
     run_dir = tmp_path / "project" / ".developments" / "review-run"
     run_dir.mkdir(parents=True)
+    record = load_module(ROOT / "plugins/cc_develop/bin/run_record.py", "develop_codemap_review_record")
+    record.init_record(run_dir, skill="review", frozen_head="a" * 40)
+    record.set_section(
+        run_dir,
+        "scope",
+        {
+            "target": "",
+            "worktree": False,
+            "codemap_currency": env["TEST_CODEMAP_CURRENCY"],
+            "codemap_enabled": enabled == "true",
+            "target_modules": ["leaf"],
+            "impact": "FULL · unknown",
+        },
+    )
     _write(tmp_path / "dev-review-run-dir-choice", run_dir.as_posix() + "\n")
-    _write(tmp_path / "dev-review-target-modules-choice", "leaf\n")
     block += '\nif [ "$CODEMAP_ENABLED" = true ]; then\n'
-    payload = json.dumps({"changed_modules": [{"path": "leaf.py", "changed_symbols": ["leaf::_target"]}]})
+    payload = json.dumps(
+        {
+            "index": {"query_complete": True},
+            "changed_modules": [{"path": "leaf.py", "rdep_count": 0, "changed_symbols": ["leaf::_target"]}],
+        }
+    )
     for owner in ("cc_oss", "cc_develop"):
         block += f"printf '%s' '{payload}' | python '{ROOT / 'plugins' / owner / 'bin/review_impact_tier.py'}'\n"
     block += f"python '{ROOT / 'plugins/cc_develop/bin/codemap_scan.py'}' --source=find --target=.\n"
@@ -194,6 +232,7 @@ def _wire_research(tmp_path: Path, env: dict[str, str], enabled: str):
 def _check_oss_fallback(outcome: _Outcome) -> None:
     """Expect the failed primary batch plus both real fallback queries from an oss block."""
     assert len(outcome.queries) == 3
+    assert all("--no-heal" in item["args"] for item in outcome.queries)
 
 
 def _check_review_helpers(outcome: _Outcome) -> None:
@@ -223,10 +262,11 @@ def _verify_frozen(outcome: _Outcome, route_check: Callable[[_Outcome], None]) -
 
 
 def _verify_current(outcome: _Outcome, route_check: Callable[[_Outcome], None]) -> None:
-    """Expect a current gate to query without the freeze flag and let the provider rebuild the index."""
+    """Expect a current gate to preserve the index only when all queries forbid healing."""
     assert outcome.queries
     assert all(item["freeze"] is None for item in outcome.queries), outcome.queries
-    assert outcome.index_changed, outcome.diagnostics
+    can_heal = any("--no-heal" not in item["args"] for item in outcome.queries)
+    assert outcome.index_changed is can_heal, outcome.diagnostics
     route_check(outcome)
 
 
@@ -238,7 +278,7 @@ def _assert_children_completed(tmp_path: Path, queries: list[dict], fail_batch: 
     """
     diagnostics = (tmp_path / "query-results.jsonl").read_text(encoding="utf-8")
     completed = [json.loads(line) for line in diagnostics.splitlines()]
-    expected = [item for item in queries if not (fail_batch and "batch" in item["args"])]
+    expected = [item for item in queries if not (fail_batch and tuple(item["args"][-4:]) == _OSS_PRIMARY_BATCH)]
     assert Counter(tuple(item["args"]) for item in completed) == Counter(tuple(item["args"]) for item in expected), (
         diagnostics
     )
@@ -289,14 +329,15 @@ def test_fresh_query_shell_retains_gate_choice(tmp_path, wire, route_check, enab
     """The actual recipe carries the persisted gate choice into every provider subprocess, fallback included.
 
     A project with a built index goes stale; the consumer's own bash block then runs in a fresh shell with the choice
-    sentinels set. Frozen choices must pass ``SCAN_NO_AUTOBUILD=1`` to each query and keep the index bytes, a current
-    choice lets the provider rebuild, and a skip makes no query at all.
+    sentinels set. Frozen choices pass ``SCAN_NO_AUTOBUILD=1`` to each query, current choices honor command-level
+    ``--no-heal``, and a skip makes no query at all.
     """
     project, caller = _init_project(tmp_path)
     provider_script = _install_provider(tmp_path)
     env = _base_env(tmp_path)
     index = _stale_index(tmp_path, project, caller, provider_script, env)
     original = index.read_bytes()
+    env["TEST_CODEMAP_CURRENCY"] = currency
     plugin, prefix, block = wire(tmp_path, env, enabled)
     _write(tmp_path / f"{prefix}-codemap-enabled-choice", enabled + "\n")
     _write(tmp_path / f"{prefix}-codemap-currency-choice", currency + "\n")

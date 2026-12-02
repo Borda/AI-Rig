@@ -19,6 +19,8 @@ from _text_io import write_lf
 from _verdict_publication import Publication, candidate, judged, missing
 
 _HEAD = "abcdef1234567"
+_FULL_HEAD = "a" * 40
+_NEW_HEAD = "b" * 40
 _SOFTWARE_LINEUP = "sw-engineer | spawned | roles: Software engineer\n"
 _DROPPED_DOCS = "- Unreviewed dimension: docs+lint — dropped by FANOUT_MAX. Rerun with `/oss:review 7 --full`."
 
@@ -66,6 +68,25 @@ def test_legacy_lookup_ignores_body_pr_mentions(tmp_path: Path) -> None:
     os.utime(newer, (2, 2))
     assert frr.newest_report_for_pr("42", tmp_path) == older
     assert frr.gate_line(older) == "Gate: REJECT_SCOPE @a1b2c3d"
+
+
+@pytest.mark.parametrize(
+    "pr_field", [pytest.param("PR: #42", id="plain-header"), pytest.param("PR:\t#042 ", id="spaced-padded-header")]
+)
+def test_unterminated_legacy_rejection_blocks_intake(
+    workdir: Path, capsys: pytest.CaptureFixture[str], pr_field: str
+) -> None:
+    """A flat report naming the PR reaches intake even when its header is incomplete."""
+    report = workdir / ".reports/review/legacy/review-report.md"
+    report.parent.mkdir(parents=True)
+    report.write_text(
+        f"---\nTitle: Review\n{pr_field}\nGate: REJECT_SCOPE @abcdef1\nOutcome: N/A\nSummary: Scoped.\n",
+        encoding="utf-8",
+    )
+    assert frr.main(["--mode", "pr", "--pr=42"]) == 1
+    output = capsys.readouterr().out
+    assert "incomplete-review-report" in output
+    assert "header missing, unterminated" in output
 
 
 def _write_report(
@@ -282,16 +303,54 @@ class TestRejectSha:
 class TestMain:
     """The CLI gates a PR's intake on its newest review report and publishes the resolved report path."""
 
-    @pytest.mark.parametrize("pr", ["", "n/a"])
-    def test_skips_without_pr_number(self, pr: str, capsys: pytest.CaptureFixture) -> None:
+    @pytest.mark.parametrize(
+        ("mode", "pr"),
+        [pytest.param("report", "", id="report"), pytest.param("comment-dispatch", "n/a", id="comment")],
+    )
+    def test_skips_without_pr_number(self, mode: str, pr: str, capsys: pytest.CaptureFixture) -> None:
         """No PR number means no gate to enforce.
 
         Runs without a PR (local branch review) pass straight through and say that the check was skipped.
         """
-        code = frr.main(["--pr", pr])
+        code = frr.main(["--mode", mode, "--pr", pr])
 
         assert code == 0
         assert "skipped" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        ("mode", "pr"),
+        [pytest.param("pr", "", id="missing"), pytest.param("pr+report", "invalid", id="invalid")],
+    )
+    def test_pr_mode_refuses_unavailable_identity(
+        self, mode: str, pr: str, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Block a PR run with no usable PR identity and clear its stale report path."""
+        selected = tmp_path / "selected"
+        selected.write_text("stale", encoding="utf-8")
+        try:
+            code = frr.main(["--mode", mode, "--pr", pr, "--path-out", str(selected)])
+        except SystemExit as exc:
+            code = exc.code
+        assert code == 1
+        assert "! BLOCKED — PR identity unavailable" in capsys.readouterr().out
+        assert selected.read_text(encoding="utf-8") == ""
+
+    def test_zero_padded_pr_finds_canonical_rejection(self, workdir: Path, capsys: pytest.CaptureFixture) -> None:
+        """Apply the canonical PR's standing rejection to another spelling of its number."""
+        _write_report(workdir, "run-001", "7", gate="REJECT_GOAL @abcdef1")
+        assert frr.main(["--pr", "007"]) == 1
+        assert "PR #7 rejected" in capsys.readouterr().out
+
+    def test_misfiled_rejection_cannot_release(
+        self, workdir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Keep a rejection in force when the header and allocated PR identity disagree."""
+        report = _write_report(workdir, "run-001", "8", gate=f"REJECT_GOAL @{_FULL_HEAD}")
+        report.write_text(report.read_text(encoding="utf-8").replace("PR: #8", "PR: #7"), encoding="utf-8")
+        write_lf(report.with_name("head-sha.txt"), _FULL_HEAD + "\n")
+        _fake_head_sha(monkeypatch, _NEW_HEAD)
+        assert frr.main(["--pr", "8"]) == 1
+        assert "PR identity mismatch" in capsys.readouterr().out
 
     @pytest.mark.parametrize(
         "pr",
@@ -346,7 +405,7 @@ class TestMain:
         assert "incomplete-review-report" in capsys.readouterr().out
         assert selected.read_text(encoding="utf-8") == ""
 
-    @pytest.mark.parametrize("gate", ["PASS", "BLOCK"])
+    @pytest.mark.parametrize("gate", ["PASS", "BLOCK", "BLOCK — prior REJECT_SCOPE resolved"])
     def test_allows_non_reject_gates(self, gate: str, workdir: Path) -> None:
         """``PASS`` and ``BLOCK`` are ordinary findings, not premise problems.
 
@@ -371,13 +430,18 @@ class TestMain:
                 id="short-recorded-sha-prefixing-full-current-sha-is-unchanged",
             ),
             pytest.param(
-                "REJECT_GOAL @a1b2c3d",
-                "9999999",
+                f"REJECT_GOAL @{_FULL_HEAD}",
+                _NEW_HEAD,
                 0,
                 0,
-                "head moved a1b2c3d→9999999",
+                f"head moved {_FULL_HEAD}→{_NEW_HEAD}",
                 id="head-moved-warns-and-continues",
             ),
+            pytest.param(f"REJECT_SCOPE @{_NEW_HEAD}", "c" * 40, 0, 1, "unverifiable", id="rejection-for-another-head"),
+            pytest.param(f"REJECT_SCOPE @{_FULL_HEAD}", _FULL_HEAD, 0, 1, "unverifiable", id="full-head-unchanged"),
+            pytest.param("REJECT_SCOPE @a1b2c3d", _NEW_HEAD, 0, 1, "unverifiable", id="abbreviated-recorded-head"),
+            pytest.param(f"REJECT_SCOPE @{_FULL_HEAD}", "garbage", 0, 1, "unverifiable", id="malformed-current-head"),
+            pytest.param(f"REJECT_SCOPE @{_FULL_HEAD}z", _NEW_HEAD, 0, 1, "unverifiable", id="malformed-recorded-head"),
             pytest.param("REJECT_SPAM @a1b2c3d", "", 1, 1, "unverifiable", id="unreachable-gh-fails-closed"),
         ],
     )
@@ -394,20 +458,26 @@ class TestMain:
     ) -> None:
         """A rejection still standing at the current head blocks the run; one recorded against an older head only warns.
 
-        An abbreviated recorded SHA that prefixes the full current SHA is treated as unchanged, not moved. ``_SHA_RE``
-        accepts 7-40 char SHAs, so a ``Gate:`` line commonly records a short SHA while ``current_head_sha`` always
-        returns the full one from ``gh pr view --json headRefOid``. A string-equality comparison (``recorded !=
-        current``) would always see these as different, failing the reject gate open on the exact case that matters
-        most: the head genuinely has not moved. Regression guard for the fix to ``main()``'s SHA comparison — the
-        correct check is a prefix match. An unreachable ``gh`` fails closed — the rejection stands.
+        Releasing the rejection requires two distinct full commit IDs. Archived abbreviations and unavailable or
+        malformed GitHub output leave the rejection in place.
         """
-        _write_report(workdir, "run-001", "42", gate=gate)
+        report = _write_report(workdir, "run-001", "42", gate=gate)
+        report.with_name("head-sha.txt").write_text(_FULL_HEAD + "\n", encoding="utf-8")
         _fake_head_sha(monkeypatch, current_sha, returncode=gh_returncode)
 
         code = frr.main(["--pr", "42"])
 
         assert code == expected_rc
         assert expected_output in capsys.readouterr().out
+
+    def test_null_rejection_id_cannot_release(self, workdir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A null revision cannot release a rejection even if it matches the run sidecar."""
+        null_id = "0" * 40
+        report = _write_report(workdir, "run-001", "42", gate=f"REJECT_SCOPE @{null_id}")
+        report.with_name("head-sha.txt").write_text(null_id + "\n", encoding="utf-8")
+        _fake_head_sha(monkeypatch, _NEW_HEAD)
+
+        assert frr.main(["--pr", "42"]) == 1
 
     @pytest.mark.parametrize(
         ("gate", "expected_rc"),
@@ -448,7 +518,8 @@ class TestMain:
         sentinel = workdir / "sentinel"
         sentinel.write_text("/stale/path\n", encoding="utf-8")
 
-        code = frr.main(["--pr", pr, "--path-out", str(sentinel)])
+        mode = "pr" if pr.isdigit() else "report"
+        code = frr.main(["--mode", mode, "--pr", pr, "--path-out", str(sentinel)])
 
         assert code == 0
         assert sentinel.read_text(encoding="utf-8") == ""

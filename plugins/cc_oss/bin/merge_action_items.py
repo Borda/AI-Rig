@@ -108,11 +108,12 @@ from _sentinel_io import write_private_text  # noqa: E402
 from find_review_report import (  # noqa: E402
     FINDING_FIELDS,  # noqa: F401 - re-exported: the merge's required-field list, now owned by find_review_report
     FINDING_SEVERITIES,
+    FULL_COMMIT_ID_RE,
     _parse_header_fields,
     assess_report,
-    finding_row_problem,
     findings_problem,
     gate_line,
+    publication_state_problem,
 )
 from mint_finding_ids import main as mint_ids  # noqa: E402
 from mint_finding_ids import normalize_path, read_jsonl, section_slug  # noqa: E402
@@ -463,32 +464,13 @@ def _links_problem(links: list) -> str | None:
     'link 2 is not a {finding_id: text, item_id: number} object'
     """
     for n, link in enumerate(links, 1):
+        item_id = link.get("item_id") if isinstance(link, dict) else None
         if not (
             isinstance(link, dict)
             and isinstance(link.get("finding_id"), str)
-            and (
-                type(link.get("item_id")) is int or (isinstance(link.get("item_id"), str) and link["item_id"].isdigit())
-            )
+            and (type(item_id) is int or (isinstance(item_id, str) and item_id.isascii() and item_id.isdecimal()))
         ):
             return f"link {n} is not a {{finding_id: text, item_id: number}} object"
-    return None
-
-
-def _finding_problem(finding: object, n: int) -> str | None:
-    """Return why one finding row cannot become an action item, or ``None``.
-
-    The field, type and severity rules are ``find_review_report.finding_row_problem``, shared with ``oss:review``'s
-    producer gate; the contract and validation-status rules below are the merge's own.
-    """
-    row_problem = finding_row_problem(finding, n)
-    if row_problem:
-        return row_problem
-    if "contract_version" in finding and (
-        finding["contract_version"] != 1 or finding.get("validation_status") != "CONFIRMED"
-    ):
-        return f"finding {finding['id']} is not confirmed under a supported review contract — upgrade or revalidate the review"
-    if finding.get("validation_status", "CONFIRMED") != "CONFIRMED":
-        return f"finding {finding['id']} is an open concern, not an actionable finding"
     return None
 
 
@@ -501,11 +483,11 @@ def _validate(items: list[dict], findings: list[dict]) -> str | None:
     if not all(isinstance(item, dict) for item in items):
         return "action-items.jsonl holds a line that is not a JSON object"
     ids = [item.get("id") for item in items]
-    if any(not isinstance(i, int) or i < 1 for i in ids):
+    if any(type(i) is not int or i < 1 for i in ids):
         return "action-items.jsonl holds a non-positive or non-integer id"
     if len(ids) != len(set(ids)):
         return "action-items.jsonl holds a duplicate id"
-    return findings_problem(findings, _finding_problem)
+    return findings_problem(findings)
 
 
 def _dump(record: dict) -> str:
@@ -606,15 +588,13 @@ def _git_head(cwd: Path) -> str:
 
 
 def _same_commit(left: str, right: str) -> bool:
-    """Treat a short and a full hash of the same commit as equal; an unknown side never matches.
+    """Require the same full commit ID before reusing a cached verdict.
 
-    >>> _same_commit("abc1234", "abc1234def"), _same_commit("", "abc1234"), _same_commit("abc1234", "abf1234")
-    (True, False, False)
+    >>> _same_commit("a" * 40, "a" * 40), _same_commit("a" * 7, "a" * 40)
+    (True, False)
     """
     left, right = left.strip().lower(), right.strip().lower()
-    if min(len(left), len(right)) < 7:
-        return False
-    return left.startswith(right) or right.startswith(left)
+    return left == right and bool(FULL_COMMIT_ID_RE.fullmatch(left) and left.strip("0"))
 
 
 def recheck_verdicts(items: list[dict], review_head: str, current_head: str) -> int:
@@ -662,23 +642,25 @@ def _run_recheck(items_path: Path, review_dir: str, current_head: str) -> int:
     head_file = Path(review_dir) / "head-sha.txt" if review_dir else None
     review_head = head_file.read_text(encoding="utf-8").strip() if head_file and head_file.is_file() else ""
     current_head = current_head or _git_head(Path.cwd())
-    dropped = recheck_verdicts(items, review_head, current_head)
-    parent_dropped = 0
     validation_file = Path(review_dir) / "review-validation.json"
     report = Path(review_dir) / "review-report.md"
     fields = _parse_header_fields(report.read_text(encoding="utf-8").splitlines()) if report.is_file() else None
-    publication_valid = (
+    current_review = (
         _same_commit(review_head, current_head)
         and fields is not None
         and fields.get("Review contract") == "1"
-        and bool(gate_line(report))
+        and not publication_state_problem(report)
     )
-    digest = hashlib.sha256(validation_file.read_bytes()).hexdigest() if publication_valid else ""
-    findings = read_jsonl(Path(review_dir) / "findings.jsonl") if publication_valid else []
+    findings_file = report.with_name("findings.jsonl")
+    findings = read_jsonl(findings_file) if current_review and findings_file.is_file() else []
     row_problem = findings_problem(findings)
     if row_problem:
         print(f"! BLOCKED — {row_problem}", file=sys.stderr)
         return 1
+    publication_valid = current_review and bool(gate_line(report))
+    digest = hashlib.sha256(validation_file.read_bytes()).hexdigest() if publication_valid else ""
+    dropped = recheck_verdicts(items, review_head, current_head)
+    parent_dropped = 0
     candidate_by_finding = {finding["id"]: finding.get("candidate_id") for finding in findings}
     for item in items:
         if not item.get("parent_validation_file") or not item.get("validation_status"):
@@ -801,11 +783,6 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     """Merge review findings into the resolve item list, print match candidates, or re-check verdicts."""
     args = _parse_args(argv)
-    # "! BLOCKED —" lines reach the resolve shell block; a Windows console code page would encode the dash as a
-    # byte no UTF-8 reader can decode, losing the whole message.
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", newline="\n")
     if args.report_file and not args.recheck_verdicts and _select_findings(args):
         return 1
     items_path = Path(args.items)
@@ -862,4 +839,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

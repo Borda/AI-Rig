@@ -33,7 +33,7 @@ def commit(repo: Path, files: dict[str, str | None], message: str = "change") ->
             target.unlink()
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+        target.write_text(text, encoding="utf-8", newline="\n")
     git(repo, "add", "--all")
     git(repo, "commit", "--quiet", "--allow-empty", "-m", message)
     return git(repo, "rev-parse", "HEAD")

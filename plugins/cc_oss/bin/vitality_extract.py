@@ -54,9 +54,15 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 from itertools import pairwise
+from pathlib import Path
 from typing import Any
 
-from assemble_vitality_data import (
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from assemble_vitality_data import (  # noqa: E402
     DEPENDABOT_CONFIG_NAMES,
     GROUP2_AMBIGUOUS,
     GROUP2_EVIDENCE,

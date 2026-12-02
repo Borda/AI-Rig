@@ -12,11 +12,11 @@ export const TASK_CLASSES: readonly TaskClass[] = ["mechanical", "verifiable", "
 
 /** Advisory task-fit defaults; a roster that lacks an entry falls back to its first model. */
 export const TASK_CLASS_MODEL: Readonly<Record<TaskClass, string>> = {
-  mechanical: "opencode-go/beam-free",
-  verifiable: "opencode-go/hy4-flash-free",
-  bulk: "opencode-go/beam-free",
-  risky: "opencode-go/qwen4-max",
-  complex: "opencode-go/qwen4-max",
+  mechanical: "opencode/hy4-flash-free",
+  verifiable: "opencode/deepseek-v4.1-flash-free",
+  bulk: "opencode/hy4-flash-free",
+  risky: "opencode-go/deepseek-v4.1-flash",
+  complex: "opencode-go/deepseek-v4-pro",
 }
 
 export function isTaskClass(value: unknown): value is TaskClass {

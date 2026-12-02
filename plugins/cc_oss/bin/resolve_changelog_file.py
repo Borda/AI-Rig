@@ -20,7 +20,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from _sentinel_io import write_private_text
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _sentinel_io import write_private_text  # noqa: E402
 
 #: Directory names never searched for a changelog (dependency and tooling trees).
 _SKIP_DIRS: frozenset[str] = frozenset({"node_modules", ".venv", "vendor", ".git"})
@@ -102,4 +107,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

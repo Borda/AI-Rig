@@ -17,7 +17,7 @@ const manifest = JSON.parse(readFileSync(join(RESOURCES_DIR, "blueprint-manifest
 
 describe("blueprint normalization", () => {
   it.each(vectors.normalize)("normalizes %j", ({ in: input, out }) => {
-    expect(normalizeCommand(input).text).toBe(out)
+    expect(normalizeCommand(input)).toMatchObject({ safe: true, text: out })
   })
 
   it.each(vectors.fragments)("splits %j", ({ in: input, out }) => {
@@ -30,6 +30,25 @@ describe("blueprint normalization", () => {
 
   it("keeps intra-line whitespace and quotes unchanged", () => {
     expect(normalizeCommand("echo  'a  b'").text).toBe("echo  'a  b'")
+  })
+
+  it("preserves blanks and newline runs inside quoted words", () => {
+    const input = "cat 'file \n\n\nname'"
+    expect(normalizeCommand(input)).toMatchObject({ safe: true, text: input })
+  })
+
+  it.each([
+    { kind: "parameter", input: 'echo "${name:-"fallback  \nline"}"' },
+    { kind: "command", input: 'echo "$(printf "%s" "fallback  \nline")"' },
+    { kind: "backtick command", input: 'echo "`printf "%s" "fallback  \nline"`"' },
+  ])("preserves quoted blanks inside a $kind expansion without admitting it as a block", ({ input }) => {
+    expect(normalizeCommand(input)).toMatchObject({ text: input })
+    expect(blueprintSafe(input, manifest)).toBe(false)
+  })
+
+  it("refuses a carriage return before a newline without changing the shell word", () => {
+    const input = "cat 'file\r\nname'"
+    expect(normalizeCommand(input)).toMatchObject({ safe: false, text: input })
   })
 
   it("preserves a comment marker attached to an escaped space", () => {

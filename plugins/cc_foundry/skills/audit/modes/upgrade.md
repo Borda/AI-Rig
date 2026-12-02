@@ -19,7 +19,7 @@ Use the most recent completed same-project audit's `summary.jsonl` and re-audit/
 Select the latest completed audit in the current project's report root with this block. Its printed path is a candidate, not gate approval: verify the audited-source inventory and freshness, including zero-finding sources, and current unresolved findings against its report and fix evidence. Missing inventory/provenance → run a fresh scoped audit and retain its inventory and verification evidence; never infer unchanged sources from an empty ledger. Upgrade completion markers are not audit evidence.
 
 ```bash
-python - <<'PY'
+python -I - <<'PY'
 import json
 import time
 from pathlib import Path
@@ -51,9 +51,9 @@ PY
 After the gate passes, allocate a fresh upgrade run for snapshots and proposal evidence; do not replace the audit's `run-dir` sentinel. Before later shell calls, re-read `RUN_DIR` from `upgrade-run-dir`; substitute its printed literal path into sub-agent prompts and Write destinations.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-RUN_DIR=$(python "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/audit)  # timeout: 5000
+RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/audit)  # timeout: 5000
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — upgrade run directory unavailable"; exit 1; }
 mkdir -p "$RUN_DIR/upgrade"
 echo "$RUN_DIR" > "${TMPDIR:-/tmp}/audit-state-${CSID}/upgrade-run-dir"
@@ -86,7 +86,7 @@ For each config or capability proposal, Write `<RUN_DIR>/upgrade/proposal-state.
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/upgrade-run-dir" || exit 1
-python - "$RUN_DIR" <<'PY'
+python -I - "$RUN_DIR" <<'PY'
 import hashlib
 import json
 import sys
@@ -177,8 +177,8 @@ Resolve `TARGET_FILE` to the existing agent source under `plugins/` before calib
 **Step a — Baseline calibration**: Load the calibrate pipeline template via Bash (not the Read tool — Bash grant is version-proof):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/load_mode.py" calibrate templates pipeline-prompt.md --fallback-source  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/load_mode.py" calibrate templates pipeline-prompt.md --fallback-source  # timeout: 5000
 ```
 
 Spawn `general-purpose` subagent with that template, target agent name, domain, N=3, MODE=fast, AB_MODE=false, LOCAL_MODE=true, explicit TIMESTAMP, TARGET_LABEL and PROBLEM_SET_VERSION from the current calibrate template, and RUN_SLUG=`upgrade-<proposal>-before`. Require its resolved TARGET_FILE to equal the proposal's source path and record the path and source digest in the run evidence. A missing target, incomplete verdict or nonnumeric recall/F1 rejects the proposal before editing. Capture `recall_before` and `f1_before` from returned JSON.
@@ -192,7 +192,7 @@ Write `<RUN_DIR>/upgrade/calibration-state.json` with literal `before_dir` = `.r
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/upgrade-run-dir" || exit 1
-python - "$RUN_DIR" <<'PY'
+python -I - "$RUN_DIR" <<'PY'
 import json
 import shutil
 import sys
@@ -248,4 +248,4 @@ Mark "A/B test capability proposals" completed.
 
 Propose reinstall after upgrade completes — no auto-execute. Print: `` → Update/reinstall the plugin to deliver accepted changes to ~/.claude/, then run `/foundry:setup` to re-merge plugin settings/rules ``
 
-On successful completion, including no proposals, Write `<RUN_DIR>/result.jsonl.upgrade.rec` containing one JSON object with `status:"complete"`, `mode:"upgrade"`, the gate audit path and proposal outcomes; run `python "${CLAUDE_PLUGIN_ROOT}/bin/append_ledger.py" "<RUN_DIR>/result.jsonl" --run-root "<RUN_DIR>"` to persist the completion marker for TTL cleanup. On abort/error leave result.jsonl absent, preserving incomplete evidence. An upgrade result is never a clean-audit gate source.
+On successful completion, including no proposals, Write `<RUN_DIR>/result.jsonl.upgrade.rec` containing one JSON object with `status:"complete"`, `mode:"upgrade"`, the gate audit path and proposal outcomes; run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/append_ledger.py" "<RUN_DIR>/result.jsonl" --run-root "<RUN_DIR>"` to persist the completion marker for TTL cleanup. On abort/error leave result.jsonl absent, preserving incomplete evidence. An upgrade result is never a clean-audit gate source.

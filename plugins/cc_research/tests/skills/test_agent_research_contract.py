@@ -70,28 +70,26 @@ def test_authenticated_acquisition_protects_secrets() -> None:
 def test_scientist_load_command_emits_reference_or_warning(tmp_path: Path, fragment_present: bool) -> None:
     """The actual scientist recipe resolves the plugin path and exposes missing-fragment degradation."""
     line = next(
-        line.strip() for line in _lines("scientist") if line.strip().startswith('python "${CLAUDE_PLUGIN_ROOT}/bin/')
+        line.strip() for line in _lines("scientist") if line.strip().startswith('python -I "${CLAUDE_PLUGIN_ROOT}/bin/')
     )
     argv = shlex.split(line.removesuffix(" || exit 1"))
-    assert argv[1] == "${CLAUDE_PLUGIN_ROOT}/bin/load-agent-reference.py"
+    assert argv[1:3] == ["-I", "${CLAUDE_PLUGIN_ROOT}/bin/load-agent-reference.py"]
     root = tmp_path / "plugin with spaces"
     sidecar = root / "references/scientist"
     sidecar.mkdir(parents=True)
     fragment = sidecar / ("ml-concepts.md" if fragment_present else "other.md")
     fragment.write_text("reference evidence", encoding="utf-8")
     result = subprocess.run(
-        [sys.executable, str(_PLUGIN / "bin/load-agent-reference.py"), *argv[2:]],
-        env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(root), "PYTHONIOENCODING": "cp1252"},
+        [sys.executable, argv[1], str(_PLUGIN / "bin/load-agent-reference.py"), *argv[3:]],
+        env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(root)},
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=10,
+        timeout=30,
         check=False,
     )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == ("reference evidence" if fragment_present else argv[4])
-    assert "⚠" in argv[4]
-    assert "degraded" in argv[4]
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    assert result.stdout.decode("utf-8").strip() == ("reference evidence" if fragment_present else argv[5])
+    assert "⚠" in argv[5]
+    assert "degraded" in argv[5]
     assert line.endswith(" || exit 1")
 
 

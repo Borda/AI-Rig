@@ -4,33 +4,36 @@
 
 **Conversation input for Step 2 reviewers:** Include `CONVERSATION_SNAPSHOT=<printed value>` in each dimension and bridge prompt. With a path, read its `conversation-coverage.txt` and three `conversation-*.json` datasets using the installed `github-review-parsing.md`, then reconcile the discussion with the frozen source. Name each unavailable source in the review output. With a missing or unavailable binding, name the conversation coverage limit.
 
-**PR-code execution gate — foreground parent owns it:** Same-repo PR (`jq -e '.isCrossRepository == false' "$SNAP_DIR/pr-meta.json"` exits 0: the frozen snapshot says the head branch lives in this repository, not a fork) → no scan, no question, no guard: commands that load or execute checkout code (tests, probes, overlay runs, type checkers, linters, builds, dependency exports) run directly in the checkout, still under the read-only preamble above. Fork PR, any other exit status, or a snapshot without the field → everything below. Before any command that loads or executes PR-head code (a targeted test, reproduction probe, overlay run, a type checker or linter that loads project plugins, a build or a dependency export) runs, the parent runs the fixed scan block below once per review, from the checkout root, after the guarded `PLUGIN_ROOT` resolver prologue. It scans the exact `headRefOid` against `baseRefOid` (a base commit that is not local → `--whole-tree`, which treats every file as contributed), saves the summary text in `$RUN_DIR/code-scan.txt`, and prints one line. Only the exact line `auto` takes the clean path. A failed scan, any other line, no line or a nonzero exit takes the ask path. With `--sandbox` (the sentinel `oss-review-sandbox-<session>` reads `true`) the block prints `sandbox`, `deny reason=no-sandbox` or `ask reason=<token>` instead: `sandbox` runs the sandbox block below, `deny` takes the no-approval clause and reports an execution gap (never a run without the sandbox), and any `ask` takes the ask path without the unsandboxed option.
+**PR-code execution gate — foreground parent owns it:** Same-repo PR (`jq -e '.isCrossRepository == false' "$SNAP_DIR/pr-meta.json"` exits 0: the frozen snapshot says the head branch lives in this repository, not a fork) → no scan, no question, no guard: commands that load or execute checkout code (tests, probes, overlay runs, type checkers, linters, builds, dependency exports) run directly in the checkout, still under the read-only preamble above. Fork PR, any other exit status, or a snapshot without the field → everything below. Before any command that loads or executes PR-head code (a targeted test, reproduction probe, overlay run, a type checker or linter that loads project plugins, a build or a dependency export) runs, the parent runs the fixed scan block below once per review, from the checkout root, after the guarded `PLUGIN_ROOT` resolver prologue. It scans the exact `headRefOid` against `baseRefOid` (a base commit that is not local → `--whole-tree`, which treats every file as contributed), saves the summary text in `$RUN_DIR/code-scan.txt`, and prints one line. Only the exact line `auto` takes the clean path. A failed scan, any other line, no line or a nonzero exit takes the ask path under a known sandbox choice. An unknown choice prints `deny reason=sandbox-choice-unknown`, takes the no-approval clause, and records an execution gap. With `--sandbox` (the sentinel `oss-review-sandbox-<session>` reads `true`) the block prints `sandbox`, `deny reason=no-sandbox` or `ask reason=<token>` instead: `sandbox` runs the sandbox block below, `deny` takes the no-approval clause and reports an execution gap (never a run without the sandbox), and any `ask` takes the ask path without the unsandboxed option.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
-[ -n "$SNAP_DIR" ] && [ -n "$RUN_DIR" ] || { echo "ask reason=no-scan"; exit 0; }
-PR_HEAD_SHA=$(jq -er '.headRefOid' "$SNAP_DIR/pr-meta.json") || { echo "ask reason=no-scan"; exit 0; }
-BASE_SHA=$(jq -er '.baseRefOid' "$SNAP_DIR/pr-meta.json") || BASE_SHA=""
+IFS= read -r _SANDBOX 2>/dev/null < "${TMPDIR:-/tmp}/oss-review-sandbox-${CSID}" || _SANDBOX=""
+_SANDBOX=${_SANDBOX%$'\r'}
+case "$_SANDBOX" in true|false) _UNKNOWN="" ;; *) _UNKNOWN="deny reason=sandbox-choice-unknown" ;; esac
+[ -n "$SNAP_DIR" ] && [ -n "$RUN_DIR" ] || { echo "${_UNKNOWN:-ask reason=no-scan}"; exit 0; }
+PR_HEAD_SHA=$(jq -ber '.headRefOid' "$SNAP_DIR/pr-meta.json") || { echo "${_UNKNOWN:-ask reason=no-scan}"; exit 0; }
+BASE_SHA=$(jq -ber '.baseRefOid' "$SNAP_DIR/pr-meta.json") || BASE_SHA=""
 if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then _SCOPE=(--base "$BASE_SHA"); else _SCOPE=(--whole-tree); fi
-python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --repo . --head "$PR_HEAD_SHA" "${_SCOPE[@]}" --out "$RUN_DIR/code-scan.json" --text > "$RUN_DIR/code-scan.txt" || { echo "ask reason=no-scan"; exit 0; }  # timeout: 60000
-IFS= read -r _SANDBOX < "${TMPDIR:-/tmp}/oss-review-sandbox-${CSID}" 2>/dev/null || _SANDBOX=false
+python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --repo . --head "$PR_HEAD_SHA" "${_SCOPE[@]}" --out "$RUN_DIR/code-scan.json" --text > "$RUN_DIR/code-scan.txt" || { echo "${_UNKNOWN:-ask reason=no-scan}"; exit 0; }  # timeout: 60000
+[ -z "$_UNKNOWN" ] || { echo "$_UNKNOWN"; exit 0; }
 if [ "$_SANDBOX" = true ]; then _CHECK_MODE=check-sandbox; else _CHECK_MODE=check-scan; fi
-python "$PLUGIN_ROOT/bin/code_safety_status.py" "$_CHECK_MODE" --scan "$RUN_DIR/code-scan.json" --head "$PR_HEAD_SHA" || echo "ask reason=check-failed"
+python -I "$PLUGIN_ROOT/bin/code_safety_status.py" "$_CHECK_MODE" --scan "$RUN_DIR/code-scan.json" --head "$PR_HEAD_SHA" || echo "ask reason=check-failed"
 ```
 
 **Auto — a clean scan of this exact head skips the question.** Read `$RUN_DIR/code-scan.txt` and show its summary text, including its risk level, in a user-facing message before binding. State that the command runs without the sandbox in the guard's disposable copy with a cleared environment, and only while the working tree is exactly the scanned head. With the Write tool, save the exact planned command as a JSON array of argument strings in `$RUN_DIR/code-command.json`, including `-p no:xdist` for pytest, and show that command in the same message. Plan the command with the provisioned interpreter: when `$RUN_DIR/review-env.json` has status `ready` or `partial`, the first argument is its `env_python` (for example `["<env_python>", "-m", "pytest", "-p", "no:xdist", "<tests>"]`), never `.venv/bin/python`; when status is `unavailable` or the file is absent, keep the project interpreter and name the provisioning cause (`failed[0].cause`, or `review env not provisioned`) in the report. Run the fixed bind block below from the checkout root used for the scan; it first re-runs `code_safety_status.py check-scan` on that scan file and the snapshot head and stops before binding unless the check prints exactly `auto`, then takes its scope from the scan file the check judged and binds `--decision exact-head`, so the guard refuses any later commit, edit or untracked file. A successful bind takes the approval-recorded clause and writes `auto` to `$RUN_DIR/pr-code-decision.txt`. A bind the guard refuses because the checkout already differs from the scanned head prints `ask reason=tree-differs` and takes the Ask path. Any other failed bind takes the no-approval clause.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$SNAP_DIR" ] && [ -n "$RUN_DIR" ] || { echo "! BLOCKED — snapshot or run-dir sentinel missing"; exit 1; }
 PR_HEAD_SHA=$(jq -er '.headRefOid' "$SNAP_DIR/pr-meta.json") || exit 1
-python "$PLUGIN_ROOT/bin/code_safety_status.py" check-scan --scan "$RUN_DIR/code-scan.json" --head "$PR_HEAD_SHA" > "$RUN_DIR/code-safety-check.txt" || { echo "! BLOCKED — scan check failed; no automatic approval"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-scan --scan "$RUN_DIR/code-scan.json" --head "$PR_HEAD_SHA" > "$RUN_DIR/code-safety-check.txt" || { echo "! BLOCKED — scan check failed; no automatic approval"; exit 1; }
 IFS= read -r _CHECK < "$RUN_DIR/code-safety-check.txt" 2>/dev/null || _CHECK=""
 [ "$_CHECK" = auto ] || { echo "! BLOCKED — scan of $PR_HEAD_SHA is not clean ($_CHECK); no automatic approval"; exit 1; }  # binds only what the check judged clean, whatever the prose routed
 case "$(jq -r '.whole_tree' "$RUN_DIR/code-scan.json")" in
@@ -52,13 +55,13 @@ exit "$_BIND_RC"
 **Sandbox — `--sandbox` and the scan block printed `sandbox`.** Show `$RUN_DIR/code-scan.txt` as above and state that every run stays in the sandbox. Save the planned command as a JSON array in `$RUN_DIR/code-command.json` exactly as in the auto path, then run the fixed block below from the same checkout root: it repeats the `check-sandbox` decision, stops unless it prints exactly `sandbox`, binds `--tier sandbox` (the guard refuses a host that cannot start it) and writes `sandbox` to `$RUN_DIR/pr-code-decision.txt`. A refused bind takes the no-approval clause.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$SNAP_DIR" ] && [ -n "$RUN_DIR" ] || { echo "! BLOCKED — snapshot or run-dir sentinel missing"; exit 1; }
 PR_HEAD_SHA=$(jq -er '.headRefOid' "$SNAP_DIR/pr-meta.json") || exit 1
-python "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$RUN_DIR/code-scan.json" --head "$PR_HEAD_SHA" > "$RUN_DIR/code-safety-check.txt" || { echo "! BLOCKED — scan check failed; no sandbox approval"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$RUN_DIR/code-scan.json" --head "$PR_HEAD_SHA" > "$RUN_DIR/code-safety-check.txt" || { echo "! BLOCKED — scan check failed; no sandbox approval"; exit 1; }
 IFS= read -r _CHECK < "$RUN_DIR/code-safety-check.txt" 2>/dev/null || _CHECK=""
 [ "$_CHECK" = sandbox ] || { echo "! BLOCKED — sandbox decision is ($_CHECK); no approval"; exit 1; }  # binds only what the check judged
 case "$(jq -r '.whole_tree' "$RUN_DIR/code-scan.json")" in
@@ -79,13 +82,15 @@ python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --repo . --head "$PR
 For either Run answer, save the displayed command in `$RUN_DIR/code-command.json` as in the Auto path. With Write, record the user's literal choice as `sandbox` or `unsandboxed` in `$RUN_DIR/code-user-choice.txt`, then run the fixed record block below. **Do not run** takes the no-approval clause without binding or executing a command.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" || exit 1
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit 1
 [[ -n "$SNAP_DIR" && -n "$RUN_DIR" ]] || exit 1
 IFS= read -r _CHOICE < "$RUN_DIR/code-user-choice.txt" || exit 1
-IFS= read -r _SANDBOX < "${TMPDIR:-/tmp}/oss-review-sandbox-${CSID}" || _SANDBOX=false
+IFS= read -r _SANDBOX 2>/dev/null < "${TMPDIR:-/tmp}/oss-review-sandbox-${CSID}" || _SANDBOX=""
+_SANDBOX=${_SANDBOX%$'\r'}
+case "$_SANDBOX" in true|false) ;; *) echo "deny reason=sandbox-choice-unknown"; exit 1 ;; esac
 case "$_CHOICE" in
     sandbox) _TIER=(--tier sandbox) ;;
     unsandboxed) [[ "$_SANDBOX" == false ]] || exit 1; _TIER=(--tier env-only --decision unsandboxed) ;;
@@ -110,7 +115,7 @@ python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --repo . --head "$PR
 A successful bind takes the approval-recorded clause below. A refused bind takes the no-approval clause. When executing the recorded command, use this fixed run block from the same checkout, with the Guard launch environment below. The guard reloads the scope and tier from its approval record and checks the exact argv before execution.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit 1
 [[ -n "$RUN_DIR" && -s "$RUN_DIR/code-approval.txt" && -s "$RUN_DIR/code-command.argv" ]] || exit 1
@@ -133,7 +138,7 @@ jq -e '.isCrossRepository == false' "$SNAP_DIR/pr-meta.json" >/dev/null 2>&1 || 
 **Code-safety record — foreground parent, same gate, no extra question.** Whatever the outcome above (same-repo skip, approval, or no approval), the parent runs this block once before spawning any Step 2 agent. Review's own clean scan skips the question here and the record then carries `run_decision: auto`, so an unsandboxed run that no user decided is never mistaken for a user's choice; the review summary states that run and its command. The record stores what the scan found beside `head-sha.txt`, so `oss:resolve` can skip its own PR-code question when it scans the same head and also finds nothing. It records evidence only and never approves a run itself: a clean record plus a clean fresh scan of the same head lets resolve skip its own PR-code question, and resolve's runs still stay in the sandbox. A fork PR with no `code-scan.json` is recorded as not scanned, and resolve then asks.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
@@ -142,13 +147,13 @@ IFS= read -r REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev
 jq -r '.headRefOid // empty' "$SNAP_DIR/pr-meta.json" > "$RUN_DIR/pr-head-oid.txt" 2>/dev/null  # file, not $(): no expansion prompt
 IFS= read -r _OID < "$RUN_DIR/pr-head-oid.txt" 2>/dev/null || _OID=""
 if jq -e '.isCrossRepository == false' "$SNAP_DIR/pr-meta.json" >/dev/null 2>&1; then
-    python "$PLUGIN_ROOT/bin/code_safety_status.py" write --same-repo --head "$_OID" --out "$REPORT_DIR/code-safety.json"
+    python -I "$PLUGIN_ROOT/bin/code_safety_status.py" write --same-repo --head "$_OID" --out "$REPORT_DIR/code-safety.json"
 elif [ -s "$RUN_DIR/code-scan.json" ]; then
     IFS= read -r _DEC < "$RUN_DIR/pr-code-decision.txt" 2>/dev/null || _DEC=""
     if [ "$_DEC" = auto ]; then _DECISION=(--run-decision auto); else _DECISION=(); fi
-    python "$PLUGIN_ROOT/bin/code_safety_status.py" write --scan "$RUN_DIR/code-scan.json" "${_DECISION[@]}" --out "$REPORT_DIR/code-safety.json"
+    python -I "$PLUGIN_ROOT/bin/code_safety_status.py" write --scan "$RUN_DIR/code-scan.json" "${_DECISION[@]}" --out "$REPORT_DIR/code-safety.json"
 else
-    python "$PLUGIN_ROOT/bin/code_safety_status.py" write --unscanned --head "$_OID" --out "$REPORT_DIR/code-safety.json"
+    python -I "$PLUGIN_ROOT/bin/code_safety_status.py" write --unscanned --head "$_OID" --out "$REPORT_DIR/code-safety.json"
 fi || echo "⚠ code-safety record not written — resolve will ask its own PR-code question"
 ```
 
@@ -247,7 +252,7 @@ Load `<REVIEW_SKILL_DIR>/checklist.md` via `cat` (not the Read tool — version-
 
 `ISSUE_NUMS` non-empty: read `$RUN_DIR/issue-*.md`. Evaluate whether changes address root cause, not just symptom. PR addresses symptom only → `[blocking] HIGH — root cause misalignment`. PR description diverges from issue problem → `HIGH — PR/issue scope divergence`.
 
-**Agent 2 — foundry:qa-specialist**: Audit test coverage, run quick security/vulnerability scan. Review reads tests rather than running them; never run the whole suite: list the coverage gaps you find by reading. Read `checks.json` in the snapshot directory named by `${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}` first: a passing test job there means CI already ran the tests at `<PR_HEAD_SHA>`, so confirm by reading and run nothing. Only when no passing test job covers the finding and it needs a run to confirm, run only the targeted tests (`IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/review-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED=false; export CODEMAP_ENABLED; python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_test_plan.py" targeted --files <changed files>` prints the command), only in a clean checkout at `<PR_HEAD_SHA>` and only as the clause file in the preamble directs (preamble); otherwise keep the gap with reason `execution unavailable: checkout not at reviewed head — rerun with --worktree`, or `execution unavailable: PR code not approved` when the clause forbids the run or the file is missing — never the whole test suite. Find untested paths, missing edge cases, test quality issues. Check ML-specific issues (non-deterministic tests, missing seed pinning). List top 5 missing tests. `codemap_available=true`: read `uncovered` + `mock-rdeps` sections first — symbols listed in `uncovered` lack any test rdep; symbols listed in `mock-rdeps` tested via mock (not falsely "untested"). Skip manual grep/Read of `tests/` for symbols codemap already classifies; fall back to file reads only when codemap output empty for symbol needed or verifying specific finding.
+**Agent 2 — foundry:qa-specialist**: Audit test coverage, run quick security/vulnerability scan. Review reads tests rather than running them; never run the whole suite: list the coverage gaps you find by reading. Read `checks.json` in the snapshot directory named by `${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}` first: a passing test job there means CI already ran the tests at `<PR_HEAD_SHA>`, so confirm by reading and run nothing. Only when no passing test job covers the finding and it needs a run to confirm, run only the targeted tests (`IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/review-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED=false; export CODEMAP_ENABLED; python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_test_plan.py" targeted --files <changed files>` prints the command), only in a clean checkout at `<PR_HEAD_SHA>` and only as the clause file in the preamble directs (preamble); otherwise keep the gap with reason `execution unavailable: checkout not at reviewed head — rerun with --worktree`, or `execution unavailable: PR code not approved` when the clause forbids the run or the file is missing — never the whole test suite. Find untested paths, missing edge cases, test quality issues. Check ML-specific issues (non-deterministic tests, missing seed pinning). List top 5 missing tests. `codemap_available=true`: read `uncovered` + `mock-rdeps` sections first — symbols listed in `uncovered` lack any test rdep; symbols listed in `mock-rdeps` tested via mock (not falsely "untested"). Skip manual grep/Read of `tests/` for symbols codemap already classifies; fall back to file reads only when codemap output empty for symbol needed or verifying specific finding.
 
 **Security scan (runs on every PR except Docs-only mode)**: Check OWASP Top 10 — SQL injection, XSS, insecure deserialization, hardcoded secrets/tokens, missing input validation, path traversal. Dep files in diff (`requirements*.txt`, `pyproject.toml`, any `*.lock`) → audit the PR's shipped set, never bare `pip-audit` (audits installed packages, not the PR): `uv.lock` → `uv export --locked --no-dev --no-default-groups --no-emit-project --format pylock.toml -o <dir>/pylock.toml` then `pip-audit --locked <dir>`; pinned requirements file → `pip-audit -r <file> --no-deps --disable-pip`. Surface dep CVEs as HIGH; secrets as CRITICAL.
 

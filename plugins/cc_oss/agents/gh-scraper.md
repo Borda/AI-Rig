@@ -123,7 +123,7 @@ IFS= read -r CUTOFF_3Y < "${TMPDIR:-/tmp}/gh-scraper-cutoff-3y-${CSID}" 2>/dev/n
 IFS= read -r CUTOFF_30D < "${TMPDIR:-/tmp}/gh-scraper-cutoff-30d-${CSID}" 2>/dev/null || CUTOFF_30D=""
 IFS= read -r CUTOFF_90D < "${TMPDIR:-/tmp}/gh-scraper-cutoff-90d-${CSID}" 2>/dev/null || CUTOFF_90D=""
 IFS= read -r CUTOFF_180D < "${TMPDIR:-/tmp}/gh-scraper-cutoff-180d-${CSID}" 2>/dev/null || CUTOFF_180D=""
-python "${CLAUDE_PLUGIN_ROOT}/bin/fetch_gh_data_group1.py" \
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/fetch_gh_data_group1.py" \
     --repo "$GH_OWNER/$GH_REPO" \
     --output-dir "$GROUP1_DIR" \
     --cutoff-3y "$CUTOFF_3Y" \
@@ -133,8 +133,8 @@ python "${CLAUDE_PLUGIN_ROOT}/bin/fetch_gh_data_group1.py" \
 # branch protection is fetched for this branch — a wrong default silently drops the record
 DEFAULT_BRANCH=$(jq -r '.default_branch // empty' "$GROUP1_DIR/repo_metadata.json" 2>/dev/null)  # timeout: 5000
 [ -n "$DEFAULT_BRANCH" ] || DEFAULT_BRANCH=main
-python "${CLAUDE_PLUGIN_ROOT}/bin/fetch_gh_data_group2.py" --owner "$GH_OWNER" --repo "$GH_REPO" --default-branch "$DEFAULT_BRANCH" --data-file "$DATA_FILE"  # timeout: 120000
-python "${CLAUDE_PLUGIN_ROOT}/bin/assemble_vitality_data.py" --data-file "$DATA_FILE" --group1-dir "$GROUP1_DIR" --repo "$GH_OWNER/$GH_REPO"  # timeout: 30000
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/fetch_gh_data_group2.py" --owner "$GH_OWNER" --repo "$GH_REPO" --default-branch "$DEFAULT_BRANCH" --data-file "$DATA_FILE"  # timeout: 120000
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/assemble_vitality_data.py" --data-file "$DATA_FILE" --group1-dir "$GROUP1_DIR" --repo "$GH_OWNER/$GH_REPO"  # timeout: 30000
 ```
 
 Closed issues and closed PRs are fetched for the 30-day closing window (`closed:>=$CUTOFF_30D`; `--cutoff-3y` is accepted but reserved). Per-call failures emit `⚠` to stderr and leave that dataset's file zero-byte; Step 4 turns that into a missing dataset (or a `"403"` / `202_pending` record — see schema), never a crash. No 202 retry for contributor stats: an empty payload becomes a `202_pending` record, repo-warden Group C falls back to commit authors.

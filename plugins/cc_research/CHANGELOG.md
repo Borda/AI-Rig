@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.36.0
+
+- The shared adversarial-loop ledger uses schema 3 for new loops and requires nonblank `found:`, `evidence:` and `why:` entries for findings, treating Unicode whitespace and U+FEFF as blank. A continuation can omit these entries only when the latest occurrence matches the finding's tier, structural flag, disposition and evidence, so closing or reopening a finding requires all three. Every prior-ledger link must match its own continuation origin and the digest of the validated contents. Validation rejects cyclic or overlong chains, symlinks in linked paths, non-regular or oversized linked files, and Windows drive or stream syntax. Schema 1 and 2 ledgers remain readable, and existing schema 2 loops with entry-free history can still append. Appends that would exceed the 64 MiB round-log limit are rejected.
+- Research skills and shared rules run their Python helpers in isolated mode, so user Python settings and packages do not affect imports and helpers still load their bundled dependencies. The blueprint permission hook recognizes isolated launches, and affected helpers emit UTF-8 output and diagnostics across platforms.
+
 ## 0.35.1
 
 - Confidence Block rule: scores come from named gaps only (no constant reviewer score, null or blocked contributions excluded and named, required controls enforced, closure notes dropped), same as foundry.

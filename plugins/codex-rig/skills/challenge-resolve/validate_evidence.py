@@ -10,15 +10,20 @@ every reported finding.
 
 ## Scope
 
-Read only ``loop-ledger.json`` with its ``loop-rounds.jsonl`` round log, ``loop-evidence.json``, retained source and
-supporting snapshots, and completed review runs below one challenge-resolve run. The validator delegates route, role,
-child-lineage, and output checks to Code Review's existing manifest-only validator; it creates no reviewer, modifies no
-artifact, and makes no network call. It
+Read only ``loop-ledger.json`` with its ``loop-rounds.jsonl`` round log and any prior ledger a schema-3 header links,
+``loop-evidence.json``, retained source and supporting snapshots, and completed review runs below one challenge-resolve
+run. Each ledger is read once through ``read_ledger``, so its digest and the findings validated are the same bytes. A
+linked ledger, the current run's or a continuation's caller ledger, is validated against the prior that read returns,
+so findings carried unchanged from that prior may omit their ``found:``, ``evidence:`` and ``why:`` entries, but only
+for the continuation that run's evidence origin declares: a link beside a ``first-run`` or absent origin is refused
+(``loop-evidence-ledger-invalid:prior-link-without-continuation``), as is a half link. The validator delegates route,
+role, child-lineage, and output checks to Code Review's existing manifest-only validator. It creates no reviewer,
+modifies no artifact, and makes no network call. It
 supports native schema-five through schema-eight and local reviewer wave schema-four evidence. Both retain a reviewer
 thread identifier and frozen context bytes. Historical loop evidence schema one retains its request-coverage limit;
 current schema two binds task criteria, declared unchanged callers or consumers, continuation lineage,
 machine-readable reviewer-stated coverage, and an explicit parent mapping for every reviewer signature. Loop evidence
-schema three is unsupported. Older review schemas are rejected.
+schema three is the scoped form, validated on its own route. Older review schemas are rejected.
 
 ## Usage
 
@@ -39,8 +44,10 @@ Operational failures or malformed structures exit two with a stable diagnostic i
 ## Failure
 
 Any path escaping the owning run, changed bytes, malformed evidence, substituted reviewer, absent triggered pass, or
-non-identical source/diff binding raises ``ValueError``. The parent must preserve the failed evidence and obtain a fresh
-permitted review rather than repairing provenance declarations after the fact.
+non-identical source/diff binding raises ``ValueError``. A continuation origin stays the lineage authority: a run ledger
+header whose prior link names another digest than the origin's ``prior_ledger_sha256`` is refused as
+``loop-evidence-ledger-invalid:prior-ledger-digest-conflict``. The parent must preserve the failed evidence and obtain
+a fresh permitted review rather than repairing provenance declarations after the fact.
 
 ## Used by
 
@@ -73,7 +80,14 @@ SHARED_DIRECTORY = PLUGIN_ROOT / "shared"
 if str(SHARED_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(SHARED_DIRECTORY))
 
-from adversarial_loop import ledger_digest, load_ledger, summarize_ledger, validate_ledger  # noqa: E402
+from adversarial_loop import (  # noqa: E402
+    LoadedLedger,
+    prior_link_errors,
+    read_bounded_file,
+    read_ledger,
+    summarize_ledger,
+    validate_ledger,
+)
 from collect_diff import canonical_diff_arguments, canonical_diff_environment, capture_source_snapshot  # noqa: E402
 
 #: Pattern for a lowercase 64-character hexadecimal SHA-256 digest.
@@ -116,10 +130,11 @@ def _sha256(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-def _json_object(path: Path, error: str) -> dict[str, Any]:
+def _json_object(path: Path, error: str, *, bounded: bool = False) -> dict[str, Any]:
     """Load exactly one UTF-8 JSON object or raise the supplied stable contract error."""
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        content = read_bounded_file(path).decode("utf-8") if bounded else path.read_text(encoding="utf-8")
+        value = json.loads(content)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exception:
         raise ValueError(error) from exception
     if not isinstance(value, dict):
@@ -422,39 +437,124 @@ def _check_context_material(
             raise ValueError("loop-evidence-review-preface-invalid")
 
 
-def _prior_findings_for_origin(origin: object, run: Path) -> dict[str, dict[str, Any]]:
-    """Validate current-run lineage and load any retained prior findings."""
-    if not isinstance(origin, dict) or set(origin) != {"kind", "caller_run", "prior_ledger_sha256"}:
+_FIRST_RUN_ORIGIN = {"kind": "first-run", "caller_run": None, "prior_ledger_sha256": None}
+
+
+def continuation_origin_digest(origin: object) -> str | None:
+    """Return the declared continuation digest, or ``None`` for an absent or first-run origin.
+
+    Raises:
+        ValueError: ``loop-evidence-origin-invalid`` if a supplied origin has an invalid shape, kind, path or digest.
+
+    Examples:
+        >>> origin = {"kind": "continuation", "caller_run": Path.cwd().as_posix(), "prior_ledger_sha256": "0" * 64}
+        >>> continuation_origin_digest(origin)
+        '0000000000000000000000000000000000000000000000000000000000000000'
+        >>> [continuation_origin_digest(o) for o in (_FIRST_RUN_ORIGIN, None)]
+        [None, None]
+    """
+    if origin is None or origin == _FIRST_RUN_ORIGIN:
+        return None
+    if not isinstance(origin, dict) or origin.keys() != _FIRST_RUN_ORIGIN.keys():
         raise ValueError("loop-evidence-origin-invalid")
-    if origin["kind"] == "first-run":
-        if origin["caller_run"] is not None or origin["prior_ledger_sha256"] is not None:
-            raise ValueError("loop-evidence-origin-invalid")
-        return {}
-    if origin["kind"] != "continuation":
-        raise ValueError("loop-evidence-origin-invalid")
-    caller = origin["caller_run"]
-    prior_digest = origin["prior_ledger_sha256"]
+    caller, digest = origin["caller_run"], origin["prior_ledger_sha256"]
     if (
-        not isinstance(caller, str)
-        or not caller
-        or not isinstance(prior_digest, str)
-        or not _SHA256.fullmatch(prior_digest)
+        origin["kind"] != "continuation"
+        or not isinstance(caller, str)
+        or "\x00" in caller
+        or not Path(caller).is_absolute()
+        or ".." in Path(caller).parts
+        or not isinstance(digest, str)
+        or not _SHA256.fullmatch(digest)
     ):
         raise ValueError("loop-evidence-origin-invalid")
-    caller_path = Path(caller)
-    if not caller_path.is_absolute() or caller_path.resolve() == run or caller_path.resolve().as_posix() != caller:
-        raise ValueError("loop-evidence-origin-invalid")
+    return digest
+
+
+def run_continuation_digest(run: Path) -> str | None:
+    """Return the prior-ledger digest a run's own ``loop-evidence.json`` origin declares, or ``None`` without one.
+
+    A missing evidence file supplies no digest. An unreadable file or malformed origin is refused by name.
+    """
     try:
-        caller_digest = ledger_digest(caller_path / "loop-ledger.json")
-        prior_ledger = load_ledger(caller_path / "loop-ledger.json")
-    except (OSError, ValueError) as exception:
-        raise ValueError("loop-evidence-prior-ledger-invalid") from exception
-    if (
-        caller_digest != prior_digest
-        or not isinstance(prior_ledger, dict)
-        or validate_ledger(prior_ledger)
-        or not prior_ledger["rounds"]
-    ):
+        evidence = json.loads(read_bounded_file(run / "loop-evidence.json"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError) as error:
+        raise ValueError("loop-evidence-origin-invalid") from error
+    if not isinstance(evidence, dict):
+        raise ValueError("loop-evidence-origin-invalid")
+    return continuation_origin_digest(evidence.get("origin"))
+
+
+def _read_run_ledger(ledger_path: Path, origin: object) -> LoadedLedger:
+    """Read a run's ledger once, with its prior link bound to the evidence origin and checked for a complete pair.
+
+    The evidence origin stays the lineage authority: a header link is followed only for a declared continuation whose
+    digest it names, and a half or malformed link is refused here instead of being read as no link.
+
+    Raises:
+        ValueError: ``loop-evidence-origin-invalid`` for a malformed origin, or ``loop-evidence-ledger-invalid``
+            with any ledger refusal details when the header, its round log or its linked prior is unusable.
+    """
+    origin_digest = continuation_origin_digest(origin)
+    try:
+        loaded = read_ledger(ledger_path, origin_digest, origin=origin)
+    except (OSError, ValueError, RecursionError) as error:
+        code = "ledger-unreadable" if isinstance(error, OSError) else str(error)
+        raise ValueError(f"loop-evidence-ledger-invalid:{code}") from error
+    errors = prior_link_errors(loaded.payload)
+    if errors:
+        raise ValueError("loop-evidence-ledger-invalid:" + ";".join(errors))
+    return loaded
+
+
+def _require_matching_link(ledger_path: Path, origin: object) -> LoadedLedger | None:
+    """Refuse a run's ledger header whose prior link the evidence origin does not back.
+
+    A run that has not written its ledger yet has nothing to compare; otherwise the header is read through
+    ``_read_run_ledger``, so a link naming another ledger than a continuation origin, a link beside a first-run origin
+    and a half link are each refused before a paid review starts.
+    """
+    if not ledger_path.is_file():
+        return None
+    return _read_run_ledger(ledger_path, origin)
+
+
+def _prior_findings_for_origin(
+    origin: object, run: Path, loaded: LoadedLedger | None = None
+) -> dict[str, dict[str, Any]]:
+    """Validate current-run lineage and load any retained prior findings.
+
+    The caller ledger is read once and validated against its own prior link, which its own run's continuation origin
+    must back, so a schema-3 caller ledger that carries findings unchanged from its prior stays a valid continuation
+    base. The ledger already written in ``run`` is cross-checked against the origin: a continuation's link must name the
+    origin's digest, and a first run may not link a prior at all. Reuse an already loaded run and its linked prior.
+    """
+    if not isinstance(origin, dict):
+        raise ValueError("loop-evidence-origin-invalid")
+    prior_digest = continuation_origin_digest(origin)
+    if loaded is None:
+        loaded = _require_matching_link(run / "loop-ledger.json", origin)
+    if prior_digest is None:
+        return {}
+    caller_path = Path(origin["caller_run"])
+    resolved_caller = caller_path.resolve()
+    if resolved_caller == run or resolved_caller.as_posix() != origin["caller_run"]:
+        raise ValueError("loop-evidence-origin-invalid")
+    if loaded is not None and loaded.prior is not None:
+        rounds = loaded.prior.payload["rounds"]
+        if not rounds:
+            raise ValueError("loop-evidence-prior-ledger-invalid")
+        return {item["signature"]: item for item in rounds[-1]["findings"]}
+    caller_ledger = caller_path / "loop-ledger.json"
+    try:
+        caller = read_ledger(caller_ledger, expected_digest=prior_digest, strict=True)
+    except (OSError, ValueError, RecursionError) as error:
+        code = "ledger-unreadable" if isinstance(error, OSError) else str(error)
+        raise ValueError(f"loop-evidence-ledger-invalid:{code}") from error
+    prior_ledger = caller.payload
+    if not isinstance(prior_ledger, dict) or validate_ledger(prior_ledger, caller.prior) or not prior_ledger["rounds"]:
         raise ValueError("loop-evidence-prior-ledger-invalid")
     return {item["signature"]: item for item in prior_ledger["rounds"][-1]["findings"]}
 
@@ -480,7 +580,7 @@ def _require_prior_request(
 
 def native_response_contract(evidence_path: Path, diff_bytes: bytes) -> dict[str, Any]:
     """Bind a native scoped response to explicit request and snapshot bytes."""
-    evidence = _json_object(evidence_path, "loop-evidence-preflight-request-invalid")
+    evidence = _json_object(evidence_path, "loop-evidence-preflight-request-invalid", bounded=True)
     request = evidence.get("request")
     if (
         type(evidence.get("schema_version")) is not int
@@ -516,7 +616,7 @@ def preflight_review_plan(plan_path: Path, request_evidence_path: Path, supporti
     """Reject a frozen challenger plan whose exact context would fail the later challenge evidence gate."""
     plan_dir = plan_path.resolve().parent
     plan = _json_object(plan_path, "loop-evidence-preflight-plan-invalid")
-    evidence = _json_object(request_evidence_path, "loop-evidence-preflight-request-invalid")
+    evidence = _json_object(request_evidence_path, "loop-evidence-preflight-request-invalid", bounded=True)
     repository = evidence.get("repository")
     scopes = evidence.get("scope_paths")
     supporting_scopes = evidence.get("supporting_paths")
@@ -1065,10 +1165,16 @@ def _validate_review_round(
         raise ValueError("loop-evidence-report-findings-ledger-mismatch")
 
 
-def validate_loop_evidence(run_dir: Path, codex_home: Path) -> None:
-    """Raise ``ValueError`` unless retained loop evidence authenticates every recorded review round."""
+def validate_loop_evidence(
+    run_dir: Path, codex_home: Path, *, snapshot: tuple[dict[str, Any], LoadedLedger] | None = None
+) -> None:
+    """Authenticate each recorded round, reusing the result validator's evidence and ledger snapshot when supplied."""
+    evidence = (
+        snapshot[0]
+        if snapshot is not None
+        else _json_object(run_dir / "loop-evidence.json", "loop-evidence-invalid", bounded=True)
+    )
     run = run_dir.resolve()
-    evidence = _json_object(run / "loop-evidence.json", "loop-evidence-invalid")
     version = evidence.get("schema_version")
     if (
         (version == 1 and set(evidence) != _EVIDENCE_KEYS)
@@ -1132,19 +1238,19 @@ def validate_loop_evidence(run_dir: Path, codex_home: Path) -> None:
         elif evidence["current_supporting_source_path"] is not None:
             raise ValueError("loop-evidence-supporting-path-invalid")
 
-    try:
-        ledger = load_ledger(run / "loop-ledger.json")
-    except (OSError, ValueError) as exception:
-        raise ValueError("loop-evidence-ledger-invalid") from exception
+    # A schema-3 header may link the ledger it carries findings from, only for the continuation its origin declares;
+    # the origin digest is compared before the round log is read, and unchanged carried findings omit their entries.
+    loaded = snapshot[1] if snapshot is not None else _read_run_ledger(run / "loop-ledger.json", evidence.get("origin"))
+    ledger, carried = loaded.payload, loaded.prior
     if not isinstance(ledger, dict):
         raise ValueError("loop-evidence-ledger-invalid")
-    errors = validate_ledger(ledger)
+    errors = validate_ledger(ledger, carried)
     if errors:
         raise ValueError("loop-evidence-ledger-invalid:" + ";".join(errors))
-    summary = summarize_ledger(ledger)
+    summary = summarize_ledger(ledger, carried)
     has_origin = "origin" in evidence
     if has_origin:
-        prior_findings = _prior_findings_for_origin(evidence["origin"], run)
+        prior_findings = _prior_findings_for_origin(evidence["origin"], run, loaded)
         if evidence["origin"]["kind"] == "continuation":
             # With no review there is no verdict to check; the bound prior findings stay open.
             if ledger["rounds"]:

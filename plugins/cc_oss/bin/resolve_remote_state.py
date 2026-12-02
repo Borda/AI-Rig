@@ -330,8 +330,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--imports-file", type=Path, help="run ledger containing base and before/after pull records")
     parser.add_argument("--local-head", default="HEAD", help="local revision holding the run's commits")
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     verdict = resolve_verdict(args)
     if verdict is None:
         print("REMOTE_STATE=n/a")
@@ -343,4 +341,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

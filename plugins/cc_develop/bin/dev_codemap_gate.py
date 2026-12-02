@@ -43,7 +43,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from dev_run_dir import _owned_by_caller, read_sentinel, sentinel_path, write_atomic
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from dev_run_dir import _owned_by_caller, read_sentinel, sentinel_path, write_atomic  # noqa: E402
 
 #: Skill names this gate accepts, as a pipe-separated list that is also shown in the unknown-skill error message.
 _KNOWN_SKILLS = "debug|feature|fix|plan|refactor|review"
@@ -199,4 +204,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main(sys.argv))

@@ -15,9 +15,9 @@
     Sources, all read from the promoted run directory:
 
     - ``metadata.confidence_gaps``: one record per line not closed in ``metadata.confidence_gap_closures``. The
-      ``(-0.NN)`` prefix becomes the record's ``deduction``. A stated device absence is ``hardware-absent`` with its
-      accelerator class (CUDA, ROCm, TensorRT, XPU, TPU, NPU, MPS, multi-GPU) and the line as its exact reason.
-      With no stated device absence, a missing, unprovisioned or wrong package or build is
+      ``(-0.NN)`` prefix becomes the record's ``deduction``. An ``absence`` object on the matching closure supplies
+      the structured evidence required for ``hardware-absent``. The confidence line describes the observation.
+      Without that evidence, a missing, unprovisioned or wrong package or build is
       ``environment-provisionable``; fork or
       contributed-code policy is ``contribution``; a recorded user choice or scope exclusion is ``human-decision``;
       hosted CI, CLA or base-branch state is ``project``; anything else is ``process``. A line that only states the
@@ -262,7 +262,7 @@ class GapDraft:
     deduction: float | None = None
     hardware_class: str | None = None
     reason: str | None = None
-    waiver_reported: bool = False
+    absence: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -305,16 +305,13 @@ def split_deduction(line: str) -> tuple[float | None, str]:
 
 
 def classify_gap_text(text: str) -> TextClass:
-    """Classify a confidence-gap description, giving a stated device absence first priority.
-
-    An accelerator label identifies the class of a stated absence. Provisioning wording decides when the line
-    does not state a device absence.
+    """Classify a confidence-gap description without treating prose as an inventory of hardware.
 
     Examples:
         >>> classify_gap_text("CUDA kernels were not exercised on this host.")
         TextClass(gap_class='process', hardware_class=None)
         >>> classify_gap_text("cuda-absent: This host lacks a local CUDA GPU. (known limit)")
-        TextClass(gap_class='hardware-absent', hardware_class='cuda')
+        TextClass(gap_class='process', hardware_class=None)
         >>> classify_gap_text("CUDA tests skipped: torch CPU-only wheel installed, CUDA not available.").gap_class
         'environment-provisionable'
         >>> classify_gap_text("Native Windows timeout cleanup was not executed here.").gap_class is None
@@ -324,19 +321,13 @@ def classify_gap_text(text: str) -> TextClass:
         >>> classify_gap_text("Parent-only review has no independent specialist assessments.").gap_class
         'process'
     """
-    hardware = gap_ledger.absent_hardware_class(text)
-    if hardware is not None:
-        return TextClass("hardware-absent", hardware)
     if gap_ledger.provisioning_cause(text):
         return TextClass("environment-provisionable")
     return classify_without_hardware(text)
 
 
 def classify_without_hardware(text: str) -> TextClass:
-    """Classify a gap description that names no absent accelerator: host fact, then the non-hardware classes.
-
-    A line that names an accelerator without stating its absence is reclassified here, so a package or CI cause in
-    it keeps its own class and omission rule instead of falling through to ``process``.
+    """Classify a description without proven inventory as a host fact or another non-hardware class.
 
     Examples:
         >>> classify_without_hardware("CUDA path not covered by hosted CI checks.").gap_class
@@ -410,9 +401,9 @@ def _omitted(reason: str, text: str) -> dict[str, str]:
 
 
 def _confidence_id(description: str) -> str | None:
-    """Recognize canonical non-hardware IDs and documented confidence-gap wording."""
+    """Recognize an explicit canonical ID or wording for a non-hardware gap."""
     explicit = re.match(r"`?([a-z0-9-]+)`?(?=[:\s]|$)", description.lower())
-    if explicit and gap_ledger.lookup_gap_id(explicit[1]) not in (None, ("hardware-absent", "host")):
+    if explicit and gap_ledger.lookup_gap_id(explicit[1]) is not None:
         return explicit[1]
     for template, pattern in CONFIDENCE_IDS.items():
         match = re.search(pattern, description, re.IGNORECASE)
@@ -426,12 +417,10 @@ def _confidence_id(description: str) -> str | None:
 def _line_class(description: str, canonical_id: str | None) -> TextClass:
     """Decide the ledger class of one confidence-gap description.
 
-    A canonical process id keeps class ``process`` when no device absence was found. A skipped provisioning step keeps
-    its text class, so it is omitted like other unprovisioned packages.
+    A canonical process id keeps class ``process``. A skipped provisioning step keeps its text class, so it is omitted
+    like other unprovisioned packages.
     """
     kind = classify_gap_text(description)
-    if kind.hardware_class is not None:
-        return kind
     canonical = gap_ledger.lookup_gap_id(canonical_id) if canonical_id else None
     if canonical and canonical[0] == "process" and not canonical_id.startswith("provisioning-not-attempted-"):
         return TextClass(canonical[0])
@@ -454,8 +443,8 @@ def _line_omission(kind: TextClass, description: str, provisioned: frozenset[str
     return None
 
 
-def _open_confidence_lines(metadata: dict[str, Any]) -> Iterator[tuple[float | None, str]]:
-    """Read current deductions from flat lines or from the rationale paired with a scoped gap."""
+def _open_confidence_lines(metadata: dict[str, Any]) -> Iterator[tuple[float | None, str, object]]:
+    """Read current deductions and any inventory linked through the exact confidence line."""
     closures = metadata.get("confidence_gap_closures")
     by_gap = {
         entry["gap"].strip(): entry
@@ -472,13 +461,18 @@ def _open_confidence_lines(metadata: dict[str, Any]) -> Iterator[tuple[float | N
         deduction, description = split_deduction(line)
         rationale = closure.get("rationale")
         if deduction is None and isinstance(rationale, str):
-            deduction, rationale = split_deduction(rationale)
+            deduction, _ = split_deduction(rationale)
             scoped, separator, _ = description.partition(f" ({closure.get('status')}) - ")
             if deduction is not None and separator and ": " in scoped:
                 description = scoped.split(": ", 1)[1]
-                if deduction == 0 and gap_ledger.KNOWN_LIMIT_MARKER.search(rationale):
-                    description += " (known limit)"
-        yield deduction, description
+        yield deduction, description, closure.get("absence")
+
+
+def _excluded_confidence_line(deduction: float | None, canonical_id: str | None, description: str) -> bool:
+    """Leave out textual push declines and full-suite decisions with no deduction."""
+    return (deduction == 0 and canonical_id == "full-suite-not-run") or bool(
+        re.search(r"\buser (?:declined|skipped) (?:the )?push\b|\bpush.*skipped-by-user\b", description, re.IGNORECASE)
+    )
 
 
 def confidence_gap_drafts(
@@ -493,46 +487,12 @@ def confidence_gap_drafts(
         ...     "confidence_gaps": ["(-0.02) CUDA path not exercised: no NVIDIA GPU.", "(-0.01) One macOS host only.",
         ...                         "(-0.01) OpenCV not installed.", "(-0.01) Lint rerun."],
         ...     "confidence_gap_closures": [{"gap": "(-0.01) Lint rerun.", "status": "closed", "evidence": "x"}]})
-        >>> [(draft.id, draft.gap_class, draft.deduction) for draft in drafts]
-        [('cuda-absent', 'hardware-absent', 0.02)]
+        >>> [(draft.gap_class, draft.hardware_class, draft.deduction) for draft in drafts]
+        [('process', None, 0.02)]
         >>> [entry["reason"] for entry in omitted]
         ['host-fact', 'provisioning-not-attempted']
     """
-    drafts: list[GapDraft] = []
-    omitted: list[dict[str, str]] = []
-    for deduction, description in _open_confidence_lines(metadata):
-        if not description:
-            continue
-        canonical_id = _confidence_id(description)
-        if (deduction == 0 and canonical_id == "full-suite-not-run") or re.search(
-            r"\buser (?:declined|skipped) (?:the )?push\b|\bpush.*skipped-by-user\b", description, re.IGNORECASE
-        ):
-            continue
-        kind = _line_class(description, canonical_id)
-        omission = _line_omission(kind, description, provisioned)
-        if omission is not None:
-            omitted.append(omission)
-            continue
-        hardware = kind.hardware_class
-        gap_id = gap_ledger.gap_id("<class>-absent", hardware) if hardware else canonical_id or text_gap_id(description)
-        summary = one_line(gap_ledger.hardware_observation(description, gap_id) if hardware else description)
-        drafts.append(
-            GapDraft(
-                id=gap_id,
-                gap_class=kind.gap_class,
-                summary=summary,
-                closable_by=f"Run on a host with {hardware} hardware."
-                if hardware
-                else CLASS_CLOSABLE_BY[kind.gap_class],
-                evidence="result.json",
-                deduction=deduction,
-                hardware_class=hardware,
-                reason=summary if hardware else None,
-                waiver_reported=hardware is not None
-                and deduction == 0
-                and gap_ledger.KNOWN_LIMIT_MARKER.search(description) is not None,
-            )
-        )
+    drafts, omitted = _confidence_line_drafts(metadata, provisioned)
     validation = metadata.get("review_validation")
     if isinstance(validation, dict) and validation.get("verification_readiness") in {"blocked", "incomplete"}:
         gap_id = gap_ledger.gap_id("readiness-incomplete")
@@ -561,6 +521,56 @@ def confidence_gap_drafts(
                     publication.get("evidence") or "result.json",
                 )
             )
+    return drafts, omitted
+
+
+def _confidence_line_drafts(
+    metadata: dict[str, Any], provisioned: frozenset[str]
+) -> tuple[list[GapDraft], list[dict[str, str]]]:
+    """Classify open gap lines using structured inventory before applying prose exclusions."""
+    drafts: list[GapDraft] = []
+    omitted: list[dict[str, str]] = []
+    for deduction, description, observation in _open_confidence_lines(metadata):
+        if not description:
+            continue
+        canonical_id = _confidence_id(description)
+        absence = observation if not gap_ledger.absence_errors(observation) else None
+        if absence is None and _excluded_confidence_line(deduction, canonical_id, description):
+            continue
+        hardware = absence["resource_class"] if absence is not None else None
+        hardware_id = gap_ledger.gap_id("<class>-absent", hardware) if hardware else None
+        if (
+            canonical_id
+            and canonical_id != hardware_id
+            and gap_ledger.lookup_gap_id(canonical_id) == ("hardware-absent", "host")
+        ):
+            # Keep the reported claim and deduction without using evidence of a different resource.
+            absence, hardware, hardware_id = None, None, None
+            canonical_id = f"unproven-{canonical_id}"
+            kind = TextClass("process")
+        else:
+            kind = TextClass("hardware-absent", hardware) if hardware else _line_class(description, canonical_id)
+        omission = _line_omission(kind, description, provisioned)
+        if omission is not None:
+            omitted.append(omission)
+            continue
+        gap_id = hardware_id or canonical_id or text_gap_id(description)
+        summary = one_line(gap_ledger.hardware_observation(description, gap_id) if hardware else description)
+        drafts.append(
+            GapDraft(
+                id=gap_id,
+                gap_class=kind.gap_class,
+                summary=summary,
+                closable_by=f"Run on a host with {hardware} hardware."
+                if hardware
+                else CLASS_CLOSABLE_BY[kind.gap_class],
+                evidence="result.json",
+                deduction=deduction,
+                hardware_class=hardware,
+                reason=summary if hardware else None,
+                absence=absence,
+            )
+        )
     return drafts, omitted
 
 
@@ -784,7 +794,20 @@ def run_subject(run: Path, metadata: dict[str, Any], kind: str) -> dict[str, Any
     The repository is stored case-folded, so a PR receipt and a remote that spell one repository differently give one
     identity.
     """
-    routing = _json_object(run / "pr-routing.json") or _json_object(run / "pr" / "pr-routing.json")
+    routing = None
+    for path in (run / "pr-routing.json", run / "pr" / "pr-routing.json"):
+        try:
+            if path.parent.is_symlink():
+                return None
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+        routing = _json_object(path)
+        if routing is None:
+            return None
+        break
     reviewed = metadata.get("reviewed_commit_sha") if kind == "review" else None
     if routing is not None:
         pr = routing.get("pr_number")
@@ -866,9 +889,10 @@ def to_record(draft: GapDraft, identity: dict[str, Any]) -> dict[str, Any]:
             hardware_class=draft.hardware_class,
             reason=draft.reason,
             host_class=gap_ledger.host_class_fields(gap_ledger.current_host_class()),
+            absence=draft.absence,
         )
-    if draft.waiver_reported:
-        record["known_limit"] = True
+        if draft.deduction in (None, 0):
+            record["known_limit"] = True
     return record
 
 
@@ -897,65 +921,91 @@ def scoring_known_limits(run: Path) -> tuple[KnownLimits | None, str | None]:
     return (known, note) if known is not None or note is not None else invoking_known_limits(checkout_root(run))
 
 
-def apply_known_limits(records: list[dict[str, Any]], known: KnownLimits | None) -> list[dict[str, Any]]:
-    """Verify reported waivers against this run's limits while preserving all other deductions."""
+def apply_known_limits(
+    records: list[dict[str, Any]], known: KnownLimits | None, *, notes: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """Verify waivers against this run's limits and name unverified claims without changing the report's deductions."""
     verified = []
+    unverified: set[str] = set()
     for record in records:
         if record.get("known_limit") is not True:
             verified.append(record)
             continue
         observation = {key: value for key, value in record.items() if key != "known_limit"}
         if (
-            observation.get("deduction") == 0
+            observation.get("deduction") in (None, 0)
             and known is not None
             and gap_ledger.repo_key(record["subject"]["repo"]) == gap_ledger.repo_key(known.repo)
         ):
             observation = gap_ledger.apply_known_limit(observation, known.limits.values())
+        if observation.get("known_limit") is not True:
+            unverified.add(record["id"])
         verified.append(observation)
+    if notes is not None:
+        notes.extend(f"known-limit-unverified:{gap_id}" for gap_id in sorted(unverified))
     return verified
 
 
-def find_prior_ledger(run: Path, identity: dict[str, Any]) -> Path | None:
-    """Return the newest sibling run's valid ledger that ``carry`` accepts for this identity, if any."""
+def _prior_candidates(run: Path) -> tuple[list[tuple[int, Path]], list[str]]:
+    """Identify sibling ledgers by modification time and report refused paths."""
     candidates: list[tuple[int, Path]] = []
+    notes: list[str] = []
     try:
         siblings = list(run.parent.iterdir())
-    except OSError:
-        return None
+    except OSError as error:
+        return [], [f"carry-skipped:{error}"]
     for sibling in siblings:
         ledger = sibling / LEDGER_NAME
-        if sibling == run or sibling.is_symlink() or ledger.is_symlink() or not ledger.is_file():
+        if sibling == run or sibling.is_symlink():
             continue
-        candidates.append((ledger.stat().st_mtime_ns, ledger))
+        try:
+            if ledger.is_symlink():
+                notes.append(f"carry-skipped:refusing symlinked ledger: {ledger}")
+            elif ledger.is_file():
+                candidates.append((ledger.stat().st_mtime_ns, ledger))
+        except OSError as error:
+            notes.append(f"carry-skipped:{ledger}: {error}")
+    return candidates, notes
+
+
+def find_prior_ledger(run: Path, identity: dict[str, Any]) -> tuple[gap_ledger.Ledger | None, list[str]]:
+    """Find the newest eligible sibling and report unreadable or malformed candidates considered along the way."""
+    candidates, notes = _prior_candidates(run)
     for _, ledger in sorted(candidates, reverse=True):
         try:
             prior = gap_ledger.load_ledger(ledger)
-        except gap_ledger.LedgerError:
+        except gap_ledger.LedgerError as error:
+            notes.append(f"carry-skipped:{error}")
             continue
-        if not prior.errors and prior.records and gap_ledger.carry_ineligible(prior.records[0], identity) is None:
-            return ledger
-    return None
+        if prior.errors:
+            notes.append(f"carry-skipped:{prior.errors[0]}")
+        elif prior.records and gap_ledger.carry_ineligible(prior.records[0], identity) is None:
+            return prior, notes
+    return None, notes
 
 
 def _closing(record: dict[str, Any]) -> dict[str, Any]:
     """Return the closing event for an open record this run no longer reports."""
     closed = {key: value for key, value in record.items() if key not in {"carried_from", "known_limit"}}
-    closed.update(status="closed", deduction=None)
+    if "absence" in closed and gap_ledger.absence_errors(closed["absence"]):
+        del closed["absence"]  # Older probes remain on the archived event.
+    closed.update(schema_version=gap_ledger.SCHEMA_VERSION, status="closed", deduction=None)
     return closed
 
 
 def _carry(run: Path, identity: dict[str, Any], known: KnownLimits | None, summary: dict[str, Any]) -> None:
     """Carry the newest eligible sibling run's open gaps into this run's empty ledger; a refusal records fresh."""
-    prior = find_prior_ledger(run, identity)
+    prior, notes = find_prior_ledger(run, identity)
+    summary["notes"].extend(one_line(note) for note in notes)
     if prior is None:
         return
     try:
         registry = (known.repo, known.limits.values()) if known else None
-        summary["carried"] = gap_ledger.carry_forward(prior, identity, run / LEDGER_NAME, known_limits=registry)
+        summary["carried"] = gap_ledger.carry_forward(prior.path, identity, run / LEDGER_NAME, known_limits=registry)
     except (gap_ledger.CarryIneligibleError, gap_ledger.LedgerInvalidError) as error:
         summary["notes"].append(one_line(f"carry-skipped:{error}"))
         return
-    summary["carried_from"] = gap_ledger.load_ledger(prior).records[0]["run"]["run_id"]
+    summary["carried_from"] = prior.records[0]["run"]["run_id"]
 
 
 def _stage_and_append(ledger: Path, records: list[dict[str, Any]], known: KnownLimits | None) -> list[str]:
@@ -970,17 +1020,18 @@ def _stage_and_append(ledger: Path, records: list[dict[str, Any]], known: KnownL
 
 
 def _needs_fresh_record(record: dict[str, Any], prior: dict[str, Any] | None) -> bool:
-    """Append when the current report changes an open event's deduction or waiver status."""
+    """Append when the current report changes the observation, deduction or waiver."""
     return (
         prior is None
         or prior.get("status") == gap_ledger.Status.CLOSED.value
         or prior.get("deduction") != record["deduction"]
         or (prior.get("known_limit") is True) != (record.get("known_limit") is True)
+        or any(prior.get(key) != record.get(key) for key in ("absence", "summary", "evidence"))
     )
 
 
 def write_ledger(
-    run: Path, identity: dict[str, Any], records: list[dict[str, Any]], known: KnownLimits | None
+    run: Path, identity: dict[str, Any], records: list[dict[str, Any]], known: KnownLimits | None, reported: set[str]
 ) -> dict[str, Any]:
     """Carry open events, supersede changed deductions and waivers, and close IDs this run dropped."""
     ledger = run / LEDGER_NAME
@@ -992,7 +1043,6 @@ def write_ledger(
         _carry(run, identity, known, summary)
         current = gap_ledger.load_ledger(ledger)
     latest = gap_ledger.latest_by_id(current.records)
-    reported = {record["id"] for record in records}
     additions = [record for record in records if _needs_fresh_record(record, latest.get(record["id"]))]
     closings = [
         _closing(record)
@@ -1029,12 +1079,12 @@ def record_promoted_run(run: Path, skill: str) -> dict[str, Any]:
     gates = _json_object(run / "gates.json") or {}
     text_drafts, text_omitted = confidence_gap_drafts(metadata, provisioning_evidence(gates))
     row_drafts, row_omitted = gate_drafts(gates, _json_object(run / PROVISIONING_RECEIPT))
-    root = checkout_root(run)
     known, limits_note = scoring_known_limits(run)
     observations = [to_record(draft, identity) for draft in text_drafts + row_drafts]
     records: list[dict[str, Any]] = []
     dropped: list[dict[str, str]] = []
-    for record in apply_known_limits(observations, known):
+    waiver_notes: list[str] = []
+    for record in apply_known_limits(observations, known, notes=waiver_notes):
         errors = gap_ledger.record_errors(record)
         if errors:
             dropped.append({"id": record["id"], "error": one_line(errors[0])})
@@ -1042,11 +1092,12 @@ def record_promoted_run(run: Path, skill: str) -> dict[str, Any]:
             records.append(record)
     records = _merge(records)
     try:
-        summary = write_ledger(run, identity, records, known)
+        summary = write_ledger(run, identity, records, known, {record["id"] for record in observations})
     except (gap_ledger.LedgerError, gap_ledger.LedgerInvalidError, OSError) as error:
         summary = {"status": "failed", "code": one_line(f"ledger-io:{error}"), "notes": []}
     if limits_note:
         summary["notes"].append(limits_note)
+    summary["notes"].extend(waiver_notes)
     shown_limits = [
         {"id": record["id"], "reason": record["reason"], "host_class": record["host_class"]}
         for record in records
@@ -1054,14 +1105,6 @@ def record_promoted_run(run: Path, skill: str) -> dict[str, Any]:
     ]
     if shown_limits:
         summary["known_limits"] = shown_limits
-    if summary["status"] == "recorded" and root is not None and kind == "review":
-        registered, error = gap_ledger.register_known_limits(
-            root / KNOWN_LIMITS_PATH, identity["subject"]["repo"], records
-        )
-        if registered:
-            summary["known_limits_registered"] = registered
-        if error:
-            summary["notes"].append(one_line(f"known-limits-registration-skipped:{error}"))
     return {
         **summary,
         "ledger": LEDGER_NAME,
@@ -1141,6 +1184,13 @@ def _prepare(run: Path) -> None:
             print(f"GAP_KNOWN_LIMIT={limit.id} · {limit.hardware_class} · {limit.reason}")
     else:
         print("GAP_KNOWN_LIMITS=none")
+    print(
+        "GAP_ABSENCE_EVIDENCE=For each claimed hardware absence, add an absence object to the "
+        "metadata.confidence_gap_closures item whose gap exactly matches the current confidence line. Include "
+        "resource_class, requested_count, found_count, probe_kind and cause_class (physical-absence). "
+        "Cite the durable output of the current physical inventory probe. Only a structured observation matching "
+        "a captured GAP_KNOWN_LIMIT can use the waiver. Record unproven coverage with its own deduction."
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

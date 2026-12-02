@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import run_record
 
 _PLUGIN = Path(__file__).resolve().parents[3]
 _MODES = _PLUGIN / "skills/resolve/modes"
@@ -138,6 +139,8 @@ def merge_world(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     hook.chmod(0o755)
     impl = tmp_path / "impl"
     impl.mkdir()
+    # a real run creates its run record at Step 3b, before any of these blocks mirror into it
+    run_record.init_record(impl, skill="resolve", frozen_head="a" * 40)
     stub = tmp_path / "stub-plugin" / "bin"
     stub.mkdir(parents=True)
     (stub / "resolve_plugin_root.py").write_text(_ROOT_STUB, encoding="utf-8", newline="\n")

@@ -171,7 +171,7 @@ def _check_shape(axes: object) -> dict[str, Any]:
         raise SystemExit("status-axes-shape-invalid")
     if axes["schema_version"] != STATUS_AXES_SCHEMA_VERSION:
         raise SystemExit("status-axes-schema-version-invalid")
-    if axes["gates_status"] not in GATES_STATUSES:
+    if not isinstance(axes["gates_status"], str) or axes["gates_status"] not in GATES_STATUSES:
         raise SystemExit("status-axes-gates-status-invalid")
     if axes["review_status"] not in REVIEW_STATUSES:
         raise SystemExit("status-axes-review-status-invalid")
@@ -230,8 +230,9 @@ def _check_named_review_causes(
     if critical == 0 and CRITICAL_CHECK_ID in named:
         raise SystemExit("status-axes-critical-findings-absent")
     if review_status != "assessed":
+        _check_terminal_review_causes(status, named, readiness, coverage)
         return
-    if readiness not in READINESS_VALUES:
+    if not isinstance(readiness, str) or readiness not in READINESS_VALUES:
         raise SystemExit("status-axes-readiness-invalid")
     if readiness != "complete" and READINESS_CHECK_ID not in named:
         raise SystemExit("status-axes-readiness-unnamed")
@@ -240,6 +241,17 @@ def _check_named_review_causes(
     _check_coverage(named, coverage, status)
     if status == "fail" and not named:
         raise SystemExit("status-axes-fail-without-named-check")
+
+
+def _check_terminal_review_causes(status: str, named: set[str], readiness: str | None, coverage: str) -> None:
+    """Require evidence for checks a non-assessed review names."""
+    if READINESS_CHECK_ID in named:
+        if not isinstance(readiness, str) or readiness not in READINESS_VALUES:
+            raise SystemExit("status-axes-readiness-evidence-missing")
+        if readiness == "complete":
+            raise SystemExit("status-axes-readiness-not-open")
+    if COVERAGE_CHECK_ID in named:
+        _check_coverage(named, coverage, status)
 
 
 def check_status_axes(
@@ -283,6 +295,8 @@ def check_status_axes(
     if status == "pass" and checks_failed:
         raise SystemExit("status-axes-pass-with-failed-checks")
     _check_terminal(block, status)
+    if type(critical) is not int or critical < 0:
+        raise SystemExit("status-axes-critical-findings-invalid")
     _check_named_gates(block["gates_status"], named)
     _check_named_review_causes(block["review_status"], status, named, readiness, critical, coverage)
 
@@ -330,7 +344,7 @@ def check_result_status_axes(result: dict[str, Any], gate_evidence: object) -> N
         status=str(result.get("status")),
         checks_failed=failed,
         readiness=readiness,
-        critical=critical if isinstance(critical, int) else 0,
+        critical=critical,
         coverage=coverage_state(metadata),
     )
     if isinstance(gate_evidence, dict):

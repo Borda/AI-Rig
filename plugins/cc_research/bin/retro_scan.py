@@ -29,7 +29,12 @@ import statistics
 import sys
 from pathlib import Path
 
-from retro_analyze import _load_jsonl
+#: Isolated Python omits the script directory needed by the sibling history reader.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from retro_analyze import _load_jsonl  # noqa: E402
 
 DEFAULT_THRESHOLD = 0.001
 
@@ -185,4 +190,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", newline="\n")
     sys.exit(main())

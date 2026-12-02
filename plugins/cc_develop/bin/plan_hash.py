@@ -34,7 +34,12 @@ import re
 import sys
 from pathlib import Path
 
-from dev_run_dir import read_sentinel, sentinel_path, write_atomic
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from dev_run_dir import read_sentinel, sentinel_path, write_atomic  # noqa: E402
 
 #: Separates the stored digest from the plan path inside the sentinel file.
 _SEP = "  "
@@ -131,4 +136,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     raise SystemExit(main())

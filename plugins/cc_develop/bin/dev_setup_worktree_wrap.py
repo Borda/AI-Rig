@@ -31,7 +31,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from dev_run_dir import write_atomic  # sibling bin/ script; atomic, link-safe sentinel writes
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from dev_run_dir import write_atomic  # noqa: E402  # sibling bin/ script; atomic, link-safe sentinel writes
 
 #: Per-skill run-dir sentinel basename that later team-mode blocks read back.
 _RUN_DIR_SENTINELS: dict[str, str] = {
@@ -64,15 +69,20 @@ def _run_setup(bin_dir: Path) -> str:
     cmd = [sys.executable, str(bin_dir / "setup_worktree.py")]
     try:
         proc = subprocess.run(  # noqa: S603 - argv list, no shell
-            cmd, stdout=subprocess.PIPE, text=True, check=False, timeout=_SETUP_TIMEOUT_S
+            cmd, stdout=subprocess.PIPE, check=False, timeout=_SETUP_TIMEOUT_S
         )
+        # setup_worktree.py configures its output as UTF-8 and LF on every OS.
+        output = proc.stdout.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     except OSError as exc:
         print(f"dev_setup_worktree_wrap.py: cannot run setup_worktree.py: {exc}", file=sys.stderr)
         return ""
     except subprocess.TimeoutExpired:
         print(f"dev_setup_worktree_wrap.py: setup_worktree.py exceeded {_SETUP_TIMEOUT_S}s", file=sys.stderr)
         return ""
-    return proc.stdout.rstrip("\n")
+    except UnicodeDecodeError as exc:
+        print(f"dev_setup_worktree_wrap.py: invalid UTF-8 from setup_worktree.py: {exc}", file=sys.stderr)
+        return ""
+    return output.rstrip("\n")
 
 
 def main(argv: list[str]) -> int:
@@ -116,4 +126,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main(sys.argv))

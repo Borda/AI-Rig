@@ -10,21 +10,51 @@ Foreground parent, once per review, after the Step 0 snapshot and before the PR-
 - `host` = observed facts: `os`, `machine` plus `native_arch` (Rosetta flagged), `cpu_model`, `cpu_count`, `memory_bytes`, `accelerators` (classes from `cuda`, `rocm`, `mps`, `tpu`) plus per-absent-class evidence in `absent_accelerators` (`cuda: nvidia-smi not on PATH`).
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$SNAP_DIR" ] && [ -n "$RUN_DIR" ] || { echo "⚠ review env not provisioned: snapshot or run-dir sentinel missing"; exit 0; }
-PR_HEAD_SHA=$(jq -er '.headRefOid' "$SNAP_DIR/pr-meta.json") || { echo "⚠ review env not provisioned: snapshot has no PR head"; exit 0; }
-BASE_SHA=$(jq -er '.baseRefOid' "$SNAP_DIR/pr-meta.json") || BASE_SHA=""
+PR_HEAD_SHA=$(jq -ber '.headRefOid' "$SNAP_DIR/pr-meta.json") || { echo "⚠ review env not provisioned: snapshot has no PR head"; exit 0; }
+BASE_SHA=$(jq -ber '.baseRefOid' "$SNAP_DIR/pr-meta.json") || BASE_SHA=""
 git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || { echo "⚠ review env not provisioned: base commit not local, every name would be gated"; exit 0; }
-python "$PLUGIN_ROOT/bin/review_env_provision.py" --repo . --base "$BASE_SHA" --head "$PR_HEAD_SHA" --probe-import pytest --timeout 500 --lock-wait 60 --budget 540 --out "$RUN_DIR/review-env.json" > /dev/null  # timeout: 600000
+python -I "$PLUGIN_ROOT/bin/review_env_provision.py" --repo . --base "$BASE_SHA" --head "$PR_HEAD_SHA" --probe-import pytest --timeout 500 --lock-wait 60 --budget 540 --out "$RUN_DIR/review-env.json" > /dev/null  # timeout: 600000
 jq -r '"review env: \(.status) · python \(.env_python // "none") · installed \(.installed | length) · gated \(.skipped_gated | length) · failed \(.failed | length) · host \(.host.os) \(.host.native_arch) \(.host.cpu_model) · accelerators \(.host.accelerators | if length > 0 then join(",") else "none" end)"' "$RUN_DIR/review-env.json" 2>/dev/null || echo "⚠ review env not provisioned: provisioner wrote no document"
 ```
 
 > Cleanup: each run first deletes environments under `oss-review-env-<uid>/` unused for 7 days (only directories carrying the tool's marker, never the current one, never one whose lock is held, never through a link); `pruned` reports the count and bytes freed.
 
 > `failed[]` with cause `timeout` on a large environment: run the block once more — the same head and plan reuse the environment, downloaded wheels are cached under the env root, and an incomplete run installs again rather than starting over.
+
+**Run record.** Right after the block, mirror its outcome into the run record (`bin/run_record.py`) beside `$RUN_DIR/review-env.json`, never instead of it: decision `review-env` holds the status, `env_python` and the installed, gated and failed counts, or `"not-provisioned"` when a guard above printed `⚠ review env not provisioned` and wrote nothing. Idempotent.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
+[ -n "$RUN_DIR" ] || { echo "⚠ run record not updated — run-dir sentinel empty; the provision block skipped too"; exit 0; }
+{
+    if [ -s "$RUN_DIR/review-env.json" ]; then
+        jq -bcn --slurpfile env "$RUN_DIR/review-env.json" '$env | if length == 1 then .[0] | {status, env_python: (.env_python // null), installed: (.installed | length), gated: (.skipped_gated | length), failed: (.failed | length)} else "unreadable" end' || jq -bcn '"unreadable"'
+    else
+        jq -bcn '"not-provisioned"'
+    fi
+} | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision review-env --step provision-env --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); review-env.json stays the live state; a resume check stops on it"; exit 1; }  # timeout: 5000
+```
+
+**Resume — run record.** After a compaction, spawn failure or restart before the PR-code gate, run this block first; never infer whether provisioning ran from report text, fences or conversation. Pass → it prints the `review-env` decision: an object with a `status` → provisioning ran for this run; `"not-provisioned"` or `"unreadable"` → it did not finish, run the provision block; use `$RUN_DIR/review-env.json`, rerun the provision block only for the `timeout` case above; `null` → run the provision block. Fail → stop with the named reason and offer a fresh start, never guess.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
+IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
+[ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:review run"; exit 1; }
+PR_HEAD_SHA=$(jq -ber '.headRefOid | select(test("^([0-9a-f]{40}|[0-9a-f]{64})$"))' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — snapshot head unavailable; the run record cannot be bound to a head"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review --head "$PR_HEAD_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
+printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]' | jq -bc '{review_env: (.["review-env"].value // null)}'  # timeout: 5000
+```
 
 **Using it.** `env_python` (status `ready` or `partial`) is the interpreter for every run that loads PR code: targeted tests, probes, overlay runs, benchmarks. The parent plans the PR-code command with it (`<env_python> -m pytest -p no:xdist …`), so the gate binds that exact argv, and launches the guard with the document's `gate_environment`: its `VIRTUAL_ENV`, and its `PATH_PREPEND` (environment script directory plus `python.base_prefix`) first on `PATH`: the guard's sandbox makes only interpreter prefixes, `VIRTUAL_ENV` and `PATH` entries readable. The helper emits these in this host's path form and separator (`Scripts` and `;` on native Windows); never assemble them by hand. The project itself reaches a run only through the guard's copy of the tree (`PYTHONPATH` from `gate_environment`, the copy-relative `src` and `.`, or the harness), never as an installed package.
 

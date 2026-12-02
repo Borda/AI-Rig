@@ -28,7 +28,7 @@
 
 Spawn rules:
 
-- Each spawn prompt must explicitly instruct the curator to run `PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT`, then load each selected template through `load_mode.py audit templates` using its literal basename and the passed local-mode flag; do not pass a raw Read/cat instruction.
+- Each spawn prompt must explicitly instruct the curator to run `PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT`, then load each selected template through `load_mode.py audit templates` using its literal basename and the passed local-mode flag; do not pass a raw Read/cat instruction.
 - Each writes findings to `<RUN_DIR>/system-checks-<scope>.md`, returns only JSON envelope.
 - Orchestrator does NOT read template files — passes path to spawned agent only.
 
@@ -73,10 +73,10 @@ Don't leave overlap findings as vague "potential duplication." Audit must state 
 <!-- loads: checks-security.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
-for _F in checks-index.md checks-security.md; do python "$PLUGIN_ROOT/bin/load_mode.py" audit templates "$_F" $( [ "$LOCAL_MODE" = true ] && echo "--local" ); done  # timeout: 5000
+for _F in checks-index.md checks-security.md; do python -I "$PLUGIN_ROOT/bin/load_mode.py" audit templates "$_F" $( [ "$LOCAL_MODE" = true ] && echo "--local" ); done  # timeout: 5000
 ```
 
 Full check index (Checks 1–41, I1–I3, R1–R5 with severity, scope, notes) and security checks (35–37) loaded above.
@@ -100,14 +100,14 @@ After checks complete: collect `⚠` lines, write full details to `$RUN_DIR/syst
 **Delegate aggregation** to consolidator agent to avoid flooding main context. Same block refreshes the compaction contract (Step 4 → Step 5 aggregate boundary) and resolves the two absolute paths the consolidator must read — it runs in a fresh shell, can't expand orchestrator variables, so these are interpolated as literal strings into the prompt below:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null || _RUN_DIR=""
 [ -n "$_RUN_DIR" ] || { echo "! BLOCKED — audit run-dir sentinel missing; re-run /foundry:audit"; exit 1; }
 _PRESERVE="run-dir=$_RUN_DIR, static-findings=${TMPDIR:-/tmp}/audit-state-${CSID}/static-findings.jsonl, finding-files=$_RUN_DIR/*.md"
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-file "${TMPDIR:-/tmp}/audit-state-${CSID}/keep-items" "foundry:audit" "aggregate (after parallel curator+system-checks fan-out)" "$_RUN_DIR" "$_PRESERVE" "consolidate findings → aggregate.md + summary.jsonl → Step 7 report"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-file "${TMPDIR:-/tmp}/audit-state-${CSID}/keep-items" "foundry:audit" "aggregate (after parallel curator+system-checks fan-out)" "$_RUN_DIR" "$_PRESERVE" "consolidate findings → aggregate.md + summary.jsonl → Step 7 report"  # timeout: 5000
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
-IFS= read -r AUDIT_TPL < "${TMPDIR:-/tmp}/audit-state-${CSID}/audit-tpl" 2>/dev/null || AUDIT_TPL=$(python "$PLUGIN_ROOT/bin/resolve_skill_subdir.py" audit templates $( [ "$LOCAL_MODE" = true ] && echo "--local" ))
+IFS= read -r AUDIT_TPL < "${TMPDIR:-/tmp}/audit-state-${CSID}/audit-tpl" 2>/dev/null || AUDIT_TPL=$(python -I "$PLUGIN_ROOT/bin/resolve_skill_subdir.py" audit templates $( [ "$LOCAL_MODE" = true ] && echo "--local" ))
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null || RUN_DIR=""
 printf "RUN_DIR=%s\nSTATIC_FINDINGS_PATH=%s\nSEVERITY_TABLE_PATH=%s\nPRECOMMIT_VALIDATION_PATH=%s\nPRECOMMIT_STATUS_PATH=%s\n" "$RUN_DIR" "${TMPDIR:-/tmp}/audit-state-${CSID}/static-findings.jsonl" "$(dirname "$AUDIT_TPL")/severity-table.md" "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt" "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-status.txt"
 ```
@@ -141,7 +141,7 @@ Append to the consolidator prompt after replacing `<PRECOMMIT_STATUS_PATH>` with
 > - Set auto_fixable false for these NON_AUTO_FIXABLE classes: Check 3 (settings.json missing permission), Check 5 critical/high (permission safety), Check 19 (model tier mismatch), CLAUDE.md contradiction, dead loop in follow-up chains; also set it false for the closed advisory list.
 > - Record each exclusion reason in one_line; unknown eligibility stays false with its reason, not a new advisory class.
 > - Deduplicate against existing same-run rows and mode staging by source path, line and issue; preserve report-only flags and user decisions, never deduplicate against prior runs.
-> - Append staged rows with `python \"${CLAUDE_PLUGIN_ROOT}/bin/append_ledger.py\" \"<RUN_DIR>/summary.jsonl\" --run-root \"<RUN_DIR>\"`.
+> - Append staged rows with `python -I \"${CLAUDE_PLUGIN_ROOT}/bin/append_ledger.py\" \"<RUN_DIR>/summary.jsonl\" --run-root \"<RUN_DIR>\"`.
 >
 > Output:
 >
@@ -183,9 +183,9 @@ Spawn **foundry:web-explorer**:
 **C — Codex adversarial pass** (requires `bridge@borda-ai-rig`):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status"  # timeout: 5000
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null && [ -n "$RUN_DIR" ] && [ -s "$RUN_DIR/codex-blocked.txt" ] && echo "codex-blocked:quota" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status"  # quota stop holds for the whole run
 IFS= read -r CODEX_STATUS < "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" || CODEX_STATUS="absent"
 [ "$CODEX_STATUS" = "available" ] && printf 'CODEX_AVAILABLE=%s\n' true || printf 'CODEX_AVAILABLE=%s\n' false  # timeout: 5000
@@ -208,21 +208,21 @@ If `CODEX_AVAILABLE=false`: log `[Step 5b] bridge@borda-ai-rig is ${CODEX_STATUS
 **After every slug's mini-consolidator has returned** (or timed out), append all staged findings in one call — `append_ledger.py` sweeps every `summary.jsonl.<slug>.rec` in name order, terminates each line, and deletes the staged files; nothing staged is a no-op:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null || _RUN_DIR=""
 [ -n "$_RUN_DIR" ] || { echo "! BLOCKED — audit run-dir sentinel missing; staged summary.jsonl.*.rec left in place"; exit 1; }
-python "$PLUGIN_ROOT/bin/append_ledger.py" "$_RUN_DIR/summary.jsonl" --run-root "$_RUN_DIR"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$_RUN_DIR/summary.jsonl" --run-root "$_RUN_DIR"  # timeout: 5000
 ```
 
 The same append boundary applies after the batch mini-consolidator. Then run this fixed append block once to add the completed `lowconf-*-remediation.md` sections (including `lowconf-batch-remediation.md`) to `aggregate.md`, preserving its existing findings and Confidence block without an orchestrator Read/Write round trip. The source remediation files remain available; record missing/timed-out passes as gaps.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null || _RUN_DIR=""
 [ -n "$_RUN_DIR" ] || { echo "! BLOCKED — audit run-dir sentinel missing; remediation files left in place"; exit 1; }
-python "$PLUGIN_ROOT/bin/append_ledger.py" "$_RUN_DIR/aggregate.md" --run-root "$_RUN_DIR" --from "$_RUN_DIR"/lowconf-*-remediation.md  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$_RUN_DIR/aggregate.md" --run-root "$_RUN_DIR" --from "$_RUN_DIR"/lowconf-*-remediation.md  # timeout: 5000
 ```
 
 **Skip Step 5b entirely** when no Step 3 files scored below 0.80.
@@ -232,12 +232,12 @@ Returns to SKILL.md Step 6 (cross-validate critical findings) after Step 5b comp
 ## Step 7: Report findings
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null || _RUN_DIR=""
 [ -n "$_RUN_DIR" ] || { echo "! BLOCKED — audit run-dir sentinel missing; re-run /foundry:audit"; exit 1; }
 _PRESERVE="run-dir=$_RUN_DIR, aggregate=$_RUN_DIR/aggregate.md, summary=$_RUN_DIR/summary.jsonl"
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-file "${TMPDIR:-/tmp}/audit-state-${CSID}/keep-items" "foundry:audit" "report (after aggregate complete)" "$_RUN_DIR" "$_PRESERVE" "emit report → follow-up gate → optional fix mode (Steps 8-10) → Step 11"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-file "${TMPDIR:-/tmp}/audit-state-${CSID}/keep-items" "foundry:audit" "report (after aggregate complete)" "$_RUN_DIR" "$_PRESERVE" "emit report → follow-up gate → optional fix mode (Steps 8-10) → Step 11"  # timeout: 5000
 ```
 
 Before emitting, read current `$RUN_DIR/summary.jsonl` (Step 5b may have appended net-new promoted findings), recompute severity totals.

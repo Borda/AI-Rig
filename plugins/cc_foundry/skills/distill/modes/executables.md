@@ -9,11 +9,11 @@ Triggered when first normalized argument token is `executables`. Reads latest `/
 Substitute `<EXEC_PATH>` with the path after `executables` in `ARGUMENTS_FINAL` (SKILL.md flag-parse stdout), or with nothing for auto-detect — this file is loader-rendered, so `$ARGUMENTS` is not set in its blocks.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 EXEC_ARGS='<EXEC_PATH>'
 case "$EXEC_ARGS" in *'<'*'>'*) echo "! BLOCKED — <EXEC_PATH> not substituted (empty = auto-detect)"; exit 1;; esac
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-RUN_DIR=$(python "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/distill 2>/dev/null || echo ".reports/distill/$(date -u +%Y-%m-%dT%H-%M-%SZ)")  # timeout: 5000
+RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/distill 2>/dev/null || echo ".reports/distill/$(date -u +%Y-%m-%dT%H-%M-%SZ)")  # timeout: 5000
 mkdir -p "$RUN_DIR"  # timeout: 5000
 [ -d "plugins/" ] && _SCAN_DIR="plugins/" || _SCAN_DIR=".claude/"
 echo "$RUN_DIR" > "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}"; echo "$_SCAN_DIR" > "${TMPDIR:-/tmp}/distill-exec-scan-dir-${CSID}"
@@ -47,21 +47,21 @@ printf '%s\n' "$CHECK33_FILES"
 Reload E1 run dir + scan path (bash state does not persist across calls), extract code blocks:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 IFS= read -r _SCAN_DIR < "${TMPDIR:-/tmp}/distill-exec-scan-dir-${CSID}" 2>/dev/null || _SCAN_DIR=""
 [ -n "$RUN_DIR" ] && [ -n "$_SCAN_DIR" ] || { echo "! MISSING — E1 run-dir/scan-dir sentinel; re-run Step E1"; exit 1; }
-python "$PLUGIN_ROOT/bin/extract_code_blocks.py" "$_SCAN_DIR" --min-tokens 5 > "$RUN_DIR/blocks.jsonl"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/extract_code_blocks.py" "$_SCAN_DIR" --min-tokens 5 > "$RUN_DIR/blocks.jsonl"  # timeout: 30000
 ```
 
 Use Glob to enumerate plugin directories when `$_SCAN_DIR` is `plugins/`; `.claude/` is one scan unit named `project-config`, not a container of plugins. Read `$RUN_DIR/blocks.jsonl` and Write one `$RUN_DIR/blocks-<plugin>.jsonl` per scan unit, copying only complete JSONL rows whose `file` path is inside that unit's directory (match path components, not a partial directory-name prefix). An empty slice is valid and still receives a scan report. Spawn **foundry:curator** per scan unit (one spawn per unit, all parallel — issue all in a single response). Substitute `$RUN_DIR`, `<plugin>` and the resolved foundry plugin root in every prompt with their actual paths before spawning; spawned agents receive text, never shell state or attached data. Each spawn prompt:
 
-> Read `$RUN_DIR/blocks-<plugin>.jsonl` (pre-extracted via extract_code_blocks.py — each line is `{"file":..., "lang_marker":..., "line_start":..., "token_estimate":..., "content":...}`). Run `python "<foundry-plugin-root>/bin/load_mode.py" audit modes efficiency.md --fallback-source` (`# timeout: 5000`) and follow only its full Check 33 Phase B2 protocol exactly: assign block IDs, write purpose statements, build purpose clusters, compute syntactic similarity, produce Table 1 (purpose clusters) and Table 2 (extraction scoring). An empty slice produces a no-candidates report. Write to `$RUN_DIR/efficiency-check33-<plugin>.md`. Return ONLY: `{"status":"done","file":"<path>","clusters":N,"findings":N,"severity":{"high":N,"medium":N,"low":N},"confidence":0.N}`
+> Read `$RUN_DIR/blocks-<plugin>.jsonl` (pre-extracted via extract_code_blocks.py — each line is `{"file":..., "lang_marker":..., "line_start":..., "token_estimate":..., "content":...}`). Run `python -I "<foundry-plugin-root>/bin/load_mode.py" audit modes efficiency.md --fallback-source` (`# timeout: 5000`) and follow only its full Check 33 Phase B2 protocol exactly: assign block IDs, write purpose statements, build purpose clusters, compute syntactic similarity, produce Table 1 (purpose clusters) and Table 2 (extraction scoring). An empty slice produces a no-candidates report. Write to `$RUN_DIR/efficiency-check33-<plugin>.md`. Return ONLY: `{"status":"done","file":"<path>","clusters":N,"findings":N,"severity":{"high":N,"medium":N,"low":N},"confidence":0.N}`
 
 After all spawns complete: update `CHECK33_FILES` to point to new files in `$RUN_DIR`.
 
-**Health monitoring for scan spawns** (`_shared/agent-spawn-protocol.md`): curator spawns run in background. Issue them together with `$RUN_DIR/agent-watch-scan.tsv` (one row per scan unit: `<plugin>\t$RUN_DIR/efficiency-check33-<plugin>.md\t900`) in one response, end turn, resume on each completion notification and run `PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT; export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""; [ -n "$RUN_DIR" ] && python "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "$RUN_DIR"` once — never `ScheduleWakeup`, `ListAgents`, `Monitor`, a filler call, a "waiting" line, or a sleep. Missing sentinel → stop with `! BLOCKED — re-run E1`. On each notification read that plugin's `$RUN_DIR/efficiency-check33-<plugin>.md`. Empty or missing: mark that plugin `timed_out`, surface with ⏱, continue with completed plugins' results; if no scans completed, report the scan incomplete and stop, never print `No extraction candidates`.
+**Health monitoring for scan spawns** (`_shared/agent-spawn-protocol.md`): curator spawns run in background. Issue them together with `$RUN_DIR/agent-watch-scan.tsv` (one row per scan unit: `<plugin>\t$RUN_DIR/efficiency-check33-<plugin>.md\t900`) in one response, end turn, resume on each completion notification and run `PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT; export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""; [ -n "$RUN_DIR" ] && python -I "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "$RUN_DIR"` once — never `ScheduleWakeup`, `ListAgents`, `Monitor`, a filler call, a "waiting" line, or a sleep. Missing sentinel → stop with `! BLOCKED — re-run E1`. On each notification read that plugin's `$RUN_DIR/efficiency-check33-<plugin>.md`. Empty or missing: mark that plugin `timed_out`, surface with ⏱, continue with completed plugins' results; if no scans completed, report the scan incomplete and stop, never print `No extraction candidates`.
 
 ## Step E2: Parse candidates
 
@@ -89,12 +89,12 @@ Bin/ extraction candidates:
 **Before-numbers** — capture pre-extraction measurement now, so Step E6 summary quotes a real delta rather than an estimate:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 IFS= read -r _SCAN_DIR < "${TMPDIR:-/tmp}/distill-exec-scan-dir-${CSID}" 2>/dev/null || _SCAN_DIR=""
 [ -n "$RUN_DIR" ] && [ -n "$_SCAN_DIR" ] || { echo "! MISSING — E1 run-dir/scan-dir sentinel; re-run Step E1"; exit 1; }
-python "$PLUGIN_ROOT/bin/extract_code_blocks.py" "$_SCAN_DIR" --min-tokens 5 > "$RUN_DIR/blocks-before.jsonl"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/extract_code_blocks.py" "$_SCAN_DIR" --min-tokens 5 > "$RUN_DIR/blocks-before.jsonl"  # timeout: 30000
 ```
 
 Then call `AskUserQuestion` (SKILL.md §Report-first gate); its question text carries the extraction headline, counts by verdict, the one-line top recommendation and `→ $RUN_DIR/candidates.md`, no `preview` — do NOT write options as plain text first. One single-pick question, ≤4 options; map options directly into tool call arguments. Each option offered only when its cluster set is non-empty (`HIGH only` needs HIGH, `HIGH + MEDIUM` needs HIGH or MEDIUM, `HIGH + MEDIUM + LOW` needs any, `bin/ extraction` needs any HIGH/MEDIUM/LOW, `Prose only` needs PROSE); `Skip` always offered.
@@ -134,8 +134,8 @@ For each selected cluster, resolve `$_FS` path, spawn **foundry:sw-engineer** (o
 
 ```text
 Agent(subagent_type="foundry:sw-engineer", isolation="worktree", name="extract-<cluster-id>", description="<cluster purpose, 3-5 words>", prompt="Extract cluster <cluster-id> to bin/ — <purpose>.
-PLUGIN_ROOT=$(python '${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py' --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python \"$PLUGIN_ROOT/bin/load_shared_doc.py\" foundry skills/_shared bin-authoring-guide.md
+PLUGIN_ROOT=$(python -I '${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py' --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I \"$PLUGIN_ROOT/bin/load_shared_doc.py\" foundry skills/_shared bin-authoring-guide.md
 Follow bin/ script conventions from the file loaded above.
 Cluster: purpose=<purpose>, language=<lang>, param slots=<differs-by values>.
 Source files: <list of source .md files>.
@@ -146,19 +146,19 @@ Steps:
 1. Create bin/<recommended-target> as a standalone Python executable following bin-authoring-guide.md: module docstring with Usage and Exit codes, argparse, type hints, __name__ guard. NEVER a .sh file — these plugins run on native Windows, where .sh does not execute (plugins/CLAUDE.md §Installability). Portability: pathlib, temp dir via os.environ.get(\"TMPDIR\") or (tempfile.gettempdir() if os.name == \"nt\" else \"/tmp\") to match the shell ${TMPDIR:-/tmp}, session token via os.environ.get(\"CSID\") or os.environ.get(\"CLAUDE_CODE_SESSION_ID\") or \"shared\", never os.getppid(). CLI params: one named arg per param slot.
 2. In each source .md file replace ONLY the target inline block with the consuming plugin's guarded resolver prologue followed by its helper invocation. Write the plain bootstrap token in that source prologue, not the absolute foundry path rendered in this prompt; use the target plugin's manifest name for --plugin-name:
    \`\`\`bash
-   python \"$PLUGIN_ROOT/bin/<script>.py\" --param1 val1 ...  # timeout: <estimated_ms>
+   python -I \"$PLUGIN_ROOT/bin/<script>.py\" --param1 val1 ...  # timeout: <estimated_ms>
    \`\`\`
    Prefer the bare helper invocation — every plugin allow-lists Bash(python:*); the guarded resolver capture still requires exact manifest coverage. A capture form (VAR=$(python ...)) trips the \"Contains expansion\" gate and passes only via an exact-text entry in that plugin's blueprint-manifest.json; when one is unavoidable, name the call site in the summary so the manifest is regenerated in the same commit. Preserve surrounding sentinel reads and variable assignments consuming block output.
 3. Diff gate — for each modified source file run: git diff HEAD -- <file> | grep "^[+-]" | grep -v "^[+-][+-][+-]"
    Count non-target changed lines. If any lines outside the target block changed: revert the file (git checkout HEAD -- <file>) and re-apply edit targeting only the block. Report diff line counts in summary.
-4. Verify: grep source files to confirm old block body absent; confirm bin/ script exists; start each gate block with the foundry guarded resolver prologue above, then run all three gates and confirm each exits 0 — python \"$PLUGIN_ROOT/bin/check_orphaned_bin.py\", python \"$PLUGIN_ROOT/bin/check_cli_flag_drift.py\", and python \"$PLUGIN_ROOT/bin/check_fence_symmetry.py\" <changed .md files>.
+4. Verify: grep source files to confirm old block body absent; confirm bin/ script exists; start each gate block with the foundry guarded resolver prologue above, then run all three gates and confirm each exits 0 — python -I \"$PLUGIN_ROOT/bin/check_orphaned_bin.py\", python -I \"$PLUGIN_ROOT/bin/check_cli_flag_drift.py\", and python -I \"$PLUGIN_ROOT/bin/check_fence_symmetry.py\" <changed .md files>.
 5. Create test file: write `plugins/<plugin>/tests/test_<script-basename>.py` (or the matching `tests/` dir for the plugin) with at minimum pytest tests covering the public CLI entry point (use monkeypatch/capsys/tmp_path). Follow the test style in `tests/` alongside the bin/ script — check existing tests for fixture and import patterns. Non-empty file required; empty file fails Check R4.
 Put the extraction summary in the envelope summary field, never in a file — your worktree drops untracked and ignored files when removed, and main-tree paths are refused. Include: diff line counts per file, any reverts performed, incidental issues noticed but NOT fixed.
 Return ONLY: {\"status\":\"done\",\"changed\":[\"<every path you created or modified>\"],\"bin_script\":\"<path>\",\"source_files_updated\":N,\"test_file_created\":bool,\"summary\":\"<at most 5 lines>\",\"confidence\":0.N}
 ")
 ```
 
-**Health monitoring for extraction spawns** (`_shared/agent-spawn-protocol.md`): sw-engineer spawns run in background. Issue them together with `$RUN_DIR/agent-watch-extract.tsv` (one row per cluster: `<cluster-id>\t-\t900`, envelope-only) in one response, end turn, resume on each completion notification and run `PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT; export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""; [ -n "$RUN_DIR" ] && python "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "$RUN_DIR"` once — never `ScheduleWakeup`, `ListAgents`, `Monitor`, a filler call, a "waiting" line, or a sleep. Missing sentinel → stop with `! BLOCKED — re-run E1`. On each notification Write that cluster's envelope `summary` to `$RUN_DIR/extract-<cluster-id>.md` (orchestrator's own tree). No envelope: mark that cluster `timed_out`, surface with ⏱, continue with completed clusters.
+**Health monitoring for extraction spawns** (`_shared/agent-spawn-protocol.md`): sw-engineer spawns run in background. Issue them together with `$RUN_DIR/agent-watch-extract.tsv` (one row per cluster: `<cluster-id>\t-\t900`, envelope-only) in one response, end turn, resume on each completion notification and run `PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT; export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""; [ -n "$RUN_DIR" ] && python -I "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "$RUN_DIR"` once — never `ScheduleWakeup`, `ListAgents`, `Monitor`, a filler call, a "waiting" line, or a sleep. Missing sentinel → stop with `! BLOCKED — re-run E1`. On each notification Write that cluster's envelope `summary` to `$RUN_DIR/extract-<cluster-id>.md` (orchestrator's own tree). No envelope: mark that cluster `timed_out`, surface with ⏱, continue with completed clusters.
 
 **Transplant — after the last E4 envelope, before E5; one cluster at a time, selection order.** Per `done` cluster, take `<wt>` and `<branch>` from its agent result:
 
@@ -179,19 +179,19 @@ For the Prose only branch, use the parent's changed-file list and pre-edit snaps
 Agent(subagent_type="foundry:curator", name="reaudit-<slug>", description="<slug> extraction re-audit", prompt="Re-audit <file> after bin/ extraction. Check: (1) no inline block body remains — only bin/ invocation one-liner; (2) timeout annotation present on invocation line; (3) variable assignments consuming block output still correct; (4) no orphaned variable references; (5) run git diff HEAD -- <file> and flag any changed lines outside the target block — these are unauthorized side-edits; surface as high finding if found. Write findings to $RUN_DIR/reaudit-<slug>.md. Return ONLY: {\"status\":\"done\",\"file\":\"$RUN_DIR/reaudit-<slug>.md\",\"issues\":N,\"side_edits_detected\":bool,\"confidence\":0.N}")
 ```
 
-**Health monitoring for re-audit spawns** (`_shared/agent-spawn-protocol.md`): issue the curator spawns together with `$RUN_DIR/agent-watch-reaudit.tsv` (one row per file: `<slug>\t$RUN_DIR/reaudit-<slug>.md\t900`) in one response, end turn, resume on each completion notification and run `PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT; export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""; [ -n "$RUN_DIR" ] && python "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "$RUN_DIR"` once — never `ScheduleWakeup`, `ListAgents`, `Monitor`, a filler call, a "waiting" line, or a sleep. Missing sentinel → stop with `! BLOCKED — re-run E1`. Empty or missing `reaudit-<slug>.md`: mark that file `timed_out`, surface with ⏱ in the E6 summary as not re-audited.
+**Health monitoring for re-audit spawns** (`_shared/agent-spawn-protocol.md`): issue the curator spawns together with `$RUN_DIR/agent-watch-reaudit.tsv` (one row per file: `<slug>\t$RUN_DIR/reaudit-<slug>.md\t900`) in one response, end turn, resume on each completion notification and run `PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT; export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""; [ -n "$RUN_DIR" ] && python -I "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "$RUN_DIR"` once — never `ScheduleWakeup`, `ListAgents`, `Monitor`, a filler call, a "waiting" line, or a sleep. Missing sentinel → stop with `! BLOCKED — re-run E1`. Empty or missing `reaudit-<slug>.md`: mark that file `timed_out`, surface with ⏱ in the E6 summary as not re-audited.
 
 ## Step E6: Measure, review, commit
 
 **After-numbers** — re-run same measurement, diff against `blocks-before.jsonl` from Step E3, so summary quotes a measured delta:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 IFS= read -r _SCAN_DIR < "${TMPDIR:-/tmp}/distill-exec-scan-dir-${CSID}" 2>/dev/null || _SCAN_DIR=""
 [ -n "$RUN_DIR" ] && [ -n "$_SCAN_DIR" ] || { echo "! MISSING — E1 run-dir/scan-dir sentinel; re-run Step E1"; exit 1; }
-python "$PLUGIN_ROOT/bin/extract_code_blocks.py" "$_SCAN_DIR" --min-tokens 5 > "$RUN_DIR/blocks-after.jsonl"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/extract_code_blocks.py" "$_SCAN_DIR" --min-tokens 5 > "$RUN_DIR/blocks-after.jsonl"  # timeout: 30000
 ```
 
 For bin/ extraction, block count stays roughly flat by design — an extraction replaces a block's body, doesn't delete the block. Token estimate and count of blocks over 25 lines are the numbers that move. Prose compression may remove blocks entirely; report its measured block-count delta separately and count retained scripts when deletion was not approved.

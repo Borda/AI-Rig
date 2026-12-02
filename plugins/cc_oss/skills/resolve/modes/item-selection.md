@@ -24,12 +24,59 @@ Longest idle window of the run sits here (median ~15 min, measured up to 16 h) �
 
 ```bash
 # compaction boundary 0 — before the Step 3d idle gate (compaction-contract.md §Lifecycle)
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR=""
 IFS= read -r _PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || _PR_NUMBER="n/a"
 _PRESERVE="pr=$_PR_NUMBER, impl-dir=$_IMPL_DIR, intel=$_IMPL_DIR/pr-intelligence.md, items=$_IMPL_DIR/action-items.jsonl, vars=$_IMPL_DIR/pr-vars.sh"
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel resolve-keep-items "oss:resolve" "item selection (Step 3d gate)" "$_IMPL_DIR" "$_PRESERVE" "resume: re-read action-items.jsonl + pr-intelligence.md, re-issue Step 3d AskUserQuestion; Steps 6-7a not yet dispatched — Step 5 left the merge staged, resolve it in the Run 2 fan (Step 7b join)"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel resolve-keep-items "oss:resolve" "item selection (Step 3d gate)" "$_IMPL_DIR" "$_PRESERVE" "resume: re-read action-items.jsonl + pr-intelligence.md, re-issue Step 3d AskUserQuestion; Steps 6-7a not yet dispatched — Step 5 left the merge staged, resolve it in the Run 2 fan (Step 7b join)"  # timeout: 5000
+```
+
+Run record — validate the intake record and its frozen head before recording the scope. If the record is missing, initialize it only with an already pinned PR head or, for a run with PR number `n/a`, local HEAD. Any other refusal stops with its named reason:
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR=""
+[ -n "$_IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; Step 3a/3b never ran"; exit 1; }
+IFS= read -r _PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || _PR_NUMBER="n/a"
+IFS= read -r _PR_HEAD < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/null || _PR_HEAD=""
+if _FROZEN=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$_IMPL_DIR" --section frozen_head 2>&1); then
+    _FROZEN=$(printf '%s\n' "$_FROZEN" | jq -ber 'strings | select(length > 0)') || { echo "! BLOCKED — recorded intake head unreadable"; exit 1; }
+    _RR_CHECK=$(python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$_IMPL_DIR" --skill resolve --head "$_FROZEN" 2>&1) || { echo "! BLOCKED — $_RR_CHECK"; exit 1; }
+elif [[ "$_FROZEN" == run-record-missing:* ]]; then
+    case "$_PR_NUMBER" in
+        n/a) _FROZEN=$(git rev-parse HEAD) || { echo "! BLOCKED — cannot read HEAD for the run record"; exit 1; } ;;
+        ''|*[!0-9]*) echo "! BLOCKED — PR number sentinel is neither a PR number nor n/a"; exit 1 ;;
+        *) _FROZEN="$_PR_HEAD"; [ -n "$_FROZEN" ] || { echo "! BLOCKED — cannot recover the intake head for PR #$_PR_NUMBER"; exit 1; } ;;
+    esac
+    python -I "$PLUGIN_ROOT/bin/run_record.py" init --run-dir "$_IMPL_DIR" --skill resolve --head "$_FROZEN" || exit $?
+else
+    echo "! BLOCKED — $_FROZEN"; exit 1
+fi
+jq -bcn --arg pr "$_PR_NUMBER" '{pr: $pr}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$_IMPL_DIR" --section scope --value-stdin || { echo "! BLOCKED — run record refused the write (reason above)"; exit 1; }  # timeout: 5000
+```
+
+Resume — after a compaction or restart, never on first entry. Run this before inferring any gate state. `answered: true` → reuse the recorded mode answers. `selection_recorded: true` → use the confirmed ids restored from the record and follow `answers.route`: `stop` jumps to Step 11 without merging or pushing, `merge-only` follows the normal empty-scope continuation (including the PR merge for PR runs), `implement` continues with the selected ids. For older records, a nonempty selection implies `implement`; an empty selection without a route, or an answer without a selection, requires the item-selection question again. `answered: false` → re-issue the whole Step 3d gate. Check refused → stop with the named reason and offer a fresh start:
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR=""
+[ -n "$_IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; no run to resume"; exit 1; }
+_PIN_SHA=""
+if [ -e "$_IMPL_DIR/pr-head-pin.txt" ] || [ -L "$_IMPL_DIR/pr-head-pin.txt" ]; then
+    IFS= read -r _PIN_SHA < "$_IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
+fi
+python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$_IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$_IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
+_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
+[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+if printf '%s\n' "$_RECORD" | jq -be '.decisions["step-3d-answers"].value | objects | has("selected_items")' >/dev/null; then
+    _IDS=$(printf '%s\n' "$_RECORD" | jq -ber '.decisions["step-3d-answers"].value.selected_items | arrays | select(all(.[]; type == "number" and . > 0 and . == floor)) | join(" ")') || { echo "! BLOCKED — recorded item selection invalid"; exit 1; }
+    printf '%s\n' "$_IDS" > "$_IMPL_DIR/selected-items.txt" || { echo "! BLOCKED — cannot restore the item selection"; exit 1; }
+fi
+printf '%s\n' "$_RECORD" | jq -bc '.decisions | {answered: has("step-3d-answers"), answers: (.["step-3d-answers"].value // null), selection_recorded: ((.["step-3d-answers"].value // {}) | has("selected_items"))}'  # timeout: 5000
 ```
 
 The hint line `` Long wait? `/compact` now — state persisted in <IMPL_DIR>, resume lossless. `` goes into the `question` text of Step 3d's first question — Call 1's bulk question (**Bulk question text** below), or the push question on the push-only path. Never as reply text, never Bash stdout: 5.5-family models may return reply text written before a tool call as an empty progress update, and tool output is not reliably shown to the user.
@@ -37,14 +84,14 @@ The hint line `` Long wait? `/compact` now — state persisted in <IMPL_DIR>, re
 **Advisory review drift.** When this run consumed a review report and Step 4 recorded its PR head, run this block before rendering the selection table. It compares the review's `head-sha.txt` with the pinned PR head. For a missing input, failed helper, or denied tool call, proceed without drift markers.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR=""
 IFS= read -r _REPORT_FILE < "${TMPDIR:-/tmp}/resolve-report-file-${CSID}" 2>/dev/null || _REPORT_FILE=""
 IFS= read -r _PR_HEAD_OID < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/null || _PR_HEAD_OID=""
 IFS= read -r _PR_REF < "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}" 2>/dev/null || _PR_REF=""
 if [ -n "$_IMPL_DIR" ] && [ -f "$_REPORT_FILE" ] && [ -n "$_PR_REF" ] && [ -n "$_PR_HEAD_OID" ]; then
-    python "$PLUGIN_ROOT/bin/resolve_item_drift.py" --items="$_IMPL_DIR/action-items.jsonl" --report-file="$_REPORT_FILE" --current-head="$_PR_HEAD_OID" || :  # timeout: 15000
+    python -I "$PLUGIN_ROOT/bin/resolve_item_drift.py" --items="$_IMPL_DIR/action-items.jsonl" --report-file="$_REPORT_FILE" --current-head="$_PR_HEAD_OID" || :  # timeout: 15000
 fi
 ```
 
@@ -110,8 +157,8 @@ Bulk-action question — multiSelect: FALSE (single-select only — user picks o
 - (a) → `SELECTED_ITEMS` = all pending `[req]` IDs ∪ checked IDs ∪ typed IDs; skip Call 2 in two-call flow; proceed to commit-mode resolution
 - (b) → `SELECTED_ITEMS` = all pending `[suggest]` IDs ∪ checked IDs ∪ typed IDs; skip Call 2 in two-call flow; proceed to commit-mode resolution
 - (c) → `SELECTED_ITEMS` = all pending [req+suggest] IDs ∪ typed IDs (every checked ID is already pending); skip Call 2; proceed to commit-mode resolution (do NOT hardcode `COMMIT_MODE` — scope and commit mode are orthogonal; user still chooses granularity)
-- (d) with no ID checked or typed → stop; print `→ All items skipped.`; jump to Step 11 (merged flow: discard the commit-mode answer from the same call). (d) with any checked or typed ID → resolve exactly as unanswered below: the explicit picks win.
-- unanswered / "Type something" → use checked IDs from the item questions, plus every item id typed in any "Type something" field; proceed to commit-mode resolution; `COMMIT_MODE = each` (default)
+- (d) with no ID checked or typed → record `stop` with the selection fence below, print `→ All items skipped.` and jump to Step 11 (merged flow: discard the commit-mode answer from the same call). (d) with any checked or typed ID → resolve exactly as unanswered below: the explicit picks win.
+- unanswered / "Type something" → use checked IDs from the item questions, plus every item id typed in any "Type something" field, then resolve the commit-mode answer separately.
 - Typed IDs are the only way a closed (`resolved`/`addressed`) item is selected, under every answer above; typed ids naming `[info]`, legacy `[done]`, or unknown items are dropped with a one-line note.
 
 **Item checkbox questions**: each `multiSelect: true`, header "Items to implement:", labels: `<type> #<id>: <summary>` (≤55 chars), description: `@<author>` + for `location: discussion` items append `· thread (no GH resolve)` — no `file:line`: the location is already in `action-items.jsonl` and just takes up the option's space. Fill in severity order. **Every item question holds 2–3 options — never 1, never 4**: `AskUserQuestion` rejects a question with fewer than 2 options, and 3 items + "Type something" is the row limit. Split n pending items (2–18) into `q = ceil(n/3)` questions as evenly as possible: the first `n mod q` questions take `n//q + 1` items, the rest `n//q` (4 → 2+2, 5 → 3+2, 7 → 3+2+2, 10 → 3+3+2+2, 13 → 3+3+3+2+2, 16 → 3+3+3+3+2+2). Never fill greedily to 3 and leave a 1-item remainder. >9 pending items: two calls, announced by item 2 of Call 1's **Bulk question text** above; build each call from the slot table above:
@@ -129,7 +176,7 @@ Bulk-action question — multiSelect: FALSE (single-select only — user picks o
 
 ```text
 AskUserQuestion: "Commit mode for selected items:"
-  (a) Each item separately — one commit per action item (default)
+  (a) Each item separately — one commit per action item (recommended)
   (b) By topic group — group related items into themed commits (grouping strategy asked next)
   (c) All at once — single commit after all items
   (d) Stage only — no commits; stay staged on PR branch (⚠ cannot cleanly restore to $SAVED_BRANCH after Step 11; governs Step 8 action-item commits only — the Steps 5–7 merge commit is unconditional and always created)
@@ -143,7 +190,7 @@ Set `COMMIT_MODE`:
 - (b) → `grouped`
 - (c) → `all`
 - (d) → `stage`
-- unanswered → `each` (default)
+- dismissed or unanswered → `unset`
 
 **Topic-group question** — always present in the SAME call as the commit-mode menu wherever the slot table leaves room (the follow-up call for 4–18 pending items, the closed-only branch, and the ≥19 single call): the commit-mode answer is unknown when that call is built, so the question is asked unconditionally there and its answer discarded silently unless commit mode resolves to (b) — same pattern as the skip-all discard. For 1–3 pending items it rides the follow-up call beside the push question, asked only when commit mode = (b): the 2-3 first call is full, and the 1-item first call leaves its fourth slot free on purpose — with one pending item a grouping strategy matters only when typed closed ids widen the selection, so it is not asked unconditionally. Options are grouping strategies, not free-text labels: the orchestrator already knows each item's `change` category and `file`, so it proposes concrete groupings and only falls back to typing. Typed labels are collected here rather than at Step 8 — the same decision over the same item list (HEAD's Step 8 label question listed `SELECTED_ITEMS`), and a label question after implementation would park the unattended Run 2.
 
@@ -222,7 +269,7 @@ Persist every answer once the menus resolve — Step 8's merge fence passes `--c
 
 <!-- policy-sibling: plugins/CLAUDE.md §Blueprint Blocks (canonical), plugins/cc_foundry/agents/challenger.md, plugins/cc_oss/skills/resolve/modes/item-selection.md (Step 3d), plugins/cc_oss/skills/resolve/modes/push.md (Step 10), plugins/cc_oss/skills/review/modes/acceptance-gate.md (reject gate) -->
 
-Run **exactly one** commit-mode block — the one matching the user's answer — then, for `grouped` only, exactly one strategy block. Never edit a block's text to a different value: an edited block misses the blueprint manifest, and a block run unedited silently persists the wrong mode (a real run selected grouped, landed 12 per-item commits because the old single block carried `each` as its literal default).
+Run **exactly one** commit-mode block for the selected answer or dismissal, then, for `grouped` only, exactly one strategy block. Use the block as shipped so the recorded mode matches the answer and the blueprint.
 
 `(a)` each:
 
@@ -250,6 +297,13 @@ echo all > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}"  # timeout: 3000
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 echo stage > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}"  # timeout: 3000
+```
+
+Dismissed or unanswered:
+
+```bash
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+echo unset > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}"  # timeout: 3000
 ```
 
 Strategy — `grouped` only; skip otherwise (Step 0 already wrote the `domain` default):
@@ -380,5 +434,42 @@ IFS= read -r _PA < "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" 2>/dev/null || _P
 IFS= read -r _PP < "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}" 2>/dev/null || _PP="unset"
 echo "commit-mode=$_CM group-strategy=$_GS dispatch-mode=$_DM push=$_PA post-pr=$_PP"  # timeout: 3000
 ```
+
+After confirming the answers, use Write to save the selected IDs on one line in `$IMPL_DIR/step-3d-selection.txt` (space-separated decimal IDs, or `none` for confirmed empty scope). For `none`, also write one line to `$IMPL_DIR/step-3d-route.txt`: `stop` for Skip all with no explicit picks, `merge-only` for any empty selection that continues, including the push-only route and Select all on a closed-only PR without typed IDs. A dismissed push question does not change that route. Nonempty selection records `implement`. Run the fence before proceeding to Step 3e, Run 2 or a direct Step 11 jump. The fence saves the answers, route and selected IDs together, then publishes the compatibility file.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR=""
+[ -n "$_IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; Step 3a/3b never ran"; exit 1; }
+IFS= read -r _CM < "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" 2>/dev/null || _CM="unset"
+IFS= read -r _GS < "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}" 2>/dev/null || _GS="unset"
+IFS= read -r _DM < "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}" 2>/dev/null || _DM="unset"
+IFS= read -r _PA < "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" 2>/dev/null || _PA="unset"
+IFS= read -r _PP < "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}" 2>/dev/null || _PP="unset"
+IFS= read -r _IDS < "$_IMPL_DIR/step-3d-selection.txt" 2>/dev/null || [ -n "$_IDS" ] || _IDS=""
+_IDS=${_IDS%$'\r'}
+_ROUTE=implement
+case "$_IDS" in
+    none)
+        _IDS=""
+        _ROUTE=""
+        IFS= read -r _ROUTE < "$_IMPL_DIR/step-3d-route.txt" 2>/dev/null || [ -n "$_ROUTE" ] || _ROUTE=""
+        _ROUTE=${_ROUTE%$'\r'}
+        case "$_ROUTE" in
+            stop|merge-only) ;;
+            *) echo "! BLOCKED — confirmed empty Step 3d route missing or invalid"; exit 1 ;;
+        esac
+        ;;
+    *[!0-9\ ]*|"") echo "! BLOCKED — confirmed Step 3d selection missing or invalid"; exit 1 ;;
+    *[1-9]*) ;;
+    *) echo "! BLOCKED — confirmed Step 3d selection has no item ids"; exit 1 ;;
+esac
+jq -bcn --arg cm "$_CM" --arg gs "$_GS" --arg dm "$_DM" --arg pa "$_PA" --arg pp "$_PP" --arg route "$_ROUTE" --arg ids "$_IDS" '{commit_mode: $cm, group_strategy: $gs, dispatch_mode: $dm, push_auth: $pa, post_pr: $pp, route: $route, selected_items: ($ids | split(" ") | map(select(. != "") | tonumber) | if all(.[]; . > 0) then . else error("invalid selection id") end)}' |
+    python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$_IMPL_DIR" --decision step-3d-answers --step item-selection --value-stdin || exit $?  # timeout: 5000
+printf '%s\n' "$_IDS" > "$_IMPL_DIR/selected-items.txt" || { echo "! BLOCKED — cannot publish the confirmed item selection"; exit 1; }
+```
+
+When the recorded mode is `unset`, follow `stop` or `merge-only` without another commit question. Step 9 asks only if a fix needs a commit-mode decision. For `implement`, including on resume, ask the commit menu again before dispatch because the selected-item fences require a concrete mode. Keep the saved item selection and other answers, run the matching mode block and any applicable grouping block, then rerun the selection fence. If the menu is dismissed again, keep the recorded selection and pause item dispatch.
 
 **No per-pass item cap** — every selected ID enters Step 3e and Step 8 in this pass; never trim a selection or defer a remainder to a rerun. Step 8 bounds load per agent instead (`dispatch-prelude.md` §Caps: ≤12 items per challenge agent, ≤5 per implementation spawn — ≤8 under `per-specialist`, one file's overflow chained — wave-paced). **Large-selection notice** — rides in the ≥19 call's Q1 question text (**Bulk question text** line 4, more than 50 pending): a field the call itself renders, read while the user is still choosing the scope. Never as reply text before a tool call (5.5-family models may return that as an empty progress update) and never in a task subject (task tools may be disabled, and a subject update lands after the user's last answer). After bulk resolution, more than 50 selected → Step 11's final report repeats it as one line, `→ <N> items selected — all ran in this pass; challenge fanned out at ≤12 items/agent.` No question, no trim.

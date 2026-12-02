@@ -61,15 +61,16 @@
 const path = require("path");
 
 // Loaded defensively: a missing module would otherwise exit 1, which Claude Code treats as non-blocking.
+// The approval store (lib/approval-store.js) is the only module that loads the record backend.
 let grants = null;
 try {
-  grants = require(path.join(__dirname, "lib", "approval-grants.js"));
+  grants = require(path.join(__dirname, "lib", "approval-store.js"));
 } catch (_) {
   // grants stays null
 }
 
 // Record names and the spellings that reach them (slot, spent and lock siblings, 8.3 short names), for the
-// degraded guard when lib/approval-grants.js cannot load. A call that names none of them keeps running.
+// degraded guard when the approval store cannot load. A call that names none of them keeps running.
 const FALLBACK_RECORD_NAME =
   /(?:git|push|push-run|gh-write)-approval|claude-[a-z-]*approval|\.slot-|\.spent-|approval\.json|~\d/i;
 
@@ -86,8 +87,8 @@ function fallbackProblem(data) {
   const input = data.tool_input || {};
   const text = [input.command, input.file_path, input.notebook_path].filter((v) => typeof v === "string").join("\n");
   return FALLBACK_RECORD_NAME.test(text)
-    ? "approval-guard cannot load hooks/lib/approval-grants.js; every call naming an approval record is blocked " +
-        "until the plugin is reinstalled"
+    ? "approval-guard cannot load the approval store (hooks/lib/approval-store.js and its record backend); every " +
+        "call naming an approval record is blocked until the plugin is reinstalled"
     : null;
 }
 

@@ -21,14 +21,14 @@ Follow the protocol above: parent validates all candidates before consolidation 
 `REVIEW_CODEX=quota-blocked`, or `GATE_CODEX=quota-blocked` held from the Step 1 gate → every `foundry:challenger` verifier prompt ends with the line `--no-codex`. Other verifier types, and runs printing `REVIEW_CODEX=none` without the gate flag, are unchanged.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; Step 4 cannot read the Step 2 Codex record"; exit 1; }
 _FAULT=none
 if [ -s "$RUN_DIR/codex-review-reply.json" ]; then
     # persisted reply decides alone: harness incident fault, never verdict text
-    _FAULT=$(python "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$RUN_DIR/codex-review-reply.json" 2>/dev/null) || _FAULT=none  # timeout: 15000
+    _FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$RUN_DIR/codex-review-reply.json" 2>/dev/null) || _FAULT=none  # timeout: 15000
 else
     # no reply: only the launch's one-line gate stop record counts
     _CODEX_LINE=""; [ -f "$RUN_DIR/foundry--codex.md" ] && IFS= read -r _CODEX_LINE < "$RUN_DIR/foundry--codex.md"
@@ -50,12 +50,12 @@ Before consolidation, persist the parent's all-severity candidate validation and
 <!-- loads: claim-repro.md -->
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 jq -e '.claims | length > 0' "$RUN_DIR/claims.json" >/dev/null 2>&1 || { echo "claims: none to reproduce"; exit 0; }
 IFS= read -r REVIEW_SKILL_DIR < "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" 2>/dev/null || REVIEW_SKILL_DIR=""
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/claim-repro.md"  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/claim-repro.md"  # timeout: 10000
 ```
 
 ## Step 5: Consolidate findings
@@ -77,16 +77,31 @@ echo "IMPACT=$IMPACT_LINE"
 echo "BRANCH=$BRANCH DATE=$DATE"
 ```
 
+Mirror both CI sentinels into the run record (`run-record.json`) before the observation: `scope.ci_dir` = the CI directory just set, `decisions.ci-initial-grant` = `consumed`. A direct report path has no run and skips it.
+
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/review/modes/ci-status.md"  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r _PR_TAG < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || _PR_TAG=""
+[[ "$_PR_TAG" =~ ^[0-9]+$ ]] || exit 0
+IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
+[ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; CI state cannot reach the run record"; exit 1; }
+IFS= read -r _CI_DIR < "${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}" 2>/dev/null || _CI_DIR=""
+jq -bn --arg ci_dir "$_CI_DIR" '{ci_dir: $ci_dir}' |
+    python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --section scope --value-stdin || { echo "! BLOCKED — run record refused the CI directory (reason above)"; exit 1; }  # timeout: 5000
+jq -bcn '"consumed"' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision ci-initial-grant --step step5-ci --value-stdin || { echo "! BLOCKED — run record refused the CI grant (reason above)"; exit 1; }  # timeout: 5000
+```
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/review/modes/ci-status.md"  # timeout: 5000
 ```
 
 Resolve `REVIEWED_COMMIT_SHA` from the allocated `$REPORT_DIR/head-sha.txt`, which must match the frozen `$RUN_DIR/head-sha.txt`. Use the fixed parent recovery block below if the report copy is missing or mismatched. Bind candidates and their checks to that exact revision. Pass a full SHA unchanged as a literal binding below and show it in the report header. For a legacy abbreviated fill-gaps identity, keep the exact plan `head_sha` in the sidecars and render `unavailable (legacy abbreviated reviewed identity: <head_sha>)` in the header. Retain the frozen binding through compaction and publication retries.
 
 **IMPORTANT**: expand `$RUN_DIR`, `$REPORT_DIR`, `$REVIEW_SKILL_DIR`, `$BRANCH`, `$DATE`, `$CI_STATUS`, and `$CI_GATE` to literal values before inserting into spawn prompt. Un-expanded variables create wrong paths. `## Source Files` footnote `Glob(... path="<EXPANDED_RUN_DIR>")` path must also expand to literal `$RUN_DIR` value.
 
-**Late terminal conflict:** Before consolidation, if parent validation establishes source REJECT, use Stage 1's confirmed-ground preparation and terminal publisher (`modes/acceptance-gate.md`; load it first if this run has not). Reuse already applicable evidence and any required conduct/license confirmation; never spawn duplicate checks. Retain the original reviewed SHA, exact ground/reason and provenance, all completed assessments/candidates and open concerns; do not replace full-review evidence with an empty premise-only record. Publish `REVIEW_V1_REJECT_<GROUND> @<PR_HEAD_SHA>` and source REJECT together, release the rejection with the terminal release block below, then follow Stage 1's Step 5b/Step 7 route. No matching evidenced terminal ground → `MINOR_EDITS` or `MAJOR_REVISION` for fixable defects according to evidenced impact and repair scope; unfinished validation independently keeps readiness incomplete/blocked. A reject-gate run bypasses consolidation — `GATE` here is always `PASS` or `BLOCK`.
+**Late terminal conflict:** Before consolidation, if parent validation establishes source REJECT, use Stage 1's confirmed-ground preparation and terminal publisher (`modes/acceptance-gate.md`; load it first if this run has not), recording the gate with its **Late route** block, never the initial one. Reuse already applicable evidence and any required conduct/license confirmation; never spawn duplicate checks. Retain the original reviewed SHA, exact ground/reason and provenance, all completed assessments/candidates and open concerns; do not replace full-review evidence with an empty premise-only record. Publish `REVIEW_V1_REJECT_<GROUND> @<PR_HEAD_SHA>` and source REJECT together, release the rejection with the terminal release block below, then follow Stage 1's Step 5b/Step 7 route. No matching evidenced terminal ground → `MINOR_EDITS` or `MAJOR_REVISION` for fixable defects according to evidenced impact and repair scope; unfinished validation independently keeps readiness incomplete/blocked. A reject-gate run bypasses consolidation — `GATE` here is always `PASS` or `BLOCK`.
 
 On either terminal path, bind `PR_HEAD_SHA` from this run's `$REPORT_DIR/head-sha.txt` using Stage 1's confirmed-ground preparation before writing the rejection.
 
@@ -141,11 +156,11 @@ fi
 Before dispatch in a ranked run, render `RERUN_HINTS` from the Step 2 launch record. In a fill-gaps run set `RERUN_HINTS` to empty. A `[gate] parent evidence:` diagnostic follows the parent recovery rule below, then re-enters this block. Any other nonzero exit blocks dispatch with the tool output.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || _REPORT_DIR=""
 [ -n "$_REPORT_DIR" ] || { echo "! BLOCKED — report-dir sentinel missing; cannot render rerun hints"; exit 1; }
-python "$PLUGIN_ROOT/bin/find_review_report.py" --report "$_REPORT_DIR/review-report.md" --rerun-hints  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$_REPORT_DIR/review-report.md" --rerun-hints  # timeout: 5000
 ```
 
 Spawn `$CONSOLIDATOR_AGENT` with this compact prompt, substituting each binding with its resolved literal value before the Agent call. Prepend the run-dir resolution preamble from `agent-prompts.md`; leave `$RUN_DIR` literal so the consolidator self-resolves it via `cat "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}"`. Pass `model="sonnet"` and `effort="high"` when `CONSOLIDATOR_AGENT` is `foundry:sw-engineer` (frontmatter pins opus at `xhigh`; synthesis over parent-validated evidence does not need that tier, and the publication gate below catches a malformed report); a `foundry:doc-scribe` or `foundry:qa-specialist` consolidator passes neither. The one consolidator re-spawn per run, shared by the publication gate and the fill-gaps carry check (whichever fails first), passes `model="opus"` and the same `effort="high"` for `foundry:sw-engineer` (one tier up on a checkable failure).
@@ -182,7 +197,7 @@ Late terminal conflict instead: terminal-ground=<GROUND> | evidence=<path>; publ
 If the consolidator returns `terminal-ground=<GROUND> | evidence=<path>` instead of a publication, inspect the referenced evidence, validate the ground under Stage 1 (including its conduct/license confirmation safeguards), and use the late terminal-conflict route above. After the parent writes the terminal rejection and before Step 5b, run the block below to release it. A refusal stops delivery. The consolidator must not publish conflicting PASS/BLOCK and source REJECT. Main context otherwise receives only the one-liner verdict. **Consolidator unavailable fallback** — `Agent` tool deferred/not loaded: Print: `! BLOCKED — Agent tool not loaded; consolidator cannot run. Re-invoke /oss:review to retry. If persistent, run /foundry:setup (requires foundry plugin) to verify session config.` Do NOT read agent finding files inline — floods main context (~16–32K tokens per run), produces unreliable synthesis.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" || exit 1
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit 1
@@ -190,21 +205,36 @@ IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit 1
 IFS= read -r _ORIGINAL_DIR < "$_RUN_DIR/report-dir.txt" && [[ "$_REPORT_DIR" == "$_ORIGINAL_DIR" ]] ||
     { echo "! BLOCKED — report directory disagrees with the Step 2 run record"; exit 1; }
 IFS= read -r _HEAD < "$_REPORT_DIR/head-sha.txt" 2>/dev/null || _HEAD=""
+_HEAD=${_HEAD%$'\r'}
 [[ "$_HEAD" =~ ^([0-9a-f]{7,40}|[0-9a-f]{64})$ ]] &&
     cmp -s "$_RUN_DIR/head-sha.txt" "$_REPORT_DIR/head-sha.txt" || { echo "[gate] parent evidence: head-sha.txt"; exit 1; }
 _REPORT="$_REPORT_DIR/review-report.md"
-sed -n '1d; /^---$/q; /^Gate:/p' "$_REPORT" |
+sed -n $'s/\r$//; 1d; /^---$/q; /^Gate:/p' "$_REPORT" |
     grep -qxE "Gate: REVIEW_V1_REJECT_[A-Z]+ @$_HEAD" || { echo "! BLOCKED — rejection gate disagrees with the frozen review head"; exit 1; }
 IFS= read -r _RUN_MODE < "$_RUN_DIR/review-mode.txt" || _RUN_MODE=""
 case "$_RUN_MODE" in
     fill-gaps)
         cmp -s "$_RUN_DIR/fill-gaps.json" "$_REPORT_DIR/fill-gaps.json" || { echo "[gate] parent evidence: fill-gaps.json"; exit 1; }
-        python "$PLUGIN_ROOT/bin/fill_gaps_scope.py" verify --report "$_REPORT" || exit 1 ;;  # timeout: 10000
+        python -I "$PLUGIN_ROOT/bin/fill_gaps_scope.py" verify --report "$_REPORT" || exit 1 ;;  # timeout: 10000
     fresh)
         [[ ! -e "$_RUN_DIR/fill-gaps.json" && ! -e "$_REPORT_DIR/fill-gaps.json" ]] || { echo "[gate] parent evidence: review-mode.txt"; exit 1; } ;;
     *) echo "[gate] parent evidence: review-mode.txt"; exit 1 ;;
 esac
-python "$PLUGIN_ROOT/bin/find_review_report.py" --report "$_REPORT" --publish-rejection  # timeout: 5000
+_MIRROR_HEAD="$_HEAD"
+if [ -e "$_RUN_DIR/run-record.json" ]; then
+    _RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$_RUN_DIR") || exit $?
+    if [ "$_RUN_MODE" = fill-gaps ]; then
+        # Carry keeps the plan's abbreviated identity; resolve it only against the allocation's frozen snapshot.
+        IFS= read -r _SNAP_DIR < "$_RUN_DIR/snapshot-dir.txt" || exit 1
+        _MIRROR_HEAD=$(jq -ber --arg head "$_HEAD" '.headRefOid | select(startswith($head))' "${_SNAP_DIR%$'\r'}/pr-meta.json") || exit 1
+    fi
+    jq -e --arg head "$_MIRROR_HEAD" '.frozen_head == $head' <<< "$_RECORD" >/dev/null ||
+        { echo "! BLOCKED — rejection head disagrees with the frozen run record"; exit 1; }
+fi
+python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$_REPORT" --publish-rejection || exit 1  # timeout: 5000
+[ -e "$_RUN_DIR/run-record.json" ] || { echo "⚠ no run record beside this run; the rejection is not mirrored into it" >&2; exit 0; }
+jq -bcn --arg report "$_REPORT" --arg head "$_MIRROR_HEAD" '{state: "rejected", report: $report, head: $head}' |
+    python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$_RUN_DIR" --section publication --value-stdin || { echo "! BLOCKED — run record refused the rejection (reason above)"; exit 1; }  # timeout: 5000
 ```
 
 For a terminal release refusal, apply these branches in order:
@@ -215,12 +245,27 @@ For a terminal release refusal, apply these branches in order:
 
 `FILL_GAPS_MODE=true` → run the carry check (`modes/fill-gaps.md` §Carry check) on the publication summary first; only a passing carry check reaches the publication gate below. Carry check and publication gate share **one** consolidator re-spawn per run: after it returns, re-enter the carry check first, then this gate — a re-spawned consolidator may alter carried records while correcting the envelope.
 
-**Restore report-dir sentinel and parent evidence** — run this fixed block for an interrupted run or a parent evidence refusal. Use the current run-dir sentinel, or, if it was lost, use Write to set `${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}` to the exact run directory saved in the compaction contract. The block restores only the exact `REPORT_DIR` allocated for this run in Step 2 and its parent artifacts. If the block refuses, the check stays blocked.
+**Restore report-dir sentinel and parent evidence** — run this fixed block for an interrupted run or a parent evidence refusal. Use the current run-dir sentinel, or, if it was lost, use Write to set `${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}` to the absolute path of the exact run directory saved in the compaction contract. The block restores only the exact `REPORT_DIR` allocated for this run in Step 2 and its parent artifacts. A legacy parent-evidence repair without `run-record.json` leaves the reply flag as it was. If the block refuses, the check stays blocked.
 
-When preflight supplies `PENDING_RUN`, resume only the original Step 2 run whose `report-dir.txt` resolves to that directory. Use the verified compaction contract's `RUN_DIR`, or locate the unique matching original `report-dir.txt` under `.temp/review/` in the original checkout or its review worktree. Verify the match before restoring sentinels, and run recovery in the checkout that owns `RUN_DIR` so recorded relative paths resolve there. If the original run or its checkpoint cannot be established, stop with `! BLOCKED` and name `PENDING_RUN` and the missing evidence. Restore the recorded mode and snapshot with the block below, then continue at the first unmet checkpoint without allocating a run or repeating completed spawns.
+When preflight supplies `PENDING_RUN`, resume only the original Step 2 run whose `report-dir.txt` resolves to that directory. Use the verified compaction contract's `RUN_DIR`, or locate the unique matching original `report-dir.txt` under `.temp/review/` in the original checkout or its review worktree. Verify the match and restore the absolute `RUN_DIR` to the sentinel. Run recovery in the checkout that owns `RUN_DIR` so any recorded relative artifact paths resolve there. If the original run or its checkpoint cannot be established, stop with `! BLOCKED` and name `PENDING_RUN` and the missing evidence. Restore the recorded mode and snapshot with the block below, then continue at the first unmet checkpoint without allocating a run or repeating completed spawns. Use the printed `REPLY_MODE` for the pending reply decision.
+
+**Run record — resume rule.** On entry after a compaction, spawn failure or restart, run the check block first, then restore. Pass → `read` the sections the step needs (`scope`, `roles_spawned`, `roles_returned`, `decisions`, `publication`) instead of inferring state from report text, branch names, fences or conversation. Fail → stop with the printed reason (`run-record-missing`, `run-record-unreadable`, `run-record-version-unsupported`, `run-record-stale-head`, `run-record-wrong-skill`), tell the user to start a fresh `/oss:review <N>`, never guess. The block also requires the record's `frozen_head` and `scope.report_dir` to agree with the run dir's `head-sha.txt` and `report-dir.txt`, so the restore below can only rebuild the sentinel the record names. (The "Step 2 run record" wording in the blocks below means those two files, not `run-record.json`.)
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
+[ -n "$_RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; run record cannot be checked"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$_RUN_DIR" --skill review || { echo "! BLOCKED — run record refused (reason above); start a fresh /oss:review"; exit 1; }  # timeout: 5000
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$_RUN_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
+IFS= read -r _HEAD < "$_RUN_DIR/head-sha.txt" 2>/dev/null || _HEAD=""
+IFS= read -r _RECORDED < "$_RUN_DIR/report-dir.txt" 2>/dev/null || _RECORDED=""
+printf '%s\n' "$_RECORD" | jq -e --arg head "$_HEAD" --arg dir "$_RECORDED" '(($head | length) >= 7) and (.frozen_head | startswith($head)) and (.scope.report_dir == $dir)' > /dev/null || { echo "! BLOCKED — run record disagrees with head-sha.txt or report-dir.txt; start a fresh /oss:review"; exit 1; }  # timeout: 5000
+printf '%s\n' "$_RECORD" | jq -bS --arg s scope '.[$s]'  # timeout: 5000
+```
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
 _REPORT_RECORD="$_RUN_DIR/report-dir.txt"
@@ -244,6 +289,13 @@ IFS= read -r _HEAD < "$_RUN_DIR/head-sha.txt" 2>/dev/null || _HEAD=""
     { echo "! BLOCKED — no safe original head-sha.txt evidence"; exit 1; }
 IFS= read -r _RUN_MODE < "$_RUN_DIR/review-mode.txt" || _RUN_MODE=""
 [[ "$_RUN_MODE" == fresh || "$_RUN_MODE" == fill-gaps ]] || { echo "! BLOCKED — original review mode unavailable"; exit 1; }
+REPLY_MODE=""
+if [[ -e "$_RUN_DIR/run-record.json" || -L "$_RUN_DIR/run-record.json" ]]; then
+    _RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$_RUN_DIR") ||
+        { echo "! BLOCKED — run record unreadable during parent recovery"; exit 1; }  # timeout: 5000
+    REPLY_MODE=$(jq -ber '.scope | if has("reply_mode") then (.reply_mode | select(. == "true" or . == "false")) else "" end' <<< "$_RECORD") ||
+        { echo "! BLOCKED — invalid recorded reply mode"; exit 1; }
+fi
 if [[ "$_RUN_MODE" == fill-gaps ]]; then
     [[ ! -L "$_RUN_DIR/fill-gaps.json" && ! -L "$_REPORT_DIR/fill-gaps.json" ]] &&
         jq -e --arg head "$_HEAD" '.head_sha == $head' "$_RUN_DIR/fill-gaps.json" >/dev/null &&
@@ -252,7 +304,7 @@ fi
 if [[ -e "$_RUN_DIR/lineup.launch.md" || -e "$_REPORT_DIR/lineup.launch.md" || -e "$_REPORT_DIR/lineup.md" ]]; then
     [[ -s "$_RUN_DIR/lineup.launch.md" && ! -L "$_RUN_DIR/lineup.launch.md" && ! -L "$_REPORT_DIR/lineup.launch.md" ]] &&
         cp "$_RUN_DIR/lineup.launch.md" "$_REPORT_DIR/lineup.launch.md" || { echo "! BLOCKED — original launch lineup unavailable"; exit 1; }
-    python "$PLUGIN_ROOT/bin/find_review_report.py" --report "$_REPORT_DIR/review-report.md" --restore-lineup || exit 1  # timeout: 5000
+    python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$_REPORT_DIR/review-report.md" --restore-lineup || exit 1  # timeout: 5000
 fi
 cp "$_RUN_DIR/head-sha.txt" "$_REPORT_DIR/head-sha.txt" &&
     printf '%s\n' "$_REPORT_DIR" > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" || exit 1
@@ -265,22 +317,43 @@ if [[ -s "$_RUN_DIR/snapshot-dir.txt" ]]; then
 fi
 FILL_GAPS_MODE=false
 [[ "$_RUN_MODE" == fill-gaps ]] && FILL_GAPS_MODE=true
-printf 'FILL_GAPS_MODE=%s\n' "$FILL_GAPS_MODE" >> "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" || exit 1
+{
+    printf 'FILL_GAPS_MODE=%s\n' "$FILL_GAPS_MODE"
+    [ -z "$REPLY_MODE" ] || printf 'REPLY_MODE=%s\n' "$REPLY_MODE"
+} | tee -a "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" || exit 1
 ```
 
 **Publication gate** — after a publication summary, before Step 5b. `--publish` verifies the selected allocation, frozen `head-sha.txt` and run mode before release. Run the deterministic intake check and the `--producer` rules: require `Review contract: 1`, merge-ready `findings.jsonl` with known severities and unique ids, and the allowed producer states in `modes/verdict-states.md`. For a fresh fan-out, require `lineup.md`, exactly one completed or missing assessment for every recorded spawned role, and the full generated disclosures in visible Review Confidence text. An UNVERIFIED candidate requires `missing_capability_kind`. A `FILL_GAPS_MODE=true` run adds `--fill-gaps`: this route uses the sealed plan instead of `lineup.md`, requires the plan's `head_sha` to equal the frozen head, and preserves the existing records for verbatim carried candidates. The terminal REJECT route uses the parent publisher above.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REPLY_MODE) REPLY_MODE=$_SV ;; WT_ENABLED) WT_ENABLED=$_SV ;; FILL_GAPS_MODE) FILL_GAPS_MODE=$_SV ;; DIRECT_PATH_MODE) DIRECT_PATH_MODE=$_SV ;; REVIEW_FILE) REVIEW_FILE=$_SV ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
 IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || _REPORT_DIR=""
 [ -n "$_REPORT_DIR" ] || { echo "! BLOCKED — report-dir sentinel missing; cannot validate publication"; exit 1; }
-if [ "${FILL_GAPS_MODE:-false}" = "true" ]; then
-    python "$PLUGIN_ROOT/bin/find_review_report.py" --report "$_REPORT_DIR/review-report.md" --producer --publish --fill-gaps  # timeout: 15000
-else
-    python "$PLUGIN_ROOT/bin/find_review_report.py" --report "$_REPORT_DIR/review-report.md" --producer --publish  # timeout: 15000
+IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
+if [[ -n "$_RUN_DIR" && -e "$_RUN_DIR/run-record.json" ]]; then
+    IFS= read -r _HEAD < "$_REPORT_DIR/head-sha.txt" || { echo "[gate] parent evidence: head-sha.txt"; exit 1; }
+    _HEAD=${_HEAD%$'\r'}
+    [[ "$_HEAD" =~ ^([0-9a-f]{7,40}|[0-9a-f]{64})$ ]] || { echo "[gate] parent evidence: head-sha.txt"; exit 1; }
+    _MIRROR_HEAD="$_HEAD"
+    _RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$_RUN_DIR") || exit $?
+    if [ "${FILL_GAPS_MODE:-false}" = true ]; then
+        IFS= read -r _SNAP_DIR < "$_RUN_DIR/snapshot-dir.txt" || exit 1
+        _MIRROR_HEAD=$(jq -ber --arg head "$_HEAD" '.headRefOid | select(startswith($head))' "${_SNAP_DIR%$'\r'}/pr-meta.json") || exit 1
+    fi
+    jq -e --arg head "$_MIRROR_HEAD" '.frozen_head == $head' <<< "$_RECORD" >/dev/null ||
+        { echo "! BLOCKED — publication head disagrees with the frozen run record"; exit 1; }
 fi
+if [ "${FILL_GAPS_MODE:-false}" = "true" ]; then
+    python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$_REPORT_DIR/review-report.md" --producer --publish --fill-gaps  # timeout: 15000
+else
+    python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$_REPORT_DIR/review-report.md" --producer --publish  # timeout: 15000
+fi
+_PUB_RC=$?; [ "$_PUB_RC" -eq 0 ] || exit "$_PUB_RC"
+[[ -n "$_RUN_DIR" && -e "$_RUN_DIR/run-record.json" ]] || { echo "⚠ no run record beside this run; the release is not mirrored into it" >&2; exit 0; }
+jq -bcn --arg report "$_REPORT_DIR/review-report.md" --arg head "$_MIRROR_HEAD" '{state: "published", report: $report, head: $head}' |
+    python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$_RUN_DIR" --section publication --value-stdin || { echo "! BLOCKED — run record refused the publication (reason above)"; exit 1; }  # timeout: 5000
 ```
 
 - Exit 0 → the parent gates have cleared the pending marker. Continue to Step 5b.
@@ -333,13 +406,13 @@ Render the remaining fields verbatim as table rows; use the `·`-separated one-l
 The review is the spotter: it calls targets, `/oss:resolve` fires. A fix applied here would land outside resolve's item tracking, challenge, commit attribution and push gate, and could collide with resolve's own edits to the same file. So this step only reports which findings the consolidator tagged `codex_eligible: true` in `findings.jsonl` (criteria: `codex-delegation.md`); resolve routes those items to its Codex path (C1) when the bridge is available.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # boundary2: post-consolidation, pre-reply (compaction-contract.md §Lifecycle)
 IFS= read -r _PR_TAG < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || _PR_TAG="unknown"
 IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || _REPORT_DIR=""
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" "oss:review" "reply (after consolidation)" "$_RUN_DIR" "final-report=$_REPORT_DIR/review-report.md, pr=$_PR_TAG" "draft contributor reply (--reply) or stop at Step 7"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" "oss:review" "reply (after consolidation)" "$_RUN_DIR" "final-report=$_REPORT_DIR/review-report.md, pr=$_PR_TAG" "draft contributor reply (--reply) or stop at Step 7"  # timeout: 5000
 [ -s "$_REPORT_DIR/findings.jsonl" ] && jq -r 'select(.codex_eligible == true) | "\(.id)\t\(.title)"' "$_REPORT_DIR/findings.jsonl"  # timeout: 5000
 ```
 
@@ -379,12 +452,12 @@ This gate idles longest (measured up to 11 h on a real review). Refresh the cont
 
 ```bash
 # compaction boundary 3 — immediately before the 7a idle gate (compaction-contract.md §Lifecycle)
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
 IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || _REPORT_DIR=""
 IFS= read -r _PR_TAG < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || _PR_TAG="n/a"
-python "$PLUGIN_ROOT/bin/write_skill_contract.py" "oss:review" "follow-up gate (Step 7a)" "$_RUN_DIR" "final-report=$_REPORT_DIR/review-report.md, pr=$_PR_TAG" "resume: re-read report header, re-issue Step 7a AskUserQuestion; /oss:resolve reads the report file directly"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" "oss:review" "follow-up gate (Step 7a)" "$_RUN_DIR" "final-report=$_REPORT_DIR/review-report.md, pr=$_PR_TAG" "resume: re-read report header, re-issue Step 7a AskUserQuestion; /oss:resolve reads the report file directly"  # timeout: 5000
 ```
 
 ! IMPORTANT — invoke `AskUserQuestion` tool directly. Never write options as plain text. Not a hollow question: `walk through findings` and `skip` are honored inline, so quality-gates' "Don't ask what you can't honor" never skips this gate — only the already-running check above does. Single call — all options in one. The `/compact` hint rides in the question text, never as reply prose or Bash stdout before the call (text before a tool call can vanish on 5.5-family models):

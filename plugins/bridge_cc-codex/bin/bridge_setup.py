@@ -47,7 +47,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
-from bridge_call import _resolve_executable, _resolved_command
+#: Isolated Python omits the script directory needed by the sibling Bridge helpers.
+_BIN_DIRECTORY = str(Path(__file__).resolve().parent)
+if _BIN_DIRECTORY not in sys.path:
+    sys.path.insert(0, _BIN_DIRECTORY)
+
+from bridge_call import _resolve_executable, _resolved_command  # noqa: E402
 
 #: Marketplace identifier of the bridge plugin that host CLI commands install and look up.
 PLUGIN_ID = "bridge@borda-ai-rig"
@@ -111,9 +116,6 @@ def _workspace_refusal(workspace: Path) -> str | None:
     home, or a credential or system configuration directory. It is imported rather than copied so both entry points
     refuse the same folders.
     """
-    bin_directory = str(Path(__file__).resolve().parent)
-    if bin_directory not in sys.path:
-        sys.path.insert(0, bin_directory)
     from bridge_mcp import _workspace_refusal as mcp_workspace_refusal
 
     return mcp_workspace_refusal(workspace)

@@ -10,26 +10,53 @@
 
 Commit helpers retain the parent-owned hook approval and bounded formatter recovery from `dispatch-prelude.md`. Reload this run's approval before each grouped or bulk commit. A helper failure preserves the incomplete group/items and tree for inspection; never bypass hooks or add another retry.
 
+**Resume — run record.** After a compaction, spawn failure or restart inside Phase 3, run this block first. The fingerprint, merge and collapse fences share `decisions.base-sha` as the reset anchor, with the sentinel fallback only when an older record has no decision. If the plan SHA checkpoint is missing, run the precompute fence below before the fingerprint check. A refused check stops the run. Report the reason and offer a fresh start.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; no run to resume"; exit 1; }
+_PIN_SHA=""
+if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
+    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
+fi
+python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
+_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
+[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+printf '%s\n' "$_RECORD" | jq -bS --arg s scope '.[$s]'  # timeout: 5000
+printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]'  # timeout: 5000
+```
+
 **HEAD fingerprint check** — every Phase 2 worktree was pinned to `phase2-base-sha` at step 0 (a chain link to a tip descending from it, §Spawn base); verify the PR branch hasn't moved under us while Phase 2 ran. A move past `phase2-base-sha` means an external write (human push, or a run that slipped the mutex) landed during Phase 2 — cherry-picks still apply (they replay each diff onto the current tip), but overlapping edits now surface as conflicts, so surface the drift rather than stack silently. A move that stops at `phase2-base-sha` happened before Phase 2 spawned (C1's `each` commits): the worktrees already sit on it, so it is reported as such, never as drift. Either way `resolve-base-sha` is re-pointed to the current tip — the merge fence's guard and combined reset anchor on it.
 
 Precompute every specialist's original pre-cherry-pick patch-id first, in its own fenced block. `extract_commit_shas.py ledger` validates every ledger row before the check below consumes its output; a non-zero exit blocks the check even when earlier rows produced a partial list. Keep the check block's guard reads shared with every other fence (`plugins/CLAUDE.md` §Blueprint Blocks). `$IMPL_DIR/phase2-plan-shas.txt`/`phase2-plan-ids.txt` are fixed paths under `IMPL_DIR`, overwritten every run — no `mktemp`/`rm -f` needed, so nothing here trips the manifest generator's destructive-command filter either:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot verify stranded picks before the HEAD-fingerprint check below"; exit 1; }
-: > "$IMPL_DIR/phase2-plan-shas.txt"
+: > "$IMPL_DIR/phase2-plan-shas.txt" || exit $?
 if [ -s "$IMPL_DIR/phase2-commits.jsonl" ]; then
-    python "$PLUGIN_ROOT/bin/extract_commit_shas.py" ledger "$IMPL_DIR/phase2-commits.jsonl" > "$IMPL_DIR/phase2-plan-shas.txt" \
+    python -I "$PLUGIN_ROOT/bin/extract_commit_shas.py" ledger "$IMPL_DIR/phase2-commits.jsonl" > "$IMPL_DIR/phase2-plan-shas.txt" \
         || { echo "! BLOCKED — phase2-commits.jsonl unparsable or holds an empty sha; cannot verify stranded picks safely"; exit 1; }  # timeout: 5000 — a truncated or empty-sha read here must not silently pass the stranded-pick check below on a partial list
 fi
+python -I -c 'import json,sys; json.dump({"phase2_plan_shas": sys.stdin.read().split()}, sys.stdout)' < "$IMPL_DIR/phase2-plan-shas.txt" |
+    python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section scope --value-stdin \
+    || { echo "! BLOCKED — run record refused the write (reason above); phase2-plan-shas.txt stays the live state"; exit 1; }  # timeout: 5000
 ```
 
+After this checkpoint, resume with `scope.phase2_plan_shas` from the checked record.
+
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-[ -f "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" ] && IFS= read -r _BASE_SHA < "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" || _BASE_SHA=""  # timeout: 3000
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
+_DECISIONS=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR" --section decisions) || exit $?
+_BASE_SHA=$(jq -br '.["base-sha"].value // empty' <<< "$_DECISIONS") || exit $?
+[ -n "$_BASE_SHA" ] || IFS= read -r _BASE_SHA < "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" || [ -n "$_BASE_SHA" ] || _BASE_SHA=""
 _NOW_SHA=$(git rev-parse HEAD 2>/dev/null || echo "")  # timeout: 3000
 if [ -n "$IMPL_DIR" ] && [ -f "$IMPL_DIR/merge-result.json" ]; then
     : # a merge pass already ran this Phase 3 entry (this is a resumed call after a conflict) — HEAD
@@ -77,7 +104,8 @@ elif [ -n "$_BASE_SHA" ] && [ "$_NOW_SHA" != "$_BASE_SHA" ]; then
         echo "⚠ base HEAD moved during Phase 2: ${_P2_BASE:0:8} → ${_NOW_SHA:0:8} (external write)."
         echo "  Cherry-picks apply onto the new base; any overlapping edit surfaces as a conflict → routed to Step 5a below."
     fi
-    # re-point the persisted base at the new tip — the merge fence's combined reset targets this sentinel
+    jq -bcn --arg v "$_NOW_SHA" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision base-sha --step step-8-phase3 --value-stdin || { echo "! BLOCKED — run record refused the new reset anchor (reason above)"; exit 1; }  # timeout: 5000
+    # re-point the persisted base at the new tip — the merge fence's combined reset targets the record
     # absolutely (git reset --soft --end-of-options <sha>, not HEAD~n); leaving it at the stale pre-drift
     # value would rewind the branch PAST the external commit just detected, making it unreachable from HEAD
     echo "$_NOW_SHA" > "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}"  # timeout: 3000
@@ -91,13 +119,13 @@ Build the cherry-pick plan in **original `SELECTED_ITEMS` priority order**, inte
 - Never hand-derive it with a sed transform: codemap names a package `__init__.py` after the package (`pkg`, not `pkg.__init__`), so a sed guess silently mismatches the centrality keys and scores 0.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
 [ -f "$IMPL_DIR/selected-items.txt" ] && IFS= read -r SELECTED_ITEMS < "$IMPL_DIR/selected-items.txt" || SELECTED_ITEMS=""
 rm -f "$IMPL_DIR/merge-plan.json"  # a stale plan from an earlier attempt must never be inherited by the merge fence below — cleared before the call, not just left to a failed overwrite
-python "$PLUGIN_ROOT/bin/build_merge_plan.py" \
+python -I "$PLUGIN_ROOT/bin/build_merge_plan.py" \
     --commits "$IMPL_DIR/phase2-commits.jsonl" --action-items "$IMPL_DIR/action-items.jsonl" \
     --priority-order "$SELECTED_ITEMS" --out "$IMPL_DIR/merge-plan.json" \
     --codemap-maps "$IMPL_DIR/codemap-maps.json" \
@@ -115,13 +143,15 @@ python "$PLUGIN_ROOT/bin/build_merge_plan.py" \
 - Missing maps (no `codemap-py query` / query failure) → flag omitted, plan applies in priority order unchanged.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -f "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" ] && IFS= read -r COMMIT_MODE < "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" || COMMIT_MODE="unset"
 case "$COMMIT_MODE" in each|grouped|all|stage) echo "merge fence: COMMIT_MODE=$COMMIT_MODE" ;; *) echo "! BLOCKED — COMMIT_MODE is '$COMMIT_MODE': Step 3d's commit-mode block never ran; run the block matching the user's answer, then re-run this fence"; exit 1 ;; esac  # fail closed — a silent default landed 12 per-item commits once
 PLAN_FILE="$IMPL_DIR/merge-plan.json"
-[ -f "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" ] && IFS= read -r _BASE_SHA < "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" || _BASE_SHA=""
+_DECISIONS=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR" --section decisions) || exit $?
+_BASE_SHA=$(jq -br '.["base-sha"].value // empty' <<< "$_DECISIONS") || exit $?
+[ -n "$_BASE_SHA" ] || IFS= read -r _BASE_SHA < "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" || [ -n "$_BASE_SHA" ] || _BASE_SHA=""
 if [ ! -f "$IMPL_DIR/merge-result.json" ] && [ -n "$_BASE_SHA" ]; then
     # first call this Phase 3 entry — the HEAD-fingerprint check above ran in a separate, earlier
     # Bash call; HEAD could have moved again in the window since (a push landing mid-turn). Catch
@@ -161,7 +191,7 @@ fi
 # list, no CHERRY_PICK_HEAD, no recovery route — so it must be caught before the cherry-pick runs.
 if [ -s "$IMPL_DIR/c1-deferred-files.txt" ] && [ -s "$PLAN_FILE" ]; then
     _SHAS_FILE=$(mktemp)  # timeout: 3000
-    python "$PLUGIN_ROOT/bin/extract_commit_shas.py" plan "$PLAN_FILE" > "$_SHAS_FILE"  # timeout: 5000 — no 2>/dev/null: a read/parse failure here must surface, not silently read as "no shas, no overlap"
+    python -I "$PLUGIN_ROOT/bin/extract_commit_shas.py" plan "$PLAN_FILE" > "$_SHAS_FILE"  # timeout: 5000 — no 2>/dev/null: a read/parse failure here must surface, not silently read as "no shas, no overlap"
     [ $? -eq 0 ] || { echo "! BLOCKED — overlap guard: failed to read plan shas from $PLAN_FILE"; rm -f "$_SHAS_FILE"; exit 1; }
     # -z (NUL-delimited) is required, not cosmetic: a bare `for _f in $(...)` word-splits on
     # IFS, so a path containing a space is silently missed on one side and falsely flagged as an
@@ -186,7 +216,7 @@ if [ -s "$IMPL_DIR/c1-deferred-files.txt" ] && [ -s "$PLAN_FILE" ]; then
     _ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
     # normalize both sides (strip a leading ./, resolve an absolute path relative to repo root) before
     # comparing — a leading-./ or absolute form on either side is otherwise a real overlap that misses
-    _OVERLAP=$(python "$PLUGIN_ROOT/bin/compare_deferred_files.py" "$_ROOT" "$_DIFF_FILES" "$IMPL_DIR/c1-deferred-files.txt")
+    _OVERLAP=$(python -I "$PLUGIN_ROOT/bin/compare_deferred_files.py" "$_ROOT" "$_DIFF_FILES" "$IMPL_DIR/c1-deferred-files.txt")
     _OVERLAP_RC=$?  # timeout: 5000 — a bad-encoding line or other read failure inside this comparison must abort, not read as an empty (no-overlap) result
     rm -f "$_DIFF_FILES"
     [ "$_OVERLAP_RC" -eq 0 ] || { echo "! BLOCKED — overlap guard: comparison failed (rc=$_OVERLAP_RC) — cannot verify C1/Phase-2 file disjointedness safely"; exit 1; }
@@ -196,7 +226,7 @@ CENTRALITY_FILE=""
 if [ -s "$IMPL_DIR/codemap-maps.json" ]; then
     _CF_TMP=$(mktemp)  # timeout: 3000
     trap 'rm -f "$_CF_TMP"' EXIT  # cleans up on every exit path of this Bash call — a separate var so the CENTRALITY_FILE="" blanking two lines below never blanks the trap's own removal target
-    python -c 'import json, sys; json.dump(json.load(open(sys.argv[1]))["centrality"], open(sys.argv[2], "w"))' \
+    python -I -c 'import json, sys; json.dump(json.load(open(sys.argv[1]))["centrality"], open(sys.argv[2], "w"))' \
         "$IMPL_DIR/codemap-maps.json" "$_CF_TMP"  # timeout: 5000
     [ -s "$_CF_TMP" ] && CENTRALITY_FILE="$_CF_TMP"
 fi
@@ -215,7 +245,7 @@ fi
 # the two-word form relies on the shell field-splitting the expansion result, which bash does
 # but zsh does not (no SH_WORD_SPLIT by default) — under zsh the whole `--base-sha abc123` arrives
 # as ONE argv word and argparse rejects it (rc=2), so Phase 3 never cherry-picks anything.
-_MERGE_OUT=$(python "$PLUGIN_ROOT/bin/merge_specialist_batch.py" \
+_MERGE_OUT=$(python -I "$PLUGIN_ROOT/bin/merge_specialist_batch.py" \
     --plan "$PLAN_FILE" --commit-mode "$COMMIT_MODE" \
     ${CENTRALITY_FILE:+--centrality-file="$CENTRALITY_FILE"} \
     ${_BASE_SHA:+--base-sha="$_BASE_SHA"})  # timeout: 30000 — same base on every pass (first or resumed) so the combined reset always collapses the WHOLE plan, not just this call's entries
@@ -231,7 +261,7 @@ printf '%s\n' "$_MERGE_OUT" | tail -1 > "$IMPL_DIR/merge-result.json"
 # a legitimate conflict by rc alone. Left unparsed, that empty/garbage file would read as "merge pass
 # already ran" to the fingerprint re-point gate above and "no merge pass ran yet" to the HEAD-drift
 # assertion below, silently disabling both for the rest of this Phase 3 entry.
-python -c 'import json,sys; json.load(open(sys.argv[1]))' "$IMPL_DIR/merge-result.json" \
+python -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$IMPL_DIR/merge-result.json" \
     || { echo "! BLOCKED — merge fence produced no parsable JSON (rc=$_RC — an uncaught crash prints its traceback to stderr; a rejected flag would show rc=2; see stderr above)"; rm -f "$IMPL_DIR/merge-result.json"; exit 1; }
 # rc=1 is a legitimate cherry-pick conflict carrying the JSON the Conflict route below consumes —
 # never gate it like the sibling `|| exit 1` calls above, which would discard `remaining` and turn
@@ -269,10 +299,11 @@ fi
 **Clean run** (`conflict: null`) → every item's commit is on the PR branch (or staged, per mode above). Run the **C1 deferred-files staging fence** below now — whether this is the merge fence's first call or a resumed call after a conflict (see **Conflict** below): it is keyed structurally on `$IMPL_DIR/merge-result.json`'s own `conflict: null`, read from disk rather than the orchestrator's prose memory of which call reached it, since a conflicted run that reaches clean state only via a resumed call must still stage these files:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
-python -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["conflict"] is None else 1)' "$IMPL_DIR/merge-result.json" \
+python -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["conflict"] is None else 1)' "$IMPL_DIR/merge-result.json" \
     || { echo "! BLOCKED — Phase 3 has not reached conflict:null yet; do not run this fence until the merge fence (or its resumed call) reports a clean run"; exit 1; }  # timeout: 5000
 # conflict:null alone doesn't prove the combined --soft collapse actually reached base — the merge
 # fence's own collapse assertion can BLOCK *after* merge-result.json already holds conflict:null
@@ -280,7 +311,9 @@ python -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["conflict
 # on top of real, uncollapsed commits still sitting on the branch. Same check, at this point of use,
 # for the modes where a collapse is expected at all.
 [ -f "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" ] && IFS= read -r COMMIT_MODE < "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" || COMMIT_MODE="unset"
-[ -f "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" ] && IFS= read -r _BASE_SHA < "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" || _BASE_SHA=""
+_DECISIONS=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR" --section decisions) || exit $?
+_BASE_SHA=$(jq -br '.["base-sha"].value // empty' <<< "$_DECISIONS") || exit $?
+[ -n "$_BASE_SHA" ] || IFS= read -r _BASE_SHA < "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" || [ -n "$_BASE_SHA" ] || _BASE_SHA=""
 if [ "$COMMIT_MODE" != "each" ] && [ -n "$_BASE_SHA" ]; then
     _HEAD_NOW=$(git rev-parse HEAD 2>/dev/null || echo "")
     _BASE_FULL=$(git rev-parse --verify "${_BASE_SHA}^{commit}" 2>/dev/null) || { echo "! BLOCKED — base sha $_BASE_SHA no longer resolves"; exit 1; }
@@ -297,11 +330,11 @@ fi
 - `remaining` is read straight from `merge-result.json` by `build_merge_plan.py --resume-from`, never typed in by hand — an operator substituting the wrong thing (or nothing) for a placeholder was the exact mechanism that let a legitimately-empty `remaining` become indistinguishable from a mistake:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
-python "$PLUGIN_ROOT/bin/build_merge_plan.py" \
+python -I "$PLUGIN_ROOT/bin/build_merge_plan.py" \
     --commits "$IMPL_DIR/phase2-commits.jsonl" --action-items "$IMPL_DIR/action-items.jsonl" \
     --resume-from "$IMPL_DIR/merge-result.json" --out "$IMPL_DIR/merge-plan.json" \
     --codemap-maps "$IMPL_DIR/codemap-maps.json"; _RC=$?  # timeout: 10000 — exit 3 = merge-result.json absent, unreadable or without a "remaining" list; an empty "remaining":[] still needs to run: build_merge_plan.py writes a valid empty plan `[]`, and the resumed merge fence call below must still execute (with --base-sha, applying nothing) to trigger the collapse — see run_plan's base_sha docstring
@@ -309,7 +342,7 @@ python "$PLUGIN_ROOT/bin/build_merge_plan.py" \
 [ "$_RC" -eq 0 ] || { rm -f "$IMPL_DIR/merge-plan.json"; echo "! BLOCKED — resumed merge plan not built"; exit 1; }  # a failed build never leaves a stale plan for the merge fence; exit 3 above keeps the old plan, since nothing was read
 ```
 
-Then re-run the merge fence — same `COMMIT_MODE`, same `--base-sha` (read from the same `resolve-base-sha-${CSID}` sentinel, unchanged since the first call this run) — **never skip this call even when `remaining` is empty**: the conflicted item's own `--continue` already landed its commit as a real, uncollapsed commit alongside every earlier entry from this run, and `run_plan`'s combined reset now fires whenever `--base-sha` is supplied, independent of whether this particular call applies anything — an empty-plan call with `--base-sha` still collapses everything already on the branch above that base.
+Then re-run the merge fence — same `COMMIT_MODE`, same recorded `--base-sha` — **never skip this call even when `remaining` is empty**: the conflicted item's own `--continue` already landed its commit as a real, uncollapsed commit alongside every earlier entry from this run, and `run_plan`'s combined reset now fires whenever `--base-sha` is supplied, independent of whether this particular call applies anything — an empty-plan call with `--base-sha` still collapses everything already on the branch above that base.
 
 - Never omit `--base-sha` on a resumed call, empty plan or not: the resumed plan is shorter than (or, in this empty case, absent from) the original, so sizing the reset off `len(applied)` for that call alone (the pre-`--base-sha` behavior) would collapse only the entries picked in *this* call — nothing, in the empty case — and leave every entry applied before the conflict (plus the one resolved via `--continue`) as permanent real commits, violating `stage` mode's "no commits" contract and giving `grouped`/`all` stray per-item commits alongside the group/bulk commit.
 - Once the resumed call itself returns `conflict: null`, run the **Clean run** step above (including the C1 staging fence) — it was never reached on the conflicted call.
@@ -438,7 +471,7 @@ Group items by topic label. For each unique topic group (ordered by first item I
 - An id in neither source (rejected, skipped, or a stalled Phase-2 group) is warned and excluded from this group rather than hard-blocking the commit:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
@@ -469,7 +502,7 @@ _COMMITTED_IDS=()  # only ids that actually contributed a file/summary below —
 _GROUP_CODEX=false  # Codex trailer only for a group holding a C1-recorded item; CODEX_AVAILABLE stays true after a quota stop, so keying on it credited Codex for specialist-only groups
 # cmd-substitution splits under zsh too, a bare $VAR does not
 for _gid in $(printf '%s\n' "$_GROUP_IDS"); do
-    _SHA=$(jq -r --arg id "$_gid" 'select((.item_id|tostring)==$id) | .sha' "$IMPL_DIR/phase2-commits.jsonl" 2>/dev/null | head -1)
+    _SHA=$(jq -br --arg id "$_gid" 'select((.item_id|tostring)==$id) | .sha' "$IMPL_DIR/phase2-commits.jsonl" 2>/dev/null | head -1)
     if [ -n "$_SHA" ]; then
         case "$_SHA" in *[!0-9a-f]*|'') echo "! BLOCKED — sha '$_SHA' for item $_gid is not hex"; exit 1 ;; esac
         [ "${#_SHA}" -ge 7 ] || { echo "! BLOCKED — sha '$_SHA' for item $_gid too short to be a real commit"; exit 1; }
@@ -489,6 +522,9 @@ printf '%s\n' "${_COMMITTED_IDS[@]}" > "$IMPL_DIR/group-ids.txt"  # persisted AF
 sort -u "$IMPL_DIR/group-files.txt" -o "$IMPL_DIR/group-files.txt"
 # presence check only: git quotes unusual names in this list, so the helper derives byte-exact paths from the same records
 [ -s "$IMPL_DIR/group-files.txt" ] || { echo "! BLOCKED — group '$_TOPIC' has no resolvable files across any of its items"; exit 1; }
+_BRANCH=$(git branch --show-current) && [ -n "$_BRANCH" ] && git check-ref-format "refs/heads/$_BRANCH" || { echo "! BLOCKED — group commit requires a valid attached branch"; exit 1; }
+IFS= read -r _EXPECTED_BRANCH < "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}" 2>/dev/null || _EXPECTED_BRANCH=""
+[ -z "$_EXPECTED_BRANCH" ] || [ "$_BRANCH" = "$_EXPECTED_BRANCH" ] || { echo "! BLOCKED — group commit is on the wrong branch"; exit 1; }
 # message built in Python: item subjects already carry type(scope): — topic never prepended (was "tests: test(x): …")
 # Shared files split by hunk when hooks are disabled and the recorded changes can be separated.
 _BUILD_ARGS=(--impl-dir "$IMPL_DIR" --topic "$_TOPIC" --summaries-file "$IMPL_DIR/group-summaries.txt" --pr "$PR_REF" --items "${_COMMITTED_IDS[*]}" --attempt-id "$_ATTEMPT_ID")
@@ -496,7 +532,7 @@ _BUILD_ARGS=(--impl-dir "$IMPL_DIR" --topic "$_TOPIC" --summaries-file "$IMPL_DI
 export RESOLVE_APPROVED_HOOKS=""
 IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
 # timeout = harness maximum; the helper budget ends it first, never mid-way with the index on a group tree
-if python "$PLUGIN_ROOT/bin/resolve_group_replay.py" "${_BUILD_ARGS[@]}"; then  # timeout: 600000
+if python -I "$PLUGIN_ROOT/bin/resolve_group_replay.py" "${_BUILD_ARGS[@]}"; then  # timeout: 600000
     echo ok > "$IMPL_DIR/group-commit-status.txt"
 else
     case $? in
@@ -507,17 +543,30 @@ fi
 ```
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
-_CLOSE_OUT=$(python "$PLUGIN_ROOT/bin/resolve_group_replay.py" --close-out "$IMPL_DIR") || _CLOSE_OUT=failed  # timeout: 135000
+_CLOSE_OUT=$(python -I "$PLUGIN_ROOT/bin/resolve_group_replay.py" --close-out "$IMPL_DIR") || _CLOSE_OUT=failed  # timeout: 135000
 IFS= read -r _STATUS <<< "$_CLOSE_OUT"
 case "$_STATUS" in
     ok) ;;
     committed-blocked) echo "! BLOCKED — group commit created, pending edits not replayed; not flipping the remaining tasks" ;;
     *) echo "! BLOCKED — group commit failed; not flipping tasks for this group's items"; exit 1 ;;
 esac
+# The decision keeps group history; the top-level receipt holds the latest commit.
+if [ -e "$IMPL_DIR/run-record.json" ]; then
+    _GROUP=$(awk '{sub(/\r$/, "")} NF {print $1; exit}' "$IMPL_DIR/group-commit-now.txt.done")
+    case "$_GROUP" in ''|*[!a-z0-9-]*) echo "! BLOCKED — group topic unavailable for the commit receipt"; exit 1 ;; esac
+    _SHA=$(git rev-parse HEAD) || { echo "! BLOCKED — HEAD unreadable; group commit receipt not recorded"; exit 1; }  # timeout: 3000
+    _BRANCH=$(git branch --show-current) && [ -n "$_BRANCH" ] && git check-ref-format "refs/heads/$_BRANCH" || { echo "! BLOCKED — no attached branch for group commit receipt"; exit 1; }  # timeout: 3000
+    _DECISIONS=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR" --section decisions) || { echo "! BLOCKED — cannot read existing group receipts"; exit 1; }
+    _RECEIPT=$(printf '%s\n' "${_CLOSE_OUT#*$'\n'}" | jq -bRsc --arg group "$_GROUP" --arg sha "$_SHA" --arg branch "$_BRANCH" '{group: $group, sha: $sha, branch: $branch, items: (split("\n") | map(select(test("^[0-9]+$"))))}') || { echo "! BLOCKED — cannot build the group receipt"; exit 1; }
+    jq -bce 'del(.group)' <<< "$_RECEIPT" |
+        python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section commit_receipt --value-stdin || exit $?  # timeout: 5000
+    printf '%s\n' "$_DECISIONS" | jq -bc --argjson receipt "$_RECEIPT" '(.commit_receipt.value // []) | map(select(.group != $receipt.group)) + [$receipt]' |
+        python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision commit_receipt --step phase3-closeout --value-stdin || { echo "! BLOCKED — run record refused the group commit receipt (reason above)"; exit 1; }  # timeout: 5000
+fi
 # task id from item-tasks.tsv, never from memory — a compaction between Step 3e and here would drop any in-memory id map
 while IFS= read -r item_id; do
     case "$item_id" in ''|*[!0-9]*) continue ;; esac
@@ -562,7 +611,7 @@ esac
 **After loop — `COMMIT_MODE=all` only**: derive counters from `CHALLENGE_LOG`, create single commit; Codex co-author trailer only when `c1-item-files.tsv` records a C1 item:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER=""
 IFS= read -r PR_REF < "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}" 2>/dev/null || PR_REF=""
@@ -583,7 +632,7 @@ SUMMARIES_FILE=""
 export RESOLVE_APPROVED_HOOKS=""
 IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
 # Codex trailer only when a C1 item finished (a c1-item-files.tsv row, written for Git-verified C1 DONE items only); CODEX_AVAILABLE stays true after a quota stop, so keying on it credited Codex for specialist-only commits
-python "$PLUGIN_ROOT/bin/commit_all_items.py" "$PR_REF" "$N_AS_SUGGESTED" "$N_SELF_RESOLVED" "$N_REJECTED" "$SUMMARIES_FILE" $(awk -F'\t' '$1 ~ /^[0-9]+$/ && $2 != "" {found=1} END {exit !found}' "$IMPL_DIR/c1-item-files.tsv" 2>/dev/null && echo "--codex")  # timeout: 600000
+python -I "$PLUGIN_ROOT/bin/commit_all_items.py" "$PR_REF" "$N_AS_SUGGESTED" "$N_SELF_RESOLVED" "$N_REJECTED" "$SUMMARIES_FILE" $(awk -F'\t' '$1 ~ /^[0-9]+$/ && $2 != "" {found=1} END {exit !found}' "$IMPL_DIR/c1-item-files.tsv" 2>/dev/null && echo "--codex")  # timeout: 600000
 ```
 
 After the commit succeeds, flip only selected items with an implementation record to completed (deferred from per-item loop body where commit had not yet happened). A Phase 2 commit record or a Git-verified C1 file record is required for each id; the clean Phase 3 result proves the recorded Phase 2 work was merged before the bulk commit. A selected item absent from both ledgers remains `in_progress` for the straggler gate. Exclude ids already closed above (REJECT, `skipped-items.txt`). The persisted `selected-items.txt` is authoritative for scope; task ids still come from `item-tasks.tsv`:

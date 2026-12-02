@@ -407,11 +407,10 @@ def test_rule_commands_pass_the_self_grant_guard(command: str) -> None:
 
 @pytest.fixture(name="grant_home")
 def _grant_home(tmp_path: Path) -> Path:
-    """Create a home directory whose plugin cache holds this source tree's checker as an installed foundry version."""
+    """Install the checker and its hook libraries in a temporary Foundry plugin cache."""
     hooks = tmp_path / "home" / ".claude" / "plugins" / "cache" / "borda-ai-rig" / "foundry" / "9.9.9" / "hooks"
-    (hooks / "lib").mkdir(parents=True)
+    shutil.copytree(_HOOKS / "lib", hooks / "lib")
     shutil.copy2(_CHECKER, hooks / _CHECKER.name)
-    shutil.copy2(_LIB, hooks / "lib" / _LIB.name)
     return tmp_path / "home"
 
 

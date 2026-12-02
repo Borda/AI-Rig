@@ -13,25 +13,25 @@
 
 ## Scope
 
-    Schema family ``gap-ledger``, version 1, one JSON object per line. Required keys: ``schema``, ``schema_version``,
+    Schema family ``gap-ledger``, version 2, one JSON object per line. Required keys: ``schema``, ``schema_version``,
     ``id`` (stable kebab-case gap identity, reused across runs), ``class``, ``summary``, ``owner``, ``closable_by``,
     ``evidence`` (relative POSIX path), ``subject`` (``repo``, ``pr`` or null, ``head``, optional ``ref``) and ``run``
     (``run_id``, ``kind``, ``harness``, ``plugin``, ``plugin_version``, ``route``). Optional keys: ``carried_from``
     (the earlier ``run_id`` the gap was carried from), ``deduction`` (the gap's ``(-0.NN)`` confidence share, so a
     known limit can be shown without being deducted again), ``status`` (``open`` or ``closed``; a closing event
     retracts an earlier record of the same id in the same run), and ``known_limit``. A ``hardware-absent`` record
-    requires ``hardware_class``, the exact ``reason`` and ``host_class`` with the observing OS and architecture.
-    Unknown keys are refused. Every record of one ledger carries the same ``run`` and ``subject``.
+    requires ``hardware_class``, a display ``reason`` and ``host_class`` with the observing OS and architecture.
+    An open hardware event also requires the resource class, requested count, found count, probe kind and
+    physical-absence cause in its ``absence`` object. Version 1 remains readable as historical inventory without proof.
+    Every record of one ledger carries the same ``run`` and ``subject``.
 
     The known-limits file (``known-limits`` version 1, one per repository, kept in ``.notes/known-limits.json``) lists
     absent hardware classes with their exact reason and required host class. A later observation for the same
     repository, ID, OS and architecture carries ``known_limit: true`` and no deduction. The rollup groups those
     observations by repository, ID and host class. A ``known_limit`` claim counts only when that file lists it:
-    ``validate`` and ``append`` refuse a claim they cannot check (no ``--known-limits``, or a file of another
-    repository), ``carry`` re-derives the flag from the given file instead of copying it, and the rollup counts an
-    unlisted claim as an ordinary gap. A gap whose summary or reason names a package or build cause (a CPU-only wheel,
-    an unprovisioned or uninstalled package) is never matched to or registered as a known limit. Repository names
-    compare case-insensitively everywhere.
+    ``validate`` checks the latest open claims and ``append`` checks new claims. A prior waiver carries only while
+    the registry lists it. The rollup counts an unlisted claim as an ordinary gap. A software-derived count cannot
+    qualify as absence. Repository names compare case-insensitively everywhere.
 
     The ledger only grows: corrections and carries are new event lines, readers take the last record per ``id``.
 
@@ -80,7 +80,7 @@ import re
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -89,7 +89,9 @@ from typing import Any
 #: Schema family name stored in every ledger record.
 SCHEMA = "gap-ledger"
 #: Current ledger schema version; a new family starts at 1.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+#: Historical reader for events written before hardware observations carried structured evidence.
+HISTORICAL_SCHEMA_VERSION = 1
 #: Schema family name of the per-repository known-limits file.
 LIMITS_SCHEMA = "known-limits"
 #: Current known-limits schema version.
@@ -171,6 +173,25 @@ class HardwareClass(str, Enum):
     MULTI_GPU = "multi-gpu"
 
 
+_PCI_INVENTORY = ("pci-listing", "system-inventory")
+HARDWARE_PROBE_KINDS = {
+    HardwareClass.CUDA: _PCI_INVENTORY,
+    HardwareClass.ROCM: _PCI_INVENTORY,
+    HardwareClass.TENSORRT: _PCI_INVENTORY,
+    HardwareClass.XPU: _PCI_INVENTORY,
+    HardwareClass.TPU: _PCI_INVENTORY,
+    HardwareClass.NPU: _PCI_INVENTORY,
+    HardwareClass.MPS: ("system-inventory",),
+    HardwareClass.MULTI_GPU: _PCI_INVENTORY,
+}
+_HISTORICAL_SMI_PROBE_KINDS = {
+    HardwareClass.CUDA: ("nvidia-smi",),
+    HardwareClass.ROCM: ("amd-smi", "rocm-smi"),
+    HardwareClass.TENSORRT: ("nvidia-smi",),
+    HardwareClass.XPU: ("xpu-smi",),
+}
+
+
 _SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _MAX_SLUG = 64
 _REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -219,140 +240,9 @@ PROVISIONING_CAUSE = re.compile(
     r"|\b(?:cuda|rocm|gpu|xpu|mps)[- ]enabled (?:build|package|install(?:ation)?)\b",
     re.IGNORECASE,
 )
-#: Recognize accelerator classes in device descriptions and surrounding gap text, most specific first.
-HARDWARE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("multi-gpu", re.compile(r"\bmulti[- ]?gpus?\b|\bmultiple gpus\b", re.IGNORECASE)),
-    ("tensorrt", re.compile(r"\btensorrt\b", re.IGNORECASE)),
-    ("cuda", re.compile(r"\bcuda\b|\bnvidia\b", re.IGNORECASE)),
-    ("rocm", re.compile(r"\brocm\b|\bamd gpus?\b", re.IGNORECASE)),
-    ("xpu", re.compile(r"\bxpus?\b", re.IGNORECASE)),
-    ("tpu", re.compile(r"\btpus?\b", re.IGNORECASE)),
-    ("npu", re.compile(r"\bnpus?\b", re.IGNORECASE)),
-    ("mps", re.compile(r"\bmps\b", re.IGNORECASE)),
-)
-_HOST_DESCRIPTION = (
-    r"(?:(?:this|the|these|those|our|a)\s+)?"
-    r"(?:(?:local|remote|test|ci|hosted|linux|macos|windows|x86_64|arm64)\s+){0,3}"
-)
-_DEVICE_HOST = rf"{_HOST_DESCRIPTION}(?:hosts?|runners?|machines?)"
-_REPORT_HOST = (
-    rf"{_HOST_DESCRIPTION}(?:hosts?|runners?|machines?|environments?|vms?|nodes?|workers?|servers?|workstations?|ci)"
-)
-_DEVICE_NOUN = r"(?:multiple gpus|multi[- ]?gpus?|gpus?|accelerators?|hardware|devices?|cards?|tpus?|npus?|xpus?)\b"
-_DEVICE_BRAND = r"nvidia|amd|cuda|rocm|intel|apple|mps|tensorrt"
-_REPORT_MODIFIER = r"[\w-]+(?:able|ible|ed|ing|al|ic|ive|ate|ete|ite|ary|less|ous|ly)"
-_ABSENCE_LOCATION = rf"(?:\s+here\b|\s+(?:on|in)\s+{_DEVICE_HOST}\b)?"
-_SINGLE_QUANTITY = r"(?:(?:only|just)\s+)?(?:1(?!\.\d)|one|(?:a\s+)?single)"
-_SINGLE_GPU = rf"{_SINGLE_QUANTITY}\s+(?:(?:{_DEVICE_BRAND})\s+)?gpus?\b"
-_CAPACITY_CONTEXT = (
-    rf"(?:\s+(?:(?:is|are|was|were)\s+)?(?:available|present|attached|installed|provisioned)\b"
-    rf"|\s+{_DEVICE_HOST}\b|\s+(?:here\b|(?:on|in|at)\s+{_REPORT_HOST}\b)"
-    r"|\s*(?=$|[.;)]|(?:and|but)\s+(?:the|this|that)\b|so\b))"
-)
-_DEVICE_CAPACITY = re.compile(_CAPACITY_CONTEXT, re.IGNORECASE)
-_SECOND_GPU = re.compile(r"\b(?:a\s+)?second\s+$", re.IGNORECASE)
-_OTHER_QUANTITY = r"\d+(?:\.\d+)?|two|three|four|five|six|seven|eight|nine|ten|\w+teen|\w+ty|several|some|a few"
-_ORDINAL_QUANTITY = r"first|second|third|[a-z]{3,}th|\d+(?:st|nd|rd|th)"  # codespell:ignore nd
-_SUBSET_QUANTITY = re.compile(
-    rf"\b(?:not\s+all|{_ORDINAL_QUANTITY}|(?:{_SINGLE_QUANTITY}|{_OTHER_QUANTITY})"
-    rf"(?:\s+of(?:\s+(?:the|our|their|these|those))?(?:\s+(?:{_OTHER_QUANTITY}))?)?)"
-    rf"(?:\s+{_REPORT_MODIFIER})*\s+$",
-    re.IGNORECASE,
-)
-
-# Bind an absence cue to a device phrase anywhere in the line. Consume an explicit device noun before
-# considering a bare accelerator keyword, which can also name a software backend.
-_HARDWARE_KEYWORD = "|".join(pattern.pattern for _, pattern in HARDWARE_PATTERNS)
-_CAPABILITY_SUFFIX = r"[- ](?:capable|compatible|enabled|ready)"
-_REPORTED_DEVICE = re.compile(
-    rf"\b(?:(?:(?:{_HARDWARE_KEYWORD}|amd|intel|apple)(?:{_CAPABILITY_SUFFIX})?[\s-]+)*"
-    rf"(?P<noun>{_DEVICE_NOUN})|(?:{_HARDWARE_KEYWORD}))",
-    re.IGNORECASE,
-)
-_ABSENCE_PREDICATE = (
-    r"absent|missing|unavailable|not\s+(?:available|present|attached|detected|found|installed|provisioned)"
-)
-_ABSENCE_BEFORE = re.compile(
-    rf"(?<![.\d+-])\b(?:(?P<single>{_SINGLE_QUANTITY})"
-    rf"|(?P<zero>zero|0|none(?:\s+of)?|not\s+(?:(?:one|any)(?:\s+of)?|a\s+single))"
-    rf"|no|without|lacks?|lacking|{_ABSENCE_PREDICATE}|(?:does|do|did)\s+not\s+have)"
-    rf"(?:[\s:]+(?:a|an|the|any|{_REPORT_MODIFIER}))*(?:\s+(?P<second>second))?[\s:]+$",
-    re.IGNORECASE,
-)
-_ABSENCE_AFTER = re.compile(
-    rf"[\s:=–—]*(?:(?:is|are|was|were|(?:has|have)\s+been|\w+ly)\s+)*(?:{_ABSENCE_PREDICATE}|(?P<none>none))\b"
-    r"|\s*[:=]\s*(?P<zero>no|zero|0)\b(?!\.\d)",
-    re.IGNORECASE,
-)
-_SOFTWARE_TAIL = re.compile(
-    rf"(?:{_CAPABILITY_SUFFIX})?[\s-]+(?:(?:{_REPORT_MODIFIER}|v?\d+(?:\.\d+)*)[\s-]+)*{_SOFTWARE_NOUN}",
-    re.IGNORECASE,
-)
-_NON_DEVICE_TAIL = re.compile(
-    r"[\s-]+(?:tests?|checks?|kernels?|benchmarks?|paths?|coverage|support|regressions?|required|needed)\b",
-    re.IGNORECASE,
-)
-_SOFTWARE_REPORTER = re.compile(
-    rf"\b{_SOFTWARE_NOUN}\s+(?:reports?|shows?|returns?|lists?|detects?|finds?|sees?|has|have|built|compiled)\s*$",
-    re.IGNORECASE,
-)
-_SOFTWARE_IN_TEXT = re.compile(rf"\b{_SOFTWARE_NOUN}", re.IGNORECASE)
-_SOFTWARE_HEAD = re.compile(rf"\b{_SOFTWARE_NOUN}\s*$", re.IGNORECASE)
-_CPU_BUILD = re.compile(r"\b(?:built|compiled) for (?:the )?(?:host )?cpu\b", re.IGNORECASE)
-_DETECTION_CUE = re.compile(r"\b(?:detected|found)\b", re.IGNORECASE)
-_CAUSE_RELATION = r"because(?:\s+of)?|due\s+to|owing\s+to|since|as|after|following"
-_CAUSE_NOTE = re.compile(rf"\s*(?:{_CAUSE_RELATION})\b", re.IGNORECASE)
-_REPORT_CONSEQUENCE = re.compile(
-    rf"(?P<source>[^;.!?]+?)[,;]?\s+(?:so|therefore|thus|as a result),?\s+"
-    rf"(?:(?:{_REPORT_HOST}\s+)?(?:has|have)|there\s+(?:is|are))?\s*$",
-    re.IGNORECASE,
-)
-_REPORT_PREDICATE = re.compile(
-    r"\s+(?:(?:is|are|was|were)\s+)?(?:available|present|attached|installed|provisioned)\b", re.IGNORECASE
-)
-_REPORT_QUALIFIER = re.compile(
-    rf"(?:\s+(?:here\b|(?:on|in|at)\s+{_REPORT_HOST}\b))?"
-    r"\s*(?:\((?P<note>[^)]*)\)|(?:(?P<visibility>visible|recognized|detected|found)\s+)?"
-    rf"(?:(?P<relation>in|by|with|under|from)\s+|(?P<cause>(?:,\s*)?(?:{_CAUSE_RELATION})\s+|[:–—]\s*|-\s+))"
-    r"(?P<source>(?:[^,;.!?)]|\.(?=\w))+))",
-    re.IGNORECASE,
-)
-_REPORT_LOCATION = re.compile(r"\s+(?:here|on|in|at)\b", re.IGNORECASE)
-
-# A waiver requires physical absence. Keep visibility and software setup out of this grammar.
-_PHYSICAL_DEVICE = rf"(?:(?:local|physical|{_DEVICE_BRAND})\s+){{0,3}}{_DEVICE_NOUN}"
-_PHYSICAL_ABSENCE_CLAUSE = (
-    rf"(?:(?:{_DEVICE_HOST}\s+(?:(?:has|have)\s+no|lacks?|without)|host\s+has\s+no"
-    rf"|(?:there\s+(?:is|are)\s+)?no|missing|lacks?)\s+(?:an?\s+)?"
-    rf"(?P<device>{_PHYSICAL_DEVICE})(?:\s+(?:(?:is|are|was|were)\s+)?(?:attached|present)\b)?"
-    rf"|(?P<predicate_device>{_PHYSICAL_DEVICE})\s+(?:(?:is|are|was|were)\s+)?"
-    rf"(?:absent|missing|not\s+(?:present|attached))\b|{_SINGLE_GPU}){_ABSENCE_LOCATION}"
-)
-_HARDWARE_LABEL = "|".join(item.value for item in HardwareClass)
-_TEST_SCOPE = rf"(?:(?:{_HARDWARE_LABEL}|accelerator)\s+)?(?:tests?|checks?|kernels?|paths?|coverage)"
-_TEST_STATUS = r"\s+(?:(?:was|were)\s+)?(?:skipped|untested|not (?:run|tested|executed|exercised))"
-#: A permanent waiver requires the entire reason to describe the device and optionally its test consequence.
-_KNOWN_LIMIT_REASON = re.compile(
-    rf"\s*(?:(?:(?P<label>{_HARDWARE_LABEL})-absent|{_DEVICE_HOST}|{_TEST_SCOPE}(?:{_TEST_STATUS})?)\s*:\s*)?"
-    rf"{_PHYSICAL_ABSENCE_CLAUSE}(?:,\s+so\s+(?:the\s+)?{_TEST_SCOPE}"
-    rf"\s+(?:cannot|could not|did not)\s+(?:run|execute|start|be exercised))?"
-    rf"\.?(?:\s*\(known limit\))?\s*",
-    re.IGNORECASE,
-)
-# A summary may describe test coverage or evidence without adding an explanation for the absence.
-_NEUTRAL_LIMIT_SUMMARY = re.compile(
-    rf"\s*(?:{_TEST_SCOPE}{_TEST_STATUS}|evidence\s+(?:was\s+)?unavailable"
-    rf"|(?P<label>{_HARDWARE_LABEL})-absent\s+observed)\.?\s*",
-    re.IGNORECASE,
-)
 _LIMIT_PREFIX = re.compile(r"^known limit\s*:\s*", re.IGNORECASE)
 _REPRODUCIBILITY_PREFIX = re.compile(r"^not reproducible on this host\s*:\s*(?:requires\s+[^;]+;\s*)?", re.IGNORECASE)
 KNOWN_LIMIT_MARKER = re.compile(r"\s+\(known limit\)[.!?]?\s*$", re.IGNORECASE)
-_INVENTORY_NOTE = re.compile(
-    r"\s+\((?:confirmed by (?:the )?)?(?:(?:accelerator|device|gpu|hardware|host)\s+)?inventory"
-    r"(?:\s+(?:probe|check))?\)[.!?]?\s*$",
-    re.IGNORECASE,
-)
 #: A lock directory older than this many seconds belongs to a writer that died; registration removes it once.
 STALE_LOCK_SECONDS = 10 * 60
 
@@ -372,139 +262,14 @@ def provisioning_cause(text: object) -> bool:
 
 
 def hardware_observation(text: str, gap_id: str | None = None) -> str:
-    """Unwrap report labels and an inventory citation without dropping qualifiers on the device statement."""
+    """Unwrap confidence presentation while retaining the summary for display."""
     observation = _LIMIT_PREFIX.sub("", text.strip())
     if _REPRODUCIBILITY_PREFIX.match(observation):
         observation = _REPRODUCIBILITY_PREFIX.sub("", observation)
-        observation = _INVENTORY_NOTE.sub("", observation)
     heading, separator, reason = observation.partition(":")
     if gap_id and separator and heading.strip("` ").casefold() == gap_id:
         observation = reason.strip()
     return KNOWN_LIMIT_MARKER.sub("", observation)
-
-
-def device_absence(text: object) -> bool:
-    """Report whether text contains an independent assertion that an accelerator device is absent.
-
-    Examples:
-        >>> device_absence("This host has no NVIDIA GPU.")
-        True
-        >>> device_absence("torch 2.3.0+cpu installed, CUDA not available")
-        False
-        >>> device_absence("No GPU tests executed on this host.")
-        False
-        >>> device_absence("NVIDIA GPU not detected by the shipped runtime.")
-        False
-    """
-    return isinstance(text, str) and any(True for _ in _device_reports(text))
-
-
-def _device_reports(text: str) -> Iterator[tuple[str | None, bool]]:
-    """Yield each independent absence's named class and whether it gives a generic GPU count."""
-    for device in _REPORTED_DEVICE.finditer(text):
-        before = _ABSENCE_BEFORE.search(text, 0, device.start())
-        after = _ABSENCE_AFTER.match(text, device.end())
-        if (before is None) == (after is None):
-            continue
-        if _SOFTWARE_TAIL.match(text, device.end()) or _NON_DEVICE_TAIL.match(text, device.end()):
-            continue
-        start = before.start() if before else device.start()
-        capacity = _gpu_capacity(text, device, before, after)
-        if capacity is not None:
-            if capacity > 0 and not _software_scopes_report(text, start, capacity):
-                yield "multi-gpu", False
-            continue
-        if not before and _SUBSET_QUANTITY.search(text, 0, device.start()):
-            continue
-        end = after.end() if after else device.end()
-        if _requires_inventory_context(before, after) and not _DEVICE_CAPACITY.match(text, end):
-            continue
-        if _software_scopes_report(text, start, end):
-            continue
-        if device["noun"] is None and provisioning_cause(text) and not _REPORT_LOCATION.match(text, end):
-            continue
-        hardware = next((name for name, pattern in HARDWARE_PATTERNS if pattern.search(device[0])), None)
-        yield hardware, device[0].casefold() in {"gpu", "gpus"}
-
-
-def _requires_inventory_context(before: re.Match[str] | None, after: re.Match[str] | None) -> bool:
-    """Require an inventory assertion when a zero quantity could describe test utilization instead."""
-    return bool((before and before["zero"]) or (after and (after["zero"] or after["none"])))
-
-
-def _gpu_capacity(
-    text: str, device: re.Match[str], before: re.Match[str] | None, after: re.Match[str] | None
-) -> int | None:
-    """Return the end of a capacity assertion, zero for an unsupported count, or None for class absence."""
-    single = before and before["single"]
-    second = (before and before["second"]) or (after and _SECOND_GPU.search(text, 0, device.start()))
-    if not (single or second):
-        return None
-    if (device["noun"] or "").casefold() not in {"gpu", "gpus"} or (single and after):
-        return 0
-    if after:
-        return after.end()
-    capacity = _DEVICE_CAPACITY.match(text, device.end())
-    return capacity.end() if capacity else 0
-
-
-def _software_scopes_report(text: str, start: int, end: int) -> bool:
-    """Recognize software as the source of a device report or the qualifier immediately attached to it."""
-    if _SOFTWARE_REPORTER.search(text, 0, start):
-        return True
-    consequence = _REPORT_CONSEQUENCE.search(text, 0, start)
-    if consequence is not None and provisioning_cause(consequence["source"]):
-        return True
-    if predicate := _REPORT_PREDICATE.match(text, end):
-        end = predicate.end()
-    qualifier = _REPORT_QUALIFIER.match(text, end)
-    if qualifier is None:
-        return False
-    detection = _DETECTION_CUE.search(text, start, end) is not None
-    if note := qualifier["note"]:
-        if provisioning_cause(note) or (_CAUSE_NOTE.match(note) and _SOFTWARE_IN_TEXT.search(note)):
-            return True
-        return _SOFTWARE_IN_TEXT.search(note) is not None and (detection or _CPU_BUILD.search(note) is not None)
-    source = qualifier["source"] or ""
-    if qualifier["cause"]:
-        return provisioning_cause(source) or _SOFTWARE_IN_TEXT.search(source) is not None
-    if detection or qualifier["visibility"]:
-        return _SOFTWARE_IN_TEXT.search(source) is not None
-    # A cause can coexist with an independent absence. A reporting context must name software itself.
-    return qualifier["relation"] is not None and _SOFTWARE_HEAD.search(source) is not None
-
-
-def _device_classes(clause: re.Match[str]) -> tuple[str, ...]:
-    """Find classes named by the device noun, with a single GPU indicating a multi-GPU limit."""
-    device = clause["device"] or clause["predicate_device"]
-    if device is None:
-        return ("multi-gpu",)
-    return tuple(hardware for hardware, pattern in HARDWARE_PATTERNS if pattern.search(device))
-
-
-def absent_hardware_class(text: str) -> str | None:
-    """Classify a stated absence using a named device, a canonical label, or a generic device's test context."""
-    text = hardware_observation(text)
-    reports = tuple(_device_reports(text))
-    if not reports:
-        return None
-    if named := next((hardware for hardware, _ in reports if hardware is not None), None):
-        return named
-    heading, _, _ = text.partition(":")
-    label = heading.strip("` ").casefold()
-    if lookup_gap_id(label) == ("hardware-absent", "host"):
-        return label.removesuffix("-absent")
-    context = " ".join(
-        device[0] for device in _REPORTED_DEVICE.finditer(text) if not _SOFTWARE_TAIL.match(text, device.end())
-    )
-    # A generic count proves the host cannot run multi-GPU work without implying a vendor.
-    fallback = "multi-gpu" if any(generic_count for _, generic_count in reports) else None
-    return next((hardware for hardware, pattern in HARDWARE_PATTERNS if pattern.search(context)), fallback)
-
-
-def absent_device_clause(reason: object) -> re.Match[str] | None:
-    """Parse a device assertion whose entire reason is eligible for class checking."""
-    return _KNOWN_LIMIT_REASON.fullmatch(hardware_observation(reason)) if isinstance(reason, str) else None
 
 
 def repo_key(repo: object) -> str | None:
@@ -550,6 +315,8 @@ def lookup_gap_id(value: str) -> tuple[str, str] | None:
 _REQUIRED = frozenset({"schema", "schema_version", "id", "class", "summary", "owner", "closable_by", "evidence"})
 _REQUIRED |= frozenset({"subject", "run"})
 _OPTIONAL = frozenset({"carried_from", "deduction", "status", "known_limit", "hardware_class", "reason", "host_class"})
+_ABSENCE_KEYS = frozenset({"resource_class", "requested_count", "found_count", "probe_kind", "cause_class"})
+PHYSICAL_ABSENCE = "physical-absence"
 _SUBJECT_KEYS = frozenset({"repo", "pr", "head", "ref"})
 _RUN_KEYS = frozenset({"run_id", "kind", "harness", "plugin", "plugin_version", "route"})
 _LIMIT_KEYS = frozenset({"id", "class", "hardware_class", "reason", "host_class"})
@@ -607,6 +374,11 @@ class Ledger:
     path: Path
     records: list[dict[str, Any]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    line_numbers: list[int] = field(default_factory=list)
+
+    def locations(self) -> list[str]:
+        """Return each parsed record's original file and physical line."""
+        return [f"{self.path}:{line}" for line in self.line_numbers]
 
 
 def _one_line_text(value: object, name: str) -> list[str]:
@@ -764,6 +536,8 @@ def _class_errors(record: dict[str, Any]) -> list[str]:
             errors.append("hardware gaps require host_class with os and architecture")
     elif "hardware_class" in record or "reason" in record:
         errors.append("hardware_class and reason belong to the hardware-absent class only")
+    if not hardware and "absence" in record:
+        errors.append("absence belongs to the hardware-absent class only")
     if not hardware and "host_class" in record:
         errors.append("host_class belongs to the hardware-absent class only")
     known = record.get("known_limit", False)
@@ -787,7 +561,7 @@ def record_errors(record: object, *, historical: bool = False) -> list[str]:
         Human-readable error messages, one per violated rule.
 
     Examples:
-        >>> good = {"schema": "gap-ledger", "schema_version": 1, "id": "opencv-absent",
+        >>> good = {"schema": "gap-ledger", "schema_version": 2, "id": "opencv-absent",
         ...         "class": "environment-provisionable", "summary": "cv2 not importable",
         ...         "owner": "workflow", "closable_by": "provision opencv-python in an ephemeral env",
         ...         "evidence": "checks/tests.stderr.txt",
@@ -797,16 +571,19 @@ def record_errors(record: object, *, historical: bool = False) -> list[str]:
         >>> record_errors(good)
         []
         >>> record_errors({**good, "schema_version": 99})
-        ['schema_version 99 is not supported (expected 1)']
+        ['schema_version 99 is not supported (expected 2)']
     """
     if not isinstance(record, dict):
         return ["record must be a JSON object"]
     if record.get("schema") != SCHEMA:
         return [f"schema must be {SCHEMA!r}"]
     version = record.get("schema_version")
-    if type(version) is not int or version != SCHEMA_VERSION:
+    if type(version) is not int or (
+        version != SCHEMA_VERSION and not (historical and version == HISTORICAL_SCHEMA_VERSION)
+    ):
         return [f"schema_version {version} is not supported (expected {SCHEMA_VERSION})"]
-    errors = [f"unknown key {key!r}" for key in sorted(set(record) - _REQUIRED - _OPTIONAL)]
+    optional = _OPTIONAL | {"absence"} if version == SCHEMA_VERSION else _OPTIONAL
+    errors = [f"unknown key {key!r}" for key in sorted(set(record) - _REQUIRED - optional)]
     errors += [f"{key} is required" for key in sorted(_REQUIRED - set(record))]
     errors += _slug(record.get("id"), "id")
     errors += _enum_value(record.get("class"), GapClass, "class")
@@ -828,23 +605,48 @@ def record_errors(record: object, *, historical: bool = False) -> list[str]:
     if carried is not None and (not isinstance(carried, str) or not _RUN_ID.match(carried)):
         errors.append(f"carried_from must be null or an earlier run_id: got {carried!r}")
     errors += _class_errors(record)
-    if not historical and not errors:
-        errors += _hardware_evidence_errors(record)
+    if version == SCHEMA_VERSION and not errors:
+        errors += _hardware_evidence_errors(record, historical=historical)
     return errors
 
 
-def _hardware_evidence_errors(record: dict[str, Any]) -> list[str]:
-    """Require current open hardware events to state an independent absence of the claimed class."""
-    if record.get("class") != GapClass.HARDWARE_ABSENT.value or record.get("status") == Status.CLOSED.value:
+def _hardware_evidence_errors(record: dict[str, Any], *, historical: bool = False) -> list[str]:
+    """Require structured evidence for open hardware events and check any evidence retained at closure."""
+    if record.get("class") != GapClass.HARDWARE_ABSENT.value:
         return []
-    label = record["id"]
-    hardware = record["hardware_class"]
-    if absent_hardware_class(f"{label}: {record['reason']}") != hardware:
-        return ["reason must state a device absence matching hardware_class, independent of software provisioning"]
-    summary = record["summary"]
-    if provisioning_cause(summary) and absent_hardware_class(f"{label}: {summary}") != hardware:
-        return ["summary names a software provisioning cause for the gap"]
-    return []
+    if record.get("status") == Status.CLOSED.value and "absence" not in record:
+        return []
+    observation = record.get("absence")
+    errors = absence_errors(observation, historical=historical)
+    if not errors and observation["resource_class"] != record.get("hardware_class"):
+        errors.append("absence.resource_class must match hardware_class")
+    return errors
+
+
+def absence_errors(observation: object, *, historical: bool = False) -> list[str]:
+    """Validate a physical inventory shortfall, with old SMI kinds allowed only when reading stored events."""
+    if not isinstance(observation, dict) or set(observation) != _ABSENCE_KEYS:
+        return [
+            "absence must be an object with resource_class, requested_count, found_count, probe_kind and cause_class"
+        ]
+    resource = observation["resource_class"]
+    requested = observation["requested_count"]
+    found = observation["found_count"]
+    errors = _enum_value(resource, HardwareClass, "absence.resource_class")
+    if not errors:
+        kinds = HARDWARE_PROBE_KINDS[resource]
+        if historical:
+            kinds += _HISTORICAL_SMI_PROBE_KINDS.get(resource, ())
+        if observation["probe_kind"] not in kinds:
+            errors.append(f"absence.probe_kind for {resource} must be one of: {', '.join(kinds)}")
+    if observation["cause_class"] != PHYSICAL_ABSENCE:
+        errors.append("absence.cause_class must be physical-absence")
+    minimum = 2 if resource == HardwareClass.MULTI_GPU else 1
+    if type(requested) is not int or requested < minimum:
+        errors.append(f"absence.requested_count must be an integer of at least {minimum}")
+    if type(found) is not int or not 0 <= found < minimum:
+        errors.append(f"absence.found_count must be an integer from 0 to {minimum - 1} to establish class absence")
+    return errors
 
 
 def _read_bytes(path: Path) -> bytes:
@@ -863,6 +665,31 @@ def _read_bytes(path: Path) -> bytes:
         raise LedgerError(f"cannot read {path}: {error}") from error
 
 
+class _JSONContentError(ValueError):
+    """The JSON parser accepted content that cannot be used unambiguously."""
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate keys at every level of a JSON document."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise _JSONContentError(f"duplicate JSON key {key!a}")
+        result[key] = value
+    return result
+
+
+def _decode_json(text: str) -> Any:
+    """Decode JSON with unique keys and text that can be emitted as UTF-8."""
+    value = json.loads(text, object_pairs_hook=_unique_json_object)
+    if "\\u" in text:
+        try:
+            json.dumps(value, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise _JSONContentError("unpaired Unicode surrogate") from error
+    return value
+
+
 def parse_lines(
     path: Path,
     data: bytes,
@@ -876,7 +703,7 @@ def parse_lines(
     Args:
         path: File the bytes came from, for messages.
         data: Raw file content.
-        first_line: Line number of the first line, so staged records continue the ledger's numbering.
+        first_line: Physical line number corresponding to the first line of the supplied file data.
         transform: Optional emitter normalization of staged JSON objects, in memory.
         historical: Preserve structural reading of events already accepted by earlier versions.
 
@@ -893,12 +720,14 @@ def parse_lines(
     except UnicodeDecodeError:
         ledger.errors.append(f"{path}: not UTF-8")
         return ledger
-    for offset, line in enumerate(text.splitlines()):
+    for number, line in enumerate(text.split("\n"), start=first_line):
         if not line.strip():
             continue
-        number = first_line + offset
         try:
-            record = json.loads(line)
+            record = _decode_json(line)
+        except _JSONContentError as error:
+            ledger.errors.append(f"{path}:{number}: {error}")
+            continue
         except (ValueError, RecursionError):
             ledger.errors.append(f"{path}:{number}: not valid JSON")
             continue
@@ -907,10 +736,11 @@ def parse_lines(
         ledger.errors += [f"{path}:{number}: {error}" for error in record_errors(record, historical=historical)]
         if isinstance(record, dict):
             ledger.records.append(record)
+            ledger.line_numbers.append(number)
     return ledger
 
 
-def consistency_errors(records: list[dict[str, Any]]) -> list[str]:
+def consistency_errors(records: list[dict[str, Any]], locations: list[str] | None = None) -> list[str]:
     """Return errors when records of one ledger disagree on run or subject, or carry a gap from their own run.
 
     Examples:
@@ -921,13 +751,14 @@ def consistency_errors(records: list[dict[str, Any]]) -> list[str]:
         return []
     errors: list[str] = []
     run, subject = records[0].get("run"), records[0].get("subject")
-    for index, record in enumerate(records[1:], start=2):
+    labels = locations if locations is not None else [f"record {i}" for i in range(1, len(records) + 1)]
+    for label, record in zip(labels[1:], records[1:]):
         if record.get("run") != run or record.get("subject") != subject:
-            errors.append(f"record {index}: run or subject differs from record 1; one ledger holds one run")
-    for index, record in enumerate(records, start=1):
+            errors.append(f"{label}: run or subject differs from {labels[0]}; one ledger holds one run")
+    for label, record in zip(labels, records):
         own = record.get("run", {}).get("run_id") if isinstance(record.get("run"), dict) else None
         if record.get("carried_from") is not None and record.get("carried_from") == own:
-            errors.append(f"record {index}: carried_from names the record's own run")
+            errors.append(f"{label}: carried_from names the record's own run")
     return errors
 
 
@@ -939,7 +770,9 @@ def _read_json(path: Path) -> object:
         LedgerInvalidError: The content is not UTF-8 JSON.
     """
     try:
-        return json.loads(_read_bytes(path).decode("utf-8"))
+        return _decode_json(_read_bytes(path).decode("utf-8"))
+    except _JSONContentError as error:
+        raise LedgerInvalidError(f"{path}: {error}") from error
     except (ValueError, RecursionError) as error:
         raise LedgerInvalidError(f"{path}: not valid JSON") from error
 
@@ -953,7 +786,7 @@ def load_ledger(path: Path) -> Ledger:
     if not path.exists() and not path.is_symlink():
         return Ledger(path)
     ledger = parse_lines(path, _read_bytes(path), historical=True)
-    ledger.errors += [f"{path}: {error}" for error in consistency_errors(ledger.records)]
+    ledger.errors += consistency_errors(ledger.records, ledger.locations())
     return ledger
 
 
@@ -1060,46 +893,27 @@ def _limit_errors(item: object) -> list[str]:
     if item.get("id") != f"{item.get('hardware_class')}-absent":
         errors.append("id must match hardware_class")
     reason = item.get("reason")
-    reason_errors = _one_line_text(reason, "reason")
-    if not reason_errors and not _known_limit_reason(reason, item.get("hardware_class")):
-        reason_errors.append("reason must directly state a device absence matching hardware_class")
-    return errors + reason_errors
-
-
-def _known_limit_reason(reason: object, hardware_class: object) -> bool:
-    """Require the whole reason to name exactly the absent hardware class."""
-    if not isinstance(reason, str):
-        return False
-    clause = absent_device_clause(hardware_observation(reason, f"{hardware_class}-absent"))
-    if clause is None or _device_classes(clause) != (hardware_class,):
-        return False
-    return clause["label"] is None or clause["label"].casefold() == hardware_class
-
-
-def _known_limit_observation(record: dict[str, Any]) -> bool:
-    """Use the exact reason as evidence and refuse a summary that qualifies the observation."""
-    hardware = record.get("hardware_class")
-    if not _known_limit_reason(record.get("reason"), hardware):
-        return False
-    if "summary" not in record:  # Consolidation checks a projected observation containing only the reason.
-        return True
-    summary = record["summary"]
-    if not isinstance(summary, str):
-        return False
-    neutral = _NEUTRAL_LIMIT_SUMMARY.fullmatch(summary)
-    if neutral is not None:
-        return neutral["label"] is None or neutral["label"].casefold() == hardware
-    return _known_limit_reason(summary, hardware)
+    if provisioning_cause(reason):
+        errors.append("reason must describe physical absence without a provisioning cause")
+    return errors + _one_line_text(reason, "reason")
 
 
 def matching_limit(record: dict[str, Any], limits: Iterable[KnownLimit]) -> KnownLimit | None:
-    """Find a limit whose ID, hardware class and observed host all match the record.
+    """Match structured evidence to a listed ID, resource class and host.
 
-    The caller selects the limits of the record's repository. Both the observed and listed reasons must qualify so
-    replacing one with the other preserves the match. The summary retains any additional provisioning evidence.
+    Historical claims can look up an already listed reason by exact equality.
     """
     host = _host_class(record.get("host_class"))
-    if host is None or not _known_limit_observation(record):
+    if host is None or _provisionable_observation(record):
+        return None
+    version = record.get("schema_version")
+    historical_claim = version == HISTORICAL_SCHEMA_VERSION and record.get("known_limit") is True
+    if not historical_claim and (
+        version != SCHEMA_VERSION
+        or record.get("class") != GapClass.HARDWARE_ABSENT.value
+        or "absence" not in record
+        or _hardware_evidence_errors(record)
+    ):
         return None
     return next(
         (
@@ -1108,7 +922,9 @@ def matching_limit(record: dict[str, Any], limits: Iterable[KnownLimit]) -> Know
             if item.host_class == host
             and item.id == record.get("id")
             and item.hardware_class == record.get("hardware_class")
-            and _known_limit_reason(item.reason, item.hardware_class)
+            and (not historical_claim or record.get("reason") == item.reason)
+            and not _one_line_text(item.reason, "reason")
+            and not provisioning_cause(item.reason)
         ),
         None,
     )
@@ -1122,28 +938,42 @@ def apply_known_limit(record: dict[str, Any], limits: Iterable[KnownLimit]) -> d
     return {**record, "reason": listed.reason, "known_limit": True, "deduction": None}
 
 
+def _provisionable_observation(record: dict[str, Any]) -> bool:
+    """Veto durable waivers when the observation describes an environment or build cause."""
+    return provisioning_cause(record.get("summary")) or provisioning_cause(record.get("reason"))
+
+
+def _registration_candidate(record: dict[str, Any], host: dict[str, str], repo: str) -> bool:
+    """Admit only fresh, open, untreated observations that can substantiate a waiver."""
+    return (
+        record.get("class") == GapClass.HARDWARE_ABSENT.value
+        and record.get("status") != Status.CLOSED.value
+        and record.get("known_limit") is not True
+        and record.get("carried_from") is None
+        and record.get("host_class") == host
+        and not record_errors(record)
+        and repo_key(record["subject"]["repo"]) == repo_key(repo)
+        and not _provisionable_observation(record)
+    )
+
+
 def register_known_limits(path: Path, repo: str, records: Iterable[dict[str, Any]]) -> tuple[list[str], str | None]:
     """Register open hardware observations for the current host, returning added IDs and any best-effort error.
 
-    Only a schema-valid, open ``hardware-absent`` record of this repository observed on the current host qualifies,
-    whose exact reason states an absent device and whose observation is free of provisioning causes. Writers are
-    serialized by a lock directory beside the file. A lock older than ``STALE_LOCK_SECONDS`` belongs to a writer that
-    died between taking and releasing it; it is removed once and the lock is taken again, so a crash never blocks
-    registration for good. Two recoverers that both judge the same lock stale can still race on its removal; the
-    registry itself is replaced atomically, so the worst outcome is one registration overwriting another's concurrent
-    addition, which the next observation registers again.
+    Only the latest schema-valid, open, first-hand hardware observation of this repository on the current host
+    qualifies. Callers invoke registration only on explicit opt-in. Writers are serialized by a lock directory beside
+    the file. A lock older than ``STALE_LOCK_SECONDS`` belongs to a writer that died between taking and releasing it; it
+    is removed once and the lock is taken again, so a crash never blocks registration for good. Two recoverers that both
+    judge the same lock stale can still race on its removal; the registry itself is replaced atomically, so the worst
+    outcome is one registration overwriting another's concurrent addition, which a later explicit registration can
+    restore.
     """
     host = current_host_class()
     fields = host_class_fields(host)
     candidates = {
         record["id"]: {key: record[key] for key in ("id", "class", "hardware_class", "reason", "host_class")}
-        for record in records
-        if record.get("class") == GapClass.HARDWARE_ABSENT.value
-        and record.get("status") != Status.CLOSED.value
-        and record.get("host_class") == fields
-        and repo_key((record.get("subject") or {}).get("repo")) == repo_key(repo)
-        and _known_limit_observation(record)
-        and not record_errors(record)
+        for record in latest_by_id(row for row in records if isinstance(row.get("id"), str)).values()
+        if _registration_candidate(record, fields, repo)
     }
     if not candidates:
         return [], None
@@ -1225,7 +1055,10 @@ def _register_limits_locked(
 
 
 def known_limit_errors(
-    records: list[dict[str, Any]], repo: str, limits: dict[str, KnownLimit] | Iterable[KnownLimit]
+    records: list[dict[str, Any]],
+    repo: str,
+    limits: dict[str, KnownLimit] | Iterable[KnownLimit],
+    locations: list[str] | None = None,
 ) -> list[str]:
     """Return errors where a record disagrees with the repository's known limits.
 
@@ -1235,7 +1068,8 @@ def known_limit_errors(
     Examples:
         >>> host = ("linux", "x86_64")
         >>> limits = {"cuda-absent": KnownLimit("cuda-absent", "cuda", "no NVIDIA GPU", host)}
-        >>> errors = known_limit_errors([{"id": "cuda-absent", "subject": {"repo": "octo/demo"}, "deduction": 0.05,
+        >>> errors = known_limit_errors([{"id": "cuda-absent", "schema_version": 1,
+        ...     "subject": {"repo": "octo/demo"}, "deduction": 0.05,
         ...     "known_limit": True, "hardware_class": "cuda", "reason": "no NVIDIA GPU",
         ...     "host_class": host_class_fields(host)}], "octo/demo", limits)
         >>> errors[0].endswith("never deducted again")
@@ -1247,18 +1081,17 @@ def known_limit_errors(
         if record.get("known_limit") is not True:
             continue
         subject = record.get("subject") if isinstance(record.get("subject"), dict) else {}
+        label = f"record {index}" if locations is None else locations[index - 1]
         gap_id = record.get("id")
         listed = matching_limit(record, entries) if repo_key(subject.get("repo")) == repo_key(repo) else None
         if listed is None:
-            errors.append(f"record {index}: known_limit {gap_id} is not listed in the known-limits file")
+            errors.append(f"{label}: known_limit {gap_id} is not listed in the known-limits file")
             continue
         if record.get("deduction") not in (None, 0):
             errors.append(
-                f"record {index}: listed known limit {gap_id} carries a deduction; "
+                f"{label}: listed known limit {gap_id} carries a deduction; "
                 "a known limit is shown once, never deducted again"
             )
-        if record.get("reason") != listed.reason:
-            errors.append(f"record {index}: {gap_id} reason differs from the known-limits file")
     return errors
 
 
@@ -1270,12 +1103,15 @@ def staged_files(ledger: Path) -> list[Path]:
         []
     """
     single = ledger.with_name(f"{ledger.name}.rec")
-    parallel = sorted(Path(match) for match in glob.glob(str(ledger.parent / f"{glob.escape(ledger.name)}.*.rec")))
+    parallel = sorted(ledger.parent.glob(f"{glob.escape(ledger.name)}.*.rec"))
     return [path for path in [single, *parallel] if path.exists() or path.is_symlink()]
 
 
 def _with_limits(
-    errors: list[str], records: list[dict[str, Any]], known: tuple[str, Iterable[KnownLimit]] | None
+    errors: list[str],
+    records: list[dict[str, Any]],
+    known: tuple[str, Iterable[KnownLimit]] | None,
+    locations: list[str] | None = None,
 ) -> list[str]:
     """Add known-limit cross-check errors; without a known-limits file every ``known_limit`` claim is refused.
 
@@ -1283,24 +1119,25 @@ def _with_limits(
     is never accepted on the record's own word.
     """
     if known is None:
+        labels = locations if locations is not None else [f"record {i}" for i in range(1, len(records) + 1)]
         return errors + [
-            f"record {index}: known_limit {record.get('id')} cannot be verified without --known-limits"
-            for index, record in enumerate(records, start=1)
+            f"{label}: known_limit {record.get('id')} cannot be verified without --known-limits"
+            for label, record in zip(labels, records)
             if record.get("known_limit") is True
         ]
     repo, limits = known
-    return errors + known_limit_errors(records, repo, limits)
+    return errors + known_limit_errors(records, repo, limits, locations)
 
 
 def _append_lines(ledger: Path, records: list[dict[str, Any]]) -> None:
     """Append records as one sorted-key JSON line each, first closing a final line left without a newline."""
-    unterminated = False
-    if ledger.exists():
-        data = _read_bytes(ledger)
-        unterminated = bool(data) and not data.endswith(b"\n")
-    payload = "".join(json.dumps(record, sort_keys=True) + "\n" for record in records)
-    with ledger.open("a", encoding="utf-8", newline="\n") as handle:
-        handle.write(("\n" if unterminated else "") + payload)
+    data = _read_bytes(ledger) if ledger.exists() else b""
+    separator = b"\n" if data and not data.endswith(b"\n") else b""
+    payload = separator + "".join(json.dumps(record, sort_keys=True) + "\n" for record in records).encode("utf-8")
+    if len(data) + len(payload) > MAX_FILE_BYTES:
+        raise LedgerInvalidError(f"append would make {ledger} larger than {MAX_FILE_BYTES} bytes")
+    with ledger.open("ab") as handle:
+        handle.write(payload)
 
 
 def append_staged(
@@ -1332,19 +1169,23 @@ def append_staged(
         return 0, [f"nothing staged: write records to {ledger.name}.rec first"]
     errors = list(current.errors)
     new_records: list[dict[str, Any]] = []
-    next_line = len(current.records) + 1
+    locations: list[str] = []
     for path in staged:
-        parsed = parse_lines(path, _read_bytes(path), first_line=next_line, transform=transform)
+        parsed = parse_lines(path, _read_bytes(path), transform=transform)
         errors += parsed.errors
         new_records += parsed.records
-        next_line += len(parsed.records)
+        locations += parsed.locations()
     extended = current.records + new_records
     if known_limits is None and limits_file is not None:
         known_limits = read_known_limits(limits_file)
-    errors = _with_limits(errors + consistency_errors(extended), new_records, known_limits)
+    errors += consistency_errors(extended, current.locations() + locations)
+    errors = _with_limits(errors, new_records, known_limits, locations)
     if errors:
         return 0, errors
-    _append_lines(ledger, new_records)
+    try:
+        _append_lines(ledger, new_records)
+    except LedgerInvalidError as error:
+        return 0, [str(error)]
     for path in staged:
         path.unlink()
     return len(new_records), []
@@ -1355,6 +1196,17 @@ def identity_errors(identity: object) -> list[str]:
     if not isinstance(identity, dict) or set(identity) != {"subject", "run"}:
         return ["identity must be an object with exactly the keys subject and run"]
     return _subject_errors(identity["subject"]) + _run_errors(identity["run"])
+
+
+def read_identity(path: Path) -> dict[str, Any]:
+    """Read a frozen run identity using the same JSON and validity rules as the ledger."""
+    identity = _read_json(path)
+    if not isinstance(identity, dict):
+        raise LedgerInvalidError(f"{path}: identity must be a JSON object")
+    errors = identity_errors(identity)
+    if errors:
+        raise LedgerInvalidError(f"{path}: {errors[0]}")
+    return identity
 
 
 def carry_ineligible(prior: dict[str, Any], identity: dict[str, Any]) -> str | None:
@@ -1386,10 +1238,10 @@ def carry_ineligible(prior: dict[str, Any], identity: dict[str, Any]) -> str | N
 
 
 def _carried_limits(records: list[dict[str, Any]], limits: tuple[KnownLimit, ...] | None) -> list[dict[str, Any]]:
-    """Re-derive the known-limit flag of carried records from the current registry, never from the prior run.
+    """Recheck carried waivers while preserving the previous report's deductions.
 
     ``limits`` is the new run's repository registry, or ``None`` when no registry of that repository applies. A
-    record the registry lists becomes a known limit without a deduction. A record the prior run flagged that the
+    record the prior run flagged that the
     registry no longer lists (no file, a file of another repository, or a deleted entry) is not carried: a known
     limit stores no deduction, so its share cannot be restored here, and the new run records the gap fresh with its
     own deduction.
@@ -1401,12 +1253,13 @@ def _carried_limits(records: list[dict[str, Any]], limits: tuple[KnownLimit, ...
     """
     carried = []
     for record in records:
-        claimed = record.get("known_limit") is True
+        if record.get("known_limit") is not True:
+            carried.append(record)
+            continue
         base = {key: value for key, value in record.items() if key != "known_limit"}
         current = apply_known_limit(base, limits) if limits is not None else base
-        if claimed and current.get("known_limit") is not True:
-            continue
-        carried.append(current)
+        if current.get("known_limit") is True:
+            carried.append(current)
     return carried
 
 
@@ -1444,10 +1297,23 @@ def carry_forward(
     if reason is not None:
         raise CarryIneligibleError(reason)
     carried = [
-        {**record, "run": identity["run"], "subject": identity["subject"], "carried_from": record["run"]["run_id"]}
+        {
+            **record,
+            "schema_version": SCHEMA_VERSION,
+            "run": identity["run"],
+            "subject": identity["subject"],
+            "carried_from": record["run"]["run_id"],
+        }
         for record in latest_by_id(prior.records).values()
         if record.get("status", Status.OPEN.value) == Status.OPEN.value
-        and (record["class"] != "hardware-absent" or _host_class(record.get("host_class")) == current_host_class())
+        and (
+            record["class"] != GapClass.HARDWARE_ABSENT.value
+            or (
+                record["schema_version"] == SCHEMA_VERSION
+                and _host_class(record.get("host_class")) == current_host_class()
+                and not _hardware_evidence_errors(record)
+            )
+        )
     ]
     if known_limits is None and limits_file is not None:
         known_limits = read_known_limits(limits_file)
@@ -1473,13 +1339,16 @@ def schema_description() -> dict[str, Any]:
 
     Examples:
         >>> schema_description()["schema_version"]
-        1
+        2
     """
     return {
         "schema": SCHEMA,
         "schema_version": SCHEMA_VERSION,
         "required": sorted(_REQUIRED),
-        "optional": sorted(_OPTIONAL),
+        "optional": sorted(_OPTIONAL | {"absence"}),
+        "absence": sorted(_ABSENCE_KEYS),
+        "absence.cause_class": [PHYSICAL_ABSENCE],
+        "absence.probe_kind": {resource.value: list(kinds) for resource, kinds in HARDWARE_PROBE_KINDS.items()},
         "subject": sorted(_SUBJECT_KEYS),
         "run": sorted(_RUN_KEYS),
         "class": [member.value for member in GapClass],
@@ -1527,6 +1396,24 @@ def _report(errors: list[str], ok_line: str) -> int:
     return EXIT_OK
 
 
+def _validate(ledger: Ledger, known: tuple[str, Iterable[KnownLimit]] | None) -> int:
+    """Verify latest open waivers using their original ledger locations."""
+    locations = {id(record): location for record, location in zip(ledger.records, ledger.locations())}
+    latest = latest_by_id(record for record in ledger.records if isinstance(record.get("id"), str))
+    opened = [record for record in latest.values() if record.get("status") != Status.CLOSED.value]
+    errors = _with_limits(ledger.errors, opened, known, [locations[id(record)] for record in opened])
+    return _report(errors, f"OK: {len(ledger.records)} record(s) in {ledger.path}")
+
+
+def _check_file(args: argparse.Namespace) -> int:
+    """Validate either a registry or a ledger and its live waiver claims."""
+    if args.command == "limits":
+        repo, limits = load_known_limits(args.file)
+        return _report([], f"OK: {len(limits)} known limit(s) for {repo}")
+    known = read_known_limits(args.known_limits) if args.known_limits is not None else None
+    return _validate(load_ledger(args.ledger), known)
+
+
 def _run(args: argparse.Namespace) -> int:
     """Dispatch one subcommand; ``LedgerError`` propagates to ``main``."""
     if args.command == "schema":
@@ -1538,20 +1425,12 @@ def _run(args: argparse.Namespace) -> int:
             return _report([f"unlisted gap id: {args.id}"], "")
         print(json.dumps({"id": args.id, "class": classification[0], "owner": classification[1]}))
         return EXIT_OK
-    if args.command == "limits":
-        repo, limits = load_known_limits(args.file)
-        return _report([], f"OK: {len(limits)} known limit(s) for {repo}")
-    if args.command == "validate":
-        ledger = load_ledger(args.ledger)
-        known = read_known_limits(args.known_limits) if args.known_limits is not None else None
-        errors = _with_limits(ledger.errors, ledger.records, known)
-        return _report(errors, f"OK: {len(ledger.records)} record(s) in {args.ledger}")
+    if args.command in {"limits", "validate"}:
+        return _check_file(args)
     if args.command == "append":
         appended, errors = append_staged(args.ledger, args.known_limits)
         return _report(errors, f"appended {appended} record(s) to {args.ledger}")
-    identity = _read_json(args.identity)
-    if not isinstance(identity, dict):
-        raise LedgerInvalidError(f"{args.identity}: identity must be a JSON object")
+    identity = read_identity(args.identity)
     appended = carry_forward(args.prior, identity, args.ledger, args.known_limits)
     return _report([], f"carried {appended} record(s) into {args.ledger}")
 
@@ -1576,4 +1455,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors=sys.stdout.errors, newline="\n")
     sys.exit(main())

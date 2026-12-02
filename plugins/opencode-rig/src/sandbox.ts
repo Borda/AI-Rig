@@ -10,13 +10,26 @@
 
 import { spawn, spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { closeSync, cpSync, lstatSync, mkdirSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs"
+import { closeSync, cpSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, isAbsolute, join, resolve } from "node:path"
 import { redact } from "./journal.ts"
+import { resolveHead } from "./trust.ts"
 import { ensureDir } from "./util/fsx.ts"
 
 export type SandboxRuntime = "docker" | "podman"
+
+/**
+ * The identity of an authorized worktree: its HEAD commit and the device and
+ * inode of its directory. A different directory at the same path, or the same
+ * directory moved to another commit, no longer matches.
+ */
+export interface SourceIdentity {
+  /** HEAD at authorization; required for a review worktree. */
+  readonly commit?: string
+  readonly device: string
+  readonly inode: string
+}
 
 export interface SandboxRequest {
   readonly worktree: string
@@ -25,6 +38,38 @@ export interface SandboxRequest {
   readonly timeoutMs: number
   readonly network?: boolean
   readonly logDirectory: string
+  /** Identity recorded when the copy was authorized; checked again around the copy. */
+  readonly source?: SourceIdentity
+  /** Use the commit snapshot for a target authorized as a review worktree. */
+  readonly review?: boolean
+}
+
+/**
+ * Git timeout for the sandbox identity check. It runs off the permission hook's
+ * path, so it can wait for a slow `git` (a cold Windows start, a busy disk); a
+ * timeout still reads as no commit and fails closed against the recorded one.
+ */
+const SOURCE_HEAD_TIMEOUT_MS = 10_000
+
+/** Record the identity of a worktree directory as it is now. */
+export function sourceIdentity(worktree: string): SourceIdentity {
+  // Bigint statistics: a Windows file index can exceed Number precision.
+  const stats = lstatSync(worktree, { bigint: true })
+  if (!stats.isDirectory()) throw new SandboxError("copy source must be a real directory")
+  const commit = resolveHead(worktree, SOURCE_HEAD_TIMEOUT_MS)
+  return { ...(commit ? { commit } : {}), device: String(stats.dev), inode: String(stats.ino) }
+}
+
+/** Refuse a copy whose source is no longer the directory and commit that were authorized. */
+function assertAuthorizedSource(worktree: string, expected: SourceIdentity): void {
+  let current: SourceIdentity
+  try {
+    current = sourceIdentity(worktree)
+  } catch {
+    throw new SandboxError("worktree changed after authorization; authorize the current worktree again")
+  }
+  if (current.commit !== expected.commit || current.device !== expected.device || current.inode !== expected.inode)
+    throw new SandboxError("worktree changed after authorization; authorize the current worktree again")
 }
 
 export type SandboxDisposition =
@@ -42,6 +87,8 @@ export interface SandboxOutcome {
   readonly image: string
   readonly image_digest?: string
   readonly worktree: string
+  /** The commit authorized for the copy, when the worktree had one. */
+  readonly commit?: string
   readonly argv: readonly string[]
   readonly network: "none" | "bridge"
   readonly status: "passed" | "failed" | "unavailable"
@@ -144,22 +191,66 @@ export function copyWorktree(worktree: string, destination: string): string {
   cpSync(worktree, destination, {
     recursive: true,
     dereference: false,
-    // Never copy Git metadata or credential-shaped files into the container.
-    filter: (source) => {
-      const name = basename(source)
-      if (name === ".git" || name === ".ssh" || name === ".aws" || name === ".npmrc" || name === ".pypirc") return false
-      if (
-        /^\.env(?:$|\.)/.test(name) ||
-        /\.(?:pem|key)$/i.test(name) ||
-        /credential/i.test(name) ||
-        /^id_(?:rsa|ed25519|ecdsa|dsa)/.test(name)
-      )
-        return false
-      return true
-    },
+    verbatimSymlinks: true,
+    filter: (source) => includeSandboxEntry(basename(source)),
   })
   if (!lstatSync(destination).isDirectory()) throw new SandboxError("copy destination must be a real directory")
   return destination
+}
+
+/** Keep Git metadata and credential-shaped files out of the container mount. */
+function includeSandboxEntry(name: string): boolean {
+  return (
+    ![".git", ".ssh", ".aws", ".npmrc", ".pypirc"].includes(name) &&
+    !/^\.env(?:$|\.)/.test(name) &&
+    !/\.(?:pem|key)$/i.test(name) &&
+    !/credential/i.test(name) &&
+    !/^id_(?:rsa|ed25519|ecdsa|dsa)/.test(name)
+  )
+}
+
+/** Filter an extracted tree without following its symlinks. */
+function filterSandboxTree(directory: string): void {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name)
+    if (!includeSandboxEntry(entry.name)) rmSync(path, { recursive: true })
+    else if (entry.isDirectory()) filterSandboxTree(path)
+  }
+}
+
+/** Materialize the approved Git tree without reading mutable checkout files. */
+function archiveReviewCommit(worktree: string, commit: string, sandboxRoot: string, destination: string): void {
+  const archive = join(sandboxRoot, "source.tar")
+  const exported = spawnSync(
+    "git",
+    [
+      "--no-replace-objects",
+      // The mount is a Linux container: user line-ending settings must not rewrite the committed bytes.
+      "-c",
+      "core.autocrlf=false",
+      "-c",
+      "core.eol=lf",
+      "-C",
+      worktree,
+      "archive",
+      "--format=tar",
+      `--output=${archive}`,
+      commit,
+      "--",
+    ],
+    { timeout: 60_000, stdio: "ignore" },
+  )
+  if (exported.error || exported.status !== 0) throw new SandboxError("could not archive the authorized review commit")
+
+  mkdirSync(destination)
+  // GNU tar can read a drive-letter colon in an archive filename as a remote-host separator.
+  const extracted = spawnSync("tar", ["-xf", basename(archive), "-C", basename(destination)], {
+    cwd: sandboxRoot,
+    timeout: 60_000,
+    stdio: "ignore",
+  })
+  if (extracted.error || extracted.status !== 0) throw new SandboxError("could not extract the review archive with tar")
+  filterSandboxTree(destination)
 }
 
 function removeRuntimeArtifact(runtime: SandboxRuntime, name: string): void {
@@ -187,6 +278,7 @@ function executionContext(request: SandboxRequest) {
   return {
     image: request.image,
     worktree: request.worktree,
+    ...(request.source?.commit ? { commit: request.source.commit } : {}),
     argv: [...request.argv],
     network: request.network === true ? ("bridge" as const) : ("none" as const),
   }
@@ -248,7 +340,16 @@ function prepareContainer(
   try {
     mkdirSync(tempRoot, { recursive: true })
     sandboxRoot = mkdtempSync(join(tempRoot, "sandbox-"))
-    const workDirectory = copyWorktree(request.worktree, join(sandboxRoot, "work"))
+    // Keep checking directory identity and HEAD around the copy. A review
+    // snapshot also needs to ignore live checkout edits at the same HEAD.
+    if (request.source) assertAuthorizedSource(request.worktree, request.source)
+    const workDirectory = join(sandboxRoot, "work")
+    if (request.review) {
+      const commit = request.source?.commit
+      if (!commit) throw new SandboxError("review worktree HEAD is required for a sandbox copy")
+      archiveReviewCommit(request.worktree, commit, sandboxRoot, workDirectory)
+    } else copyWorktree(request.worktree, workDirectory)
+    if (request.source) assertAuthorizedSource(request.worktree, request.source)
     const logDirectory = ensureDir(resolve(request.logDirectory))
     const logPath = join(logDirectory, `sandbox-${randomUUID().slice(0, 8)}.log`)
     descriptor = openSync(logPath, "wx", 0o600)

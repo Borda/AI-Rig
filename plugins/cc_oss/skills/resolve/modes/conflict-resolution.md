@@ -21,6 +21,7 @@ test -f "$MERGE_HEAD_FILE" && echo "MERGING" || echo "clean"
 **Case A — MERGING** (`MERGE_HEAD` present — prior `git merge` left markers): work with existing markers, but first check the target branch has not moved since that merge started:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 # fresh shell (Check 43): reload the base Step 4 persisted unless the caller bound it
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -n "${BASE_REF:-}" ] || { IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""; }
@@ -34,6 +35,9 @@ git merge-base --is-ancestor MERGE_HEAD "origin/$BASE_REF" 2>/dev/null \
 _BEFORE=$(git rev-parse --verify HEAD) && _BASE_HEAD=$(git rev-parse --verify MERGE_HEAD) \
     && printf 'base %s %s\n' "$_BEFORE" "$_BASE_HEAD" >> "${TMPDIR:-/tmp}/resolve-remote-imports-${CSID}" \
     || { echo "! BLOCKED — could not record the base being merged for the final remote comparison"; exit 1; }
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -z "$IMPL_DIR" ] || jq -bcn --arg before "$_BEFORE" --arg after "$_BASE_HEAD" '{before: $before, after: $after}' |
+    python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision remote-import-base --step step-5 --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); the remote-imports sentinel stays the live state"; exit 1; }  # timeout: 5000
 git diff --name-only --diff-filter=U  # timeout: 3000
 ```
 
@@ -113,17 +117,19 @@ Write the file→task map in one Write tool call to `$IMPL_DIR/conflict-tasks.ts
 No conflicted files → `MERGE_STATE=in-progress`: complete the merge here; `MERGE_STATE=up-to-date`: nothing to commit, skip the commit:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
 IFS= read -r PR_HEAD_OID < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/null || PR_HEAD_OID=""
 export RESOLVE_APPROVED_HOOKS=""
 if [ -n "$IMPL_DIR" ] && [ -f "$IMPL_DIR/approved-hooks.txt" ]; then
-    python "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; echo "⚠ hook approval refresh failed — hooks stay disabled for the rest of this run"; }  # timeout: 30000
+    python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; echo "⚠ hook approval refresh failed — hooks stay disabled for the rest of this run"; }  # timeout: 30000
     IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
+    _HOOKS=approved; [ -s "$IMPL_DIR/approved-hooks.txt" ] || _HOOKS=disabled
+    jq -bcn --arg v "$_HOOKS" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision hooks --step step-5 --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); approved-hooks.txt stays the live state"; exit 1; }  # timeout: 5000
 fi
-python "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --commit-merge # timeout: 600000
+python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --commit-merge # timeout: 600000
 ```
 
 **Hook approval before every merge commit.** The merge can change hook inputs after the approval was recorded (a base-side `package.json` bump), and a digest that no longer matches refuses the commit and leaves the merge pending. So each merge-commit block (this one, Step 7b's, and both again when Step 9.0 re-merges) first runs `resolve_commit_hooks.py --refresh-approval` and prints one `hooks-refresh=` line:
@@ -182,10 +188,38 @@ From the same call's `## 6b` sections. One-sentence summary: independent base ch
 
 ### 7a: Spawn sw-engineer
 
+Run the allocation fence before the spawn response, including when a later base sync restarts conflict resolution. Use the printed attempt, batch, agent name and envelope path together. An existing watch for the allocated attempt means dispatch may already have started. Stop and recover that dispatch before starting another.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot allocate a conflict resolver"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — cannot read conflict resolver dispatch history"; exit 1; }
+_PREVIOUS=$(jq -bre 'select(.skill == "resolve") | [.roles_spawned[] | select(.role == "conflict-resolver") | .attempt] | first // 0' <<< "$_RECORD") || exit $?
+[ "$_PREVIOUS" -eq 0 ] || jq -be --argjson attempt "$_PREVIOUS" 'any(.roles_returned[]; .role == "conflict-resolver" and .attempt == $attempt)' <<< "$_RECORD" >/dev/null || { echo "! BLOCKED — recover the current conflict resolver dispatch before allocating another"; exit 1; }
+CONFLICT_ATTEMPT=$((_PREVIOUS + 1))
+CONFLICT_BATCH=conflict; CONFLICT_AGENT=conflict-resolver; CONFLICT_ENVELOPE="$IMPL_DIR/conflict-envelope.json"
+if [ "$CONFLICT_ATTEMPT" -gt 1 ]; then
+    CONFLICT_BATCH="conflict.attempt-$CONFLICT_ATTEMPT"; CONFLICT_AGENT="conflict-resolver-attempt-$CONFLICT_ATTEMPT"
+    CONFLICT_ENVELOPE="$IMPL_DIR/conflict-envelope.attempt-$CONFLICT_ATTEMPT.json"
+fi
+_NEW_WATCH="$IMPL_DIR/agent-watch-$CONFLICT_BATCH.tsv"
+[ ! -e "$_NEW_WATCH" ] && [ ! -L "$_NEW_WATCH" ] && [ ! -e "$CONFLICT_ENVELOPE" ] && [ ! -L "$CONFLICT_ENVELOPE" ] || { echo "! BLOCKED — conflict resolver dispatch already has watch or envelope evidence; recover it first"; exit 1; }
+if [ "$_PREVIOUS" -gt 0 ]; then
+    _OLD_ENVELOPE="$IMPL_DIR/conflict-envelope.json"
+    [ "$_PREVIOUS" -eq 1 ] || _OLD_ENVELOPE="$IMPL_DIR/conflict-envelope.attempt-$_PREVIOUS.json"
+    if [ -e "$_OLD_ENVELOPE" ] || [ -L "$_OLD_ENVELOPE" ]; then
+        [ -f "$_OLD_ENVELOPE" ] && [ ! -L "$_OLD_ENVELOPE" ] && [ ! -e "$_OLD_ENVELOPE.superseded" ] && [ ! -L "$_OLD_ENVELOPE.superseded" ] && mv "$_OLD_ENVELOPE" "$_OLD_ENVELOPE.superseded" || { echo "! BLOCKED — cannot retire the previous conflict envelope"; exit 1; }
+    fi
+fi
+printf 'CONFLICT_ATTEMPT=%s\nCONFLICT_BATCH=%s\nCONFLICT_AGENT=%s\nCONFLICT_ENVELOPE=%s\n' "$CONFLICT_ATTEMPT" "$CONFLICT_BATCH" "$CONFLICT_AGENT" "$CONFLICT_ENVELOPE"  # timeout: 5000
+```
+
 Spawn `foundry:sw-engineer` (fill brackets from indicated steps):
 
 ```markdown
-Agent(subagent_type="foundry:sw-engineer", name="conflict-resolver", description="Resolve merge conflicts", prompt="
+Agent(subagent_type="foundry:sw-engineer", name="<CONFLICT_AGENT>", description="Resolve merge conflicts", prompt="
 You are resolving merge conflicts in a checked-out PR branch.
 
 ## Conflicted files
@@ -218,13 +252,41 @@ Return ONLY a compact JSON envelope — no prose, no explanation:
 ")
 ```
 
-> **Health monitoring** — SKILL.md §Agent wait discipline: in the spawn response, write `$IMPL_DIR/agent-watch-conflict.tsv` with the row `conflict-resolver<TAB>$IMPL_DIR/conflict-envelope.json<TAB>900` (15-min deadline); on the completion notification persist the JSON envelope verbatim to that path with the Write tool before the watch check, so the row reads `done` — an envelope-only `-` row would stay open beside the other fan batches. Never `ScheduleWakeup`, `ListAgents` or a `Monitor` loop; no filler call, no "waiting" line, no sleep. At the Step 7b join run the watch check first: `timed_out`, or a notification that arrived without the JSON envelope → ⏱ `timed_out` now, surface partial results and stop before C1 and Phase 2 (SKILL.md Step 7b join) — never implement on an unmerged tree.
+> **Health monitoring** — see SKILL.md §Agent wait discipline. In the spawn response write `$IMPL_DIR/agent-watch-<CONFLICT_BATCH>.tsv` with the row `conflict-resolver<TAB><CONFLICT_ENVELOPE><TAB>900` (first dispatch uses `agent-watch-conflict.tsv`). In the same response run **Roles spawned** from `run-coordination.md` with `WATCH_BATCH` and `WATCH_ATTEMPT` set to the allocated values. On completion, match the notification's agent name to that attempt. Persist the JSON envelope verbatim to its allocated path with the Write tool, then run the watch check and **Roles returned** for that attempt. A superseded notification cannot settle the current attempt. Never poll, sleep or call `ScheduleWakeup`, `ListAgents` or a `Monitor` loop. A current row reported `timed_out` or a current notification without its envelope → ⏱ now, surface partial results and stop before C1 and Phase 2.
 
 > **Turn placement**: spawn this agent in the same response as Phase 1's early-wave challenge spawns (`dispatch-phase1.md`), then end the turn; with no early wave it is the response's only spawn. Never spawn it before the Step 3d picker. The two batches finish independently; each notification is handled as it lands.
 
 ### 7b: Verify and complete merge
 
 > The Step 7b join, once this agent's envelope is in hand — whether or not the challenge chunks have landed; C1 and Phase 2 wait for it, Phase 1 does not.
+
+**Resume — run record.** After a compaction, spawn failure or restart at the join, run this block first and use the printed batch, attempt and envelope path for the recorded resolver. A `returned` row for that attempt → parse its printed envelope path. With only a spawn row, run the watch check and **Roles returned** with the printed batch and attempt before deciding. Check refused → stop with the named reason, offer a fresh start, never guess:
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; no run to resume"; exit 1; }
+_PIN_SHA=""
+if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
+    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
+fi
+python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
+_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
+[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+CONFLICT_ATTEMPT=$(jq -bre '[.roles_spawned[] | select(.role == "conflict-resolver") | .attempt] | first // 0' <<< "$_RECORD") || exit $?
+if [ "$CONFLICT_ATTEMPT" -gt 0 ]; then
+    CONFLICT_BATCH=conflict; CONFLICT_ENVELOPE="$IMPL_DIR/conflict-envelope.json"
+    if [ "$CONFLICT_ATTEMPT" -gt 1 ]; then
+        CONFLICT_BATCH="conflict.attempt-$CONFLICT_ATTEMPT"
+        CONFLICT_ENVELOPE="$IMPL_DIR/conflict-envelope.attempt-$CONFLICT_ATTEMPT.json"
+    fi
+    printf 'CONFLICT_ATTEMPT=%s\nCONFLICT_BATCH=%s\nCONFLICT_ENVELOPE=%s\n' "$CONFLICT_ATTEMPT" "$CONFLICT_BATCH" "$CONFLICT_ENVELOPE"
+fi
+printf '%s\n' "$_RECORD" | jq -bS --arg s roles_spawned '.[$s]'  # timeout: 5000
+printf '%s\n' "$_RECORD" | jq -bS --arg s roles_returned '.[$s]'  # timeout: 5000
+```
 
 Parse JSON from sw-engineer. Check `resolved == staged` — mismatch = file resolved but not staged → surface before proceeding.
 
@@ -243,17 +305,19 @@ RESOLVED_FILES=$(git diff --cached --name-only 2>/dev/null)
 Complete merge (editor-safe, produces proper 2-parent merge commit; the hook approval is refreshed first, exactly as in Step 5 above, because conflict resolution can stage hook inputs):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
 IFS= read -r PR_HEAD_OID < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/null || PR_HEAD_OID=""
 export RESOLVE_APPROVED_HOOKS=""
 if [ -n "$IMPL_DIR" ] && [ -f "$IMPL_DIR/approved-hooks.txt" ]; then
-    python "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; echo "⚠ hook approval refresh failed — hooks stay disabled for the rest of this run"; }  # timeout: 30000
+    python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; echo "⚠ hook approval refresh failed — hooks stay disabled for the rest of this run"; }  # timeout: 30000
     IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
+    _HOOKS=approved; [ -s "$IMPL_DIR/approved-hooks.txt" ] || _HOOKS=disabled
+    jq -bcn --arg v "$_HOOKS" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision hooks --step step-7b --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); approved-hooks.txt stays the live state"; exit 1; }  # timeout: 5000
 fi
-python "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --commit-merge # timeout: 600000
+python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --commit-merge # timeout: 600000
 ```
 
 Print conflict report:

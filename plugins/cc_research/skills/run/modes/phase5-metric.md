@@ -16,7 +16,7 @@ echo "VERIFY_TIMEOUT_MS=$VERIFY_TIMEOUT_MS"
 **If `sandbox_mode = "docker"`**:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 command -v jq >/dev/null 2>&1 || { echo "! MISSING — jq not on PATH; install jq and retry"; exit 1; }
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
@@ -26,7 +26,7 @@ METRIC_CMD=$(jq -b -r '.config.metric_cmd // empty' ".experiments/state/$RUN_ID/
 IFS= read -r VERIFY_TIMEOUT_MS < "${TMPDIR:-/tmp}/research-run-verify-timeout-ms-${CSID}" 2>/dev/null || VERIFY_TIMEOUT_MS=""
 [ -n "$VERIFY_TIMEOUT_MS" ] || { echo "! BLOCKED — R2 verify-timeout sentinel missing"; exit 1; }
 IFS= read -r _CFG_NET < "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" 2>/dev/null || _CFG_NET=""
-SANDBOX_NETWORK="${SANDBOX_NETWORK:-${_CFG_NET:-none}}" SANDBOX_TIMEOUT_SEC="$((VERIFY_TIMEOUT_MS / 1000))" python "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify "$METRIC_CMD"
+SANDBOX_NETWORK="${SANDBOX_NETWORK:-${_CFG_NET:-none}}" SANDBOX_TIMEOUT_SEC="$((VERIFY_TIMEOUT_MS / 1000))" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify "$METRIC_CMD"
 ```
 
 Wrapper mounts project read-only, `.experiments` read-write, runs under `python:3.11-slim` with read-only rootfs, dropped Linux caps, `no-new-privileges` (network via `SANDBOX_NETWORK`, default `none`). In-container quotas `--cpus 2 --memory 2g --pids-limit 512` (override via `SANDBOX_CPUS` / `SANDBOX_MEMORY` / `SANDBOX_PIDS_LIMIT`; loosen or tighten, never disable); host-side kill uses the persisted metric timeout through `SANDBOX_TIMEOUT_SEC`. Each call starts a fresh container. Use Bash tool `timeout` parameter (not shell `timeout`): `timeout: $VERIFY_TIMEOUT_MS`, plus 30 seconds for Docker cleanup; the metric's execution cap stays unchanged.
@@ -100,13 +100,13 @@ For Colab, use the printed `METRIC_EXIT` as the command's exit status, never the
 **`metric_repeats` > 1** (state.json `config`) — run the route above that many times, each run its own call under `timeout: $VERIFY_TIMEOUT_MS`; never one call looping over runs, which would squeeze every run into one timeout. With `--colab` the GPU and code-identity checks run once, before the first run. After each run Write one line `{"iteration":<I>,"metric":<float or null>,"exit":<code>}` to `.experiments/state/<run-id>/metric-runs.jsonl.rec` with the Write tool (`<I>` = the `iteration=` Phase 0 printed), then run:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
 IFS= read -r I < "${TMPDIR:-/tmp}/research-run-iter-${CSID}" 2>/dev/null || I=""
 [ -n "$RUN_ID" ] && [ -n "$I" ] || { echo "! BLOCKED — Phase 5: run-id or iteration sentinel missing; metric-runs.jsonl.rec left in place"; exit 1; }
-python "$PLUGIN_ROOT/bin/append_ledger.py" ".experiments/state/$RUN_ID/metric-runs.jsonl"  # timeout: 5000
-python "$PLUGIN_ROOT/bin/run_metric_stats.py" status ".experiments/state/$RUN_ID" --iteration "$I"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/append_ledger.py" ".experiments/state/$RUN_ID/metric-runs.jsonl"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/run_metric_stats.py" status ".experiments/state/$RUN_ID" --iteration "$I"  # timeout: 5000
 ```
 
 | Marker | Next |
@@ -120,10 +120,10 @@ The ledger, never memory, is the cursor: after a compaction between runs, `statu
 Timeout expires → append `status: timeout`, then revert only if not already reverted this iteration (same script as SKILL.md §Phase 7 double-revert guard):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r I < "${TMPDIR:-/tmp}/research-run-iter-${CSID}" 2>/dev/null || I=""  # written by run Phase 0
-python "$PLUGIN_ROOT/bin/revert_iteration_commit.py" --iteration "$I" --phase 5  # timeout: 15000 — reverts HEAD only if its subject starts with `experiment(optimize/i${I}):` (revert subjects embed the original, so never a substring match); unset $I → ! BLOCKED, exit 1
+python -I "$PLUGIN_ROOT/bin/revert_iteration_commit.py" --iteration "$I" --phase 5  # timeout: 15000 — reverts HEAD only if its subject starts with `experiment(optimize/i${I}):` (revert subjects embed the original, so never a substring match); unset $I → ! BLOCKED, exit 1
 ```
 
 Continue loop.

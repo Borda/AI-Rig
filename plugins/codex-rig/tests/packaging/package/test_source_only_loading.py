@@ -211,7 +211,7 @@ def test_loader_cache_controls(tmp_path: Path, mode: str, kind: str, expected: s
             "skills/challenge-resolve/validate_evidence.py",
             "shared/adversarial_loop.py",
             "import",
-            "load_ledger",
+            "read_ledger",
             id="challenge-validator",
         ),
         pytest.param(
@@ -271,7 +271,7 @@ def test_packaged_helpers_execute_source(
     environment = {key: value for key, value in os.environ.items() if key not in {"PYTHONPYCACHEPREFIX", "PYTHONPATH"}}
 
     result = subprocess.run(
-        [sys.executable, "-c", PROBE, str(source_package / entry), str(source_package), action, export],
+        [sys.executable, "-I", "-c", PROBE, str(source_package / entry), str(source_package), action, export],
         env=environment,
         capture_output=True,
         text=True,
@@ -282,3 +282,19 @@ def test_packaged_helpers_execute_source(
     assert not marker.exists(), result.stderr
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "source executed"
+
+
+@pytest.mark.packaging
+@pytest.mark.integration
+def test_packaged_challenge_validator_starts_in_isolated_python(source_package: Path) -> None:
+    """Start the validator directly with only the packaged sources and isolated Python."""
+    result = subprocess.run(
+        [sys.executable, "-I", str(source_package / "skills/challenge-resolve/validate_evidence.py"), "--help"],
+        cwd=source_package,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr.decode("utf-8")
+    assert b"--preflight-plan" in result.stdout

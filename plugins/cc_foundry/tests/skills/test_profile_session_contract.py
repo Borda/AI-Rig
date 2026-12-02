@@ -80,7 +80,7 @@ def test_profile_validates_only_its_public_flags_before_execution() -> None:
 def test_profile_timing_errors_stop_the_shell(tmp_path: Path, exit_code: int) -> None:
     """A failed timing analyzer cannot return a successful recipe or reach the next action."""
     script = _bash_block("profile/SKILL.md", "## Step 2: Run analyzers — clock time, then tokens/cost")
-    script = script.replace('python "$PLUGIN_ROOT/bin/timing_analyzer.py"', "timing_stub")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/timing_analyzer.py"', "timing_stub")
     result = _run(
         'timing_stub() { return "$TIMING_EXIT"; }\n' + script + '\nprintf "REACHED_NEXT_STEP\\n"',
         tmp_path,
@@ -111,7 +111,7 @@ def test_profile_cost_result_records_failure_without_losing_clock_report(
         f"REPORT_DIR={tmp_path.as_posix()}\nSINCE=24h\nSESSION_ID=\nTOP_N=5\n", encoding="utf-8"
     )
     script = _bash_block("profile/SKILL.md", "## Step 2b: Run analyzer — tokens/cost (best-effort, appended)")
-    script = script.replace('python "$PLUGIN_ROOT/bin/cost_analyzer.py"', "cost_stub")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/cost_analyzer.py"', "cost_stub")
     result = _run(
         'cost_stub() { printf "Cost report\\n" > "$REPORT_DIR/cost.md"; return "$COST_STATUS"; }\n' + script,
         tmp_path,

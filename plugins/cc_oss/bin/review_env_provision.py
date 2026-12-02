@@ -119,6 +119,7 @@ from typing import IO
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _env_plan as env_plan
 import untrusted_code_guard as guard
 
 try:
@@ -234,7 +235,7 @@ def normalize_name(name: str) -> str:
         >>> normalize_name("Opencv_Python.Headless")
         'opencv-python-headless'
     """
-    return re.sub(r"[-_.]+", "-", name).lower()
+    return env_plan.normalize_name(name)
 
 
 @dataclass(frozen=True)
@@ -253,7 +254,7 @@ class Requirement:
 
 def _plain_for_name(text: str, name: str) -> bool:
     """Verify that an entire installer argument denotes the approved index distribution."""
-    if Pep508Requirement is None:
+    if Pep508Requirement is None or not env_plan.trust_verdict(text, name).trusted:
         return False
     try:
         parsed = Pep508Requirement(text)
@@ -276,7 +277,7 @@ def parse_requirement(raw: str, origin: str) -> Requirement | None:
         >>> parse_requirement("pkg>=1; os.system('x')", "x").safe
         False
     """
-    declaration = raw.split(" #", 1)[0].strip()
+    declaration = raw.split(" #", 1)[0].strip(" \t")
     match = _REQ.fullmatch(declaration)
     if not match:
         return None
@@ -286,7 +287,7 @@ def parse_requirement(raw: str, origin: str) -> Requirement | None:
     extras_raw = match.group("extras") or ""
     extras = tuple(sorted(normalize_name(e.strip()) for e in extras_raw.split(",") if e.strip()))
     name = normalize_name(match.group("name"))
-    direct = bool(_DIRECT.search(spec))
+    direct = env_plan.is_archive_requirement(declaration) or bool(_DIRECT.search(spec))
     safe = (
         not direct
         and bool(_SAFE_SPEC.fullmatch(spec))
@@ -448,7 +449,8 @@ def _git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
     except (OSError, subprocess.SubprocessError) as exc:
         raise ProvisionError(f"git {args[0]} failed: {exc}") from exc
     if done.returncode != 0:
-        raise ProvisionError(f"git {args[0]} failed: {done.stderr.decode('utf-8', 'replace').strip()[:300]}")
+        error = env_plan.redact_credentials(done.stderr.decode("utf-8", "replace")).strip()[:300]
+        raise ProvisionError(f"git {args[0]} failed: {error}")
     return done.stdout
 
 
@@ -750,12 +752,13 @@ def parse_requirements_file(
 ) -> tuple[list[Requirement], list[RoutingNote], set[str], list[str]]:
     """Parse one requirements file and the files it includes, reading lines and options as pip does.
 
-    Returns ``(requirements, routing notes, parsed paths, unparsed paths)``; constraint files contribute routing only,
-    editable and anonymous sources have unknown name scope. Continuation lines join their requirement and the per-
-    requirement options (``--hash`` and the like) are dropped before the requirement is classified.
+    The reader returns decoded requirements text, or ``None`` for unavailable or unsupported input. Returns
+    ``(requirements, routing notes, parsed paths, unparsed paths)``; constraint files contribute routing only, editable
+    and anonymous sources have unknown name scope. Continuation lines join their requirement and the per- requirement
+    options (``--hash`` and the like) are dropped before the requirement is classified.
     """
     text = read(path)
-    if text is None or depth > MAX_INCLUDE_DEPTH or path in seen or not guard._requirements_utf8(text):
+    if text is None or depth > MAX_INCLUDE_DEPTH or path in seen:
         return [], [], set(), [path]
     out = _RequirementsRead(parsed={path})
     for line in guard.requirements_logical_lines(text):
@@ -925,16 +928,37 @@ def read_manifests(repo: Path, sha: str, paths: Sequence[str]) -> Manifests:
     ]
     m = Manifests()
     m.routing += [RoutingNote(p, "unmodeled Python lock format", None) for p in paths if _is_unmodeled_lock(lower[p])]
-    raw = read_blobs(repo, sha, wanted)
+    fetched = read_blobs(repo, sha, wanted)
+    raw = {path: fetched.get(path) for path in wanted}
+    cache: dict[str, str | None] = {}
+
+    def read_requirement(path: str) -> str | None:
+        """Return the cached decode verdict for a root requirements file or include."""
+        if path not in cache:
+            # An include can name any file, so decode its original bytes even if it is also a manifest.
+            data = raw[path] if path in raw else read_blobs(repo, sha, [path]).get(path)
+            cache[path] = env_plan.decode_requirements(data) if data is not None else None
+        return cache[path]
+
+    requirements = []
     blobs = {}
-    for path in wanted:
+    for path, data in raw.items():
+        if is_requirements_file(path):
+            if read_requirement(path) is None:
+                m.mark_unparsed(path)
+            else:
+                requirements.append(path)
+            continue
+        if data is None:
+            m.mark_unparsed(path)
+            continue
         try:
-            blobs[path] = raw[path].decode("utf-8")
-        except (KeyError, UnicodeDecodeError):
+            blobs[path] = data.decode("utf-8")
+        except UnicodeDecodeError:
             m.mark_unparsed(path)
     for path in (p for p in blobs if lower[p] in {"pyproject.toml", "setup.cfg"}):
         _apply_project_manifest(m, blobs[path], path)
-    _apply_requirement_files(m, repo, sha, blobs)
+    _apply_requirement_files(m, requirements, read_requirement)
     for path in (p for p in blobs if lower[p] == "uv.lock"):
         notes, ok = _lock_routing(blobs[path], path, m.project_name if path == "uv.lock" else None)
         m.routing += notes
@@ -949,19 +973,9 @@ def read_manifests(repo: Path, sha: str, paths: Sequence[str]) -> Manifests:
     return m
 
 
-def _apply_requirement_files(m: Manifests, repo: Path, sha: str, blobs: dict[str, str]) -> None:
-    """Parse every requirements-format file; includes outside the first read are fetched on demand."""
-    cache = dict(blobs)
-
-    def read(path: str) -> str | None:
-        if path not in cache:
-            try:
-                cache[path] = read_blobs(repo, sha, [path])[path].decode("utf-8")
-            except (KeyError, UnicodeDecodeError):
-                cache[path] = None
-        return cache[path]
-
-    for path in sorted(p for p in blobs if is_requirements_file(p)):
+def _apply_requirement_files(m: Manifests, paths: Sequence[str], read: Callable[[str], str | None]) -> None:
+    """Parse the decoded requirements files and follow their includes."""
+    for path in sorted(paths):
         reqs, notes, parsed, unparsed = parse_requirements_file(read, path)
         target = m.requirement_files if is_selected_requirements_file(path) else m.other_files
         target[path] = reqs
@@ -995,80 +1009,16 @@ _USER_INDEX_ENV = (
 
 def user_config_files(env: dict[str, str], home: Path, system: str, python_prefix: Path | None) -> list[Path]:
     """List host installer config paths, including pip's site file for the selected interpreter."""
-    xdg = Path(env.get("XDG_CONFIG_HOME") or home / ".config")
-    files = [xdg / "uv" / "uv.toml", xdg / "pip" / "pip.conf", home / ".pip" / "pip.conf"]
-    if python_prefix is not None:
-        files.append(python_prefix / ("pip.ini" if system == "Windows" else "pip.conf"))
-    if system != "Windows":
-        files.append(Path("/etc/uv/uv.toml"))
-        config_dirs = (env.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(os.pathsep)
-        files += [Path(root) / "uv" / "uv.toml" for root in config_dirs if root]
-    if system == "Darwin":
-        files += [
-            home / ".config/pip/pip.conf",
-            home / "Library/Application Support/pip/pip.conf",
-            Path("/Library/Application Support/pip/pip.conf"),
-        ]
-        data_roots = [env.get("XDG_DATA_HOME", ""), *env.get("XDG_DATA_DIRS", "").split(os.pathsep)]
-        files += [Path(root) / "pip" / "pip.conf" for root in data_roots if root]
-    elif system == "Windows":
-        appdata = env.get("APPDATA")
-        programdata = Path(env.get("PROGRAMDATA") or env.get("ALLUSERSPROFILE") or "C:/ProgramData")
-        files += [home / "pip" / "pip.ini", programdata / "uv" / "uv.toml", programdata / "pip" / "pip.ini"]
-        if appdata:
-            files += [Path(appdata) / "uv" / "uv.toml", Path(appdata) / "pip" / "pip.ini"]
-    else:
-        files += [Path("/etc/pip.conf")]
-        files += [Path(root) / "pip" / "pip.conf" for root in config_dirs if root]
-    return files
-
-
-_PIP_CONFIG_PROBE = """\
-import json, site, sys, sysconfig
-from pathlib import Path
-active = sys.argv[1]
-checkout = Path(sys.argv[2]).resolve()
-install = sysconfig.get_config_var('prefix') or sys.base_prefix
-roots = [*site.getsitepackages([active, sys.base_prefix]), sysconfig.get_path('purelib')]
-base_data = sysconfig.get_path('data', vars={'base': sys.base_prefix})
-paths = [root for root in roots if root and (Path(root) / 'pip').is_dir()]
-def trusted(path):
-    path = Path(path)
-    if path.absolute().is_relative_to(checkout) or path.resolve().is_relative_to(checkout):
-        raise ValueError('pip configuration discovery would load code from the reviewed tree')
-
-for root in paths:
-    for child in ('', 'pip', 'pip/__init__.py', 'pip/_internal', 'pip/_internal/configuration.py', 'pip/_vendor'):
-        trusted(Path(root) / child)
-if not paths:
-    import ensurepip
-    wheel_root = Path(sysconfig.get_config_var('WHEEL_PKG_DIR') or Path(ensurepip.__file__).parent / '_bundled')
-    paths = [str(path) for path in sorted(wheel_root.glob('pip-*.whl'), reverse=True)]
-    for path in paths:
-        trusted(path)
-sys.path.extend(paths)
-from pip._internal.configuration import get_configuration_files
-files = set()
-for sys.prefix in (active, sys.base_prefix, install):
-    for sources in get_configuration_files().values():
-        files.update(sources)
-if sys.platform == 'darwin':
-    for root in (base_data, sysconfig.get_path('data')):
-        files.add(str(Path(root) / 'share' / 'pip' / 'pip.conf'))
-print(json.dumps(sorted(files)))
-"""
+    return env_plan.host_config_files(env, home, system, python_prefix)
 
 
 def _pip_config_files(python: str, prefix: Path, env: dict[str, str], checkout: Path) -> list[Path]:
     """Ask the selected interpreter's pip for config locations without loading its site hooks."""
     result = subprocess.run(  # noqa: S603 - explicitly selected interpreter in isolated mode
-        [python, "-I", "-S", "-c", _PIP_CONFIG_PROBE, str(prefix), str(checkout)],
+        [python, "-I", "-S", "-c", env_plan.PIP_CONFIG_PROBE, str(prefix), str(checkout)],
         cwd=Path(__file__).resolve().parent, env=env, capture_output=True, check=True, timeout=_PROBE_TIMEOUT,
     )  # fmt: skip
-    paths = json.loads(result.stdout)
-    if not isinstance(paths, list) or not all(isinstance(path, str) and Path(path).is_absolute() for path in paths):
-        raise ValueError("pip did not report absolute configuration paths")
-    return [Path(path) for path in paths]
+    return env_plan.pip_config_paths(result.stdout.decode("utf-8"))
 
 
 def user_routing(
@@ -1668,8 +1618,9 @@ def classify_failure(output: str, timed_out: bool = False) -> Cause:
 
 
 def error_tail(output: str) -> str:
-    """Keep the last lines of installer output as the exact evidence of a failure."""
-    lines = [ln for ln in output.strip().splitlines() if ln.strip()][-ERROR_TAIL_LINES:]
+    """Keep the last lines of failure evidence after masking URL credentials."""
+    redacted = env_plan.redact_credentials(output)
+    lines = [ln for ln in redacted.strip().splitlines() if ln.strip()][-ERROR_TAIL_LINES:]
     return "\n".join(lines)[-ERROR_TAIL_CHARS:]
 
 
@@ -1768,46 +1719,25 @@ def minimal_env() -> dict[str, str]:
     return {k: os.environ[k] for k in keys if k in os.environ}
 
 
-@dataclass(frozen=True)
-class PythonIdentity:
-    """Identify the base Python binary even when a launcher path stays the same."""
-
-    version: str
-    base_executable: str
-    device: int
-    inode: int
-    size: int
-    mtime_ns: int
-
-
-_PYTHON_IDENTITY_PROBE = (
-    "import json, sys\nprint(json.dumps([sys.version.split()[0], sys.prefix, sys.executable, sys._base_executable]))\n"
-)
+#: The selected interpreter's identity (version and base binary), read through the shared interpreter probe.
+PythonIdentity = env_plan.InterpreterIdentity
 
 
 def _probe_python(python: str, cwd: Path) -> tuple[Path, PythonIdentity, Path] | None:
     """Read the prefix, base binary and actual launcher without executing interpreter site hooks."""
-    done = run_process([python, "-I", "-S", "-c", _PYTHON_IDENTITY_PROBE], minimal_env(), cwd, _PROBE_TIMEOUT)
-    if done.returncode != 0:
+    done = run_process([python, "-I", "-S", "-c", env_plan.INTERPRETER_PROBE], minimal_env(), cwd, _PROBE_TIMEOUT)
+    probed = env_plan.parse_interpreter_probe(done.output) if done.returncode == 0 else None
+    if probed is None:
         return None
+    version, prefix, launcher, base = probed
     try:
-        version, prefix, launcher, base = json.loads(done.output.partition("\n")[0])
-        if (
-            not isinstance(version, str)
-            or not version
-            or not all(Path(p).is_absolute() for p in (prefix, launcher, base))
-        ):
-            return None
         # Before Python 3.14, site initialization sets the virtual environment's prefix.
         launcher_dir = Path(launcher).parent
         if any((p / "pyvenv.cfg").is_file() for p in (launcher_dir, launcher_dir.parent)):
-            prefix = launcher_dir.parent
+            prefix = str(launcher_dir.parent)
         executable = Path(base).resolve(strict=True)
-        binary = executable.stat()
-        identity = PythonIdentity(version, executable.as_posix(), binary.st_dev, binary.st_ino, binary.st_size,
-                                  binary.st_mtime_ns)  # fmt: skip
-        return Path(prefix), identity, Path(launcher)
-    except (OSError, ValueError, TypeError, RuntimeError):
+        return Path(prefix), PythonIdentity.from_stat(version, executable, executable.stat()), Path(launcher)
+    except (OSError, ValueError, RuntimeError):
         return None
 
 
@@ -1833,7 +1763,7 @@ _IMPORT_PROBE = (
     "        out.append({'module': name, 'ok': True, 'version': str(getattr(mod, '__version__', '')),"
     " 'file': str(getattr(mod, '__file__', ''))})\n"
     "    except Exception as exc:\n"
-    "        out.append({'module': name, 'ok': False, 'error': type(exc).__name__ + ': ' + str(exc)[:300]})\n"
+    "        out.append({'module': name, 'ok': False, 'error': type(exc).__name__ + ': ' + str(exc)})\n"
     "print(json.dumps(out))\n"
 )
 
@@ -1848,7 +1778,12 @@ def probe_imports(env_python: Path, modules: Sequence[str], cwd: Path) -> list[d
         data = json.loads(done.output.strip().splitlines()[0])
     except (ValueError, IndexError):
         return [{"module": m, "ok": False, "error": error_tail(done.output)} for m in safe]
-    return data if isinstance(data, list) else []
+    if not isinstance(data, list):
+        return []
+    for result in data:
+        if isinstance(result, dict) and isinstance(error := result.get("error"), str):
+            result["error"] = env_plan.redact_credentials(error)[:300]
+    return data
 
 
 #: Errors a non-blocking lock attempt raises while another process holds the lock.
@@ -2150,7 +2085,7 @@ def provision(plan: Plan, installer: Installer, request: ProvisionRequest) -> Ou
             lock.release()
     except OSError as exc:  # a full disk or an unwritable temp root is a cause in the document, never a traceback
         outcome.failed.append({"name": "*", "requirement": [], "cause": Cause.ENV_CREATE_FAILED.value,
-                               "error_tail": f"{type(exc).__name__}: {exc}"})  # fmt: skip
+                               "error_tail": error_tail(f"{type(exc).__name__}: {exc}")})  # fmt: skip
         return outcome
 
 
@@ -2474,7 +2409,12 @@ def _run(args: argparse.Namespace) -> int:
         except OSError as exc:
             unsafe = f"{type(exc).__name__}: {exc}"
     if unsafe:
-        refused = {"name": "*", "requirement": [], "cause": Cause.ENV_CREATE_FAILED.value, "error_tail": unsafe}
+        refused = {
+            "name": "*",
+            "requirement": [],
+            "cause": Cause.ENV_CREATE_FAILED.value,
+            "error_tail": error_tail(unsafe),
+        }
         _emit(build_document(repo, base, head, plan, Outcome(failed=[refused]), extra), args.out)
         return 0
     extra["pruned"] = prune_envs(env_dir.parent.parent, env_dir)
@@ -2498,12 +2438,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return _run(args)
     except ProvisionError as exc:
-        _emit({"schema": SCHEMA, "kind": KIND, "status": "unavailable", "error": str(exc), "host": host_spec()},
+        _emit({"schema": SCHEMA, "kind": KIND, "status": "unavailable", "error": env_plan.redact_credentials(str(exc)), "host": host_spec()},
               args.out)  # fmt: skip
         return 2
     except Exception as exc:
         _emit({"schema": SCHEMA, "kind": KIND, "status": "unavailable", "cause": Cause.UNKNOWN.value,
-               "error": f"{type(exc).__name__}: {exc}", "host": host_spec()}, args.out)  # fmt: skip
+               "error": env_plan.redact_credentials(f"{type(exc).__name__}: {exc}"), "host": host_spec()}, args.out)  # fmt: skip
         return 0
 
 

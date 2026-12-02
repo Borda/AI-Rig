@@ -18,7 +18,7 @@ def _approval_block() -> str:
     start = next(
         index
         for index, line in enumerate(lines)
-        if line.startswith(("APPROVE_ALL=false", '$PYTHON_CMD "$PLUGIN_ROOT/bin/parse-skill-flags.py"'))
+        if line.startswith(("APPROVE_ALL=false", 'python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py"'))
     )
     end = lines.index('echo "APPROVE_ALL=$APPROVE_ALL"', start)
     return "\n".join(lines[start : end + 1])
@@ -43,13 +43,13 @@ def test_setup_reads_parser_approval_sentinel(tmp_path: Path, arguments: str, ex
     sentinel = tmp_path / "foundry-setup-approve-approval"
     sentinel.write_text("true\n", encoding="utf-8")
     result = subprocess.run(
-        [_BASH, "-c", _approval_block()],
+        [_BASH, "-c", 'python() { "$TEST_PYTHON" "$@"; }\n' + _approval_block()],
         cwd=tmp_path,
         env=os.environ
         | {
             "ARGUMENTS": arguments,
             "PLUGIN_ROOT": str(plugin),
-            "PYTHON_CMD": sys.executable,
+            "TEST_PYTHON": sys.executable,
             "CSID": "approval",
             "TMPDIR": str(tmp_path),
         },

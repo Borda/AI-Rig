@@ -164,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     Examples:
         No doctest — reads stdin; covered by pytest with monkeypatch/capsys.
     """
+    # Argparse can emit the Unicode description before any module names are printed.
     parser = argparse.ArgumentParser(prog="resolve_centrality.py", description=__doc__)
     parser.add_argument("--files", default="", help="Comma-separated repo-relative file paths to resolve.")
     parser.add_argument(
@@ -173,7 +174,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     payload = sys.stdin.read(_MAX_STDIN_CHARS + 1)
     try:
         central = json.loads(payload) if len(payload) <= _MAX_STDIN_CHARS else None
@@ -193,4 +193,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

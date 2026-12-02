@@ -3,13 +3,14 @@
 
 ## Purpose
 
-    Author benchmark tables are not evidence until they reproduce. This helper extracts the claims from the PR text,
+    Author benchmark tables are not evidence until they reproduce. This helper validates closed model records,
     decides per claim whether this host's hardware class can test it, and runs base and head through one benchmark in
     alternating processes, comparing the relative effect (never the author's absolute numbers).
 
 ## Trust model
 
-    PR text is data: claims are parsed with regular expressions and stored, never executed. A benchmark is
+    PR text and model records are data. The helper derives effects from source-bound arithmetic in the frozen title,
+    body and comments. Run rechecks the claims file, frozen sources and the compiled plan claims. A benchmark is
     contributed code on both sides (it imports the base tree and the head tree), so ``run`` executes it only as the
     review's contributor-code gate decided, read from ``$RUN_DIR/code-clause.txt``:
 
@@ -24,11 +25,12 @@
 
 ## Usage
 
-    python review_claim_repro.py extract --pr-meta FILE [--comments-json FILE] [--text-file FILE ...] [--out FILE]
-    python review_claim_repro.py plan --claims FILE --env FILE --repo DIR --base REF --head REF --work-dir DIR
-        [--bench FILE] [--claim ID ...] [--reps N] [--warmup N] [--out FILE]
-    python review_claim_repro.py run --plan FILE --clause-file FILE [--pr-meta FILE] [--head-approval FILE]
-        [--base-approval FILE] [--rounds N] [--timeout SEC] [--budget SEC] [--out FILE]
+    python review_claim_repro.py extract --pr-meta FILE --records FILE [--comments-json FILE] [--out FILE]
+    python review_claim_repro.py plan --pr-meta FILE --claims FILE --env FILE --repo DIR --base SHA --head SHA
+        --work-dir DIR [--bench FILE] [--claim ID ...] [--reps N] [--warmup N] [--out FILE]
+    python review_claim_repro.py run --plan FILE --claims FILE --clause-file FILE --pr-meta FILE
+        [--comments-json FILE] [--head-approval FILE] [--base-approval FILE] [--rounds N] [--timeout SEC]
+        [--budget SEC] [--out FILE]
 
     ``plan`` clones both commits into ``--work-dir`` with ``git clone --shared``. It writes the harness beside
     the benchmark and prints the exact command and bound files for each side.
@@ -36,19 +38,20 @@
 ## Benchmark protocol
 
     The benchmark file defines ``bench()`` and optionally ``setup()`` (its return value is passed to ``bench``). The
-    harness times ``bench`` with ``time.perf_counter`` (warm-up calls, then the median of ``--reps`` calls) and prints
-    one JSON line. When a memory claim exists it also measures the resident-memory peak the first call adds above the
-    post-``setup()`` peak (``rss_growth_mb``; ``None`` where the host has no peak-RSS reading, such as native Windows)
+    harness times ``bench`` with ``time.perf_counter`` (warm-up calls, then the median of ``--reps`` calls) and writes
+    one nonce-bound JSON record to a reserved descriptor. The benchmark runs in the harness process and shares its
+    measurement state. For a memory claim the harness measures the resident-memory peak the first call adds above
+    the post-``setup()`` peak (``rss_growth_mb``; ``None`` on hosts without peak RSS, such as native Windows)
     and the ``tracemalloc`` peak of one extra call. Each round runs base and head in separate processes in ABBA order,
     so drift on the host affects both sides equally. A memory claim is judged only on the memory it names
     (``memory_kind``): ``heap`` on the tracemalloc peak, ``rss`` (also unqualified memory) on RSS growth, and
     ``peak-rss`` on total process peak RSS. Device memory and allocation counts have no sample source and are
-    ``not-run``.
+    ``not-run``. Rate claims also have no native rate sample source.
 
 ## Outputs
 
     One claim record per claim: ``claim_text``, ``metric`` (with ``memory_kind`` on extracted claims), ``direction``
-    (always ``lower-is-better``: time and memory are measured, throughput as time per call), ``author_hw``,
+    (for measured time or memory), ``author_hw``,
     ``host_spec``, ``comparable_hardware``
     (``decision`` same-class, proportional or not-comparable, plus ``basis`` and ``reason``), ``method`` (``command``,
     ``repeats``, ``warmup``, ``order: alternating``), ``base_samples_n``, ``head_samples_n``, ``base_median``,
@@ -64,9 +67,8 @@
       ``not reproducible on this host: requires <CLASS>; ...``, names that class and its probe evidence and nothing
       broader. The host class (``host_class``: OS, architecture, accelerators) is recorded per run as a fact; on a
       host of the claim's class nothing about the host is reported;
-    - ``no-benchmark`` -- no benchmark file was supplied, or the supplied one measures other claims (``--claim``);
     - ``not-run`` -- the gate gave no approval, refused a run, the environment was unavailable or the benchmark
-      failed; never reported as ``not-reproduced``.
+      failed, or the claim lacks explicit coverage or matching samples.
 
 ## Used by
 
@@ -91,6 +93,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
@@ -101,7 +105,8 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 
 import review_env_provision as provision
 
-SCHEMA = 1
+SCHEMA = 2
+EXTRACTION_SCHEMA = 1
 #: Relative change below this is never called an effect, however tight the spread.
 MIN_EFFECT = 0.02
 #: A measured effect must reach this fraction of the claimed relative effect to count as reproduced.
@@ -120,6 +125,7 @@ CLAIM_TEXT_CHARS = 300
 TAIL_LINES = 12
 #: Key that marks the harness result line among whatever the benchmark itself prints.
 RESULT_MARKER = "claim_repro"
+_RESULT_NONCE_ENV = "CLAIM_REPRO_RESULT_NONCE"
 #: The review's contributor-code gate, a sibling script; this helper only ever calls its ``run`` mode.
 GUARD = Path(__file__).resolve().with_name("untrusted_code_guard.py")
 #: The clause the review writes for a same-repo PR (run directly, no guard).
@@ -170,9 +176,8 @@ _RATE_UNIT = (
 )
 _PAIR_UNIT = rf"(?:{_RATE_UNIT})\b|(?:{_UNIT})\b(?:\s*/\s*[a-z][\w-]*)?"
 _ARROW = r"->|→|=>"
-_MEMORY_WORDS = re.compile(
-    rf"\b(?:memory|ram|vram|rss|resident set size|allocations?|footprint|peak mem)\b|\d\s*(?:{_MEMORY_UNIT})\b", re.I
-)
+_MEMORY_WORDS = re.compile(r"\b(?:memory|ram|vram|rss|resident set size|allocations?|footprint|peak mem)\b", re.I)
+_MEMORY_AMOUNT = re.compile(rf"\d\s*(?:{_MEMORY_UNIT})\b", re.I)
 _RATE_WORDS = re.compile(rf"\b(?:throughput|[qr]ps|(?:read|write|transfer) speed|{_RATE_UNIT})\b", re.I)
 _RATE_QUANTITY = re.compile(_RATE_UNIT, re.I)
 _RATE_ALIASES = {"fps": "frame", "img": "image", "it": "iteration"}
@@ -471,7 +476,7 @@ def _quantity_metric(label: str, family: str | None = None) -> str | None:
         return metric
     if _RATE_WORDS.search(label):
         return "throughput"
-    if _MEMORY_WORDS.search(label) or _HEAP_MEMORY.search(label) or _DEVICE_MEMORY.search(label):
+    if _names_memory(label) or _MEMORY_AMOUNT.search(label):
         return "memory"
     return "time" if re.search(rf"\b{_PERF_NOUN}", label, re.I) else None
 
@@ -1005,7 +1010,7 @@ def _prose_claims(text: str) -> list[tuple[str, str, float | None, str | None]]:
 
 
 def extract_claims(sources: Sequence[tuple[str, str]]) -> dict[str, object]:
-    """Extract performance and memory claims from ``(source label, text)`` pairs.
+    """Read historical prose-based claim fixtures and records.
 
     Claims use comparable before/after quantities or a directional comparison attributed to the proposed head.
     Hardware named on the claim clause or table row binds it; hardware elsewhere describes the author's environment.
@@ -1024,19 +1029,413 @@ def extract_claims(sources: Sequence[tuple[str, str]]) -> dict[str, object]:
             claims.append(_claim_record(label, claim_text, metric, rel, direction, text))
     for index, claim in enumerate(claims, start=1):
         claim["id"] = f"c{index}"
-    return {"schema": SCHEMA, "kind": "review-claims", "claims": claims, "author_snippets": snippets}
+    return {"schema": 1, "kind": "review-claims", "claims": claims, "author_snippets": snippets}
+
+
+# Metric IDs with a sample source are exactly the keys emitted by the harness. Other IDs preserve
+# unsupported claims in the report. The broad metric is retained for existing report readers.
+_CLAIM_METRICS = {
+    "time_s": ("time", "time", None),
+    "timing_statistic": ("time", "time", None),
+    "peak_rss_mb": ("memory", "memory", "peak-rss"),
+    "rss_growth_mb": ("memory", "memory", "rss"),
+    "tracemalloc_peak_mb": ("memory", "memory", "heap"),
+    "allocation_count": ("memory", "count", "allocation-count"),
+    "device_memory": ("memory", "memory", "device"),
+    "throughput": ("throughput", "rate", None),
+    "other": ("other", None, None),
+}
+_MEMORY_METRIC_IDS = {kind: metric_id for metric_id, (_, _, kind) in _CLAIM_METRICS.items() if kind is not None}
+_BLOCK_MARKER = re.compile(r"^[ \t]*(?:#{1,6}|[-+*]|[0-9]{1,9}[.)])[ \t]+")
+_CLOSED_PAIR = re.compile(
+    rf"(?<![\w.,])(?:(?P<from_label>\bfrom\s+)|(?P<before_label>\bbefore\s*:?\s*))?"
+    rf"(?P<before>{_VALUE_TEXT})\s*(?(before_label){_BEFORE_AFTER_DELIMITER}|(?(from_label)\bto\b|(?:{_ARROW})))"
+    rf"\s*(?P<after>{_VALUE_TEXT})(?![\w/])",
+    re.I,
+)
+_RELATIVE_LITERAL = rf"([+−-]?(?:{_NUM_TEXT}))\s*([%x×])"
+_CLOSED_RELATIVE = re.compile(rf"(?<![\w.,]){_RELATIVE_LITERAL}(?!\w)")
+
+
+def _closed_fields(value: object, fields: str, what: str) -> dict:
+    """Require a JSON object with precisely the fields in the record variant."""
+    if not isinstance(value, dict) or set(value) != set(fields.split()):
+        raise ClaimReproError(f"{what} requires exactly these fields: {fields}")
+    return value
+
+
+def _claim_span(source: object, sources: Sequence[tuple[str, str]]) -> tuple[str, str, str]:
+    """Verify that the source selector refers to verbatim text in a frozen input."""
+    selector = _closed_fields(source, "index span", "claim source")
+    index, span = selector["index"], selector["span"]
+    if type(index) is not int or not 0 <= index < len(sources) or not isinstance(span, str) or not span.strip():
+        raise ClaimReproError("claim source index or span is invalid")
+    label, body = sources[index]
+    if span not in body:
+        raise ClaimReproError("claim source span is absent from the frozen source")
+    if body.count(span) != 1:
+        raise ClaimReproError("claim source span is not unique in the frozen source")
+    return label, span, body
+
+
+def _closed_table_cells(span: str, row: object, columns: object) -> tuple[list[str], list[str], list[int]]:
+    """Resolve the selected cells through the cited table header and row."""
+    lines = span.splitlines()
+    if type(row) is not int or not 2 <= row < len(lines) or not _TABLE_SEPARATOR.match(lines[1]):
+        raise ClaimReproError("claim table row does not identify a data row")
+    header, cells = _cells(lines[0]), _cells(lines[row])
+    if not isinstance(columns, list) or not 1 <= len(columns) <= 2 or len(header) != len(cells):
+        raise ClaimReproError("claim table requires one transition column or two revision columns")
+    if any(type(col) is not int or not 0 <= col < len(header) for col in columns):
+        raise ClaimReproError("claim table selects a missing column")
+    if len(set(columns)) != len(columns):
+        raise ClaimReproError("claim table repeats a comparison column")
+    return header, cells, columns
+
+
+def _closed_transition(cell: str, heading: str, name: str, row_unit: str | None) -> tuple | None:
+    """Resolve the endpoints of a transition using the selected measurement's unit."""
+    match = _CELL_TRANSITION.fullmatch(cell)
+    if not match or not _TRANSITION_HEAD.search(heading):
+        return None
+    descriptor = _TRANSITION_HEAD.sub("", _HEADER_UNIT.sub("", heading)).strip(" :-")
+    if descriptor and name not in descriptor.casefold():
+        return None
+    unit = _header_unit(heading) or row_unit
+    return _scaled(match[1], match[2] or match[4] or unit), _scaled(match[3], match[4] or match[2] or unit)
+
+
+def _names_memory(label: str) -> bool:
+    """Recognize a memory measurement name independently of its units."""
+    return bool(_MEMORY_WORDS.search(label) or _HEAP_MEMORY.search(label) or _DEVICE_MEMORY.search(label))
+
+
+def _require_memory_label(metric_id: str, labels: Sequence[str]) -> None:
+    """Require a measured memory quantity or row label for metrics with byte samples."""
+    if metric_id in {"peak_rss_mb", "rss_growth_mb", "tracemalloc_peak_mb"} and not any(
+        _names_memory(label) for label in labels
+    ):
+        raise ClaimReproError("quantity names no memory measurement")
+
+
+def _check_metric_identity(metric_id: str, labels: Sequence[str]) -> None:
+    """Refuse a sample whose statistic differs from a recognizable quoted statistic."""
+    for label in labels:
+        heading = _TRANSITION_HEAD.sub("", _HEADER_UNIT.sub("", label))
+        _, descriptor = _column_role(heading)
+        name = (descriptor or heading).strip(" :-").casefold()
+        named = None
+        if _names_memory(name):
+            kind = _memory_kind(name)
+            if kind != _CLAIM_METRICS[metric_id][2]:
+                named = _MEMORY_METRIC_IDS[kind]
+        elif _RATE_WORDS.search(name):
+            named = "throughput"
+        elif _NON_MEDIAN_TIMING.search(name):
+            named = "timing_statistic"
+        if named is not None and named != metric_id:
+            raise ClaimReproError(f"claim quantity identifies metric {named}; the record identifies {metric_id}")
+
+
+def _closed_table_pair(span: str, comparison: dict, record: dict) -> tuple | None:
+    """Read only matching before/after cells or an explicitly marked transition."""
+    _closed_fields(comparison, "kind row columns", "table comparison")
+    headers, cells, columns = _closed_table_cells(span, comparison["row"], comparison["columns"])
+    labels = [cell for index, cell in enumerate(cells) if index not in columns]
+    normalized = " ".join(labels).casefold()
+    if record["subject"].casefold() not in normalized:
+        raise ClaimReproError("claim subject is absent from the selected table row")
+    name = record["quantity"].casefold()
+    selected = [headers[col] for col in columns]
+    quantity_labels = [label for label in labels if name in label.casefold()]
+    _require_memory_label(record["metric_id"], [record["quantity"], *quantity_labels])
+    _check_metric_identity(record["metric_id"], [*selected, *quantity_labels])
+    if name not in normalized and not all(name in heading.casefold() for heading in selected):
+        raise ClaimReproError("claim quantity is absent from the selected table cells")
+    row_unit = next((_header_unit(label) for label in labels if name in label.casefold()), None)
+    if len(columns) == 1:
+        return _closed_transition(cells[columns[0]], selected[0], name, row_unit)
+    roles = [_column_role(heading) for heading in selected]
+    if [role for role, _ in roles] != ["before", "after"] or roles[0][1] != roles[1][1]:
+        return None
+    if roles[0][1] and name not in roles[0][1]:
+        return None
+    pair = tuple(_cell_quantity(cells[col], _header_unit(headers[col]) or row_unit) for col in columns)
+    return pair if all(cell is not None for cell in pair) else None
+
+
+def _bound_arithmetic(span: str, record: dict, match: re.Match[str]) -> bool:
+    """Require a complete arithmetic line with an adjacent case and metric label."""
+    subject, quantity = record["subject"], record["quantity"]
+    prefix = _BLOCK_MARKER.sub("", span[: match.start()])
+    labeled = rf"\s*{re.escape(subject)}\s*:\s*{re.escape(quantity)}\s*=\s*"
+    shorthand = rf"\s*{re.escape(subject)}\s+{re.escape(quantity)}\s*[:=]?\s*"
+    short_labels = all(re.fullmatch(r"[\w./-]+", label) for label in (subject, quantity))
+    bound = re.fullmatch(labeled, prefix, re.I) or (short_labels and re.fullmatch(shorthand, prefix, re.I))
+    return len(span.splitlines()) == 1 and bool(bound) and re.fullmatch(r"\s*\.?\s*", span[match.end() :]) is not None
+
+
+def _closed_prose_pair(span: str, comparison: dict, record: dict) -> tuple | None:
+    """Read the unique literal pair only when it is attached to the cited metric."""
+    _closed_fields(comparison, "kind before after", "prose comparison")
+    before, after = comparison["before"], comparison["after"]
+    if not all(isinstance(value, str) and _VALUE.fullmatch(value) for value in (before, after)):
+        raise ClaimReproError("prose comparison requires two numeric quantities")
+    evidence = list(_CLOSED_PAIR.finditer(span))
+    if len(evidence) != 1 or _CLOSED_RELATIVE.search(span):
+        return None
+    match = evidence[0]
+    if match.group("before", "after") != (before, after) or not _bound_arithmetic(span, record, match):
+        return None
+    return _pair_values(before, after)
+
+
+def _closed_relative(span: str, comparison: dict, record: dict) -> tuple[float | None, str | None]:
+    """Validate a literal signed change or factor and compute the relative change."""
+    _closed_fields(comparison, "kind value direction", "relative comparison")
+    value, direction = comparison["value"], comparison["direction"]
+    if not isinstance(value, str) or direction not in ("increase", "decrease"):
+        raise ClaimReproError("relative comparison requires a literal percent or factor and a direction")
+    match = re.fullmatch(_RELATIVE_LITERAL, value)
+    evidence = list(_CLOSED_RELATIVE.finditer(span))
+    if not match or len(evidence) != 1 or evidence[0][0] != value:
+        raise ClaimReproError("cite exactly one relative quantity within the claim source span")
+    if value[0] not in "+−-":
+        return None, None
+    if _CLOSED_PAIR.search(span) or not _bound_arithmetic(span, record, evidence[0]):
+        return None, None
+    signed = _to_float(match[1])
+    amount = abs(signed)
+    source_direction = "decrease" if signed < 0 else "increase"
+    if source_direction != direction:
+        raise ClaimReproError("relative direction conflicts with the sign stated in the source")
+    if not math.isfinite(amount) or amount <= 0 or (match[2] != "%" and amount <= 1):
+        return None, None
+    if match[2] == "%":
+        if signed < -100:
+            return None, None
+        relative = signed / 100
+    else:
+        relative = (1 / amount if signed < 0 else amount) - 1
+    return round(relative, 4), source_direction
+
+
+def _closed_effect(span: str, record: dict, kind: str | None) -> tuple[float | None, str | None, str | None]:
+    """Derive a comparison from exactly one supported evidence variant."""
+    comparison = record["comparison"]
+    if kind == "relative":
+        relative, direction = _closed_relative(span, comparison, record)
+        return relative, direction, None
+    if kind == "unresolved":
+        _closed_fields(comparison, "kind", "unresolved comparison")
+        return None, None, None
+    if kind == "table":
+        pair = _closed_table_pair(span, comparison, record)
+    elif kind == "pair":
+        pair = _closed_prose_pair(span, comparison, record)
+    else:
+        raise ClaimReproError("unknown claim comparison kind")
+    if pair is None:
+        return None, None, None
+    (before, first), (after, second) = pair
+    metric_id = record["metric_id"]
+    if first is None and second is None and metric_id in _SAMPLE_FIELDS:
+        return None, None, "unit required to bind the measured dimension"
+    dimension = _CLAIM_METRICS[metric_id][1]
+    if first != second or (first and first.partition(":")[0] != dimension):
+        return None, None, None
+    # Ratios here retain the direction of the claimed quantity. A rate is never silently
+    # converted to the duration of a call.
+    relative, direction = _ratio(before, after, "direct") or (None, None)
+    return relative, direction, None
+
+
+def _closed_claim(record: object, sources: Sequence[tuple[str, str]], index: int) -> dict[str, object]:
+    """Compile one closed, source-bound assertion into the report's claim fields."""
+    data = _closed_fields(record, "id metric_id assertion quantity subject source comparison", "claim")
+    if data["id"] != f"c{index}" or data["assertion"] != "performance":
+        raise ClaimReproError("claim must have its sequential ID and assert a performance effect")
+    metric_id = data["metric_id"]
+    if not isinstance(metric_id, str) or metric_id not in _CLAIM_METRICS:
+        raise ClaimReproError("unknown claim metric ID")
+    label, span, context = _claim_span(data["source"], sources)
+    for key in ("quantity", "subject"):
+        value = data[key]
+        if not isinstance(value, str) or not value.strip() or value.casefold() not in span.casefold():
+            raise ClaimReproError(f"claim {key} is absent from the source span")
+    _check_metric_identity(metric_id, [data["quantity"]])
+    metric, _, memory_kind = _CLAIM_METRICS[metric_id]
+    comparison = data["comparison"]
+    kind = comparison.get("kind") if isinstance(comparison, dict) else None
+    if kind != "table":
+        _require_memory_label(metric_id, [data["quantity"]])
+    relative, direction, reason = _closed_effect(span, data, kind)
+    if kind in {"relative", "pair"}:
+        _check_metric_identity(metric_id, [f"{data['subject']} {data['quantity']}"])
+    if kind in {"table", "relative", "pair"}:
+        if not _whole_source_lines(context, span):
+            relative, direction = None, None
+        elif not _starts_evidence_block(context, data):
+            relative, direction = None, None
+            reason = "evidence line continues a preceding statement"
+    claim = _claim_record(label, span, metric, relative, direction, context)
+    claim.update(id=data["id"], metric_id=metric_id, memory_kind=memory_kind, extraction=data)
+    if reason is not None:
+        claim["reason"] = reason
+    elif direction is None and kind in {"relative", "pair"}:
+        value = comparison.get("value", "")
+        claim["reason"] = (
+            "relative comparison has no source sign"
+            if kind == "relative" and value[:1] not in "+−-"
+            else "comparison is not a complete arithmetic statement bound to its quoted quantity"
+        )
+    return claim
+
+
+def _whole_source_lines(body: str, span: str) -> bool:
+    """Prevent partial citations from hiding other text on the evidence line."""
+    offset = body.index(span)
+    end = offset + len(span)
+    left = body[body.rfind("\n", 0, offset) + 1 : offset]
+    right = "" if span.endswith("\n") else body[end:].partition("\n")[0]
+    return not left.strip() and not right.strip()
+
+
+def _starts_evidence_block(body: str, record: dict) -> bool:
+    """Require a paragraph start, heading, list item or table row at the cited line."""
+    offset = _effect_offset(body, record)
+    line = body[offset:].partition("\n")[0]
+    previous = body[body.rfind("\n", 0, offset - 1) + 1 : offset]
+    table_row = record["comparison"]["kind"] == "table" and "|" in line
+    return offset == 0 or not previous.strip() or bool(_BLOCK_MARKER.match(line)) or table_row
+
+
+def _effect_offset(body: str, record: dict) -> int:
+    """Anchor a cited effect at its source line, including a table's selected data row."""
+    source, comparison = record["source"], record["comparison"]
+    span = source["span"]
+    offset = body.index(span)
+    if comparison["kind"] == "table":
+        offset += sum(len(line) for line in span.splitlines(keepends=True)[: comparison["row"]])
+    elif comparison["kind"] == "pair":
+        match = next(_CLOSED_PAIR.finditer(span), None)
+        if match is not None:
+            offset += match.start()
+    return body.rfind("\n", 0, offset) + 1
+
+
+def _extraction_key(record: dict, sources: Sequence[tuple[str, str]]) -> tuple:
+    """Identify an occurrence independently of its comparison kind or assigned metric."""
+    index = record["source"]["index"]
+    return index, _effect_offset(sources[index][1], record), record["subject"].casefold(), record["quantity"].casefold()
+
+
+def _table_effect_count(header: list[str], row: list[str]) -> int:
+    """Count numeric revision pairs and explicit transition cells by table structure."""
+    if len(header) != len(row):
+        return 0
+    numeric = Counter(_column_role(heading) for heading, cell in zip(header, row) if _NUMERIC_CELL.fullmatch(cell))
+    pairs = sum(min(count, numeric["after", name]) for (role, name), count in numeric.items() if role == "before")
+    transitions = sum(
+        bool(_TRANSITION_HEAD.search(heading) and _CELL_TRANSITION.fullmatch(cell))
+        for heading, cell in zip(header, row)
+    )
+    return pairs + transitions
+
+
+def _signed_effect_count(line: str) -> int:
+    """Count explicitly signed relative effects on an evidence line."""
+    return sum(match[1][0] in "+−-" for match in _CLOSED_RELATIVE.finditer(line))
+
+
+def _table_structural_effects(table: list[tuple[int, str]]) -> Iterator[tuple[int, int]]:
+    """Count revision measurements in each row, or signed relatives when there is no pair."""
+    if len(table) >= 3 and _TABLE_SEPARATOR.match(table[1][1]):
+        header = _cells(table[0][1])
+        for offset, row in table[2:]:
+            yield offset, _table_effect_count(header, _cells(row)) or _signed_effect_count(row)
+        table = table[:2]
+    for offset, row in table:
+        yield offset, _signed_effect_count(row)
+
+
+def _structural_effects(body: str) -> Iterator[tuple[int, int]]:
+    """Find comparison capacities at source line offsets, ignoring fenced examples."""
+    text = _FENCE.sub(lambda match: re.sub(r"[^\r\n]", " ", match[0]), body)
+    table: list[tuple[int, str]] = []
+    offset = 0
+    for line in [*text.splitlines(keepends=True), ""]:
+        if _is_table_row(line):
+            table.append((offset, line))
+        else:
+            yield from _table_structural_effects(table)
+            table.clear()
+            pairs = sum(1 for _ in _CLOSED_PAIR.finditer(line))
+            yield offset, pairs or _signed_effect_count(line)
+        offset += len(line)
+
+
+def _coverage_gaps(sources: Sequence[tuple[str, str]], keys: set[tuple]) -> list[str]:
+    """Report source structures left without enough distinct citations."""
+    cited = Counter((source, offset) for source, offset, *_ in keys)
+    gaps = []
+    for index, (label, body) in enumerate(sources):
+        expected: Counter[int] = Counter()
+        for offset, count in _structural_effects(body):
+            expected[offset] += count
+        missing = sum(max(0, count - cited[index, offset]) for offset, count in expected.items())
+        if missing:
+            noun = "effect" if missing == 1 else "effects"
+            gaps.append(f"not extracted: {missing} structurally comparable {noun} missing from {label}")
+    return gaps
+
+
+def validate_extraction(sources: Sequence[tuple[str, str]], extraction: object) -> dict[str, object]:
+    """Check the declared inventory against distinct claims and compute their effects.
+
+    Args:
+        sources: Frozen PR body, comments and additional text inputs.
+        extraction: Model-produced, versioned JSON claim inventory.
+
+    Returns:
+        The compiled claims document for planning and reporting.
+
+    Raises:
+        ClaimReproError: The inventory or a record fails closed validation.
+    """
+    doc = _closed_fields(extraction, "schema claim_count claims", "claim extraction")
+    if type(doc["schema"]) is not int or doc["schema"] != EXTRACTION_SCHEMA:
+        raise ClaimReproError("unsupported claim extraction schema")
+    count, records = doc["claim_count"], doc["claims"]
+    if type(count) is not int or not isinstance(records, list) or count != len(records):
+        raise ClaimReproError("declared claim count differs from the extracted records")
+    claims = [_closed_claim(record, sources, index) for index, record in enumerate(records, 1)]
+    keys = {_extraction_key(record, sources) for record in records}
+    if len(keys) != count:
+        raise ClaimReproError("declared claim count differs from distinct extracted spans")
+    snippets = [{"source": label, "code": block.strip()} for label, body in sources for block in _FENCE.findall(body)]
+    return {
+        "schema": SCHEMA,
+        "kind": "review-claims",
+        "claim_count": count,
+        "claims": claims,
+        "coverage_gaps": _coverage_gaps(sources, keys),
+        "author_snippets": snippets,
+    }
 
 
 def read_pr_texts(
     pr_meta: Path, text_files: Sequence[Path], comments_json: Path | None = None
 ) -> list[tuple[str, str]]:
-    """Read the PR body from the frozen snapshot, saved comments (``gh pr view --json comments``) and text files.
+    """Read the frozen PR title, body, saved comments and additional text files.
 
     Each comment is its own source, labelled ``comment:<login>``, so a claim records who made it.
     """
     meta = _load(pr_meta, "pr-meta")
-    body = meta.get("body")
-    sources = [("body", body)] if isinstance(body, str) and body.strip() else []
+    sources = []
+    for key in ("title", "body"):
+        value = meta.get(key)
+        sources.append((key, value if isinstance(value, str) else ""))
     if comments_json is not None and comments_json.is_file():
         comments = _load(comments_json, "comments").get("comments")
         for item in comments if isinstance(comments, list) else []:
@@ -1192,7 +1591,7 @@ def hardware_decision(claim: dict[str, object], host: dict[str, object]) -> dict
 # plan
 # --------------------------------------------------------------------------------------------------------------------
 
-HARNESS = '''"""Time one benchmark in this process and print one JSON result line (review claim reproduction harness).
+HARNESS = r'''"""Time one benchmark in this process and write its result to a reserved descriptor.
 
 The benchmark file defines bench() and may define setup(); setup's return value is passed to bench. The working
 directory is the tree under test: its root and src directory go first on sys.path, so the benchmark imports that tree.
@@ -1241,8 +1640,8 @@ def _peak_rss_mb():
     return peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024
 
 
-def main():
-    bench_path, reps, warmup, memory = _args(sys.argv)
+def _measure(bench_path, reps, warmup, memory):
+    clock = time.perf_counter
     root = os.getcwd()
     for path in (root, os.path.join(root, "src")):
         if os.path.isdir(path) and path not in sys.path:
@@ -1266,9 +1665,9 @@ def main():
     times = []
     for _ in range(reps):
         gc.collect()
-        start = time.perf_counter()
+        start = clock()
         call()
-        times.append(time.perf_counter() - start)
+        times.append(clock() - start)
     result = {MARKER: 1, "time_s": statistics.median(times), "reps": reps, "warmup": warmup}
     if memory:
         gc.collect()
@@ -1278,8 +1677,21 @@ def main():
         tracemalloc.stop()
         result["rss_growth_mb"] = rss_growth
     result["peak_rss_mb"] = _peak_rss_mb()
-    sys.stdout.flush()
-    print(json.dumps(result))
+    return result
+
+
+def main():
+    bench_path, reps, warmup, memory = _args(sys.argv)
+    nonce = os.environ.pop("CLAIM_REPRO_RESULT_NONCE", None)
+    if nonce is None:
+        raise SystemExit("missing benchmark result nonce")
+    # Reserve the original pipe before loading the benchmark. All ordinary stdout,
+    # including subprocess and atexit output, goes to the diagnostic stream.
+    with os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n") as result_file:
+        os.dup2(2, 1)
+        result = _measure(bench_path, reps, warmup, memory)
+        result["nonce"] = nonce
+        result_file.write(json.dumps(result, allow_nan=False) + "\n")
 
 
 if __name__ == "__main__":
@@ -1383,6 +1795,10 @@ def build_plan(inputs: PlanInputs) -> dict[str, object]:
         raise ClaimReproError(f"--work-dir {inputs.work_dir} is inside the reviewed repository")
     host = inputs.env.get("host") if isinstance(inputs.env.get("host"), dict) else {}
     claims = [dict(c) for c in inputs.claims.get("claims") or [] if isinstance(c, dict)]  # type: ignore[union-attr]
+    if inputs.claims.get("schema") == SCHEMA:
+        selected = set(inputs.selected)
+        if len(selected) != len(inputs.selected) or selected - {c["id"] for c in claims}:
+            raise ClaimReproError("benchmark coverage must name distinct extracted claim IDs")
     for claim in claims:
         claim["hardware"] = hardware_decision(claim, host)  # type: ignore[arg-type]
         claim["benchmarked"] = (
@@ -1394,15 +1810,22 @@ def build_plan(inputs: PlanInputs) -> dict[str, object]:
     plan: dict[str, object] = {
         "schema": SCHEMA, "kind": "review-claim-plan", "status": status, "reason": reason, "base": base,
         "head": head, "host": host, "claims": claims, "candidates": bench_candidates(inputs.repo, base, head),
+        "coverage": list(inputs.selected), "plan_nonce": uuid.uuid4().hex,
         "author_snippets": len(inputs.claims.get("author_snippets") or []),  # type: ignore[arg-type]
     }  # fmt: skip
-    if status != "ready":
-        return plan
-    if not any(_can_measure(claim) for claim in claims):
-        plan.update(status="not-run", reason="no selected comparable claim has a sample source")
-        return plan
-    plan.update(_prepare_trees(inputs, base, head, toplevel, claims))
+    if status == "ready":
+        if any(_can_measure(claim) for claim in claims):
+            plan.update(_prepare_trees(inputs, base, head, toplevel, claims))
+        else:
+            plan.update(status="not-run", reason="no selected comparable claim has a sample source")
+    plan["plan_id"] = _plan_id(plan)
     return plan
+
+
+def _plan_id(plan: dict[str, object]) -> str:
+    """Bind the plan's verdict inputs and invocation nonce to one stable identity."""
+    data = {key: value for key, value in plan.items() if key != "plan_id"}
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def _prepare_trees(
@@ -1422,7 +1845,17 @@ def _prepare_trees(
     harness.write_text(HARNESS, encoding="utf-8")
     shutil.copyfile(inputs.bench, bench)  # type: ignore[arg-type]
     env_python = str(inputs.env["env_python"])
-    argv = [env_python, "-I", str(harness), str(bench), "--reps", str(inputs.reps), "--warmup", str(inputs.warmup)]
+    argv = [
+        env_python,
+        "-I",
+        "-B",
+        str(harness),
+        str(bench),
+        "--reps",
+        str(inputs.reps),
+        "--warmup",
+        str(inputs.warmup),
+    ]
     if any(c.get("metric") == "memory" for c in claims):
         argv.append("--memory")
     python = inputs.env.get("python") if isinstance(inputs.env.get("python"), dict) else {}
@@ -1458,6 +1891,7 @@ class RunMode:
     kind: str
     reason: str
     approvals: dict[str, str] = field(default_factory=dict)
+    decisions: dict[str, list[str]] = field(default_factory=dict)
 
 
 def _nonempty(path: Path) -> bool:
@@ -1516,17 +1950,19 @@ def _tail(text: str) -> str:
     return "\n".join([ln for ln in text.strip().splitlines() if ln.strip()][-TAIL_LINES:])
 
 
-def _result_line(stdout: str) -> dict[str, object] | None:
-    """Return the harness result: the last JSON line carrying the marker key (benchmark output is data)."""
-    for line in reversed(stdout.splitlines()):
-        line = line.strip()
-        if line.startswith("{") and RESULT_MARKER in line:
-            try:
-                data = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(data, dict) and data.get(RESULT_MARKER) == 1:
-                return data
+def _reject_json_constant(value: str) -> None:
+    """Refuse the non-finite constants that Python's JSON decoder accepts by default."""
+    raise ValueError(f"invalid JSON number {value}")
+
+
+def _result_line(channel: str, nonce: str) -> dict[str, object] | None:
+    """Read one strict JSON record from the harness channel and verify its invocation nonce."""
+    try:
+        data = json.loads(channel, parse_constant=_reject_json_constant)
+    except ValueError:
+        return None
+    if isinstance(data, dict) and data.get(RESULT_MARKER) == 1 and data.get("nonce") == nonce:
+        return data
     return None
 
 
@@ -1551,13 +1987,13 @@ def invoke(argv: Sequence[str], env: dict[str, str], cwd: str, timeout: int) -> 
     """Run one process and return ``(exit status, stdout, stderr)``; a timeout is exit 124."""
     try:
         done = subprocess.run(  # noqa: S603 - argv list from the plan, no shell; PR code reaches it only via the guard
-            list(argv), env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False
+            list(argv), env=env, cwd=cwd, capture_output=True, timeout=timeout, check=False
         )
     except subprocess.TimeoutExpired:
         return 124, "", f"timed out after {timeout}s"
     except OSError as exc:
         return 127, "", f"cannot start {argv[0]}: {exc}"
-    return done.returncode, done.stdout, done.stderr
+    return done.returncode, done.stdout.decode("utf-8", errors="replace"), done.stderr.decode("utf-8", errors="replace")
 
 
 def _run_side(
@@ -1565,21 +2001,40 @@ def _run_side(
 ) -> tuple[dict[str, object] | None, str, str]:
     """Run the benchmark once for one side; return ``(result, isolation line, failure reason)``."""
     tree = str(plan["sides"][side]["tree"])  # type: ignore[index]
+    if plan.get("plan_id") and (failure := _checkout_failure(Path(tree), str(plan[side]))):
+        return None, "", failure
     argv = [str(a) for a in plan["argv"]]  # type: ignore[union-attr]
+    nonce = uuid.uuid4().hex
     env = _side_env(plan)
+    env[_RESULT_NONCE_ENV] = nonce
     if mode.kind == "guard":
+        decisions = [value for d in mode.decisions.get(side, []) for value in ("--decision", d)]
         cmd = [sys.executable, "-I", str(GUARD), "run", "--approval-file", mode.approvals[side], "--repo", tree,
-               "--head", str(plan[side]), "--timeout", str(timeout), "--", *argv]  # fmt: skip
+               "--head", str(plan[side]), "--timeout", str(timeout), *decisions, "--", *argv]  # fmt: skip
         rc, out, err = invoke(cmd, env, tree, timeout + 120)
     else:
         rc, out, err = invoke(argv, env, tree, timeout)
     isolation = next((ln.strip() for ln in err.splitlines() if ln.startswith("untrusted-guard: isolation=")), "")
     if rc in (3, 4) and mode.kind == "guard":
         return None, isolation, f"contributor-code gate refused the {side} run (exit {rc}): {_tail(err)}"
-    result = _result_line(out) if rc == 0 else None
+    result = _result_line(out, nonce) if rc == 0 else None
     if result is None:
         return None, isolation, f"{side} benchmark failed (exit {rc}): {_tail(err or out)}"
+    if plan.get("plan_id") and (failure := _checkout_failure(Path(tree), str(plan[side]))):
+        return None, isolation, failure
     return result, isolation, ""
+
+
+def _checkout_failure(tree: Path, sha: str) -> str:
+    """Report when the measured tree no longer contains exactly the planned checkout."""
+    try:
+        if _git(tree, "rev-parse", "HEAD") == sha and not _git(
+            tree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"
+        ):
+            return ""
+    except ClaimReproError as exc:
+        return f"could not verify {tree.name} benchmark revision: {exc}"
+    return f"{tree.name} benchmark checkout differs from planned revision {sha}"
 
 
 def measure(
@@ -1619,21 +2074,32 @@ def _measure_rounds(
             result, isolation, failure = _run_side(plan, side, mode, min(timeout, remaining))
             if failure:
                 return stats, failure
-            _record_sample(stats[side], result, isolation)  # type: ignore[arg-type]
+            try:
+                _record_sample(stats[side], result, isolation)  # type: ignore[arg-type]
+            except ClaimReproError as exc:
+                return stats, f"{side} benchmark failed: {exc}"
     return stats, ""
 
 
 def _record_sample(side: SideStats, result: dict[str, object], isolation: str) -> None:
-    """Add one harness result to a side: its time, and each memory reading the harness could take."""
-    side.isolation = side.isolation or isolation
-    side.times.append(float(result["time_s"]))  # type: ignore[arg-type]
-    for key, samples in (
+    """Validate all readings before adding a sample to the side."""
+    readings = (
+        ("time_s", side.times),
         ("tracemalloc_peak_mb", side.memory),
         ("rss_growth_mb", side.rss),
         ("peak_rss_mb", side.peak_rss),
-    ):
-        if result.get(key) is not None:
-            samples.append(float(result[key]))  # type: ignore[arg-type]
+    )
+    values = []
+    for key, samples in readings:
+        value = result.get(key)
+        if value is None and key != "time_s":
+            continue
+        if type(value) not in (int, float) or not 0 <= value <= sys.float_info.max:
+            raise ClaimReproError(f"invalid {key} sample: expected a finite nonnegative number")
+        values.append((samples, float(value)))
+    for samples, value in values:
+        samples.append(value)
+    side.isolation = side.isolation or isolation
 
 
 def _budget_stop(stats: dict[str, SideStats], budget: int) -> tuple[dict[str, SideStats], str]:
@@ -1664,7 +2130,7 @@ def _summary(values: Sequence[float]) -> tuple[float | None, float]:
     return statistics.median(values), q3 - q1
 
 
-def judge(claim: dict[str, object], base: float, head: float, spread: float) -> tuple[Verdict, str, float]:
+def judge(claim: dict[str, object], base: float, head: float, spread: float) -> tuple[Verdict, str, float | None]:
     """Compare the measured relative effect with the claim; return ``(verdict, reason, relative delta)``.
 
     Examples:
@@ -1675,7 +2141,9 @@ def judge(claim: dict[str, object], base: float, head: float, spread: float) -> 
         >>> judge({"expected_direction": "decrease", "claimed_relative": None}, 1.0, 0.99, 0.05)[1]
         'measured -1.0% is within the noise band ±5.0%'
     """
-    delta = (head - base) / base
+    delta = (head - base) / base if base else math.nan
+    if not math.isfinite(delta) or not math.isfinite(spread):
+        return Verdict.NOT_RUN, "measured delta or spread is non-finite", None
     noise = max(MIN_EFFECT, spread)
     claimed = claim.get("claimed_relative")
     claimed_text = f"{float(claimed):+.1%}" if isinstance(claimed, (int, float)) else "no stated magnitude"
@@ -1703,6 +2171,7 @@ def _record(claim: dict[str, object], host: object, method: dict[str, object]) -
     host_spec = {**host, "host_class": host_class(host)} if isinstance(host, dict) else host
     return {
         "id": claim.get("id"), "claim_text": claim.get("claim_text"), "metric": claim.get("metric"),
+        "metric_id": claim.get("metric_id"),
         "author_hw": claim.get("author_hw"), "host_spec": host_spec, "method": method,
         "requires": claim.get("requires", []), "requires_os": claim.get("requires_os", []),
         "requires_arch": claim.get("requires_arch", []), "author_os": claim.get("author_os"),
@@ -1722,15 +2191,19 @@ def evaluate(plan: dict[str, object], mode: RunMode, stats: dict[str, SideStats]
         record = _record(claim, plan.get("host"), method)
         hardware = record["comparable_hardware"]
         if claim.get("parse_status") == "unparsed":
-            record.update(parse_status="unparsed", verdict=Verdict.NOT_RUN.value, reason=_UNPARSED_REASON)
+            record.update(
+                parse_status="unparsed", verdict=Verdict.NOT_RUN.value, reason=claim.get("reason", _UNPARSED_REASON)
+            )
         elif not hardware.get("comparable", False):  # type: ignore[union-attr]
             record.update(verdict=Verdict.HARDWARE_UNAVAILABLE.value, reason=hardware.get("reason"))  # type: ignore[union-attr]
         elif plan.get("status") == "no-benchmark":
-            record.update(verdict=Verdict.NO_BENCHMARK.value, reason=plan.get("reason"))
+            verdict = Verdict.NOT_RUN if claim.get("metric_id") else Verdict.NO_BENCHMARK
+            record.update(verdict=verdict.value, reason=plan.get("reason"))
         elif claim.get("benchmarked") is not True:
             targets = ", ".join(str(c.get("id")) for c in plan.get("claims") or [] if c.get("benchmarked"))  # type: ignore[union-attr]
             reason = f"the supplied benchmark measures {targets} only" if targets else "no explicit benchmark coverage"
-            record.update(verdict=Verdict.NO_BENCHMARK.value, reason=reason)
+            verdict = Verdict.NOT_RUN if claim.get("metric_id") else Verdict.NO_BENCHMARK
+            record.update(verdict=verdict.value, reason=reason)
         elif (source := _samples_for(claim))[0] is None:
             record.update(verdict=Verdict.NOT_RUN.value, reason=f"{source[1]} is not measured by this harness")
         elif plan.get("status") != "ready" or mode.kind == "none" or failure or stats is None:
@@ -1754,7 +2227,16 @@ _MEMORY_SAMPLES = {
     "allocation-count": (None, "allocation count"),
     "device": (None, "device memory"),
 }
-_NON_MEDIAN_TIMING = re.compile(r"\b(?:p\d{1,2}(?:\.\d+)?|percentile|mean|average|avg)\b", re.I)
+_NON_MEDIAN_TIMING = re.compile(
+    r"\b(?:p\d{1,2}(?:\.\d+)?|percentile|mean|average|avg|max(?:imum)?|min(?:imum)?|tail|worst|(?:cpu|startup)[ -]time)\b",
+    re.I,
+)
+_SAMPLE_FIELDS = {
+    "time_s": ("times", "median time per benchmark call"),
+    "tracemalloc_peak_mb": _MEMORY_SAMPLES["heap"],
+    "rss_growth_mb": _MEMORY_SAMPLES["rss"],
+    "peak_rss_mb": _MEMORY_SAMPLES["peak-rss"],
+}
 
 
 def _samples_for(claim: dict[str, object]) -> tuple[str | None, str]:
@@ -1762,6 +2244,12 @@ def _samples_for(claim: dict[str, object]) -> tuple[str | None, str]:
 
     The harness measures neither device memory nor allocation counts. Old plans can label counts as heap.
     """
+    metric_id = claim.get("metric_id")
+    if isinstance(metric_id, str):
+        stated = claim.get("extraction", {})
+        if metric_id == "time_s" and _NON_MEDIAN_TIMING.search(str(stated.get("quantity", ""))):
+            return None, "the stated timing statistic"
+        return _SAMPLE_FIELDS.get(metric_id, (None, str(stated.get("quantity", metric_id))))
     metric = claim.get("metric")
     text = str(claim.get("claim_text") or "")
     if metric in {"time", "throughput"}:
@@ -1803,6 +2291,8 @@ def _measured(claim: dict[str, object], stats: dict[str, SideStats], key: str, q
     hardware = claim.get("hardware") if isinstance(claim.get("hardware"), dict) else {}
     if hardware.get("basis") == "document-accelerator-absent":  # type: ignore[union-attr]
         reason = f"{reason}; caveat: {hardware.get('reason')}"  # type: ignore[union-attr]
+    if delta is None:
+        return {**counts, "verdict": verdict.value, "reason": reason}
     return {**counts, "base_median": base_med, "head_median": head_med, "relative_delta": round(delta, 4),
             "spread": round(spread, 4), "verdict": verdict.value, "reason": reason}  # fmt: skip
 
@@ -1830,6 +2320,7 @@ def run_claims(
     host = dict(plan.get("host")) if isinstance(plan.get("host"), dict) else {}  # type: ignore[arg-type]
     host["host_class"] = host_class(host)
     return {"schema": SCHEMA, "kind": "review-claim-repro", "host": host, "host_class": host["host_class"],
+            "plan_id": plan.get("plan_id"),
             "method": method,
             "rounds_completed": min(len(stats["base"].times), len(stats["head"].times)) if stats else 0,
             "claims": evaluate(plan, mode, stats, failure, method)}  # fmt: skip
@@ -1844,13 +2335,17 @@ def _parser() -> argparse.ArgumentParser:
     """Build the three-subcommand command line."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     sub = parser.add_subparsers(dest="mode", required=True)
-    ext = sub.add_parser("extract", help="extract claims from the PR body and saved comments")
+    ext = sub.add_parser("extract", help="extract claims from the PR title, body and saved comments")
     ext.add_argument("--pr-meta", required=True)
+    ext.add_argument("--records", required=True, help="closed claim records extracted from the frozen source")
     ext.add_argument("--text-file", action="append", default=[])
     ext.add_argument("--comments-json", help="saved `gh pr view --json comments` output; absent file is skipped")
     pln = sub.add_parser("plan", help="prepare trees, harness and commands; decide hardware per claim")
     for name in ("--claims", "--env", "--repo", "--base", "--head", "--work-dir"):
         pln.add_argument(name, required=True)
+    pln.add_argument("--pr-meta", required=True)
+    pln.add_argument("--comments-json")
+    pln.add_argument("--text-file", action="append", default=[])
     pln.add_argument("--bench")
     pln.add_argument("--reps", type=int, default=DEFAULT_REPS)
     pln.add_argument("--warmup", type=int, default=DEFAULT_WARMUP)
@@ -1858,7 +2353,10 @@ def _parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="run base and head as the review's PR-code gate allows")
     run.add_argument("--plan", required=True)
     run.add_argument("--clause-file", required=True)
-    run.add_argument("--pr-meta")
+    run.add_argument("--pr-meta", required=True)
+    run.add_argument("--claims", required=True)
+    run.add_argument("--comments-json")
+    run.add_argument("--text-file", action="append", default=[])
     run.add_argument("--head-approval")
     run.add_argument("--base-approval")
     run.add_argument("--rounds", type=int, default=DEFAULT_ROUNDS)
@@ -1869,33 +2367,125 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _snapshot_revisions(path: str | None) -> tuple[str, str]:
+    """Read the immutable source identities from the review's frozen PR metadata."""
+    meta = _load(Path(path), "PR snapshot") if path else {}
+    base, head = meta.get("baseRefOid"), meta.get("headRefOid")
+    if not all(isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", sha) for sha in (base, head)):
+        raise ClaimReproError("frozen PR snapshot lacks a full base or head commit ID")
+    return base, head
+
+
+def _validated_claims(args: argparse.Namespace) -> tuple[dict[str, object], dict[str, str]]:
+    """Recompile the claims and bind their file bytes and the complete frozen sources."""
+    try:
+        raw = Path(args.claims).read_bytes()
+        doc = json.loads(raw)
+    except (OSError, ValueError) as exc:
+        raise ClaimReproError(f"cannot read compiled claims: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise ClaimReproError("compiled claim document must be an object")
+    records = doc.get("claims")
+    if doc.get("schema") != SCHEMA or doc.get("kind") != "review-claims" or not isinstance(records, list):
+        raise ClaimReproError("a current, validated claim extraction is required")
+    if not all(isinstance(record, dict) for record in records):
+        raise ClaimReproError("compiled claim records must be objects")
+    extraction = {"schema": EXTRACTION_SCHEMA, "claim_count": doc.get("claim_count"),
+                  "claims": [record.get("extraction") for record in records]}  # fmt: skip
+    comments = Path(args.comments_json) if args.comments_json else None
+    sources = read_pr_texts(Path(args.pr_meta), [Path(p) for p in args.text_file], comments)
+    checked = validate_extraction(sources, extraction)
+    if checked != doc:
+        raise ClaimReproError("compiled claim evidence differs from the frozen source")
+    return checked, {
+        "claims_sha256": hashlib.sha256(raw).hexdigest(),
+        "sources_sha256": hashlib.sha256(json.dumps(sources).encode("utf-8")).hexdigest(),
+    }
+
+
+def _verify_plan_claims(plan: dict, checked: dict, digests: dict[str, str]) -> None:
+    """Compare every planned claim and its derived fields to the frozen extraction."""
+    if digests["claims_sha256"] != plan.get("claims_sha256"):
+        raise ClaimReproError("plan claims digest differs from the current claims file")
+    if digests["sources_sha256"] != plan.get("sources_sha256"):
+        raise ClaimReproError("plan claims differ from the frozen sources used during planning")
+    host, coverage = plan.get("host"), plan.get("coverage")
+    if not isinstance(host, dict) or not isinstance(coverage, list):
+        raise ClaimReproError("plan claim host or coverage is invalid")
+    expected = [
+        {**claim, "hardware": hardware_decision(claim, host),
+         "benchmarked": bool(plan.get("bench_supplied") and claim.get("parse_status") != "unparsed"
+                             and claim["id"] in coverage)}
+        for claim in checked["claims"]
+    ]  # fmt: skip
+    if plan.get("claims") != expected:
+        raise ClaimReproError("plan claim evidence differs from the validated claims")
+
+
+def _verified_plan(args: argparse.Namespace) -> dict[str, object]:
+    """Refuse stale or edited plans and changed benchmark inputs before execution."""
+    plan = _load(Path(args.plan), "plan")
+    if plan.get("schema") != SCHEMA or plan.get("plan_id") != _plan_id(plan):
+        raise ClaimReproError("claim plan has no current identity")
+    if _snapshot_revisions(args.pr_meta) != (plan.get("base"), plan.get("head")):
+        raise ClaimReproError("claim plan revisions differ from the frozen PR snapshot")
+    _verify_plan_claims(plan, *_validated_claims(args))
+    if plan.get("status") == "ready":
+        for key in ("bench", "harness"):
+            path = Path(str(plan.get(key)))
+            if not path.is_file() or _sha256(path) != plan.get(f"{key}_sha256"):
+                raise ClaimReproError(f"planned {key} contents changed before execution")
+    return plan
+
+
+def _exact_guard_mode(mode: RunMode) -> RunMode:
+    """Require the guard to enforce the exact-head decision for both planned sides."""
+    if mode.kind != "guard":
+        return mode
+    decisions = {}
+    for side, path in mode.approvals.items():
+        try:
+            record = json.loads(Path(path).read_text(encoding="utf-8").splitlines()[1])
+        except (OSError, ValueError, IndexError):
+            record = None
+        flags = record.get("decision") if isinstance(record, dict) else None
+        if flags not in (["exact-head"], ["unsandboxed", "exact-head"], ["exact-head", "unsandboxed"]):
+            return RunMode("none", f"no exact-head benchmark approval for {side}")
+        decisions[side] = flags
+    return RunMode(mode.kind, mode.reason, mode.approvals, decisions)
+
+
+def _make_plan(args: argparse.Namespace) -> dict[str, object]:
+    """Build a plan only with current claim evidence and exact snapshot revisions."""
+    if _snapshot_revisions(args.pr_meta) != (args.base, args.head):
+        raise ClaimReproError("benchmark plan revisions differ from the frozen PR snapshot")
+    bench = Path(args.bench).resolve() if args.bench else None
+    if bench is not None and not bench.is_file():
+        raise ClaimReproError(f"--bench {args.bench} is not a file")
+    claims, digests = _validated_claims(args)
+    inputs = PlanInputs(
+        claims, _load(Path(args.env), "env"), Path(args.repo).resolve(), args.base, args.head, Path(args.work_dir),
+        bench, max(1, args.reps), max(0, args.warmup), tuple(args.claim),
+    )  # fmt: skip
+    plan = build_plan(inputs)
+    plan.update(digests, bench_supplied=bench is not None)
+    plan["plan_id"] = _plan_id(plan)
+    return plan
+
+
 def _dispatch(args: argparse.Namespace) -> dict[str, object]:
     """Run one subcommand and return its JSON document."""
     if args.mode == "extract":
         comments = Path(args.comments_json) if args.comments_json else None
-        return extract_claims(read_pr_texts(Path(args.pr_meta), [Path(p) for p in args.text_file], comments))
+        sources = read_pr_texts(Path(args.pr_meta), [Path(p) for p in args.text_file], comments)
+        return validate_extraction(sources, _load(Path(args.records), "extracted records"))
     if args.mode == "plan":
-        bench = Path(args.bench).resolve() if args.bench else None
-        if bench is not None and not bench.is_file():
-            raise ClaimReproError(f"--bench {args.bench} is not a file")
-        inputs = PlanInputs(
-            _load(Path(args.claims), "claims"),
-            _load(Path(args.env), "env"),
-            Path(args.repo).resolve(),
-            args.base,
-            args.head,
-            Path(args.work_dir),
-            bench,
-            max(1, args.reps),
-            max(0, args.warmup),
-            tuple(args.claim),
-        )
-        return build_plan(inputs)  # fmt: skip
-    plan = _load(Path(args.plan), "plan")
+        return _make_plan(args)
+    plan = _verified_plan(args)
     approvals = {"head": Path(args.head_approval) if args.head_approval else None,
                  "base": Path(args.base_approval) if args.base_approval else None}  # fmt: skip
     mode = gate_mode(Path(args.clause_file), Path(args.pr_meta) if args.pr_meta else None, approvals)
-    return run_claims(plan, mode, max(1, args.rounds), max(1, args.timeout), max(1, args.budget))
+    return run_claims(plan, _exact_guard_mode(mode), max(1, args.rounds), max(1, args.timeout), max(1, args.budget))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1906,11 +2496,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         document = _dispatch(args)
     except ClaimReproError as exc:
-        print(json.dumps({"schema": SCHEMA, "error": str(exc)}))
+        if args.mode == "extract" and args.out:
+            refusal = {"extracted": False, "reason": str(exc)}
+            Path(args.out).write_text(json.dumps(refusal) + "\n", encoding="utf-8", newline="\n")
+        print(json.dumps({"schema": SCHEMA, "verdict": "not-run", "reason": str(exc), "error": str(exc)}))
         return 2
     text = json.dumps(document, indent=2) + "\n"
     if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
+        Path(args.out).write_text(text, encoding="utf-8", newline="\n")
     sys.stdout.write(text)
     return 0
 

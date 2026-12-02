@@ -403,6 +403,55 @@ def test_claude_loop_checker_runs_standalone(plugin: str, loop_ledger: Path) -> 
 
 
 @pytest.mark.parametrize("plugin", ["cc_foundry", "cc_oss", "cc_develop", "cc_research"])
+@pytest.mark.parametrize(
+    ("evidence", "expected_status", "expected_codes"),
+    [
+        pytest.param(["found: wrong", "evidence: proof", "why: consequence"], 0, [], id="entries-present"),
+        pytest.param(
+            ["plain prose evidence"],
+            1,
+            ["finding-missing-found", "finding-missing-evidence", "finding-missing-why"],
+            id="entries-absent",
+        ),
+    ],
+)
+def test_claude_loop_checker_enforces_schema_three_finding_entries(
+    plugin: str, loop_ledger: Path, evidence: list[str], expected_status: int, expected_codes: list[str]
+) -> None:
+    """Each Claude plugin's loop checker accepts a schema-3 ledger whose findings carry found, evidence and why.
+
+    A finding without the three entries is refused with one code per missing entry, so a reviewer round recorded by any
+    plugin's copy folds into the same ledger contract.
+    """
+    header = json.loads(loop_ledger.read_text(encoding="utf-8")) | {"schema_version": 3}
+    loop_ledger.write_text(json.dumps(header), encoding="utf-8")
+    finding = {
+        "signature": "boundary",
+        "tier": "high",
+        "structural": False,
+        "disposition": "open",
+        "evidence": evidence,
+    }
+    record = {
+        "index": 1,
+        "reviewer": {"identity": "reviewer", "independent": True},
+        "snapshot": {"revision": "HEAD", "diff_digest": "0" * 64},
+        "report_path": "review.md",
+        "findings": [finding],
+    }
+    loop_ledger.with_name("loop-rounds.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8", newline="\n")
+    script = _PLUGINS / plugin / "bin" / "adversarial_loop.py"
+
+    result = subprocess.run(
+        [sys.executable, str(script), "--ledger", str(loop_ledger)], capture_output=True, text=True, timeout=60
+    )
+
+    assert result.returncode == expected_status, result.stdout + result.stderr
+    for code in expected_codes:
+        assert code in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("plugin", ["cc_foundry", "cc_oss", "cc_develop", "cc_research"])
 def test_claude_loop_checker_reconciles_from_identical_copy(plugin: str, loop_ledger: Path) -> None:
     """Every standalone installed checker emits reconciled progress from the canonical implementation."""
     finding = {"signature": "boundary", "tier": "security", "structural": False, "evidence": ["invariant: boundary"]}

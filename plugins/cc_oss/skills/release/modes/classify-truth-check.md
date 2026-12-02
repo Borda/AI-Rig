@@ -65,8 +65,8 @@ For each in-scope change, check the final name at HEAD for 🚀 Added/🌱 Chang
 - Establish absence through explicit source review of the relevant public surface; if it remains uncertain, keep the claim qualified.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/symbol_exists_at_ref.py" "$REF" "$SYMBOL" "$PUBLIC_PATH"  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/symbol_exists_at_ref.py" "$REF" "$SYMBOL" "$PUBLIC_PATH"  # timeout: 5000
 ```
 
 If the baseline is unresolved, keep the claim qualified as not baseline-verified. For TypeScript/JavaScript/Go/Rust, inspect a declaration at each ref in `git show <ref>:<path>`. A raw `git grep -w` hit only locates a candidate. For a manifest/config claim, use `git grep -nF '<name>' <ref> -- 'pyproject.toml' 'setup.cfg' '*.toml'` to locate candidates at both refs, then confirm the exact key/extra declaration and relevant section. A command or parse failure leaves presence inconclusive.
@@ -124,13 +124,13 @@ When `CODEMAP_OK` non-zero:
 
 1. Extract changed public symbols (`__init__.py` surface) by comparing the published baseline to the release range endpoint. Bind this invocation's `BASELINE_FILE` literal before running the block.
    ```bash
-   PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+   PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
    export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
    IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
    [ -n "$RANGE" ] || { echo "! BLOCKED — release-range sentinel missing; Breaking classification not run (human Classify labels stand, report as unverified)"; exit 1; }
    IFS= read -r BASELINE_REF 2>/dev/null < "${BASELINE_FILE:-}" || BASELINE_REF=""
    [ -n "$BASELINE_REF" ] || { echo "Published baseline unresolved; skipping Breaking promotion (keep qualified classifications)"; exit 0; }
-   CHANGED_SYMBOLS=$(python "$PLUGIN_ROOT/bin/extract_changed_symbols.py" "$BASELINE_REF..${RANGE##*..}") || exit $?  # timeout: 15000
+   CHANGED_SYMBOLS=$(python -I "$PLUGIN_ROOT/bin/extract_changed_symbols.py" "$BASELINE_REF..${RANGE##*..}") || exit $?  # timeout: 15000
    [ -n "$CHANGED_SYMBOLS" ] || { echo "No changed public symbols — skipping Breaking classification"; exit 0; }
    printf '%s\n' "$CHANGED_SYMBOLS"
    ```
@@ -140,7 +140,7 @@ When `CODEMAP_OK` non-zero:
    ```
 3. Classify in one batched pass (one process, one coverage block) — pipe batch output through the classifier:
    ```bash
-   PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+   PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
    export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
    IFS= read -r BRANCH < "${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH" 2>/dev/null || BRANCH=""
    IFS= read -r DATE < "${TMPDIR:-/tmp}/release-setup-${CSID}/DATE" 2>/dev/null || DATE=""
@@ -149,7 +149,7 @@ When `CODEMAP_OK` non-zero:
    [ -s "$QUERIES_FILE" ] || { echo "! BLOCKED — $QUERIES_FILE missing or empty; write the step-2 query array first"; exit 1; }
    mkdir -p .temp  # timeout: 5000
    codemap-py query batch "$QUERIES_FILE" 2>/dev/null \
-     | python "$PLUGIN_ROOT/bin/classify_breaking.py" > "$BREAKING_FILE"  # timeout: 15000
+     | python -I "$PLUGIN_ROOT/bin/classify_breaking.py" > "$BREAKING_FILE"  # timeout: 15000
    CLASSIFY_RC=$?
    # rc 2 = batch output not JSON; never publish its error object as a classification
    [ "$CLASSIFY_RC" -eq 0 ] || { echo "! classify_breaking.py rc=$CLASSIFY_RC — Breaking classification failed; human Classify labels stand, report as unverified"; exit 1; }

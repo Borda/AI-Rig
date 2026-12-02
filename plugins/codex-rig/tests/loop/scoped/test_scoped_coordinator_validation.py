@@ -220,6 +220,31 @@ class TestScopedCoordinator:
     """Promotion of scoped coordinator results against real retained child evidence."""
 
     @pytest.mark.integration
+    @pytest.mark.parametrize("filename", ["loop-rounds.jsonl", "loop-evidence.json"])
+    def test_scoped_checks_reuse_authenticated_child_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str
+    ) -> None:
+        """Use the authenticated child for identity and coverage after its files change."""
+        _scoped_fixture(tmp_path, monkeypatch, pinned=True)
+        chunks = tmp_path / "chunks"
+        checker = _module(CHECKER)
+        check_child = checker._check_clean_run
+        replaced = chunks / "runs" / "audit" / filename
+
+        def replace_after_validation(*args: Any, **kwargs: Any) -> Any:
+            """Replace the audit file after the real child artifact gate accepts it."""
+            checked = check_child(*args, **kwargs)
+            if args[5] == "runs/audit/result.json":
+                replaced.write_bytes(b"not JSON")
+            return checked
+
+        monkeypatch.setattr(checker, "_check_clean_run", replace_after_validation)
+        summary = checker.check(chunks / "chunks.json", chunks / "results.json")
+
+        assert replaced.read_bytes() == b"not JSON"
+        assert [run["result_path"] for run in summary["runs"]] == ["runs/child/result.json", "runs/audit/result.json"]
+
+    @pytest.mark.integration
     def test_validates_registered_mirror_from_origin_checkout(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

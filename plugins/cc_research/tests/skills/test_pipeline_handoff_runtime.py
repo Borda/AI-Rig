@@ -50,7 +50,7 @@ def test_keep_arguments_require_active_invocation_token(
     (tmp_path / "sweep-active-token-session").write_text(active + "\n", encoding="utf-8", newline="\n")
     (tmp_path / "sweep-run-args-session").write_text("swept.md\n", encoding="utf-8", newline="\n")
     body = _block("skills/run/SKILL.md", "bash", "bin/extract-keep-flag.py")
-    prefix = body.split('python "$PLUGIN_ROOT/bin/extract-keep-flag.py', 1)[0]
+    prefix = body.split('python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py', 1)[0]
     prefix = prefix.replace("'<active-sweep-token>'", repr(substitution)) if substitution else prefix
     env = {**os.environ, "TMPDIR": tmp_path.as_posix(), "CLAUDE_CODE_SESSION_ID": "session", "ARGUMENTS": "direct.md"}
     result = subprocess.run(

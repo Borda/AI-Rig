@@ -1496,11 +1496,12 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         Exit code — 0 on a written plan, an intact carry-over or a printed triage verdict, 1 otherwise.
     """
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     args = _build_parser().parse_args(argv)
     return args.handler(args)
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

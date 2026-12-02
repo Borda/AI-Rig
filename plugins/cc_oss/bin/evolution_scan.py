@@ -56,7 +56,12 @@ from pathlib import Path
 from shutil import which
 from typing import Any, Final
 
-from _evolution_common import (
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _evolution_common import (  # noqa: E402
     ALGO_VERSIONS,
     DEFAULT_BUG_LABELS,
     REAL_KINDS,
@@ -72,12 +77,18 @@ from _evolution_common import (
     resolve_store_root,
     run_git,
 )
-from _sentinel_io import write_private_text
-from evolution_blame import collect_evidence, evidence_fingerprint
-from evolution_changelog import build_entries, discover_changelog, parse_changelog
-from evolution_releases import build_release_index, fetch_open_bug_series, is_shallow, resolve_target, sync_clone
-from evolution_render import render_report
-from evolution_score import (
+from _sentinel_io import write_private_text  # noqa: E402
+from evolution_blame import collect_evidence, evidence_fingerprint  # noqa: E402
+from evolution_changelog import build_entries, discover_changelog, parse_changelog  # noqa: E402
+from evolution_releases import (  # noqa: E402
+    build_release_index,
+    fetch_open_bug_series,
+    is_shallow,
+    resolve_target,
+    sync_clone,
+)
+from evolution_render import render_report  # noqa: E402
+from evolution_score import (  # noqa: E402
     DEFAULT_THRESHOLD,
     DEFAULT_WEIGHTS,
     aggregate,
@@ -87,7 +98,7 @@ from evolution_score import (
     pseudo_columns,
     score_rows,
 )
-from evolution_store import (
+from evolution_store import (  # noqa: E402
     LockHeld,
     StoreTrackedError,
     StoreVersionError,
@@ -983,8 +994,6 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Run the command line; return 0 on success, 2 when blocked, 1 on an unexpected failure."""
     args = build_parser().parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     handlers = {"scope": cmd_scope, "run": cmd_run, "ingest": cmd_ingest, "render-request": cmd_render_request}
     try:
         return handlers[args.command](args)
@@ -1002,4 +1011,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

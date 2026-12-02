@@ -136,9 +136,31 @@ def test_unfinished_review_requests_one_authorized_continuation(review_state, ga
     assert "not new authorization" in response["reason"]
     assert "first unmet checkpoint" in response["reason"]
     assert "denial" in response["reason"]
+    assert "Retry limits stop the affected route" in response["reason"]
+    assert "parent inspection" in response["reason"]
+    assert "Include confirmed findings and failed checks" in response["reason"]
     assert "--complete-run" in response["reason"]
     assert "remediat" not in response["reason"].lower()
     assert "+review" not in response["reason"]
+
+
+@pytest.mark.parametrize(
+    ("message", "output"),
+    [
+        pytest.param("The reviewer retry limit is exhausted. Parent inspection is pending.", "", id="status"),
+        pytest.param("Parent inspection is pending.", "Reviewer retry limit is exhausted.", id="failed-command"),
+    ],
+)
+def test_exhausted_reviewer_retry_leaves_parent_inspection_available(review_state, message: str, output: str) -> None:
+    """An exhausted reviewer retry ends that route while the bound review can still use its fallback."""
+    payload, records = review_state
+    payload["last_assistant_message"] = message
+    records.append(command_record("python review_prepare.py prepare-repair", output, 1))
+
+    response = HOOK.evaluate(payload, records, "/plugin")
+
+    assert response["decision"] == "block"
+    assert "the workflow permits parent inspection" in response["reason"]
 
 
 @pytest.mark.parametrize("platform", PLATFORM_CASES)
@@ -1463,7 +1485,11 @@ def test_resumed_remediation_yields_to_failed_or_conflicting_receipts(
 
 
 @pytest.mark.integration
-def test_branch_collision_ends_after_release_without_changing_repositories(standalone_receipts) -> None:
+@pytest.mark.parametrize(
+    "status",
+    ["remediation-fork-checkout-branch-collision", "remediation-same-repository-checkout-branch-collision"],
+)
+def test_branch_collision_ends_after_release_without_changing_repositories(standalone_receipts, status: str) -> None:
     """Report the local and remote divergence and leave the next branch decision to the user."""
     payload, start, _, caller, _, target, command, root = standalone_receipts
     slot = str(caller / ".git/codex-review-slot")
@@ -1479,7 +1505,7 @@ def test_branch_collision_ends_after_release_without_changing_repositories(stand
         caller,
         "collect_pr",
         f'--target "{target}" --out "{run}/pr" --checkout --checkout-mode remediate',
-        json.dumps({"status": "remediation-fork-checkout-branch-collision", "pr_url": target}),
+        json.dumps({"status": status, "pr_url": target}),
         2,
     )
     release = command(
@@ -1855,6 +1881,8 @@ def test_released_pr_review_has_one_bound_followup(standalone_receipts, variant:
 
     assert (response.get("decision") == "block") is expected
     assert ("--complete-run" in response.get("reason", "")) is expected
+    assert ("resume its first unmet checkpoint" in response.get("reason", "")) is expected
+    assert ("parent inspection" in response.get("reason", "")) is expected
 
 
 @pytest.mark.integration
@@ -2001,10 +2029,10 @@ def test_linked_remediation_receipt_binds_collector_in_same_common_directory(sta
     )
     prefix = [*start, claim, prepare, create]
     allocated = command(caller, "remediation_branch", f'worktree --receipt "{locator}"', allocation.stdout)
-    assert "stopped at fork checkout" in HOOK.evaluate(payload, [*prefix, allocated, stopped], root)["reason"]
+    assert "stopped at PR checkout" in HOOK.evaluate(payload, [*prefix, allocated, stopped], root)["reason"]
     wrong = {**json.loads(allocation.stdout), "git_common_dir": str(caller.parent / "other")}
     unrelated = command(caller, "remediation_branch", f'worktree --receipt "{locator}"', json.dumps(wrong))
-    assert "stopped at fork checkout" not in HOOK.evaluate(payload, [*prefix, unrelated, stopped], root)["reason"]
+    assert "stopped at PR checkout" not in HOOK.evaluate(payload, [*prefix, unrelated, stopped], root)["reason"]
 
 
 @pytest.mark.integration
@@ -2511,6 +2539,7 @@ def test_control_states_do_not_request_continuation(
         "Should I run the command? Reply `Approve` or `Deny`.",
         "Waiting for your decision. The retry budget is exhausted.",
         "The retry limit is exhausted.",
+        "The reviewer retry limit is exhausted. The user denied parent inspection.",
         "The PR is closed.",
         "Source identity is unverified.",
     ],

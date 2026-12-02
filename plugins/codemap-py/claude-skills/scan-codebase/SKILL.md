@@ -31,11 +31,11 @@ Step 1 exits non-zero → report its error and stop; never run Step 2 or Step 3.
 
 ```bash
 # timeout: 400000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ_SLUG=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")
 SETUP_STDERR=$(mktemp "${TMPDIR:-/tmp}/codemap-setup-err-XXXXXXXX") || exit 1
-SCAN_STATE_FILE=$(python "$PLUGIN_ROOT/bin/setup_scan_env.py" --arguments "$ARGUMENTS" 2>"$SETUP_STDERR")
+SCAN_STATE_FILE=$(python -I "$PLUGIN_ROOT/bin/setup_scan_env.py" --arguments "$ARGUMENTS" 2>"$SETUP_STDERR")
 _SETUP_RC=$?
 # 5 = $ARGUMENTS rejected — stderr already holds the exact pinned wording; a prefix would bury it
 # Rosters + shell require exact Unknown flag(s) wording; skill-local exit 1 is accepted in shared/capability-contract.md, while CLI syntax errors remain exit 2.
@@ -65,7 +65,7 @@ done < "$SCAN_STATE_FILE"
 # NUL-delimited — avoids eval; written by parse_scan_args.py
 _ARGS_FILE="${_SCAN_TMP}/codemap-scan-args-nul-$$-${CSID}"
 # unchecked failure left SCAN_ARGS empty → silent default git-root full scan reported as success
-python "$PLUGIN_ROOT/bin/parse_scan_args.py" "$SCAN_ARGS_RAW" --nul-output "$_ARGS_FILE" && [ -f "$_ARGS_FILE" ] || { printf "! parse_scan_args.py failed — scan not started\n" >&2; exit 1; }
+python -I "$PLUGIN_ROOT/bin/parse_scan_args.py" "$SCAN_ARGS_RAW" --nul-output "$_ARGS_FILE" && [ -f "$_ARGS_FILE" ] || { printf "! parse_scan_args.py failed — scan not started\n" >&2; exit 1; }
 SCAN_ARGS=()
 while IFS= read -r -d '' _arg; do
   SCAN_ARGS+=("$_arg")
@@ -102,7 +102,7 @@ Retain the exact `SCAN_STATE_FILE` path printed by Step 1; substitute it into th
 
 ```bash
 # timeout: 15000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _GIT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 _CM_PROJ_SLUG=$(basename "$_GIT_ROOT")
@@ -131,12 +131,12 @@ PROJ_NAME="${PROJ_NAME:-$(basename "$_GIT_ROOT")}"
 # scanner writes <scan-root>/.cache/codemap (graph._resolve_out_path); no --root (or ".") = git root
 # sentinel, not $(…) capture — `>` truncates first, so a failed call never leaves an earlier root
 _ROOT_FILE="${_SCAN_TMP}/codemap-scan-root-${_CM_PROJ_SLUG}-${CSID}"
-python "$PLUGIN_ROOT/bin/parse_scan_args.py" "$SCAN_ARGS_RAW" --print-root > "$_ROOT_FILE" 2>/dev/null && IFS= read -r _SCAN_ROOT < "$_ROOT_FILE" || _SCAN_ROOT="."
+python -I "$PLUGIN_ROOT/bin/parse_scan_args.py" "$SCAN_ARGS_RAW" --print-root > "$_ROOT_FILE" 2>/dev/null && IFS= read -r _SCAN_ROOT < "$_ROOT_FILE" || _SCAN_ROOT="."
 [ "$_SCAN_ROOT" = "." ] && _SCAN_ROOT="$_GIT_ROOT"
 _IDX="${CODEMAP_INDEX_DIR:-${_SCAN_ROOT}/.cache/codemap}"
 if [ -f "${_IDX}/${PROJ_NAME}.json" ]; then
     # scan-stats.py reads SCAN_ARGS env (e.g. --root src/mypackage) for project root
-    SCAN_ARGS="$SCAN_ARGS_RAW" python "$PLUGIN_ROOT/bin/scan-stats.py"
+    SCAN_ARGS="$SCAN_ARGS_RAW" python -I "$PLUGIN_ROOT/bin/scan-stats.py"
     # rc before noop block — exit 2 (CODEMAP_INDEX_DIR outside allowed roots) previously reported as success
     _STATS_RC=$?
     # --incremental noop check — sentinel set by Step 1 on fallback to full scan

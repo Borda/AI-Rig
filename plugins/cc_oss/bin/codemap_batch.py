@@ -12,7 +12,7 @@ per-module loops printed, so every consumer of the staged context reads the same
 Usage::
 
     python codemap_batch.py build qa MODULES_FILE \\
-        | codemap-py query --timeout 20 batch - 2>/dev/null \\
+        | codemap-py query --timeout 20 --no-heal batch - 2>/dev/null \\
         | python codemap_batch.py render --fallback qa MODULES_FILE >> "$CODEMAP_CONTEXT_STAGE"
 
 ``MODULES_FILE`` holds one dotted module name per line. Both subcommands filter it through the same
@@ -28,7 +28,7 @@ batch output renders the module headers with the missing query lines left out (w
 when every ``codemap-py`` call produced nothing).
 
 ``render --fallback`` first reruns every query the batch left unanswered as its own
-``codemap-py query --timeout 5 ...`` call, the exact argv of the old loops, so one slow query costs only its own line
+``codemap-py query --timeout 5 --no-heal ...`` call, so one slow query costs only its own line
 instead of blanking every section. A missing result is the failure signal: ``codemap-py query batch`` prints once, after
 the last query, so its whole-process ``--timeout`` alarm (SIGALRM, exit 2), a failed start or an index error leaves
 stdout empty, and a pipe hides the exit status anyway. Answered positions are never rerun, and an absent ``codemap-py``
@@ -170,6 +170,15 @@ def _batch_items(batch_text: str) -> list[object]:
     return items if isinstance(items, list) else []
 
 
+def _stale_result(result: object) -> bool:
+    """Identify a result backed by a stale index."""
+    index = result.get("index") if isinstance(result, dict) else None
+    return isinstance(index, dict) and bool(index.get("stale"))
+
+
+_STALE_EVIDENCE = "evidence unavailable: index stale\n"
+
+
 def _batch_texts(items: list[object], count: int) -> list[str | None]:
     """Turn batch items into the staged line of each request position.
 
@@ -188,7 +197,10 @@ def _batch_texts(items: list[object], count: int) -> list[str | None]:
     for position in range(count):
         item = items[position] if position < len(items) else None
         result = item.get("result") if isinstance(item, dict) else None
-        texts.append(None if result is None else f"{json.dumps(result)}\n")
+        if _stale_result(result):
+            texts.append(_STALE_EVIDENCE)
+        else:
+            texts.append(None if result is None else f"{json.dumps(result)}\n")
     return texts
 
 
@@ -206,7 +218,7 @@ def _single_query(executable: str, item: QueryItem) -> str | None:
 
     No doctest — spawns a process; covered by pytest.
     """
-    argv = [executable, "query", "--timeout", str(QUERY_TIMEOUT), item["cmd"], *item["args"]]
+    argv = [executable, "query", "--timeout", str(QUERY_TIMEOUT), "--no-heal", item["cmd"], *item["args"]]
     try:
         completed = subprocess.run(  # noqa: S603 - argv list, no shell; module names pass _valid_module
             argv,
@@ -218,7 +230,12 @@ def _single_query(executable: str, item: QueryItem) -> str | None:
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return completed.stdout.decode("utf-8", errors="replace") or None
+    text = completed.stdout.decode("utf-8", errors="replace")
+    try:
+        result = json.loads(text)
+    except (ValueError, RecursionError):
+        return text or None
+    return _STALE_EVIDENCE if _stale_result(result) else text
 
 
 def render(family: str, modules: list[str], batch_text: str, *, fallback: bool = False) -> str:
@@ -313,4 +330,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     raise SystemExit(main())

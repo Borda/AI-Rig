@@ -45,8 +45,13 @@ from pathlib import Path, PureWindowsPath
 from shutil import which
 from urllib.parse import quote
 
-from release_append_marker import branch_state_key
-from resolve_shared_path import resolve as resolve_plugin_dir
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from release_append_marker import branch_state_key  # noqa: E402
+from resolve_shared_path import resolve as resolve_plugin_dir  # noqa: E402
 
 #: ``git describe`` flags that skip pre-release tags (rc, dev, alpha, beta) when looking for the last release tag.
 _EXCLUDE_FLAGS: tuple[str, ...] = (
@@ -364,7 +369,6 @@ def main(argv: list[str] | None = None) -> int:
         description="Resolve shared setup vars (skill dir, repo root, branch, date, baseline tag) for /oss:release.",
     ).parse_args(argv)
 
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     git = _resolve("git")
 
     try:
@@ -433,4 +437,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

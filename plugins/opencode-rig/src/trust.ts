@@ -80,14 +80,14 @@ export function isReviewWorktree(path: string, tempRoot: string = tmpdir()): boo
 }
 
 /** Resolve a worktree's HEAD; bounded and never a shell string. */
-export function resolveHead(worktree: string): string | undefined {
+export function resolveHead(worktree: string, timeoutMs = 1_000): string | undefined {
   const result = spawnSync("git", ["-C", worktree, "rev-parse", "HEAD"], {
     encoding: "utf8",
-    timeout: 1_000,
+    timeout: timeoutMs,
     stdio: ["ignore", "pipe", "ignore"],
   })
   const sha = result.stdout?.trim()
-  return result.status === 0 && /^[0-9a-f]{40}$/.test(sha ?? "") ? sha : undefined
+  return !result.error && result.status === 0 && /^[0-9a-f]{40}$/.test(sha ?? "") ? sha : undefined
 }
 
 /** A record is usable only with every field the writer promises; a partial file is ignored. */

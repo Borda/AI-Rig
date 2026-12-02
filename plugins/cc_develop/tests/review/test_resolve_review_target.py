@@ -199,11 +199,11 @@ class TestChangedFiles:
         assert _mod.changed_files() == []
         run.assert_called_once()
 
-    @mock.patch.object(_mod.subprocess, "run", autospec=True, return_value=SimpleNamespace(stdout="a.py\n"))
+    @mock.patch.object(_mod.subprocess, "run", autospec=True, return_value=SimpleNamespace(stdout=b"a.py\0"))
     def test_committed_diffs_head_parent(self, run: mock.MagicMock) -> None:
         """``committed=True`` diffs ``HEAD~1`` against ``HEAD`` and returns the printed file names.
 
         The exact argv is the contract: it is what makes a fresh worktree reviewable.
         """
         assert _mod.changed_files(committed=True) == ["a.py"]
-        assert run.call_args.args[0] == ["git", "diff", "--name-only", "HEAD~1", "HEAD"]
+        assert run.call_args.args[0] == ["git", "diff", "--name-only", "-z", "--no-relative", "HEAD~1", "HEAD", "--"]

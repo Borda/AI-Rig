@@ -4205,13 +4205,15 @@ def _check_pre_execution_pragma_retry(run: Path, home: Path, children: dict[str,
     context_path = run / "specialists/challenger-context.md"
     attempt = {"attempt": 1, "context_sha256": hashlib.sha256(context_path.read_bytes()).hexdigest()}
     if damage in {"none", "omitted-retry-pragma", "truncated-json"}:
-        prepare.validator._validate_context_read(rows, plan, "challenger", attempt, manifest, context_path.read_text())
+        prepare.validator._validate_context_read(
+            rows, plan, "challenger", attempt, manifest, context_path.read_bytes().decode("utf-8")
+        )
         assembled = _assemble(run, home)
         assert assembled.returncode == 0, assembled.stderr
     else:
         with pytest.raises(SystemExit, match=r"review-inspection-context-(?:read|command)-.*:challenger"):
             prepare.validator._validate_context_read(
-                rows, plan, "challenger", attempt, manifest, context_path.read_text()
+                rows, plan, "challenger", attempt, manifest, context_path.read_bytes().decode("utf-8")
             )
     assert child.read_bytes() == before
 

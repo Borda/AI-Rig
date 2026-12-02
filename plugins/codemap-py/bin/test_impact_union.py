@@ -29,7 +29,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from summarize_test_impact import describe_failure, diff_summary, extract_payload
+#: Isolated Python omits the script directory needed by the sibling summary helper.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from summarize_test_impact import describe_failure, diff_summary, extract_payload  # noqa: E402
 
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
@@ -164,4 +169,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors=_stream.errors, newline="\n")
     sys.exit(main())

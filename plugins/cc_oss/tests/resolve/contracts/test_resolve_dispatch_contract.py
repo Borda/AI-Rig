@@ -19,6 +19,7 @@ from typing import NamedTuple
 from unittest import mock
 
 import pytest
+import run_record
 from _oss_shell_plugin import render_shell
 from _resolve_source import read_resolve_source
 from _text_io import bash_block_after, bash_path, dispatch_text
@@ -111,6 +112,8 @@ _POST_SELECTION_ASK_ALLOWLIST = (
     "Assign a topic label to each implemented item",  # Step 8: typed-labels file lost (recovery)
     "no new `AskUserQuestion` here",  # Step 11 states it reads the stored answer
     "Phase 2 groups are formed",  # group preview, elected at Step 3d via Custom dispatch
+    "**Commit-mode answer for QA fixes.** On `qa-commit-mode-required` from either fix fence, ask once using only the "
+    "**Commit mode** AskUserQuestion from `item-selection.md` Step 3d, verbatim with all four choices.",
     # Phase 1 Challenge double-timeout gate, step 4: a retry also timed out; user decides, batched per wave
     "4. Then invoke `AskUserQuestion` (actual tool call):",
 )
@@ -172,14 +175,12 @@ def _step_1_block(end_marker: str) -> str:
     return skill[start : skill.index(end_marker, start)]
 
 
-def _step_8_prelude(selected_ids: list[int]) -> str:
-    """Read the real Step 8 consumer block with the selected IDs substituted."""
-    dispatch = _dispatch_text()
-    start = dispatch.index("```bash", dispatch.index("Substitute the Step 3d selection")) + len("```bash\n")
-    block = dispatch[start : dispatch.index("```", start)]
-    return block.replace(
-        'SELECTED_ITEMS="<space-separated selected ids>"', f'SELECTED_ITEMS="{" ".join(map(str, selected_ids))}"'
+def _step_8_prelude(tmp_path: Path, selected_ids: list[int]) -> str:
+    """Seed the confirmed selection and return the unedited consumer fence."""
+    run_record.set_decision(
+        tmp_path / "impl", "step-3d-answers", {"selected_items": selected_ids}, step="item-selection"
     )
+    return bash_block_after(_dispatch_text(), "Read the confirmed Step 3d selection from the run record")
 
 
 def _bash_block_containing(text: str, marker: str) -> str:
@@ -237,6 +238,9 @@ def _make_impl_dir(tmp_path: Path) -> Path:
     """Create the run dir ``impl`` and record it in the ``resolve-impl-dir`` sentinel the blocks read."""
     impl = tmp_path / "impl"
     impl.mkdir(exist_ok=True)
+    # a real run creates its run record at Step 3b, before any of these blocks mirror into it
+    if not (impl / "run-record.json").exists():
+        run_record.init_record(impl, skill="resolve", frozen_head="a" * 40)
     _seed(tmp_path, {"impl-dir": bash_path(impl)})
     return impl
 
@@ -244,6 +248,8 @@ def _make_impl_dir(tmp_path: Path) -> Path:
 def _write_impl_file(tmp_path: Path, name: str, content: str) -> None:
     """Write one file into the run dir ``impl`` the Phase 2 blocks read."""
     (tmp_path / "impl").mkdir(exist_ok=True)
+    if not (tmp_path / "impl" / "run-record.json").exists():
+        run_record.init_record(tmp_path / "impl", skill="resolve", frozen_head="a" * 40)
     _put(tmp_path / "impl" / name, content)
 
 
@@ -705,7 +711,7 @@ class TestStep1Sentinels:
         impl_dir = _make_impl_dir(tmp_path)
         _seed(tmp_path, {"commit-mode": "each"})
         _put(impl_dir / "action-items.jsonl", _action_items(range(1, 10)))
-        block = _step_8_prelude(list(range(1, 10))) + '\nprintf "ROUTE=%s\\n" "$IMPL_AGENT"'
+        block = _step_8_prelude(tmp_path, list(range(1, 10))) + '\nprintf "ROUTE=%s\\n" "$IMPL_AGENT"'
 
         consumer = _run_shell(block, tmp_path, env | {"ARGUMENTS": "42"})
 
@@ -748,7 +754,7 @@ class TestStep8Prelude:
         impl_dir = _make_impl_dir(tmp_path)
         _seed(tmp_path, {"agent-override": "", "commit-mode": "each"})
         _put(impl_dir / "action-items.jsonl", _action_items(range(1, count + 1)))
-        block = _step_8_prelude(list(range(1, count + 1)))
+        block = _step_8_prelude(tmp_path, list(range(1, count + 1)))
 
         result = _run_shell(block, tmp_path, _shell_env(tmp_path, ARGUMENTS="42"), shell)
 
@@ -781,7 +787,7 @@ class TestStep8Prelude:
         _put(impl_dir / "action-items.jsonl", _action_items(range(1, 2)))
         _seed(tmp_path, {"agent-override": "", "commit-mode": "each", **answers})
 
-        result = _run_shell(_step_8_prelude([1]), tmp_path, _shell_env(tmp_path, ARGUMENTS="42"))
+        result = _run_shell(_step_8_prelude(tmp_path, [1]), tmp_path, _shell_env(tmp_path, ARGUMENTS="42"))
 
         assert result.returncode == 0, result.stderr
         assert f"DISPATCH_MODE={expected}" in result.stdout
@@ -2365,9 +2371,29 @@ class TestPush:
         never pushes.
         """
         block = bash_block_after(_resolve_text("SKILL.md"), "**Push intent from Step 3d, confirmation here")
+        repo = tmp_path / "checkout"
+        _init_repo(repo)
+        _git(repo, "commit", "--allow-empty", "-qm", "base")
+        impl = _make_impl_dir(tmp_path)
         _seed(tmp_path, answers)
+        env = _shell_env(tmp_path)
+        run_record.set_decision(impl, "step-3d-answers", {"commit_mode": "each"}, step="item-selection")
+        base = _git(repo, "rev-parse", "HEAD").strip()
+        _put(repo / "README.md", "documentation\n")
+        _git(repo, "add", "README.md")
+        _git(repo, "commit", "-qm", "docs")
+        run_record.set_decision(impl, "qa-suite-base", base, step="dispatch-prelude")
+        run_record.set_decision(impl, "qa-suite-scope", {"scope": "lint-only", "base": base}, step="lint-qa-gate")
+        lint = {"role": "linting-expert", "attempt": 1}
+        run_record.set_section(impl, "roles_spawned", {**lint, "status": "spawned"})
+        run_record.set_section(impl, "roles_returned", {**lint, "status": "returned"})
+        run_record.set_decision(impl, "qa-lint-result-1", {"fixed": 0, "files": []}, step="lint-qa-gate")
+        run_record.set_decision(impl, "qa-lint-paths-1", [], step="lint-qa-gate")
+        skip = bash_block_after(_resolve_text("modes/lint-qa-gate.md"), "**Record the suite skip** — run only")
+        receipt = _run_shell(skip, repo, env)
+        assert receipt.returncode == 0, receipt.stdout + receipt.stderr
 
-        result = _run_shell(block, tmp_path, _shell_env(tmp_path))
+        result = _run_shell(block, repo, env)
 
         assert result.returncode == 1
         assert result.stdout.splitlines()[0] == f"PUSH_AUTH={expected}"
@@ -3612,6 +3638,9 @@ class TestPerItemBlocks:
         assert "NO MATCH — item 4 has no landed group receipt" in checked.stdout
 
         ledger = _bash_block_containing(_resolve_text("modes/final-report.md"), 'bin/append_resolution.py"')
+        run_record.set_decision(
+            _make_impl_dir(tmp_path), "step-3d-answers", {"commit_mode": "grouped"}, step="item-selection"
+        )
         recorded = _run_resolve_block(ledger, tmp_path, collapsed_run, before)
         assert recorded.returncode == 0, recorded.stdout + recorded.stderr
         lines = (tmp_path / "resolution.jsonl").read_text(encoding="utf-8").splitlines()

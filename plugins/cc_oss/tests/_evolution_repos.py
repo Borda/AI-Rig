@@ -58,7 +58,7 @@ def isolated_git_env(config_dir: Path) -> dict[str, str]:
     """Return an environment that isolates git from the machine's global and system configuration."""
     config_dir.mkdir(parents=True, exist_ok=True)
     empty = config_dir / "gitconfig"
-    empty.write_text("", encoding="utf-8")
+    empty.write_text("", encoding="utf-8", newline="\n")
     env = dict(os.environ)
     env.update({"GIT_CONFIG_GLOBAL": str(empty), "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"})
     for role in ("AUTHOR", "COMMITTER"):

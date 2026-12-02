@@ -21,8 +21,13 @@ import re
 import sys
 from pathlib import Path
 
-from render_plugin_root import render_file
-from resolve_shared import _version_key, source_repo_marker_present  # sibling bin/ script; same cache/source gate
+#: Isolated Python omits the script directory needed by the sibling render and resolution helpers.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from render_plugin_root import render_file  # noqa: E402
+from resolve_shared import _version_key, source_repo_marker_present  # noqa: E402
 
 #: Allowed shape of an agent name used to build a reference path: letters, digits, underscore and hyphen only.
 _AGENT_RE = re.compile(r"^[A-Za-z0-9_-]+$")

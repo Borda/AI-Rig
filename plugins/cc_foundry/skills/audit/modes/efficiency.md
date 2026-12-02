@@ -13,11 +13,11 @@ Sweeps agents and skills for cost inefficiency signals. Does NOT run standard pe
 **Scope resolution**: same as standard audit. No scope = all agents + skills across plugins + `.claude/`. Named scope = union of resolved file sets. Fragment files (`*/modes/*`, `*/templates/*`, `*/_shared/*`): skip checks 1–3 and 6 (no model frontmatter); run checks 5 (token bloat) and 7 (bin/ extraction) only.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null || RUN_DIR=""
 if [ -z "$RUN_DIR" ] || [ ! -d "$RUN_DIR" ]; then
-  RUN_DIR=$(python "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/audit)  # timeout: 5000
+  RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/audit)  # timeout: 5000
   [ -z "$RUN_DIR" ] && { printf "! BREAKING: make_run_dir.py returned empty path\n"; exit 1; }
   mkdir -p "${TMPDIR:-/tmp}/audit-state-${CSID}"
   echo "$RUN_DIR" > "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir"
@@ -90,7 +90,7 @@ Spawn **foundry:curator** per file with efficiency-specific prompt:
 **Phase B — System-wide spawn pattern + duplication scan** (parallel with Phase A):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null || RUN_DIR=""
@@ -98,16 +98,16 @@ IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null
 SCAN_OUT="$RUN_DIR/efficiency-scan.txt"; : > "$SCAN_OUT"
 set -o pipefail  # tee would otherwise hide a scanner crash behind its own exit 0
 if [ "$LOCAL_MODE" = "true" ]; then
-  python "$PLUGIN_ROOT/bin/scan_efficiency_signals.py" --scan-dir "plugins/" | tee -a "$SCAN_OUT" || echo "⚠ Phase B scan failed — say so in the report"  # timeout: 60000
+  python -I "$PLUGIN_ROOT/bin/scan_efficiency_signals.py" --scan-dir "plugins/" | tee -a "$SCAN_OUT" || echo "⚠ Phase B scan failed — say so in the report"  # timeout: 60000
 else
   # installed context: project .claude/ plus every installed plugin's current root — the plugins live there, not under .claude/
-  if [ -d ".claude/" ]; then python "$PLUGIN_ROOT/bin/scan_efficiency_signals.py" --scan-dir ".claude/" | tee -a "$SCAN_OUT" || echo "⚠ Phase B scan failed — say so in the report"; fi  # timeout: 60000
+  if [ -d ".claude/" ]; then python -I "$PLUGIN_ROOT/bin/scan_efficiency_signals.py" --scan-dir ".claude/" | tee -a "$SCAN_OUT" || echo "⚠ Phase B scan failed — say so in the report"; fi  # timeout: 60000
   _N=0
   while IFS= read -r p; do
     m="${p%/*}"; m="${m##*/}"
-    r=$(python "$PLUGIN_ROOT/bin/resolve_plugin_root.py" --plugin-name "${p##*/}" --marketplace "$m" 2>/dev/null) || continue
+    r=$(python -I "$PLUGIN_ROOT/bin/resolve_plugin_root.py" --plugin-name "${p##*/}" --marketplace "$m" 2>/dev/null) || continue
     [ -n "$r" ] || continue
-    _N=$((_N + 1)); python "$PLUGIN_ROOT/bin/scan_efficiency_signals.py" --scan-dir "$r" | tee -a "$SCAN_OUT" || echo "⚠ Phase B scan failed — say so in the report"  # timeout: 60000
+    _N=$((_N + 1)); python -I "$PLUGIN_ROOT/bin/scan_efficiency_signals.py" --scan-dir "$r" | tee -a "$SCAN_OUT" || echo "⚠ Phase B scan failed — say so in the report"  # timeout: 60000
   done < <(find "$HOME/.claude/plugins/cache" -mindepth 2 -maxdepth 2 -type d 2>/dev/null)
   [ "$_N" -gt 0 ] || echo "⚠ Phase B: no installed plugin root resolved — plugin agents/skills NOT scanned; say so in the report"
 fi
@@ -187,12 +187,12 @@ Spawn **foundry:curator** per plugin with this prompt:
 **Phase B3 — Measured evidence for inline `model:` pins**: only with `--measured`. The steps live in `efficiency-measured.md`, loaded here so a plain `--efficiency` run does not carry them; run after the Phase B scan block.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 IFS= read -r MEASURED < "${TMPDIR:-/tmp}/audit-state-${CSID}/measured" 2>/dev/null || MEASURED="false"
 [ "$MEASURED" = "true" ] || { echo "Phase B3 skipped — no --measured"; exit 0; }
-python "$PLUGIN_ROOT/bin/load_mode.py" audit modes efficiency-measured.md $( [ "$LOCAL_MODE" = true ] && echo "--local" )  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/load_mode.py" audit modes efficiency-measured.md $( [ "$LOCAL_MODE" = true ] && echo "--local" )  # timeout: 5000
 ```
 
 Execute the steps loaded above.
@@ -200,14 +200,14 @@ Execute the steps loaded above.
 **Phase B4 — Size to importance (E11)**: deterministic, zero model tokens, the source tree only; it also covers `rules/`, which the per-file sweep above does not. Each block of instruction text is judged spine or complement (complement only on proof: an opt-in flag gate or rationale vocabulary; doubt means spine; a flag-only step counts only what its flag scopes, a flag-only heading its section up to a default-path sub-heading). Only complement is flagged: `move` out of always-loaded or flag-only text, `trim` when lazy text weighs over twice the median per obligation. Spine is not flagged for size, by keyword proof and not by guarantee; a spine block that is too thin is not detected here.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null || RUN_DIR=""
 [ "$LOCAL_MODE" = "true" ] || { echo "Phase B4 skipped — needs --local (the plugin source tree)"; exit 0; }
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — audit run-dir sentinel missing; Phase B4 cannot place its report"; exit 1; }
 set -o pipefail  # tee would otherwise hide a scorer crash behind its own exit 0
-python "$PLUGIN_ROOT/bin/size_importance.py" --json "$RUN_DIR/size-importance.json" | tee "$RUN_DIR/size-importance.md" || echo "⚠ Phase B4 failed — say so in the report" | tee -a "$RUN_DIR/size-importance.md"  # timeout: 60000
+python -I "$PLUGIN_ROOT/bin/size_importance.py" --json "$RUN_DIR/size-importance.json" | tee "$RUN_DIR/size-importance.md" || echo "⚠ Phase B4 failed — say so in the report" | tee -a "$RUN_DIR/size-importance.md"  # timeout: 60000
 ```
 
 **Phase C — Aggregate, score, and plan** (after A+B+B2+B3+B4 complete):
@@ -229,7 +229,7 @@ Spawn **foundry:curator** consolidator to merge all findings:
 > 09. **Ceremony Turns** — table of E10 findings from per-file envelopes (`e10_ceremony`): `| file | check | location | issue | turns removed | suggested merge |`, sorted by turns removed (high→low), plus an `export CSID` occurrence column per file as the block-count proxy. This section ranks by **turns**, not tokens: token-bloat findings (checks 5, 7b, E8) shrink what each turn re-reads, E10 removes turns outright, and the two are additive. Findings that merge only setup blocks are auto-fixable; any finding whose merge would cross a model decision point is reported and never auto-fixed. Omit section when the E10 total is zero.
 > 10. **Size to Importance (E11)** — `<RUN_DIR>/size-importance.md` (Phase B4) as printed: flagged `move`/`trim` rows with tokens, load class and copy count. Report-only: no `summary.jsonl` row and no fix-gate category. Only text the scorer proved complement is proposed for a cut, and any move or trim goes through the Instruction-File Compression Gate (`markdown.md`). Omit section only when the file is absent (Phase B4 printed `skipped`) or the scorer reported no flagged block; when the file or the Phase B4 output shows `⚠ Phase B4 failed` or `! BLOCKED`, say so in this section. Write full report to `<RUN_DIR>/efficiency/efficiency-report.md`. End report with `## Confidence` block per quality-gates.md format (Score, Gaps, Refinements).
 >
-> Stage the selected rows in `<RUN_DIR>/summary.jsonl.efficiency.rec` in every mode. Standalone `--efficiency`: append the stage with `python "${CLAUDE_PLUGIN_ROOT}/bin/append_ledger.py" "<RUN_DIR>/summary.jsonl" --run-root "<RUN_DIR>"`, then write the audit gate inputs. With `--adversarial`, leave the stage for adversarial Phase C, the sole canonical writer, and return there before any gate. The canonical inputs are `<RUN_DIR>/aggregate.md` (non-empty, findings grouped by severity) and `<RUN_DIR>/summary.jsonl` — one compact JSON object per line, one row per P1–P4 plan item (P-HOLD excluded) plus one row per finding outside the plan (e.g. section 8 E8/E9 rows, section 9 E10 rows): `{"id":"P1-1","sev":"critical|high|medium|low","file":"<repo-relative path>","category":"<model-tier|token-bloat|bin-extraction|duplication|instruction-quality|ceremony|…>","auto_fixable":true,"one_line":"<finding description>"}`. `sev` and a non-empty `one_line` are mandatory on every row — the audit follow-up gate and `Stop` hook block without `aggregate.md` and `summary.jsonl`, and reject a row missing either field. `auto_fixable` is also false for model-tier findings and every systemic/advisory exclusion from `fix.md`; it is `false` for E8/E9 rows (NON_AUTO_FIXABLE, section 8) and for any E10 merge crossing a model decision point (section 9). Zero findings: `aggregate.md` carries a one-line no-findings note, stage an empty `summary.jsonl.efficiency.rec` and append it through the same helper to create empty `summary.jsonl`.
+> Stage the selected rows in `<RUN_DIR>/summary.jsonl.efficiency.rec` in every mode. Standalone `--efficiency`: append the stage with `python -I "${CLAUDE_PLUGIN_ROOT}/bin/append_ledger.py" "<RUN_DIR>/summary.jsonl" --run-root "<RUN_DIR>"`, then write the audit gate inputs. With `--adversarial`, leave the stage for adversarial Phase C, the sole canonical writer, and return there before any gate. The canonical inputs are `<RUN_DIR>/aggregate.md` (non-empty, findings grouped by severity) and `<RUN_DIR>/summary.jsonl` — one compact JSON object per line, one row per P1–P4 plan item (P-HOLD excluded) plus one row per finding outside the plan (e.g. section 8 E8/E9 rows, section 9 E10 rows): `{"id":"P1-1","sev":"critical|high|medium|low","file":"<repo-relative path>","category":"<model-tier|token-bloat|bin-extraction|duplication|instruction-quality|ceremony|…>","auto_fixable":true,"one_line":"<finding description>"}`. `sev` and a non-empty `one_line` are mandatory on every row — the audit follow-up gate and `Stop` hook block without `aggregate.md` and `summary.jsonl`, and reject a row missing either field. `auto_fixable` is also false for model-tier findings and every systemic/advisory exclusion from `fix.md`; it is `false` for E8/E9 rows (NON_AUTO_FIXABLE, section 8) and for any E10 merge crossing a model decision point (section 9). Zero findings: `aggregate.md` carries a one-line no-findings note, stage an empty `summary.jsonl.efficiency.rec` and append it through the same helper to create empty `summary.jsonl`.
 >
 > Return ONLY: `{"status":"done","file":"<RUN_DIR>/efficiency/efficiency-report.md","critical":N,"high":N,"medium":N,"low":N,"total_issues":N,"clusters":N,"extract_count":N,"recommended_count":N,"e8_complexity":N,"e9_noise":N,"e10_ceremony":N,"top_saving":"<description>","findings":N,"summary_file":"<RUN_DIR>/summary.jsonl","confidence":0.N}` — `findings` = selected staged row count; combined-mode canonical counts are computed only after adversarial Phase C merges the stage.
 
@@ -255,6 +255,6 @@ Efficiency findings feed into standard fix pipeline (Steps 7–10). **Model-tier
 
 **Extraction routing**: when Phase C envelope `extract_count > 0` (HIGH or MEDIUM verdict clusters), Step 11 final report prints `/foundry:distill executables (N HIGH, M MEDIUM candidates)` as plain text — no follow-up gate option (`/foundry:distill` is `disable-model-invocation`); user runs it; do NOT auto-run.
 
-**Post-extraction orphan check**: after `/foundry:distill executables` completes, run `python "${CLAUDE_PLUGIN_ROOT}/bin/check_orphaned_bin.py"` — must exit 0. New orphan introduced (bin/ script created without consumer rewire) = HIGH finding; abort extraction phase, require wire-in before commit.
+**Post-extraction orphan check**: after `/foundry:distill executables` completes, run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/check_orphaned_bin.py"` — must exit 0. New orphan introduced (bin/ script created without consumer rewire) = HIGH finding; abort extraction phase, require wire-in before commit.
 
 **Flag aliases**: `--efficiency` only (no alias).

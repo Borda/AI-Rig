@@ -462,6 +462,27 @@ class TestOutcomeChecks:
         assert [line for line in expected_lines if line not in checks] == []
 
     @pytest.mark.integration
+    def test_review_replays_name_the_ledger_schema_they_passed(self, runner, make_run) -> None:
+        """Each review replay records its own check label, so the checks file shows which ledger schema passed.
+
+        The historical inline replay keeps its unsuffixed label; the current and previous split-schema replays each add
+        a label naming their schema, and no review outcome label appears twice.
+        """
+        run = make_run()
+
+        runner.check_workflow_outcomes(run)
+
+        checks = run.paths.checks.read_text(encoding="utf-8").splitlines()
+        lines = [line for line in checks if line.startswith("workflow-outcome:") and "review" in line]
+        expected = [
+            f"workflow-outcome:{label}:schema-{schema}=ok:{progression}"
+            for label, progression in (("incremental-review", "6->5"), ("review-progress-bound", "6->5->1->0"))
+            for schema in runner.REVIEW_LEDGER_SCHEMAS
+        ]
+        assert [line for line in expected if line not in lines] == []
+        assert len(lines) == len(set(lines)), lines
+
+    @pytest.mark.integration
     @pytest.mark.parametrize(
         ("helper", "before", "after", "expected"),
         [

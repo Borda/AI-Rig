@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.1
+
+- Claude bridge skills run Python helpers in isolated mode (`python -I`), keeping modules in the reviewed checkout from shadowing the standard library. Bridge setup still loads its bundled helpers, and scratch paths with non-ASCII characters are emitted as UTF-8.
+
 ## 0.18.0
 
 - Bridge envelopes report confidence or a specific reason it is unavailable.

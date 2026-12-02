@@ -7,11 +7,18 @@
  */
 
 import { appendFileSync, chmodSync, realpathSync } from "node:fs"
-import { isAbsolute, join, relative, sep } from "node:path"
-import { classifyCommand, decide, dirtyPaths, type Classification, type DiscardContext } from "../guardrails.ts"
+import { isAbsolute, join, relative, resolve, sep } from "node:path"
+import {
+  classifyCommand,
+  decide,
+  dirtyPaths,
+  shellStatements,
+  type Classification,
+  type DiscardContext,
+} from "../guardrails.ts"
 import { blueprintSafe, normalizeCommand, splitFragments, templateSafe, type BlueprintManifest } from "../blueprint.ts"
 import { designedWriteSafe } from "../designed-writes.ts"
-import { inspectionSequence, type InspectionSequence } from "../inspection.ts"
+import { inspectionEvent, inspectionSequence, type InspectionSequence } from "../inspection.ts"
 import { effectiveCommand, isOwnWorktree, isReviewWorktree, trustFor } from "../trust.ts"
 import { readGrant } from "../git-grant.ts"
 import { sha256 } from "../digest.ts"
@@ -94,11 +101,43 @@ function classifyResource(command: string, mode: RigOptions["guardrails"], proje
   return classification
 }
 
-/** Prove each resource using the same directory model for inspection and sandbox enforcement. */
+/**
+ * Prove the event's resources using the same directory model for inspection and
+ * sandbox enforcement; a `cd` in one resource carries to the others in one shell.
+ */
 function inspectResources(resources: readonly string[], paths: RigPaths, mode: RigOptions["guardrails"]) {
-  return resources.map((command) =>
-    inspectionSequence(command, paths.projectRoot, mode, (directory) => allowedDirectory(paths.projectRoot, directory)),
+  return inspectionEvent(resources, paths.projectRoot, mode, (directory) =>
+    allowedDirectory(paths.projectRoot, directory),
   )
+}
+
+const MAX_SHELL_CALLS = 256
+
+interface ShellCall {
+  readonly directories: readonly unknown[]
+  readonly statements: readonly string[] | undefined
+}
+
+/** Use the host's session, message and call IDs to correlate the two hooks. */
+function shellCallKey(sessionID: unknown, source: { messageID?: unknown; id?: unknown }): string | undefined {
+  if (typeof sessionID !== "string" || typeof source.messageID !== "string" || typeof source.id !== "string")
+    return undefined
+  return JSON.stringify([sessionID, source.messageID, source.id])
+}
+
+/** Prove that the shell starts in the project directory used by the command model. */
+function projectShellDirectory(directory: unknown, projectRoot: string): boolean {
+  if (typeof directory !== "string" || !isAbsolute(directory)) return false
+  try {
+    const root = realpathSync.native(projectRoot)
+    const normalized = resolve(directory)
+    return (
+      relative(root, realpathSync.native(directory)) === "" &&
+      (directory === normalized || relative(root, realpathSync.native(normalized)) === "")
+    )
+  } catch {
+    return false
+  }
 }
 
 /** Require positive proof that a host event is inspection or a designed Git write. */
@@ -111,6 +150,37 @@ function commandResources(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined
   const resources: unknown[] = Array.from(value)
   return resources.every((item) => typeof item === "string") ? resources : undefined
+}
+
+/** Prove that the event covers the whole shell call from the project's directory. */
+function shellContextIssue(
+  call: ShellCall | undefined,
+  resources: readonly string[] | undefined,
+  root: string,
+): string | undefined {
+  if (!call) return "No matching shell tool call was recorded."
+  if (!call.statements) return "The full shell tool input could not be parsed."
+  if (!resources) return "The shell permission resources could not be read."
+  // Match counts as well as text because the host's resource order is unproven.
+  const counts = new Map<string, number>()
+  for (const resource of resources) {
+    const text = resource.trim()
+    counts.set(text, (counts.get(text) ?? 0) + 1)
+  }
+  for (const statement of call.statements) {
+    const count = counts.get(statement) ?? 0
+    if (!count) {
+      const change = classifyCommand(statement).shellContextChange
+      return change && change !== "unparsed input"
+        ? `Shell permission resources omit a ${change} command.`
+        : "Shell permission resources omit a statement from the tool input."
+    }
+    counts.set(statement, count - 1)
+  }
+  if (resources.length !== call.statements.length) return "A shell permission resource has no matching input statement."
+  if (!call.directories.every((directory) => projectShellDirectory(directory, root)))
+    return "The shell starting directory could not be proven to be the project root."
+  return undefined
 }
 
 /** Bound journaled resource records so one oversized event cannot bloat the ledger. */
@@ -212,18 +282,15 @@ function allowInspection(event: any, sequences: readonly InspectionSequence[], d
 }
 
 /** Escalate commands that need confirmation under the configured Git guardrails. */
-function escalateGuardrails(event: any, resources: string[], { options, paths }: HookDeps): void {
+function escalateGuardrails(
+  event: any,
+  resources: string[],
+  contextProven: boolean,
+  { options, paths }: HookDeps,
+): void {
   const classifications = resources.map((command) => classifyResource(command, options.guardrails, paths.projectRoot))
-  const changedDirectory =
-    classifications.some((classification) => classification.changesDirectory) ||
-    resources.some((command) => {
-      const normalized = command.replace(/\\\r?\n/g, "").replace(/['"\\]/g, "")
-      return /(?:^|[\s;&|()])(?:cd|chdir|pushd|popd|set-location|push-location|pop-location)(?=[\s;&|()]|$)/i.test(
-        normalized,
-      )
-    })
   let grant: ReturnType<typeof readGrant> = { status: "absent" }
-  let grantResolved = changedDirectory
+  let grantResolved = !contextProven || classifications.some((classification) => classification.changesDirectory)
 
   let discard: DiscardContext | undefined
   let discardResolved = false
@@ -276,17 +343,65 @@ function evaluateGuardrails(
   resources: string[] | undefined,
   sandboxSequences: readonly InspectionSequence[] | undefined,
   deps: HookDeps,
+  contextProven: boolean,
+  shippedAllows: readonly string[],
 ): void {
-  if (deps.options.guardrails === "off") return
   if (resources === undefined) {
+    if (deps.options.guardrails === "off") return
     event.effect = "ask"
     event.message = "opencode-rig: shell resources must be strings; confirmation required."
     return
   }
   if (resources.length === 0) return
+  if (deps.options.guardrails === "off" && event.effect !== "allow") return
   const sequences = sandboxSequences ?? inspectResources(resources, deps.paths, deps.options.guardrails)
-  if (allowInspection(event, sequences, deps)) return
-  escalateGuardrails(event, resources, deps)
+  if (event.effect === "allow" && verificationNeedsConsent(resources, sequences, contextProven, shippedAllows, deps)) {
+    event.effect = "ask"
+    event.message =
+      "opencode-rig: host verification requires confirmation unless the shell directory is proven trusted."
+    return
+  }
+  if (deps.options.guardrails === "off") return
+  if (contextProven && allowInspection(event, sequences, deps)) return
+  escalateGuardrails(event, resources, contextProven, deps)
+}
+
+/** Demote configured verification allows when the execution directory cannot be vouched for. */
+function verificationNeedsConsent(
+  resources: readonly string[],
+  sequences: readonly InspectionSequence[],
+  contextProven: boolean,
+  shippedAllows: readonly string[],
+  { paths, options }: HookDeps,
+): boolean {
+  const directories = sequences.flatMap(({ verifications }) => verifications)
+  if (
+    contextProven &&
+    sequences.every(({ ok }) => ok) &&
+    directories.every((directory) => trustedRoot(paths, directory))
+  )
+    return false
+  if (directories.length > 0) return true
+
+  const isVerification = (command: string) =>
+    inspectionSequence(command, paths.projectRoot, options.guardrails, () => true).kind === "verification"
+  // The host can allow a wildcard whose argument tail the inspection model refuses.
+  // Classify the literal part of the shipped rule, using the same verification model.
+  return resources.some((resource) =>
+    splitFragments(resource).some((fragment) => {
+      if (isVerification(fragment)) return true
+      // The host's resource matcher normalizes path separators.
+      const normalized = fragment.replaceAll("\\", "/")
+      return shippedAllows.some((pattern) => {
+        const wildcard = pattern.endsWith(" *")
+        const base = wildcard ? pattern.slice(0, -2) : pattern
+        return (
+          (normalized === base || (wildcard && normalized.startsWith(`${base} `))) &&
+          isVerification(base.replace(/\.exe(?= )/, ""))
+        )
+      })
+    }),
+  )
 }
 
 export async function registerHooks(deps: HookDeps): Promise<HookRegistration[]> {
@@ -294,6 +409,13 @@ export async function registerHooks(deps: HookDeps): Promise<HookRegistration[]>
   const registrations: HookRegistration[] = []
   const blueprint = readJsonIfExists<BlueprintManifest>(join(resourcesDir, "blueprint-manifest.json"))
   const shippedBlueprint = blueprint?.schema === 1 && blueprint.entries ? blueprint : undefined
+  const shippedRules = readJsonIfExists<{ permissions: { action: string; resource: string; effect: string }[] }>(
+    join(resourcesDir, "permissions.json"),
+  )
+  const shippedAllows = (shippedRules?.permissions ?? [])
+    .filter(({ action, effect }) => action === "shell" && effect === "allow")
+    .map(({ resource }) => resource)
+  const shellCalls = new Map<string, ShellCall>()
 
   registrations.push(
     await ctx.permission.hook("evaluate", (event: any) => {
@@ -303,18 +425,32 @@ export async function registerHooks(deps: HookDeps): Promise<HookRegistration[]>
       const resources = commandResources(event.resources)
       try {
         if (event.effect === "deny") return
-        const designedWrite = isDesignedWriteEvent(event.action, resources, deps)
+        const key =
+          event.action === "shell" && event.source?.type === "tool"
+            ? shellCallKey(event.sessionID, event.source)
+            : undefined
+        const call = key === undefined ? undefined : shellCalls.get(key)
+        const contextIssue = shellContextIssue(call, resources, paths.projectRoot)
+        const contextProven = contextIssue === undefined
+        const contextMessage = contextIssue && event.action === "shell" ? ` ${contextIssue}` : ""
+        const designedWrite = contextProven && isDesignedWriteEvent(event.action, resources, deps)
         const sandboxSequences =
-          options.execution === "all-sandbox" ? inspectResources(resources ?? [], paths, options.guardrails) : undefined
-        if (sandboxSequences && !permittedInSandboxMode(sandboxSequences, designedWrite)) {
+          options.execution === "all-sandbox" && contextProven
+            ? inspectResources(resources ?? [], paths, options.guardrails)
+            : undefined
+        if (
+          options.execution === "all-sandbox" &&
+          (!sandboxSequences || !permittedInSandboxMode(sandboxSequences, designedWrite))
+        ) {
           event.effect = "deny"
           event.message =
-            "opencode-rig: all-sandbox requires rig_sandbox for verification. Host commands must be proven inspection or designed Git writes."
+            "opencode-rig: all-sandbox requires rig_sandbox for verification. Host commands must be proven inspection or designed Git writes." +
+            contextMessage
           return
         }
         // A shipped command block is exact-text provenance; the always-ask classes
         // still run below, so this only sets the effect and continues.
-        if (isShippedBlock(event.action, resources, shippedBlueprint, deps)) {
+        if (contextProven && isShippedBlock(event.action, resources, shippedBlueprint, deps)) {
           event.effect = "allow"
           event.message = "opencode-rig: shipped command block (exact text)."
         }
@@ -323,12 +459,14 @@ export async function registerHooks(deps: HookDeps): Promise<HookRegistration[]>
           event.message = "opencode-rig: designed Git write (review fetch, review worktree, owned staging)."
           return
         }
-        if (isComposedWriteEvent(event.action, resources, deps)) {
+        if (contextProven && isComposedWriteEvent(event.action, resources, deps)) {
           event.effect = "allow"
           event.message = "opencode-rig: designed Git write with proven inspection fragments."
           return
         }
-        evaluateGuardrails(event, resources, sandboxSequences, deps)
+        evaluateGuardrails(event, resources, sandboxSequences, deps, contextProven, shippedAllows)
+        if (contextMessage && event.effect === "ask")
+          event.message = (event.message || "opencode-rig: shell context requires confirmation.") + contextMessage
       } finally {
         // Journaling is observation only; a ledger failure must not change the decision.
         if (options.journal) {
@@ -342,44 +480,57 @@ export async function registerHooks(deps: HookDeps): Promise<HookRegistration[]>
     }),
   )
 
-  if (options.journal) {
-    registrations.push(
-      await ctx.tool.hook("execute.before", (event: any) => {
-        const input = event.input
-        const plainObject =
-          typeof input === "object" && input !== null && [Object.prototype, null].includes(Object.getPrototypeOf(input))
-        const summary = plainObject
-          ? Object.entries(input)
-              .slice(0, 50)
-              .map(([key, value]) => {
-                const keyPolicy = redactValue({ [key]: null }) as Record<string, unknown>
-                return Object.values(keyPolicy)[0] === "[redacted]"
-                  ? { key: redact(key), value: "[redacted]" }
-                  : { key: redact(key), sha256: sha256(JSON.stringify(value) ?? "undefined") }
-              })
-          : { sha256: sha256(JSON.stringify(input) ?? "undefined") }
-        journal(paths, event.sessionID, {
-          event: "tool.before",
-          tool: event.tool,
-          call_id: String(event.id),
-          input: summary,
+  registrations.push(
+    await ctx.tool.hook("execute.before", (event: any) => {
+      const key = shellCallKey(event.sessionID, event)
+      if (key !== undefined) shellCalls.delete(key)
+      const input = event.input
+      if (key !== undefined && event.tool === "shell" && typeof input?.command === "string") {
+        // OpenCode's shell input is `workdir`; its internal shell request uses `cwd`.
+        // An omitted path is judged against the plugin location. When both
+        // spellings are present, neither can override evidence of another directory.
+        const directories = [input.workdir, input.cwd].filter((directory) => directory !== undefined)
+        if (shellCalls.size >= MAX_SHELL_CALLS) shellCalls.delete(shellCalls.keys().next().value!)
+        shellCalls.set(key, {
+          directories: directories.length ? directories : [ctx.location?.directory],
+          statements: shellStatements(input.command),
         })
-      }),
-    )
-    registrations.push(
-      await ctx.tool.hook("execute.after", (event: any) => {
-        journal(paths, event.sessionID, {
-          event: "tool.after",
-          tool: event.tool,
-          call_id: String(event.id),
-          status: event.status,
-          ...(event.status === "error"
-            ? { error_sha256: sha256(String(event.error?.message ?? "unknown error")) }
-            : {}),
-        })
-      }),
-    )
-  }
+      }
+      if (!options.journal) return
+      const plainObject =
+        typeof input === "object" && input !== null && [Object.prototype, null].includes(Object.getPrototypeOf(input))
+      const summary = plainObject
+        ? Object.entries(input)
+            .slice(0, 50)
+            .map(([key, value]) => {
+              const keyPolicy = redactValue({ [key]: null }) as Record<string, unknown>
+              return Object.values(keyPolicy)[0] === "[redacted]"
+                ? { key: redact(key), value: "[redacted]" }
+                : { key: redact(key), sha256: sha256(JSON.stringify(value) ?? "undefined") }
+            })
+        : { sha256: sha256(JSON.stringify(input) ?? "undefined") }
+      journal(paths, event.sessionID, {
+        event: "tool.before",
+        tool: event.tool,
+        call_id: String(event.id),
+        input: summary,
+      })
+    }),
+  )
+  registrations.push(
+    await ctx.tool.hook("execute.after", (event: any) => {
+      const key = shellCallKey(event.sessionID, event)
+      if (key !== undefined) shellCalls.delete(key)
+      if (!options.journal) return
+      journal(paths, event.sessionID, {
+        event: "tool.after",
+        tool: event.tool,
+        call_id: String(event.id),
+        status: event.status,
+        ...(event.status === "error" ? { error_sha256: sha256(String(event.error?.message ?? "unknown error")) } : {}),
+      })
+    }),
+  )
 
   if (options.compactionPreserve) {
     registrations.push(

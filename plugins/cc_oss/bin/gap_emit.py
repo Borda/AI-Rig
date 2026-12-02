@@ -18,13 +18,12 @@
     sibling run directory, when ``gap_ledger.carry_forward`` finds it eligible (same head, run kind, plugin and plugin
     version). The first ``prepare`` of a run fixes its identity: a later call reuses ``gap-identity.json`` and carries
     nothing again once the ledger holds records. The complete output is saved to ``gap-prepare.txt`` for a writer
-    that did not run the block. ``append`` fills ``schema``, ``schema_version``, ``subject`` and ``run`` in memory,
+    that did not run the block. ``append`` supplies a default schema version and binds the run identity in memory,
     then appends through ``gap_ledger.append_staged``, which validates the extended ledger and deletes the staged
     files after success. The known-limits file is ``.notes/known-limits.json`` in the main worktree
-    of the reviewed repository. ``prepare`` and the staging step only read it, and only when it exists. After a
-    review run's records are appended, ``append`` registers each newly observed absent hardware class of the current
-    host in it through ``gap_ledger.register_known_limits``, creating the file on the first registration; resolve
-    runs never write it. The repository is stored and compared case-insensitively.
+    of the reviewed repository. The emitter reads the registry to verify known-limit claims. For a review,
+    ``--register-known-limits`` explicitly permits registration of fresh hardware observations after the append.
+    The repository is stored and compared case-insensitively.
 
     Route: ``none`` for resolve; for review ``direct`` when the run's agent-watch file lists at least one spawned
     agent, otherwise ``none`` (a terminal reject or a run that dispatched no reviewer). Claude review never lets the
@@ -35,7 +34,7 @@
     python gap_emit.py prepare --kind review --dir REPORT_DIR --plugin-root ROOT --pr N --pr-url URL
         --head-file REPORT_DIR/head-sha.txt [--watch RUN_DIR/agent-watch-review.tsv] [--known-limits FILE]
     python gap_emit.py prepare --kind resolve --dir RUN_DIR --plugin-root ROOT [--pr N] [--pr-url URL] --head SHA
-    python gap_emit.py append --dir DIR [--known-limits FILE]
+    python gap_emit.py append --dir DIR [--known-limits FILE] [--register-known-limits]
 
 ## Outputs
 
@@ -74,7 +73,12 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-import gap_ledger
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+import gap_ledger  # noqa: E402
 
 #: Ledger, staged record and identity file names inside the run directory.
 LEDGER_NAME = "gaps.jsonl"
@@ -372,21 +376,19 @@ def _carried_lines(ledger: gap_ledger.Ledger) -> list[str]:
 
 def _existing_identity(run_dir: Path) -> dict[str, Any] | None:
     """Read the frozen identity, refusing an invalid file without replacing it."""
+    if run_dir.is_symlink():
+        raise IdentityUnavailableError(f"refusing symlinked run directory: {run_dir}")
     path = run_dir / IDENTITY_NAME
     if path.is_symlink():
         raise IdentityUnavailableError(f"refusing symlinked identity file: {path}")
     if not path.exists():
         return None
     try:
-        if not path.is_file() or path.stat().st_size > gap_ledger.MAX_FILE_BYTES:
-            raise IdentityUnavailableError(f"identity file is not a bounded regular file: {path}")
-        identity = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as error:
+        if not path.is_file():
+            raise IdentityUnavailableError(f"identity file is not a regular file: {path}")
+        return gap_ledger.read_identity(path)
+    except (gap_ledger.LedgerError, gap_ledger.LedgerInvalidError) as error:
         raise IdentityUnavailableError(f"invalid identity file {path}: {error}") from error
-    errors = gap_ledger.identity_errors(identity)
-    if errors:
-        raise IdentityUnavailableError(f"invalid identity: {errors[0]}")
-    return identity
 
 
 def _prepare_lines(inputs: IdentityInputs, limits: Path | None) -> list[str]:
@@ -453,19 +455,45 @@ def _fill(
     """
     defaults = {
         "schema": gap_ledger.SCHEMA,
-        "schema_version": gap_ledger.SCHEMA_VERSION,
+        "schema_version": record.get("schema_version", gap_ledger.SCHEMA_VERSION),
         "subject": identity["subject"],
         "run": identity["run"],
     }
     filled = {**record, **defaults}
+    normalized = _normalize_gap(filled)
+    return gap_ledger.apply_known_limit(normalized, limits)
+
+
+def _normalize_gap(filled: dict[str, Any]) -> dict[str, Any]:
+    """Bind the canonical class and retain explicit or legacy staged waiver claims."""
     gap_id = filled.get("id")
     hardware = filled.get("hardware_class")
+    canonical = gap_ledger.lookup_gap_id(gap_id) if isinstance(gap_id, str) else None
+    hardware_claim = filled.get("class") == "hardware-absent" or canonical == ("hardware-absent", "host")
+    open_hardware = hardware_claim and filled.get("status", "open") == "open"
+    deduction = filled.get("deduction")
+    no_deduction = deduction is None or (type(deduction) in (int, float) and deduction == 0)
+    if open_hardware and no_deduction and isinstance(filled.get("known_limit", False), bool):
+        filled["known_limit"] = True
+    if open_hardware and "absence" not in filled:
+        if filled.get("known_limit") is True:
+            return filled
+        # A prose-only claim still accounts for the gap, without taking the inventory-backed ID or waiver.
+        if isinstance(hardware, str) and hardware in {item.value for item in gap_ledger.HardwareClass}:
+            gap_id = gap_ledger.gap_id("<class>-absent", hardware)
+        if isinstance(gap_id, str):
+            filled["id"] = f"unproven-{gap_id}"
+        filled.update({"class": "process", "owner": "workflow"})
+        for key in ("hardware_class", "host_class", "reason", "known_limit"):
+            filled.pop(key, None)
+        return filled
     if (
         filled.get("class") == "hardware-absent"
         and isinstance(hardware, str)
         and hardware in {item.value for item in gap_ledger.HardwareClass}
     ):
-        gap_id = gap_ledger.gap_id("<class>-absent", hardware)
+        if canonical is None:
+            gap_id = gap_ledger.gap_id("<class>-absent", hardware)
         filled["host_class"] = gap_ledger.host_class_fields(gap_ledger.current_host_class())
     canonical = gap_ledger.lookup_gap_id(gap_id) if isinstance(gap_id, str) else None
     valid_classes = {item.value for item in gap_ledger.GapClass}
@@ -477,12 +505,10 @@ def _fill(
     ):
         filled["id"] = gap_id
         filled["class"], filled["owner"] = canonical
-    if isinstance(filled.get("known_limit"), bool):
-        filled.pop("known_limit")
-    return gap_ledger.apply_known_limit(filled, limits)
+    return filled
 
 
-def append(run_dir: Path, limits_arg: Path | None) -> tuple[int, list[str]]:
+def append(run_dir: Path, limits_arg: Path | None, *, register: bool = False) -> tuple[int, list[str]]:
     """Normalize records in memory and append them while preserving rejected stages byte for byte."""
     ledger = run_dir / LEDGER_NAME
     staged = gap_ledger.staged_files(ledger)
@@ -501,7 +527,8 @@ def append(run_dir: Path, limits_arg: Path | None) -> tuple[int, list[str]]:
         def fill(record: dict[str, Any]) -> dict[str, Any]:
             """Remember the normalized rows for registration after a successful append."""
             filled = _fill(record, identity, limits)
-            records.append(filled)
+            if register:
+                records.append(filled)
             return filled
 
         appended, errors = gap_ledger.append_staged(ledger, transform=fill, known_limits=known)
@@ -510,7 +537,7 @@ def append(run_dir: Path, limits_arg: Path | None) -> tuple[int, list[str]]:
     if errors:
         return EXIT_REFUSED, ["GAP_LEDGER=refused — correct the staged records and run this block once more", *errors]
     lines = [f"GAP_LEDGER=appended {appended} → {ledger}", *warnings]
-    if path is not None and identity["run"]["kind"] == RunKind.REVIEW.value:
+    if register and path is not None and identity["run"]["kind"] == RunKind.REVIEW.value:
         registered, error = gap_ledger.register_known_limits(path, repo, records)
         lines.extend(f"GAP_KNOWN_LIMIT_REGISTERED={gap_id}" for gap_id in registered)
         if error:
@@ -534,15 +561,16 @@ def _build_parser() -> argparse.ArgumentParser:
     app = commands.add_parser("append")
     app.add_argument("--dir", dest="run_dir", type=Path, required=True)
     app.add_argument("--known-limits", type=Path, default=None)
+    app.add_argument("--register-known-limits", action="store_true", help="Register fresh hardware observations")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point; see the module docstring for subcommands, outputs and exit codes."""
     args = _build_parser().parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        # ⚠, · and → must print on a non-UTF-8 console (native Windows)
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
+    if args.run_dir.is_symlink():
+        print(f"⚠ GAP_LEDGER=unavailable (symlinked run directory: {args.run_dir}) — this run records no gap ledger")
+        return EXIT_OK
     # an empty sentinel arrives as "" and would point at the current directory
     if not args.run_dir.name or not args.run_dir.is_dir():
         print(f"⚠ GAP_LEDGER=unavailable (run directory missing: {args.run_dir}) — this run records no gap ledger")
@@ -560,10 +588,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         print("\n".join(prepare(inputs, args.known_limits)))
         return EXIT_OK
-    code, lines = append(args.run_dir, args.known_limits)
+    code, lines = append(args.run_dir, args.known_limits, register=args.register_known_limits)
     print("\n".join(lines))
     return code
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

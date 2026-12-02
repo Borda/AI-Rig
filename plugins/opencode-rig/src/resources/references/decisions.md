@@ -45,7 +45,7 @@ question({
 - `question` never authorizes a guarded shell operation. The runtime permission prompt and `ctx.permission.assert` remain authoritative, so a selector answer cannot make push, force, destructive, history-rewriting, or an ungranted commit quiet.
 - One-time commit consent is not a selector: **Approve** and **Deny** stay the runtime shell permission prompt on that exact commit. The `local-commit-grant` row covers only the persistent grant, recorded only after the literal `Approve always`.
 - Publication is human-owned: `rig-release` never publishes or tags and has no selector decision.
-- The `delegation-model` row is the leader's per-task choice from the configured roster. Its task-fit guidance stays advisory and free-first: mechanical, verifiable, and bulk work leans to a free model when the roster has one, risky and complex work to a strong one, and a cheap paid model is the fallback when free is insufficient. The roster values live in the plugin configuration, never here.
+- The `delegation-model` row is the leader's per-task choice from the configured roster. Its task-fit guidance stays advisory and free-first: mechanical, verifiable, and bulk work leans to a free model when the roster has one, risky work to the default paid model, complex work to the stronger fallback, and a cheap paid model is available for explicit picks. The roster values live in the plugin configuration, never here.
 - The `roster-proposal` row never mutates configuration: `Print snippet` returns the exact replacement array, and the user edits `opencode.jsonc`.
 - `code-remediate` records the `accepted-risk` disposition but keeps its current prose rule until a later revision links this reference.
 

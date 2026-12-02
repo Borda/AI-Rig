@@ -130,7 +130,6 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         Process exit status; see the module docstring for the codes.
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     parser = argparse.ArgumentParser(
         prog="revert_iteration_commit",
         description="Revert HEAD only when it is this iteration's experiment commit.",
@@ -167,4 +166,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

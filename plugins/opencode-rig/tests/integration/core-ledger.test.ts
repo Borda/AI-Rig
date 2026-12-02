@@ -43,7 +43,14 @@ function runAt(path: string): RunRecord {
   return JSON.parse(readFileSync(path, "utf8"))
 }
 
-const security = { signature: "src/a.ts:secret", severity: "security", status: "open" }
+const security = {
+  signature: "src/a.ts:secret",
+  severity: "security",
+  status: "open",
+  found: "A credential literal is committed in the module",
+  evidence: "src/a.ts defines the token as a string constant",
+  why: "Anyone with repository read access can use the credential",
+}
 
 describe("gate history", () => {
   it.each([true, false])("retains three immutable samples and judges the latest result: %s", async (lastPass) => {

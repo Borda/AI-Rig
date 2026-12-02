@@ -150,6 +150,7 @@ def _reuse_records(tmp_path: Path, request: pytest.FixtureRequest) -> tuple[Path
     old = runs / "run-001"
     old.mkdir()
     report = Publication("REVIEW_V1_PASS", "APPROVE", "complete", [judged("QA", "APPROVE")]).write(old)
+    (old / "head-sha.txt").write_text("a" * 40 + "\n", encoding="utf-8", newline="\n")
     (old / "review-publication.published").touch()
     return pending, report.resolve().as_posix()
 
@@ -384,11 +385,11 @@ class TestRerunHints:
     @staticmethod
     def _parse_command(command: str) -> dict[str, str]:
         """Feed a report hint to the real flag CLI using the declarations in review preflight."""
-        cli = _line_starting(_REVIEW / "modes/preflight.md", 'python "$PLUGIN_ROOT/bin/parse-skill-flags.py"')
-        flags = cli.split()[2:6]
+        cli = _line_starting(_REVIEW / "modes/preflight.md", 'python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py"')
+        flags = cli.split()[3:7]
         skill, arguments = command.split(maxsplit=1)
         assert skill == "/oss:review"
-        invocation = [sys.executable, str(_PLUGIN / "bin/parse-skill-flags.py"), *flags, "--", arguments]
+        invocation = [sys.executable, "-I", str(_PLUGIN / "bin/parse-skill-flags.py"), *flags, "--", arguments]
         output = subprocess.run(invocation, capture_output=True, encoding="utf-8", check=True).stdout
         return {name: value.strip("'\"") for name, _, value in (line.partition("=") for line in output.splitlines())}
 

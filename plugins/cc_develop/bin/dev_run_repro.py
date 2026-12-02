@@ -40,11 +40,18 @@ import sys
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from shutil import which
 from typing import IO
 
-from dev_run_dir import read_sentinel, write_sentinel
-from run_pytest_short import _PYTEST_ALLOWLIST, _validate_target_in_cwd
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+
+from dev_run_dir import read_sentinel, write_sentinel  # noqa: E402
+from run_pytest_short import _PYTEST_ALLOWLIST, _validate_target_in_cwd  # noqa: E402
 
 #: Sentinel (written by runner detection) holding the project's pytest invocation.
 _PYTEST_CMD_SENTINEL = "dev-pytest-cmd"
@@ -193,7 +200,6 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         Process exit code (see module docstring).
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     if sys.argv[1:] if argv is None else argv:
         print(
             f"usage: dev_run_repro.py (no arguments; reads the {_PYTEST_CMD_SENTINEL} and {_TEST_PATH_SENTINEL} sentinels)"
@@ -229,4 +235,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

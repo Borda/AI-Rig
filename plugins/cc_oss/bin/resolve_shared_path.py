@@ -487,8 +487,6 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         Process exit code (0 success, 1 absent, 2 argument error).
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-    sys.stderr.reconfigure(encoding="utf-8", newline="\n")
     parser = argparse.ArgumentParser(
         prog="resolve_shared_path",
         description="Resolve a plugin's <subdir> via tiered cache + registry cascade.",
@@ -533,4 +531,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

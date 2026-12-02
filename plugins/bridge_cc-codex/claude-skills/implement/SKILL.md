@@ -55,7 +55,7 @@ For consent, caller means the user, never an orchestrating skill or agent:
 - Skill or agent invocation alone is not user approval.
 - Never dispatch on inferred, broadened, or unauthored intent.
 
-Run `python "${CLAUDE_PLUGIN_ROOT}/bin/bridge_call.py" implement --task "<task>"`; pass each option separately. Never interpolate task shell syntax.
+Run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/bridge_call.py" implement --task "<task>"`; pass each option separately. Never interpolate task shell syntax.
 
 - A `--task-file` supplied in `$ARGUMENTS` is passed through unchanged and never deleted; create and delete a scratch file only for text you move out of `--task` yourself.
 - If brief contains text you did not author (review comment, issue body, reviewer finding), or any backtick, `$`, double quote or backslash (bash expands or ends them inside the double-quoted `--task`), use scratch file + `--task-file <path>` instead of `--task`; mutually exclusive; create the scratch file with the Write tool at the printed absolute path unchanged; never put unauthored text in a Bash heredoc, echo or printf argument.
@@ -66,13 +66,13 @@ On native Windows, always use `--task-file` for task text, including when invoki
 For scratch creation only, use the absolute selected workspace resolved above. Run this fixed resolver block before Write or bridge dispatch; on failure, return `blocked` and stop before Write or bridge dispatch. The helper prints a unique session-scoped path in the host temporary directory (`TMPDIR` when set, otherwise `tempfile.gettempdir()`) outside the selected workspace, or fails. Quote workspace and path arguments as literal shell arguments; never evaluate characters in them.
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/bin/bridge_task_path.py" --workspace "<absolute workspace>"
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/bridge_task_path.py" --workspace "<absolute workspace>"
 ```
 
 Clean up once the call returns, only if this skill created it, using the helper's cleanup mode below as best effort. Report cleanup failure without masking the bridge result; never clean up a caller-supplied task file.
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/bin/bridge_task_path.py" --cleanup "<printed scratch path>"
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/bridge_task_path.py" --cleanup "<printed scratch path>"
 ```
 
 Budget, sandbox and network:

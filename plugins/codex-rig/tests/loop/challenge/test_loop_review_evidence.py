@@ -21,6 +21,7 @@ from unittest.mock import Mock
 
 import pytest
 from _artifact_files import write_json
+from _platform import DIRECTORY_SYMLINKS_AVAILABLE, FILE_SYMLINKS_AVAILABLE
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 REVIEW_TESTS = PLUGIN_ROOT / "tests" / "review"
@@ -1044,7 +1045,7 @@ class TestPreflightReviewPlan:
         repository = _repository(tmp_path)
         validator, plan_dir = _preflight_workspace(tmp_path, repository, origin=origin_for(repository))
 
-        with pytest.raises(ValueError, match=r"loop-evidence-(origin|prior-ledger)-invalid"):
+        with pytest.raises(ValueError, match=r"loop-evidence-(origin|prior-ledger|ledger)-invalid"):
             _preflight(validator, plan_dir)
 
     def test_accepts_continuation_citing_prior_findings(self, tmp_path: Path) -> None:
@@ -1827,6 +1828,34 @@ class TestReportAssessment:
 class TestContinuation:
     """A continuation round must account for every prior finding and cite the prior ledger."""
 
+    @pytest.mark.skipif(not DIRECTORY_SYMLINKS_AVAILABLE, reason="this host cannot create directory symlinks")
+    def test_accepts_run_evidence_through_symlinked_ancestor(self, tmp_path: Path) -> None:
+        """Validate a real run whose trusted directory was supplied through an aliased parent."""
+        current = _current_run(tmp_path, current_contract=True)
+        run = current["run"]
+        alias = tmp_path / "alias"
+        alias.symlink_to(run.parent, target_is_directory=True)
+
+        current["validator"].validate_loop_evidence(alias / run.name, current["codex_home"])
+
+    @pytest.mark.skipif(not FILE_SYMLINKS_AVAILABLE, reason="this host cannot create file symlinks")
+    @pytest.mark.parametrize("filename", ["loop-ledger.json", "loop-rounds.jsonl"])
+    def test_refuses_symlinked_caller_ledger_files(self, tmp_path: Path, filename: str) -> None:
+        """Refuse the origin-selected header or log even when its bytes still match the pinned digest."""
+        finding = _finding(["The widget source lacks the required guard."])
+        prior_run, origin = _prior_run(tmp_path, [finding])
+        run = tmp_path / "current"
+        run.mkdir()
+        validator = _validator()
+        assert validator._prior_findings_for_origin(origin, run) == {finding["signature"]: finding}
+        selected = prior_run / filename
+        original = selected.rename(selected.with_suffix(".original"))
+        selected.symlink_to(original)
+        assert selected.read_bytes() == original.read_bytes()
+
+        with pytest.raises(ValueError, match=r"^loop-evidence-ledger-invalid:ledger-unreadable$"):
+            validator._prior_findings_for_origin(origin, run)
+
     def test_rejects_finding_omitted_from_ledger(self, tmp_path: Path) -> None:
         """A reviewer-reported finding cannot disappear from a clean loop ledger.
 
@@ -1853,7 +1882,7 @@ class TestContinuation:
             ),
             pytest.param(
                 lambda ledger: ledger.write_bytes(ledger.read_bytes() + b" "),
-                "loop-evidence-prior-ledger-invalid",
+                "loop-evidence-ledger-invalid:ledger-digest-mismatch",
                 id="tampered-prior-ledger",
             ),
         ],

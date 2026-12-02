@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -14,11 +17,46 @@ import pytest
 from _hook_env import _symlinks_supported
 
 
+def _assert_cli_skips_root(root: Path, reason: str) -> None:
+    """Check both the structured skipped entry and the CLI diagnostic."""
+    result = subprocess.run(
+        [sys.executable, gap_rollup.__file__, str(root), "--format", "json"],
+        capture_output=True,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 1
+    assert json.loads(result.stdout)["skipped"] == [{"path": str(root), "error": reason}]
+    assert f"skipped {root}: {reason}" in result.stderr.decode("utf-8")
+
+
+@pytest.mark.parametrize("name", ["reports", "gaps.jsonl"])
+def test_cli_names_missing_explicit_roots(tmp_path: Path, name: str) -> None:
+    """Report the literal missing directory or ledger argument with its skipped reason."""
+    _assert_cli_skips_root(tmp_path / name, "explicit root does not exist")
+
+
+@pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+@pytest.mark.parametrize(
+    ("name", "is_directory"),
+    [
+        pytest.param("reports", True, id="dangling-directory"),
+        pytest.param("gaps.jsonl", False, id="dangling-ledger"),
+    ],
+)
+def test_cli_names_dangling_explicit_roots(tmp_path: Path, name: str, is_directory: bool) -> None:
+    """Report the dangling argument itself and preserve its distinct skipped reason."""
+    root = tmp_path / name
+    root.symlink_to(tmp_path / "absent", target_is_directory=is_directory)
+    _assert_cli_skips_root(root, "explicit root is a dangling symlink")
+
+
 def _record(run_id: str, gap_id: str, *, pr: int | None = 7, head: str = "a1b2c3d", **extra: Any) -> dict[str, Any]:
     """Build a valid gap record of run ``run_id`` on ``octo/demo``."""
     record: dict[str, Any] = {
         "schema": "gap-ledger",
-        "schema_version": 1,
+        "schema_version": 2,
         "id": gap_id,
         "class": "process",
         "summary": f"{gap_id} observed",
@@ -43,6 +81,13 @@ _CUDA = {
     "class": "hardware-absent",
     "owner": "host",
     "hardware_class": "cuda",
+    "absence": {
+        "resource_class": "cuda",
+        "requested_count": 1,
+        "found_count": 0,
+        "probe_kind": "pci-listing",
+        "cause_class": "physical-absence",
+    },
     "reason": "This host has no NVIDIA GPU.",
     "host_class": {"os": "linux", "architecture": "x86_64"},
 }
@@ -70,6 +115,12 @@ def _rollup(tmp_path: Path, *limits: Path) -> dict[str, Any]:
 def _class_row(data: dict[str, Any], name: str) -> dict[str, Any]:
     """Return the headline row of one class."""
     return next(row for row in data["classes"] if row["class"] == name)
+
+
+def _cli_json(capsys: pytest.CaptureFixture[str], *roots: Path) -> dict[str, Any]:
+    """Return the JSON emitted by the rollup CLI for the supplied roots."""
+    assert gap_rollup.main([*(str(root) for root in roots), "--format", "json"]) == 0
+    return json.loads(capsys.readouterr().out)
 
 
 class TestCounting:
@@ -304,6 +355,337 @@ def _stub(pr: int, step: str) -> str:
 def _final(pr: int) -> str:
     """Return the head of a final resolve report."""
     return f"## Resolve Report — PR #{pr}\n\n**Link**: https://github.com/octo/demo/pull/{pr}\n"
+
+
+def test_aggregation_counts_path_aliases_once(tmp_path: Path, write_run: Callable) -> None:
+    """Direct callers supplying the same incomplete run and ledger twice get one count."""
+    run = _resolve_run(tmp_path, "2026-11-20T10-00-00Z", _stub(12, "Step 9"))
+    [incomplete] = gap_rollup.find_incomplete_runs([run])
+    ledger = write_run("run-001", [_record("run-001", "lint-not-run")])
+    alias = ledger.parent / ".." / ledger.parent.name
+    rolled = gap_rollup.build_rollup([ledger, alias / ledger.name], [], [incomplete, incomplete])
+    assert (rolled.ledgers, rolled.records, sum(rolled.incomplete.values())) == (1, 1, 1)
+
+
+@pytest.mark.parametrize("linked", [pytest.param(False, id="copied"), pytest.param(True, id="hard-linked")])
+def test_aggregation_counts_a_duplicated_run_once(
+    tmp_path: Path, write_run: Callable, linked: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Count one ledger per physical file or run identity, while counting another run separately."""
+    original = write_run("original", [_record("original", "lint-not-run")])
+    distinct = write_run("distinct", [_record("distinct", "lint-not-run")])
+    duplicate = tmp_path / "duplicate" / original.name
+    duplicate.parent.mkdir()
+    _duplicate_ledger(original, duplicate, linked)
+    loaded = []
+    load_ledger = gap_rollup.gap_ledger.load_ledger
+
+    def observe_load(path: Path) -> gap_rollup.gap_ledger.Ledger:
+        """Record each read and let the ledger reader validate the real file."""
+        loaded.append(path)
+        return load_ledger(path)
+
+    monkeypatch.setattr(gap_rollup.gap_ledger, "load_ledger", observe_load)
+    rolled = _rollup(tmp_path)
+    assert (rolled["ledgers"], rolled["records"]) == (2, 2)
+    assert distinct in loaded
+    assert len(loaded) == (2 if linked else 3)
+
+
+def test_distinct_workflows_can_reuse_a_run_id(tmp_path: Path, write_run: Callable) -> None:
+    """Count independent producers that allocate the same run number under different workflow kinds."""
+    review = _record("pr-7-run-001", "review-gap")
+    review["run"].update(harness="codex", plugin="codex-rig")
+    remediate = {**review, "id": "remediation-gap", "run": {**review["run"], "kind": "remediate"}}
+    write_run("review", [review])
+    write_run("remediate", [remediate])
+    rolled = _rollup(tmp_path)
+    assert (rolled["ledgers"], rolled["distinct_gaps"]) == (2, 2)
+
+
+@pytest.mark.parametrize(
+    ("pr", "head"),
+    [
+        pytest.param(7, "b2c3d4e", id="different-head"),
+        pytest.param(8, "a1b2c3d", id="different-pr"),
+    ],
+)
+def test_distinct_subjects_can_reuse_a_run_id(write_run: Callable, capsys, pr: int, head: str) -> None:
+    """Count both runs and both gap IDs when a checkout reuses another checkout's run ID."""
+    run_id = "pr-7-run-001"
+    live = write_run("live", [_record(run_id, "lint-not-run")])
+    archived = write_run("archive", [_record(run_id, "suite-not-run", pr=pr, head=head)])
+
+    rolled = _cli_json(capsys, live.parent, archived.parent)
+    assert (rolled["ledgers"], rolled["distinct_gaps"], _class_row(rolled, "process")["runs"]) == (2, 2, 2)
+    assert rolled["skipped"] == []
+
+
+def test_copied_incomplete_run_keeps_the_first_root(tmp_path: Path, capsys) -> None:
+    """Count a copy of an incomplete run once and retain the live checkpoint despite archive path order."""
+    live = tmp_path / "live" / "pr-7" / "run-001"
+    archive = tmp_path / "archive" / "pr-7" / live.name
+    _codex_stub(live, "fan-out")
+    record = _record("pr-7-run-001", "lint-not-run")
+    record["run"].update(harness="codex", plugin="codex-rig")
+    (live / "gaps.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+    shutil.copytree(live, archive)
+    _write_review_artifacts(archive, {"run-state.json": {"schema_version": 1, "review_status": "incomplete"}})
+    _age(live, 3 * _DAY)
+    _age(archive, 3 * _DAY)
+
+    rolled = _cli_json(capsys, live.parents[1], archive.parents[1])
+    assert rolled["incomplete_runs"] == [
+        {"harness": "codex", "kind": "review", "checkpoint": "fan-out", "status": "unfinished", "runs": 1}
+    ]
+    assert {row["path"] for row in rolled["skipped"]} == {str(archive), str(archive / "gaps.jsonl")}
+    assert all("duplicate" in row["error"] and str(live) in row["error"] for row in rolled["skipped"])
+
+
+def test_copied_review_allocation_counts_once_without_a_ledger(tmp_path: Path, capsys) -> None:
+    """Deduplicate an early review from its retained allocation receipt."""
+    name = "2026-11-25T10-00-00-000001Z-pr-7-example"
+    live, archive = tmp_path / "live" / name, tmp_path / "archive" / name
+    live.mkdir(parents=True)
+    receipt = {"schema_version": 1, "allocated_as": name, "pr_url": "https://github.com/octo/demo/pull/7"}
+    _write_review_artifacts(live, {"review-entry.json": receipt})
+    shutil.copytree(live, archive)
+
+    rolled = _cli_json(capsys, live.parent, archive.parent)
+    assert rolled["incomplete_runs"] == [
+        {"harness": "codex", "kind": "review", "checkpoint": "allocated", "status": "in-progress", "runs": 1}
+    ]
+    assert [row["path"] for row in rolled["skipped"]] == [str(archive)]
+
+
+def test_copied_remediation_allocation_counts_once_without_a_ledger(tmp_path: Path, capsys) -> None:
+    """Use the early remediation's allocated name before a frozen gap identity exists."""
+    path = Path("code-remediate") / "2026-11-25T10-00-00-000001Z-pr-7-example"
+    live, archive = tmp_path / "live", tmp_path / "archive"
+    (live / path).mkdir(parents=True)
+    stub = {"schema_version": 1, "remediation_status": "incomplete", "checkpoint": "allocated"}
+    _write_review_artifacts(live / path, {"run-state.json": stub})
+    shutil.copytree(live, archive)
+
+    rolled = _cli_json(capsys, live, archive)
+    assert rolled["incomplete_runs"] == [
+        {"harness": "codex", "kind": "remediate", "checkpoint": "allocated", "status": "in-progress", "runs": 1}
+    ]
+    assert [row["path"] for row in rolled["skipped"]] == [str(archive / path)]
+
+
+def test_copied_resolve_stub_counts_once_without_a_ledger(tmp_path: Path, capsys) -> None:
+    """Use the retained start and run state to recognize a resolve copy made before gap preparation."""
+    live_root, archive_root = tmp_path / "live", tmp_path / "archive"
+    stamp = "2026-11-20T10-00-00Z"
+    report = _stub(12, "Step 9") + f"\n**Started**: {stamp}\n\nRun state: `.impl/resolve/{stamp}-example`\n"
+    live = _resolve_run(live_root, stamp, report)
+    shutil.copytree(live_root, archive_root)
+    archive = archive_root / live.relative_to(live_root)
+
+    rolled = _cli_json(capsys, live_root, archive_root)
+    assert rolled["incomplete_runs"] == [
+        {"harness": "claude", "kind": "resolve", "checkpoint": "Step 9", "status": "in-progress", "runs": 1}
+    ]
+    assert [row["path"] for row in rolled["skipped"]] == [str(archive)]
+
+
+def test_older_copy_cannot_replace_the_live_ledger(tmp_path: Path, capsys) -> None:
+    """Keep the live closure when a lexically earlier archived copy still has the gap open."""
+    original = _record("local-run", "lint-not-run")
+    archive = tmp_path / "archive" / "gaps.jsonl"
+    live = tmp_path / "live" / "gaps.jsonl"
+    for path in (archive, live):
+        path.parent.mkdir()
+        path.write_text(json.dumps(original) + "\n", encoding="utf-8")
+    with live.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({**original, "status": "closed"}) + "\n")
+    rolled = _cli_json(capsys, live.parent, archive.parent)
+    assert (rolled["ledgers"], rolled["distinct_gaps"]) == (1, 0)
+    assert [row["path"] for row in rolled["skipped"]] == [str(archive)]
+    reason = rolled["skipped"][0]["error"]
+    assert "duplicate" in reason
+    assert str(live) in reason
+
+
+def _duplicate_ledger(original: Path, duplicate: Path, linked: bool) -> None:
+    """Create either an inode alias or an independent copy of the ledger."""
+    if linked:
+        os.link(original, duplicate)
+    else:
+        duplicate.write_bytes(original.read_bytes())
+
+
+@pytest.mark.parametrize(
+    ("name", "superseded"),
+    [
+        pytest.param("archive", False, id="not-a-timestamp"),
+        pytest.param("2026-99-21T10-00-00Z", False, id="invalid-calendar-date"),
+        pytest.param("2026-11-21T10-00-00Z", True, id="later-timestamp"),
+    ],
+)
+def test_resolve_supersession_requires_valid_timestamp(tmp_path: Path, name: str, superseded: bool) -> None:
+    """Only a later resolve run with a valid timestamp supersedes the same PR's stub."""
+    run = _resolve_run(tmp_path, "2026-11-20T10-00-00Z", _stub(12, "Step 9"))
+    _resolve_run(tmp_path, name, _final(12))
+    [receipt] = gap_rollup.find_incomplete_runs([run])
+    assert (receipt.status == "superseded") is superseded
+
+
+@pytest.mark.parametrize(
+    "revoked", [pytest.param(False, id="missing-registry"), pytest.param(True, id="removed-entry")]
+)
+def test_archived_registry_cannot_waive_a_live_gap(
+    tmp_path: Path, write_run: Callable, capsys: pytest.CaptureFixture[str], revoked: bool
+) -> None:
+    """Keep live registry authority even when an older root still has the matching waiver."""
+    live = tmp_path / "live"
+    archive = tmp_path / "archive"
+    live.mkdir()
+    primary = live / ".notes" / "known-limits.json"
+    TestKnownLimits._limits(archive / ".notes" / "known-limits.json")
+    _remove_live_waiver(primary, revoked)
+    ledger = write_run("run-001", [_record("run-001", "cuda-absent", known_limit=True, **_CUDA)])
+    args = [str(live), str(archive), str(ledger), "--format", "json"]
+    assert gap_rollup.main(args) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert (data["known_limits"], data["distinct_gaps"]) == ([], 1)
+    if revoked:
+        archived_registry = archive / ".notes" / "known-limits.json"
+        assert gap_rollup.main([*args, "--known-limits", str(archived_registry)]) == 0
+        data = json.loads(capsys.readouterr().out)
+        assert (data["known_limits"], data["distinct_gaps"]) == ([], 1)
+    TestKnownLimits._limits(primary)
+    assert gap_rollup.main(args) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert (len(data["known_limits"]), data["distinct_gaps"]) == (1, 0)
+
+
+def _remove_live_waiver(primary: Path, registry_exists: bool) -> None:
+    """Represent revocation by an empty registry or by the registry's absence."""
+    if registry_exists:
+        TestKnownLimits._limits(primary)
+        data = json.loads(primary.read_bytes())
+        data["limits"] = []
+        primary.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("relative", "explicit"),
+    [
+        pytest.param(".notes/known-limits.json", False, id="discovered-registry"),
+        pytest.param("alternate.json", True, id="supplied-registry"),
+        pytest.param("run/gap-identity.json", False, id="run-identity"),
+        pytest.param("run/gaps.jsonl.agent.rec", False, id="staged-record"),
+    ],
+)
+def test_rollup_output_refuses_registry_and_run_artifacts(
+    tmp_path: Path, write_run: Callable, relative: str, explicit: bool
+) -> None:
+    """Refuse a protected output before writing, while allowing a distinct report path."""
+    write_run("run-001", [_record("run-001", "lint-not-run")])
+    protected = TestKnownLimits._limits(tmp_path / relative)
+    before = protected.read_bytes()
+    args = [str(tmp_path), "--known-limits", str(protected)] if explicit else [str(tmp_path)]
+    assert gap_rollup.main([*args, "--output", str(protected)]) == 2
+    assert protected.read_bytes() == before
+    sidecar = tmp_path / "summary.json"
+    assert gap_rollup.main([*args, "--format", "json", "--output", str(sidecar)]) == 0
+    assert json.loads(sidecar.read_bytes())["ledgers"] == 1
+
+
+def test_output_refuses_ledger_name_with_windows_trailing_dot(tmp_path: Path, write_run: Callable) -> None:
+    """A path whose Windows basename normalizes to the ledger name is never a sidecar."""
+    ledger = write_run("run-001", [_record("run-001", "lint-not-run")])
+    before = ledger.read_bytes()
+    output = ledger.with_name(ledger.name + ".")
+    assert gap_rollup.main([str(tmp_path), "--output", str(output)]) == 2
+    assert ledger.read_bytes() == before
+
+
+def test_output_refuses_unlisted_artifact_in_a_run(tmp_path: Path) -> None:
+    """Preserve an existing workflow artifact whose name is not a rollup discovery marker."""
+    run = _resolve_run(tmp_path, "2026-11-20T10-00-00Z", _stub(12, "Step 9"))
+    artifact = run / "resolution.jsonl"
+    artifact.write_bytes(b'{"actions":[]}\n')
+    assert gap_rollup.main([str(tmp_path), "--output", str(artifact)]) == 2
+    assert artifact.read_bytes() == b'{"actions":[]}\n'
+
+
+def test_output_refuses_a_case_alias_of_a_supplied_registry(tmp_path: Path, write_run: Callable) -> None:
+    """Keep the registry intact under either case-sensitive or case-insensitive path semantics."""
+    write_run("run-001", [_record("run-001", "lint-not-run")])
+    registry = TestKnownLimits._limits(tmp_path / "alternate.json")
+    before = registry.read_bytes()
+    output = registry.with_name("ALTERNATE.JSON")
+    expected = 2 if output.exists() and output.samefile(registry) else 0
+    assert gap_rollup.main([str(tmp_path), "--known-limits", str(registry), "--output", str(output)]) == expected
+    assert registry.read_bytes() == before
+
+
+def test_resolve_ledger_root_checks_later_sibling_reports(tmp_path: Path, write_run: Callable, capsys) -> None:
+    """An explicit ledger root gets the same resolve supersession as its run directory."""
+    run = _resolve_run(tmp_path, "2026-11-20T10-00-00Z", _stub(12, "Step 9"))
+    _resolve_run(tmp_path, "2026-11-21T10-00-00Z", _final(12))
+    ledger = write_run("run-001", [_record("run-001", "lint-not-run")])
+    direct = run / ledger.name
+    direct.write_bytes(ledger.read_bytes())
+    assert _cli_json(capsys, direct)["incomplete_runs"] == [
+        {"harness": "claude", "kind": "resolve", "checkpoint": "Step 9", "status": "superseded", "runs": 1}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("repo", "status"),
+    [
+        pytest.param("Octo/Demo", "superseded", id="same-repository"),
+        pytest.param("octo/other", "unfinished", id="different-repository"),
+    ],
+)
+def test_resolve_supersession_across_roots_is_repository_scoped(tmp_path: Path, capsys, repo: str, status: str) -> None:
+    """Supersede an archived stub only with a later final for the same repository and PR."""
+    archive, live = tmp_path / "archive", tmp_path / "live"
+    stub = _resolve_run(archive, "2026-11-20T10-00-00Z", _stub(12, "Step 9"))
+    identity = _record(stub.name, "lint-not-run", pr=12)
+    identity["run"]["kind"] = "resolve"
+    _write_review_artifacts(stub, {"gap-identity.json": {key: identity[key] for key in ("subject", "run")}})
+    _age(stub, 3 * _DAY)
+    _resolve_run(live, "2026-11-21T10-00-00Z", _final(12).replace("octo/demo", repo))
+
+    assert _cli_json(capsys, live, archive)["incomplete_runs"] == [
+        {"harness": "claude", "kind": "resolve", "checkpoint": "Step 9", "status": status, "runs": 1}
+    ]
+
+
+def test_resolve_supersession_uses_the_archived_checkout_origin(tmp_path: Path, capsys) -> None:
+    """Resolve an early stub's repository from the checkout when it has no gap identity file yet."""
+    archive, live = tmp_path / "archive", tmp_path / "live"
+    git_dir = archive / ".git"
+    (git_dir / "objects").mkdir(parents=True)
+    (git_dir / "refs").mkdir()
+    (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (git_dir / "config").write_text('[remote "origin"]\n\turl = git@github.com:octo/demo.git\n', encoding="utf-8")
+    stub = _resolve_run(archive, "2026-11-20T10-00-00Z", _stub(12, "Step 9"))
+    _age(stub, 3 * _DAY)
+    _resolve_run(live, "2026-11-21T10-00-00Z", _final(12))
+
+    assert _cli_json(capsys, live, archive)["incomplete_runs"] == [
+        {"harness": "claude", "kind": "resolve", "checkpoint": "Step 9", "status": "superseded", "runs": 1}
+    ]
+
+
+def test_resolve_ledger_root_accepts_a_legacy_sibling_final(tmp_path: Path, capsys) -> None:
+    """Retain same-parent supersession for a legacy final report with only a PR heading."""
+    stub = _resolve_run(tmp_path, "2026-11-20T10-00-00Z", _stub(12, "Step 9"))
+    record = _record(f"resolve-{stub.name}", "lint-not-run", pr=12)
+    record["run"]["kind"] = "resolve"
+    ledger = stub / "gaps.jsonl"
+    ledger.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    _resolve_run(tmp_path, "2026-11-21T10-00-00Z", "## Resolve Report — PR #12\n")
+
+    assert _cli_json(capsys, ledger)["incomplete_runs"] == [
+        {"harness": "claude", "kind": "resolve", "checkpoint": "Step 9", "status": "superseded", "runs": 1}
+    ]
 
 
 def _incomplete(tmp_path: Path) -> list[dict[str, Any]]:

@@ -34,7 +34,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from _sentinel_io import write_private_text
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _sentinel_io import write_private_text  # noqa: E402
 
 _MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB guard against runaway reads
 
@@ -63,7 +68,7 @@ def _read_text_guarded(path: Path) -> str:
     """
     if path.stat().st_size > _MAX_FILE_SIZE:
         raise ValueError(f"File too large ({path.stat().st_size} bytes): {path}")
-    return path.read_text()
+    return path.read_text(encoding="utf-8")
 
 
 def extract_vars(scores: dict) -> dict[str, str]:
@@ -217,4 +222,7 @@ def _write_state(prefix: str, variables: dict[str, str]) -> None:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

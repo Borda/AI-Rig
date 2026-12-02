@@ -176,7 +176,6 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         ``0`` on success, ``1`` on file/parse error, or ``2`` on argument error.
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     try:
         args = _parse_args(argv)
     except SystemExit as exc:
@@ -202,4 +201,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

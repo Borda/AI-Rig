@@ -10,24 +10,24 @@ Compute run directory — its first line is the team-protocol guard shared by ev
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 [ -f ~/.claude/TEAM_PROTOCOL.md ] || { echo "! BLOCKED — --team needs ~/.claude/TEAM_PROTOCOL.md, written by /foundry:setup (requires foundry plugin); run /foundry:setup, or re-run without --team"; exit 1; }
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python "$PLUGIN_ROOT/bin/dev_setup_worktree_wrap.py" refactor
+python -I "$PLUGIN_ROOT/bin/dev_setup_worktree_wrap.py" refactor
 IFS= read -r TS < "${TMPDIR:-/tmp}/dev-refactor-team-ts-${CSID}" 2>/dev/null || TS=""
 IFS= read -r RUN_DIR_LITERAL < "${TMPDIR:-/tmp}/dev-refactor-run-dir-${CSID}" 2>/dev/null || RUN_DIR_LITERAL=""
 [ -n "$TS" ] && [ -n "$RUN_DIR_LITERAL" ] || { echo "! dev-refactor-team-ts or dev-refactor-run-dir missing — cannot build teammate output paths; aborting team mode"; exit 1; }
 : > "${TMPDIR:-/tmp}/dev-refactor-char-test-${CSID}"
 # first T1 entry: no map or acceptance from an earlier pass carries over
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
-python "$PLUGIN_ROOT/bin/dev_scope_findings.py" reset "$DEV_DIR" || exit 1
+python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" reset "$DEV_DIR" || exit 1
 ```
 
 **IMPORTANT**: in spawn prompts below, substitute `$RUN_DIR_LITERAL` with actual resolved path before constructing each Agent call — agents receive literal resolved strings, not shell variable references. Same for `$TS`, `<SCOPE_FINDINGS>` (the `SCOPE_FINDINGS=` path the block below prints) and `<REFACTOR_SKILL>`: resolve the latter to this plugin's installed `skills/refactor/SKILL.md` using `${CLAUDE_PLUGIN_ROOT}` before spawning.
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 REFACTOR_SKILL="$PLUGIN_ROOT/skills/refactor/SKILL.md"
 [ -f "$REFACTOR_SKILL" ] || { echo "! BLOCKED — refactor skill missing; repair the installation before spawning teammates"; exit 1; }
 REFACTOR_SKILL=$(cd "$PLUGIN_ROOT/skills/refactor" && printf '%s/SKILL.md\n' "$PWD") || exit 1
@@ -38,10 +38,10 @@ Same response — findings literal; team mode skips both compaction boundaries, 
 
 ```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
-python "$PLUGIN_ROOT/bin/dev_scope_findings.py" check "$DEV_DIR" || exit 1
+python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" check "$DEV_DIR" || exit 1
 ```
 
 `! BLOCKED` from the findings check → re-run Step 1, spawn no teammate.
@@ -68,18 +68,18 @@ printf '%s\n' "$CHAR_TEST_FILE" > "${TMPDIR:-/tmp}/dev-refactor-char-test-${CSID
 
 ```bash
 # Gate T1  # timeout: 600000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CHAR_TEST_FILE < "${TMPDIR:-/tmp}/dev-refactor-char-test-${CSID}" 2>/dev/null || CHAR_TEST_FILE=""
 case "$CHAR_TEST_FILE" in *'<'*'>'*|*/../*|*/..) echo "! BLOCKED — unresolved or invalid characterization path"; exit 1 ;; tests/*) ;; *) echo "! BLOCKED — characterization path must be under tests/"; exit 1 ;; esac
 [ -n "$CHAR_TEST_FILE" ] && [ -f "$CHAR_TEST_FILE" ] || { echo "! BLOCKED — characterization test file missing; recover the qa-specialist path before T1"; exit 1; }
-python "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- "$CHAR_TEST_FILE" -v
+python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- "$CHAR_TEST_FILE" -v
 GATE_EXIT=$?
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
 if [ "$GATE_EXIT" -gt 5 ] && [ "$GATE_EXIT" -ne 64 ]; then echo "! GATE ERROR: test runner fault (exit $GATE_EXIT); recover the runner before T1"; exit "$GATE_EXIT"; fi
 # pin runs after a red run too, so (b) shows the unpinned labels; each needs a mapped test that PASSED (exit 3)
 PIN_EXIT=0
-if [ "$GATE_EXIT" -ne 64 ]; then python "$PLUGIN_ROOT/bin/dev_scope_findings.py" pin "$DEV_DIR"; PIN_EXIT=$?; fi
+if [ "$GATE_EXIT" -ne 64 ]; then python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" pin "$DEV_DIR"; PIN_EXIT=$?; fi
 case "$PIN_EXIT" in
     0|3) ;;
     *) echo "! GATE ERROR: special-case test run gave no verdict (exit $PIN_EXIT) — cause on the line above; fix the run before T1"; exit "$PIN_EXIT" ;;
@@ -107,7 +107,7 @@ You are a foundry:sw-engineer teammate refactoring: [target]. Read ~/.claude/TEA
 
 ```bash
 # Gate T2  # timeout: 600000
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CHAR_TEST_FILE < "${TMPDIR:-/tmp}/dev-refactor-char-test-${CSID}" 2>/dev/null || CHAR_TEST_FILE=""
 case "$CHAR_TEST_FILE" in *'<'*'>'*|*/../*|*/..) echo "! BLOCKED — unresolved or invalid characterization path"; exit 1 ;; tests/*) ;; *) echo "! BLOCKED — characterization path must be under tests/"; exit 1 ;; esac
@@ -119,7 +119,7 @@ if [ "$CHAR_TEST_FILE" = "$ACCEPTED_RED_CHAR" ]; then
     echo "GATE T2: accepted-red characterization test excluded: $CHAR_TEST_FILE; no characterization proof"
 else
     [ -n "$CHAR_TEST_FILE" ] && [ -f "$CHAR_TEST_FILE" ] || { echo "! BLOCKED — characterization test file missing; recover the T1 path before T2"; exit 1; }
-    python "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- "$CHAR_TEST_FILE" -v
+    python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- "$CHAR_TEST_FILE" -v
     GATE_EXIT=$?
     if [ "$GATE_EXIT" -gt 5 ] && [ "$GATE_EXIT" -ne 64 ]; then echo "! GATE ERROR: test runner fault (exit $GATE_EXIT); recover the runner before T2"; exit "$GATE_EXIT"; fi
     case "$GATE_EXIT" in
@@ -130,7 +130,7 @@ else
     esac
 fi
 # every mapped special-case test in any file, accepted-unpinned labels left out — accepted red never blames the refactor
-python "$PLUGIN_ROOT/bin/dev_scope_findings.py" pin "$DEV_DIR"; PIN_EXIT=$?
+python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" pin "$DEV_DIR"; PIN_EXIT=$?
 case "$PIN_EXIT" in
     0) ;;
     3) echo "GATE FAIL: special-case test not passing after refactor (exit 3); reconcile source before acceptance"; exit 3 ;;

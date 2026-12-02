@@ -14,6 +14,12 @@ const sourceFinding = (id: string) => ({
   status: "open",
 })
 
+const openEntries = (signature: string) => ({
+  found: `Defect ${signature} reported by the challenger`,
+  evidence: "Reproduced against the changed source file",
+  why: "The behaviour contradicts the documented contract",
+})
+
 async function reviewSource(harness: Awaited<ReturnType<typeof createHarness>>) {
   const source = await harness.call("rig_evidence", { action: "start", skill: "code-review", paths: ["src"] })
   await harness.call("rig_findings", {
@@ -324,13 +330,13 @@ it("requires a converged loop when the final challenge finds a high issue", asyn
     action: "start",
     run_id: runId,
     reviewer: "challenger",
-    findings: [{ signature: "F-001", severity: "high", status: "open" }],
+    findings: [{ signature: "F-001", severity: "high", status: "open", ...openEntries("F-001") }],
   })
   await harness.call("rig_loop", {
     action: "append",
     run_id: runId,
     reviewer: "challenger",
-    findings: [{ signature: "F-001", severity: "high", status: "fixed" }],
+    findings: [{ signature: "F-001", severity: "high", status: "fixed", ...openEntries("F-001") }],
   })
   const loop = await harness.call("rig_loop", {
     action: "finalize",
@@ -371,8 +377,8 @@ it("rejects a re-assessment that converges with an open high finding", async () 
     run_id: runId,
     reviewer: "challenger",
     findings: [
-      { signature: "F-001", severity: "high", status: "open" },
-      { signature: "F-002", severity: "high", status: "open" },
+      { signature: "F-001", severity: "high", status: "open", ...openEntries("F-001") },
+      { signature: "F-002", severity: "high", status: "open", ...openEntries("F-002") },
     ],
   })
   await harness.call("rig_loop", {
@@ -380,8 +386,8 @@ it("rejects a re-assessment that converges with an open high finding", async () 
     run_id: runId,
     reviewer: "challenger",
     findings: [
-      { signature: "F-001", severity: "high", status: "fixed" },
-      { signature: "F-002", severity: "high", status: "open" },
+      { signature: "F-001", severity: "high", status: "fixed", ...openEntries("F-001") },
+      { signature: "F-002", severity: "high", status: "open", ...openEntries("F-002") },
     ],
   })
   await expect(

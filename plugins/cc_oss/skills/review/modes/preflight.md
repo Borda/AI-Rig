@@ -23,23 +23,23 @@ Parse `$ARGUMENTS` flags first (via `bin/parse-skill-flags.py`, C5) — this set
 | `--candidates "<id,…>"` | `oss-review-fill-candidates` sentinel | candidate ids to re-validate | `""` |
 | `--keep "<items>"` | `oss-review-keep-items` sentinel | value string | `""` |
 
-`CLEAN_ARGS`: `$ARGUMENTS` with matched flags removed (including `--keep "<items>"` and its quoted value), leading whitespace stripped, leading `#` stripped.
+`CLEAN_ARGS`: `$ARGUMENTS` with matched flags removed (including `--keep "<items>"` and its quoted value), leading whitespace and `#` stripped, and digit-only PR numbers written without leading zeros.
 
 Also resolves `_OSS_SHARED`/`REVIEW_SKILL_DIR` (Agent Resolution above) and direct-report fast-path mode (a review-report `.md` path passed instead of a PR number) in the same call — no decision point separates them from flag parsing:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # loads: oss-shared-resolver.md
 # loads: review-section-taxonomy.md
 # loads: compaction-contract.md
 # cold-start fallback (sets $_OSS_SHARED)
-_OSS_SHARED=$(python "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
+_OSS_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
 # --reply needs $_OSS_SHARED (Step8 shepherd-reply-protocol.md); else degrades gracefully
 if [ ! -d "$_OSS_SHARED" ]; then
     # Guard runs before the full flag parse below, so derive --reply the same way
     # rather than substring-testing the raw argument text.
-    if python "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags reply -- "$ARGUMENTS" | grep -qx 'FLAG_REPLY=true'; then  # timeout: 5000
+    if python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags reply -- "$ARGUMENTS" | grep -qx 'FLAG_REPLY=true'; then  # timeout: 5000
         echo "! BLOCKED — _OSS_SHARED resolved to '$_OSS_SHARED' but dir absent; --reply requires oss plugin shared dir, verify oss plugin installed"
         exit 1
     else
@@ -54,7 +54,7 @@ echo "$REVIEW_SKILL_DIR" > "${TMPDIR:-/tmp}/review-skill-dir-${CSID}"  # cross-b
 
 # parses --reply/--no-challenge/--worktree/--full/--keep + --fill-gaps/--roles/--candidates values; codemap flags detected-only, re-derived independently below
 # shared flag/--keep parser (C5; also resolve/analyse SKILL.md); --keep-state: no eval, one oss-review-<flag>-${CSID} sentinel per flag + clean-args + keep-items (compaction-contract.md §keep: semantics), owner-safe clear of a crashed run's stale contract (§Lifecycle)
-python "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags reply,no-challenge,no-codemap,codemap,worktree,full,sandbox --value-flags fill-gaps,roles,candidates --keep-state oss-review -- "$ARGUMENTS" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags reply,no-challenge,no-codemap,codemap,worktree,full,sandbox --value-flags fill-gaps,roles,candidates --keep-state oss-review -- "$ARGUMENTS" >/dev/null  # timeout: 5000
 IFS= read -r FLAG_FULL < "${TMPDIR:-/tmp}/oss-review-full-${CSID}" 2>/dev/null || FLAG_FULL=false
 IFS= read -r REPLY_MODE < "${TMPDIR:-/tmp}/oss-review-reply-${CSID}" 2>/dev/null || REPLY_MODE=false
 IFS= read -r WT_ENABLED < "${TMPDIR:-/tmp}/oss-review-worktree-${CSID}" 2>/dev/null || WT_ENABLED=false
@@ -63,6 +63,10 @@ IFS= read -r VALUE_FILL_GAPS < "${TMPDIR:-/tmp}/oss-review-fill-gaps-${CSID}" 2>
 IFS= read -r VALUE_ROLES < "${TMPDIR:-/tmp}/oss-review-roles-${CSID}" 2>/dev/null || VALUE_ROLES=""
 IFS= read -r VALUE_CANDIDATES < "${TMPDIR:-/tmp}/oss-review-candidates-${CSID}" 2>/dev/null || VALUE_CANDIDATES=""
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
+if [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
+    CLEAN_ARGS=${CLEAN_ARGS#"${CLEAN_ARGS%%[!0]*}"}
+    CLEAN_ARGS=${CLEAN_ARGS:-0}
+fi
 FANOUT_CAP=3; [ "$FLAG_FULL" = "true" ] && FANOUT_CAP=0  # 0 = no cap: all scope-preselected dimensions
 [ "$FLAG_NO_CHALLENGE" = "true" ] && CHALLENGE_ENABLED=false || CHALLENGE_ENABLED=true
 # fill-gaps values rewritten every run — a crashed fill-gaps run must never leak its plan into a plain review
@@ -89,7 +93,7 @@ rm -f "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" "${TMPDIR:-/tmp}/oss-revie
     echo "FILL_GAPS_MODE=$FILL_GAPS_MODE"
 } > "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
 echo "$CHALLENGE_ENABLED" > "${TMPDIR:-/tmp}/oss-review-challenge-enabled-${CSID}"
-echo "$CLEAN_ARGS" > "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}"
+printf '%s\n' "$CLEAN_ARGS" > "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" || exit 1
 
 DIRECT_PATH_MODE=false
 if [[ "$CLEAN_ARGS" == *.md ]]; then
@@ -102,7 +106,7 @@ if [[ "$CLEAN_ARGS" == *.md ]]; then
         # Intake returns nonzero for REJECT even when the report is valid. Drafting can use that publication.
         _INTAKE_PATH="${TMPDIR:-/tmp}/oss-review-direct-intake-${CSID}"
         : > "$_INTAKE_PATH" || exit 1
-        python "$PLUGIN_ROOT/bin/find_review_report.py" --report "$CLEAN_ARGS" --path-out "$_INTAKE_PATH"  # timeout: 5000
+        python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$CLEAN_ARGS" --path-out "$_INTAKE_PATH"  # timeout: 5000
         IFS= read -r _VALIDATED_REPORT < "$_INTAKE_PATH" || exit 1
         [ -n "$_VALIDATED_REPORT" ] || exit 1
         DIRECT_PATH_MODE=true
@@ -116,6 +120,8 @@ fi
     [ "$DIRECT_PATH_MODE" = "true" ] && echo "REVIEW_FILE=$REVIEW_FILE"
 } >> "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
 ```
+
+**State mirror.** `review-oss-shared`, `review-skill-dir` and the `oss-review-fill-report` / `-roles` / `-candidates` sentinels are compatibility copies. Step 0 runs before Step 2 allocates the run, so no run record exists yet; Step 2's `run_record.py init` mirrors them into `scope.oss_shared`, `scope.skill_dir` and `scope.fill_report` (roles and candidates stay in the plan copy `fill-gaps.json`), and the `oss-review-reply` sentinel (`REPLY_MODE`) into `scope.reply_mode`, which a Step 8 resume reads. A compaction before Step 2 restarts at Step 0.
 
 **Content-type pre-classification (PR mode only)** — skip when `DIRECT_PATH_MODE=true`.
 
@@ -133,7 +139,7 @@ if [ "$DIRECT_PATH_MODE" = "false" ] && [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
     SNAP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/oss-review-snap-${CLEAN_ARGS}-${CSID}-XXXXXX") || exit 1
     gh pr view "$CLEAN_ARGS" --json number,title,body,url,labels,milestone,reviews,headRefOid,baseRefName,baseRefOid,isCrossRepository > "$SNAP_DIR/pr-meta.json" || { echo "! BLOCKED — gh pr view failed for PR #$CLEAN_ARGS; check network/auth, PR number, cwd repository and gh repo set-default"; exit 1; }  # timeout: 6000
     gh pr view "$CLEAN_ARGS" --json comments > "$SNAP_DIR/pr-comments.json" 2>/dev/null || { echo '{"comments": []}' > "$SNAP_DIR/pr-comments.json"; echo "⚠ PR comments not saved — claims are read from the body only"; }  # timeout: 6000 — a failed read leaves a valid empty list, never a partial file the extractor refuses
-    PR_HEAD_SHA=$(jq -er '.headRefOid | select(test("^([0-9a-f]{40}|[0-9a-f]{64})$"))' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — snapshot has no full PR head SHA"; exit 1; }
+    PR_HEAD_SHA=$(jq -ber '.headRefOid | select(test("^([0-9a-f]{40}|[0-9a-f]{64})$"))' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — snapshot has no full PR head SHA"; exit 1; }
     _PR_URL=$(jq -er '.url' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — PR repository URL unavailable"; exit 1; }
     _PR_REPO_URL="${_PR_URL%/pull/*}.git"
     _PR_REPO_PATH="${_PR_URL#*://}"; _PR_REPO_PATH="${_PR_REPO_PATH#*/}"; _PR_REPO_PATH="${_PR_REPO_PATH%/pull/*}"
@@ -149,7 +155,7 @@ if [ "$DIRECT_PATH_MODE" = "false" ] && [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
     if gh pr diff "$CLEAN_ARGS" > "$SNAP_DIR/pr.diff"; then  # timeout: 15000
         gh pr diff "$CLEAN_ARGS" --name-only > "$SNAP_DIR/files.txt" || { echo "! BLOCKED — changed-file read failed"; exit 1; }  # timeout: 6000
     else
-        BASE_SHA=$(jq -er '.baseRefOid' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — snapshot base SHA unavailable"; exit 1; }
+        BASE_SHA=$(jq -ber '.baseRefOid' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — snapshot base SHA unavailable"; exit 1; }
         git fetch --no-tags "$_PR_SOURCE" "$BASE_SHA" || { echo "! BLOCKED — base commit fetch failed for $_PR_REPO_URL"; exit 1; }  # timeout: 120000
         git diff "$BASE_SHA...$PR_HEAD_SHA" > "$SNAP_DIR/pr.diff" && git diff --name-only "$BASE_SHA...$PR_HEAD_SHA" > "$SNAP_DIR/files.txt" || { echo "! BLOCKED — local PR diff fallback failed"; exit 1; }
         echo "⚠ PR diff via local git (gh diff unavailable)"
@@ -166,8 +172,8 @@ fi
 In PR mode, load and execute `modes/ci-status.md` once for the initial check observation. Continue immediately with the frozen source, including when CI is pending, failing, or unavailable.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/review/modes/ci-status.md"  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/review/modes/ci-status.md"  # timeout: 5000
 ```
 
 ### Fill-gaps gate — `--fill-gaps` only, before the existing-report guard
@@ -177,12 +183,12 @@ python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/review/mode
 `FILL_GAPS_MODE=true` → load and follow `modes/fill-gaps.md`: its gate validates the selection against the prior run before any run-dir allocation or spawn, and it lists every later step that narrows. Any other run skips this section.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REPLY_MODE) REPLY_MODE=$_SV ;; WT_ENABLED) WT_ENABLED=$_SV ;; FILL_GAPS_MODE) FILL_GAPS_MODE=$_SV ;; DIRECT_PATH_MODE) DIRECT_PATH_MODE=$_SV ;; REVIEW_FILE) REVIEW_FILE=$_SV ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
 [ "${FILL_GAPS_MODE:-false}" = "true" ] || exit 0
 IFS= read -r REVIEW_SKILL_DIR < "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" 2>/dev/null || REVIEW_SKILL_DIR=""
-python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/fill-gaps.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/fill-gaps.md"  # timeout: 5000
 ```
 
 ### Existing-report guard — before Step 1, before any worktree
@@ -190,7 +196,7 @@ python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/fill-ga
 A full review is a multi-agent fan-out; re-running one over an unchanged PR head spends that cost for a report already on disk. Nothing else in this skill checks — a real session re-reviewed a PR minutes after reviewing it, because the prior run had been compacted out of context. Check disk, not memory, and do it here: codemap gates, worktree entry and review agents have yet to run, so reuse needs only the snapshot and initial CI observation above.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # timeout: 15000
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
@@ -200,7 +206,7 @@ IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/nul
 [ "${FILL_GAPS_MODE:-false}" = "false" ] || { printf 'PRIOR_REPORT=\nPENDING_RUN=\n'; exit 0; }
 _PRIOR=""
 if [ "$DIRECT_PATH_MODE" = "false" ] && [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
-    python "$PLUGIN_ROOT/bin/find_review_report.py" --pr "$CLEAN_ARGS" --reuse \
+    python -I "$PLUGIN_ROOT/bin/find_review_report.py" --pr "$CLEAN_ARGS" --reuse \
         --path-out "${TMPDIR:-/tmp}/oss-review-prior-report-${CSID}" || exit $?
     IFS= read -r _PRIOR < "${TMPDIR:-/tmp}/oss-review-prior-report-${CSID}" 2>/dev/null || _PRIOR=""
 else
@@ -228,7 +234,7 @@ printf '%s\n' "$_PRIOR_RES" > "${TMPDIR:-/tmp}/oss-review-prior-resolution-${CSI
 
 - An explicit request for a fresh full review or for an updated review covering new comments selects (a) directly, including on an unchanged head.
 - An explicit request to show the last completed report selects (b) using `PRIOR_REPORT`, even when `PENDING_RUN` names a newer unpublished run. If `PRIOR_REPORT` is empty, report that no usable publication exists and stop. When `PENDING_RUN` is non-empty, identify it separately as unpublished.
-- An explicit request to resume uses `PENDING_RUN` when non-empty. Load `modes/post-agent.md` and follow its pending-run recovery under the compaction contract. If `PENDING_RUN` is empty, use (b) only to finish delivery of the matching published run. If neither matches the requested resume, report that no resumable run was located and stop.
+- An explicit request to resume uses `PENDING_RUN` when non-empty. Load `modes/post-agent.md` and follow its pending-run recovery under the compaction contract, starting with its run-record resume check: pass → `read` the record's sections; fail → stop with the printed reason (`run-record-missing`, `-unreadable`, `-version-unsupported`, `-stale-head`, `-wrong-skill`) and a fresh `/oss:review <N>`, never guess from report text. If `PENDING_RUN` is empty, use (b) only to finish delivery of the matching published run. If neither matches the requested resume, report that no resumable run was located and stop.
 
 Otherwise, empty `PRIOR_REPORT` → use the fresh full review route below without a question. Non-empty → invoke `AskUserQuestion` (actual tool call) before anything else runs:
 
@@ -246,7 +252,7 @@ Otherwise, empty `PRIOR_REPORT` → use the fresh full review route below withou
 A fresh full PR review with no usable prior report or after selecting (a) runs the same conversation collection block below before Step 1. Skip this block on reuse, reply-only or fill-gaps routes.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # timeout: 30000
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" || exit 1
@@ -284,11 +290,11 @@ An empty conversation file is unavailable, while a JSON array `[]` is a complete
 Selected (b) → bind the selected report below. Skip new review work and close only its tasks, retaining or creating the Step 5b delivery task. Load `modes/post-agent.md` and follow Step 5b's no-question final delivery and the Step 7b confidence block directly. Read the selected report and use its recorded findings, verdict, CI, reviewer ratings, confidence and limits. Leave the saved run intact.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REVIEW_FILE < "${TMPDIR:-/tmp}/oss-review-prior-report-${CSID}" || exit 1
 [ -s "$REVIEW_FILE" ] || { echo "! BLOCKED — selected review report unavailable: $REVIEW_FILE"; exit 1; }
-python "$PLUGIN_ROOT/bin/find_review_report.py" --report "$REVIEW_FILE" --publication-state || exit $?  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$REVIEW_FILE" --publication-state || exit $?  # timeout: 5000
 # A separate request to show the same report in this session needs a fresh delivery check.
 rm -f "${TMPDIR:-/tmp}/report-delivered-oss-review-report-dir-${CSID}" || exit 1
 REPORT_DIR="${REVIEW_FILE%/*}"
@@ -301,11 +307,11 @@ After the table, identify the reviewed `PRIOR_SHA` when known. If the head moved
 Selected (c) → `TaskUpdate(status="deleted")` for any Step 2–5b tasks already created, persist the redirect so Step 8 and a post-compaction resume both see it, then skip to Step 8:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REVIEW_FILE < "${TMPDIR:-/tmp}/oss-review-prior-report-${CSID}" 2>/dev/null || exit 1
 [ -s "$REVIEW_FILE" ] || { echo "! BLOCKED — selected review report unavailable: $REVIEW_FILE"; exit 1; }
-python "$PLUGIN_ROOT/bin/find_review_report.py" --report "$REVIEW_FILE" --publication-state || exit $?  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$REVIEW_FILE" --publication-state || exit $?  # timeout: 5000
 # later lines win when the sentinel is read back — the Step 0 REPLY_MODE=false line stays, this overrides it
 {
     echo "REPLY_MODE=true"

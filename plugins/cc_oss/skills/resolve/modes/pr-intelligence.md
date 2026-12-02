@@ -31,14 +31,27 @@ Extract and record:
 Set up implementation work directory and fetch repo name (used throughout the workflow):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 # absolute path required — subagents may have different CWD; relative path silently loses files
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -z "$IMPL_DIR" ] && IMPL_DIR=$(mktemp -d)  # timeout: 3000
 [[ "$IMPL_DIR" = /* ]] || IMPL_DIR=$(mktemp -d)
 mkdir -p "$IMPL_DIR"  # timeout: 3000
+[[ "$IMPL_DIR" = /* && -d "$IMPL_DIR" ]] || { echo "! BLOCKED — run directory could not be created; nothing was recorded"; exit 1; }
 echo "$IMPL_DIR" > "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}"  # persist at creation — Step 3d gate can idle past a compaction; sentinel is how Step 8 finds the dir
 REPO_NAME=$(gh repo view --json name --jq .name 2>/dev/null)  # timeout: 6000
+# run record: born with the run dir, beside the sentinel; init skips a record that already exists
+IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER=""
+case "$PR_NUMBER" in ''|n/a|*[!0-9]*) echo "! BLOCKED — Step 3b PR number sentinel missing or invalid; cannot freeze the PR head"; exit 1 ;; esac
+_FROZEN=$(gh pr view "$PR_NUMBER" --json headRefOid --jq .headRefOid) || { echo "! BLOCKED — could not read the PR head for the run record"; exit 1; }  # timeout: 6000
+[ -e "$IMPL_DIR/run-record.json" ] || python -I "$PLUGIN_ROOT/bin/run_record.py" init --run-dir "$IMPL_DIR" --skill resolve --head "$_FROZEN" || exit $?  # timeout: 5000
+jq -bcn --arg v "$IMPL_DIR" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision impl-dir --step step-3b --value-stdin || exit $?  # timeout: 5000
+IFS= read -r _MODE < "${TMPDIR:-/tmp}/resolve-parse-mode-${CSID}" 2>/dev/null || _MODE=pr
+case "$_MODE" in pr|pr+report) ;; *) echo "! BLOCKED — invalid PR intake mode"; exit 1 ;; esac
+jq -bcn --arg mode "$_MODE" '{run_mode: $mode}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section scope --value-stdin || exit $?  # timeout: 5000
 ```
+
+The block also starts the run record (`$IMPL_DIR/run-record.json`, frozen head = PR head) and records the `impl-dir` decision beside the sentinel. Resume after a compaction, spawn failure or restart: run the resume block of `run-coordination.md` §Run record first and read state from it; check refused → stop with the named reason, offer a fresh start, never guess from report text, branch names or conversation.
 
 ### Thread intelligence (subagent)
 
@@ -76,12 +89,12 @@ Raw PR discussion — conversation comments, formal reviews, inline code comment
 Create `$IMPL_DIR/intel-args.txt` with the Write tool — three lines, `pr=<PR_NUMBER>`, `repo=<BASE_REPO_OWNER>/<REPO_NAME>`, `issues=<CLOSING_ISSUES>` (comma-separated `N` or `OWNER/NAME#N` entries, empty when none) — then run this block unedited:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; Step 3b setup never ran"; exit 1; }
 # values arrive through the Write-tool file, never as placeholders: block text stays invariant for the blueprint manifest
-python "$PLUGIN_ROOT/bin/fetch_pr_intel.py" --args-file "$IMPL_DIR/intel-args.txt" --out "$IMPL_DIR"  # timeout: 180000
+python -I "$PLUGIN_ROOT/bin/fetch_pr_intel.py" --args-file "$IMPL_DIR/intel-args.txt" --out "$IMPL_DIR"  # timeout: 180000
 ```
 
 Success is exit 0 with one JSON summary line on stdout (counts, `resolved_threads_ok`, `commits_ok`); that line is all the orchestrator needs, the thread itself stays in `$IMPL_DIR/pr-intel-raw.jsonl`. Anything else — exit 1 (an argument is invalid; stderr names which), exit 2 (`! BLOCKED — required PR fetch failed`, including its 150 s time budget), a traceback, a killed call, or no summary line — means no valid file: surface the message and stop, never spawn the classifier. The script deletes any earlier `pr-intel-raw.jsonl` before it fetches, so a retry or failure can never leave stale data to read. `resolved_threads_ok: false` (surfaced by the `unknown` thread-count warning below) or `commits_ok: false` (no commit evidence, so items stay `pending`) is not a stop.
@@ -259,12 +272,12 @@ while IFS='=' read -r _SK _SV || [ -n "$_SK" ]; do _SV=${_SV#\'}; _SV=${_SV%\'};
 Read `$IMPL_DIR/pr-intelligence.md`, then save its Sources block + motivation at the top of `$IMPL_DIR/action-items-table.md`, above the action item table. Write every row before the call and print the headed table exactly once as the last text of the reply message that issues Step 3d’s AskUserQuestion, never in an option’s `preview`, never Bash/tool stdout (SKILL.md Step 3d **Items in the question text**). Q1 lists pending items as plain lines, or the top items, pending counts by type and that path past the 1,500-character whole-question budget; options carry no preview. In `pr + report` mode Step 3c’s merged Sources block and merged table replace this Sources block and table; print only the merged one. This is the only ACTION_ITEMS table in pure `pr` mode; Output-Routing `.temp` diversion does **not** apply (selection-driving, read-in-context; canonical exemption in SKILL.md Step 3c). Orchestrator context now holds *classified* table (~500–1000 tokens) rather than raw PR thread (often 5000–20000+ tokens on active PRs). Later steps read per-item details from `$IMPL_DIR/action-items.jsonl` when `full_comment_text` or other fields needed: create `$IMPL_DIR/item-ids-now.txt` with the Write tool (the item ids to read, space-separated), then run this block unedited — one record per id:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; Step 1 never ran"; exit 1; }
 # ids from a Write-tool file, never a placeholder: block text stays invariant for the blueprint manifest
-python "$PLUGIN_ROOT/bin/filter_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --ids-file "$IMPL_DIR/item-ids-now.txt" --hint "create it with the Write tool (item ids, space-separated)"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/filter_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --ids-file "$IMPL_DIR/item-ids-now.txt" --hint "create it with the Write tool (item ids, space-separated)"  # timeout: 5000
 ```
 
 ### `[question]` item handling

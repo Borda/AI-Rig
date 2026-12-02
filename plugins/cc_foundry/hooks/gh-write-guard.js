@@ -302,9 +302,10 @@ const SCOPES_BY_ID = {
   [GH_RUN_SCOPE.id]: GH_RUN_SCOPE,
   [GH_API_SCOPE.id]: GH_API_SCOPE,
 };
-// The scope of the invocation `found` came from is decided by lib/approval-grants.js `ghScopeId`, the one classifier
-// the approval writer shares; with the library unloadable every write stays blocked and only the message names it.
-const scopeFor = (found) => SCOPES_BY_ID[loadGrants()?.ghScopeId?.((found.tokens || []).slice(1))] || GH_WRITE_SCOPE;
+// The scope of the invocation `found` came from is decided by lib/command-classifier.js `ghScopeId`, the one
+// classifier the approval writer shares; with it unloadable every write stays blocked and only the message names it.
+const scopeFor = (found) =>
+  SCOPES_BY_ID[loadClassifier()?.ghScopeId?.((found.tokens || []).slice(1))] || GH_WRITE_SCOPE;
 const spentAllow = (scope) => ({
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
@@ -834,7 +835,7 @@ function footerProblem(found, cwd) {
 function writeReason(tokens, literals) {
   const args = tokens.slice(1);
   // A run action under either reading of an unknown flag is one, as the approval writer decides it.
-  const runReason = loadGrants()?.ghRunReason?.(args);
+  const runReason = loadClassifier()?.ghRunReason?.(args);
   if (runReason) return runReason;
   for (const unknownTakesValue of [false, true]) {
     const indexes = positionalIndexes(args, unknownTakesValue);
@@ -893,10 +894,19 @@ function findWrite(command, info) {
 
 // --- approval ---
 
-/** The approval-record library, or null when it cannot load: every gh write then stays blocked. */
-function loadGrants() {
+/** The shared command classifier, or null when it cannot load: every gh write then stays blocked. */
+function loadClassifier() {
   try {
-    return require(path.join(__dirname, "lib", "approval-grants.js"));
+    return require(path.join(__dirname, "lib", "command-classifier.js"));
+  } catch {
+    return null;
+  }
+}
+
+/** The approval store, or null when it cannot load: every gh write then stays blocked. */
+function loadStore() {
+  try {
+    return require(path.join(__dirname, "lib", "approval-store.js"));
   } catch {
     return null;
   }
@@ -905,22 +915,21 @@ function loadGrants() {
 /**
  * Null after this call spent the user's `scope` approval of exactly this command, else why none applies.
  *
- * The token must hold this command and the digest of the files it names as they are now (a body file rewritten after
- * the approval is other content), and the session transcript must prove the user's answer (`spendToken`).
+ * The store binds the token to this command and the digest of the files it names as they are now (a body file
+ * rewritten after the approval is other content), and the session transcript must prove the user's answer.
  */
 function spendApproval(command, data, scope) {
-  const grants = loadGrants();
-  if (!grants) return `gh-write-guard cannot load hooks/lib/approval-grants.js to read a ${scope.header} approval`;
+  const store = loadStore();
+  if (!store) return `gh-write-guard cannot load the approval store (hooks/lib) to read a ${scope.header} approval`;
   if (data.agent_id) return `a spawned agent never spends the user's ${scope.header} approval`;
   try {
-    const approved = command.trim();
-    // Text the writer never records has no digest; `command` then mismatches first and names the real reason.
-    const files = grants.commandFileDigest(approved, data.cwd);
-    const spent = grants.spendToken(scope.id, {
+    const spent = store.covers({
+      kind: "gh",
+      scope: scope.id,
+      command,
       cwd: data.cwd,
       callId: data.tool_use_id,
       transcriptPath: data.transcript_path,
-      expected: { command: approved, files_sha256: files.digest || null },
     });
     return spent.ok ? null : spent.reason;
   } catch (error) {

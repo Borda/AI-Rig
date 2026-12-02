@@ -58,7 +58,7 @@ Spawn reviewers simultaneously in single response — each writes to own iter-in
 After spawning, verify sentinels and parse the challenger verdict (one fence: verdict depends on the `.done` check):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REVIEW_DIR < "${TMPDIR:-/tmp}/vitality-review-dir-${CSID}" 2>/dev/null || REVIEW_DIR=""
 [ -n "$REVIEW_DIR" ] || { echo "! BLOCKED — vitality-review-dir sentinel missing; rerun vitality Step 5 setup"; exit 1; }
@@ -66,11 +66,11 @@ IFS= read -r REWORK_ITER < "${TMPDIR:-/tmp}/vitality-rework-iter-${CSID}" 2>/dev
 IFS= read -r CODEX_AVAILABLE < "${TMPDIR:-/tmp}/vitality-codex-available-${CSID}" 2>/dev/null || CODEX_AVAILABLE="0"
 _QUOTA_MARK="$REVIEW_DIR/codex-quota-blocked.txt"
 # challenger's own cross-check: envelope codex_blocked field or anchored Cross-Check line, never prose
-_CH_FAULT=$(python "$PLUGIN_ROOT/bin/bridge_quota_check.py" --challenger "$REVIEW_DIR" "challenger-iter${REWORK_ITER}.json" 2>/dev/null) || _CH_FAULT=none  # timeout: 15000
+_CH_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" --challenger "$REVIEW_DIR" "challenger-iter${REWORK_ITER}.json" 2>/dev/null) || _CH_FAULT=none  # timeout: 15000
 [ "$_CH_FAULT" = quota-exhausted ] && echo codex-blocked:quota > "$_QUOTA_MARK"
 # missing .done: a harness quota incident (never verdict text) ends Codex review for the run; other faults stay ⏱
 if [ "$CODEX_AVAILABLE" = "1" ] && [ ! -e "$_QUOTA_MARK" ] && [ ! -f "$REVIEW_DIR/codex-iter${REWORK_ITER}.done" ]; then
-    _FAULT=$(python "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$REVIEW_DIR/codex-iter${REWORK_ITER}.json" 2>/dev/null) || _FAULT=none  # timeout: 15000
+    _FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$REVIEW_DIR/codex-iter${REWORK_ITER}.json" 2>/dev/null) || _FAULT=none  # timeout: 15000
     [ "$_FAULT" = quota-exhausted ] && echo codex-blocked:quota > "$_QUOTA_MARK"
 fi
 if [ "$CODEX_AVAILABLE" = "1" ] && [ -e "$_QUOTA_MARK" ]; then

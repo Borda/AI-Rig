@@ -86,6 +86,7 @@ sys.pycache_prefix = str(Path(__file__).resolve())
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _env_plan as env_plan  # noqa: E402
 import untrusted_code_guard as guard  # noqa: E402
 
 try:
@@ -200,8 +201,8 @@ def requirement_text(name: str, rest: str) -> str | None:
         >>> requirement_text("pkg", "==1.0 --hash=sha256:abc") is None
         True
     """
-    if Requirement is None:
-        return None
+    if Requirement is None or not env_plan.trust_verdict(f"{name} {rest}", name).trusted:
+        return None  # the shared grammar refuses a name followed by name characters and no operator
     try:
         parsed = Requirement(f"{name} {rest}")
     except InvalidRequirement:
@@ -285,73 +286,35 @@ def env_root_problem(env_root: Path, checkout: Path) -> str | None:
     return f"unsafe-env-root: {problem}" if problem else None
 
 
-def _user_config_files(environment: dict[str, str], home: Path, platform: str) -> list[Path]:
-    """List user and system uv and pip configuration locations for the host."""
-    xdg = Path(environment.get("XDG_CONFIG_HOME") or home / ".config")
-    files = [xdg / "uv" / "uv.toml", xdg / "pip" / "pip.conf"]
-    if platform == "win32":
-        files.append(home / "pip" / "pip.ini")
-        appdata = Path(environment.get("APPDATA") or home / "AppData" / "Roaming")
-        system_drive = environment.get("SystemDrive") or "C:"
-        programdata = Path(environment.get("PROGRAMDATA") or Path(f"{system_drive}/ProgramData"))
-        for directory in (appdata, programdata):
-            files.extend((directory / "uv" / "uv.toml", directory / "pip" / "pip.ini"))
-        return files
-    config_dirs = (environment.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(os.pathsep)
-    files.extend(Path(directory) / "uv" / "uv.toml" for directory in config_dirs if directory)
-    files.extend((home / ".pip" / "pip.conf", home / ".config/pip/pip.conf", Path("/etc/uv/uv.toml")))
-    if platform == "darwin":
-        files.extend(
-            [home / "Library/Application Support/pip/pip.conf", Path("/Library/Application Support/pip/pip.conf")]
-        )
-    else:
-        files.append(Path("/etc/pip.conf"))
-        files.extend(Path(directory) / "pip" / "pip.conf" for directory in config_dirs if directory)
-    return files
+#: ``sys.platform`` spellings of the hosts whose installer configuration lookup differs from Linux.
+_SYSTEMS = {"win32": "Windows", "darwin": "Darwin"}
 
 
-_PIP_CONFIG_PROBE = """\
-import json, site, sys, sysconfig
-from pathlib import Path
-active = sys.argv[1]
-install = sysconfig.get_config_var("prefix") or sys.base_prefix
-roots = [*site.getsitepackages([active, sys.base_prefix]), sysconfig.get_path("purelib")]
-paths = [root for root in roots if root and (Path(root) / "pip").is_dir()]
-if not paths:
-    import ensurepip
-    wheel_root = Path(sysconfig.get_config_var("WHEEL_PKG_DIR") or Path(ensurepip.__file__).parent / "_bundled")
-    paths = [str(path) for path in sorted(wheel_root.glob("pip-*.whl"), reverse=True)]
-sys.path.extend(paths)
-from pip._internal.configuration import get_configuration_files
-files = set()
-for sys.prefix in (active, install):
-    for sources in get_configuration_files().values():
-        files.update(sources)
-print(json.dumps(sorted(files)))
-"""
+def _user_config_files(
+    environment: dict[str, str], home: Path, platform: str, prefix: Path | None = None
+) -> list[Path]:
+    """List user, system and site uv and pip configuration locations for the host, by the shared host routing table."""
+    return env_plan.host_config_files(environment, home, _SYSTEMS.get(platform, "Linux"), prefix)
 
 
-def _pip_config_files(python: str, prefix: Path, environment: dict[str, str]) -> list[Path]:
-    """Ask the selected Python's pip for config paths without running site startup hooks."""
+def _pip_config_files(python: str, prefix: Path, environment: dict[str, str], checkout: Path) -> list[Path]:
+    """Ask the selected Python's pip for config paths without running site startup hooks or checkout code."""
     cwd = Path(__file__).resolve().parent
     result = subprocess.run(  # noqa: S603 - selected interpreter, isolated standard library and trusted pip code
-        [python, "-I", "-S", "-c", _PIP_CONFIG_PROBE, str(prefix)],
+        [python, "-I", "-S", "-c", env_plan.PIP_CONFIG_PROBE, str(prefix), str(checkout)],
         cwd=cwd, env=environment, capture_output=True, text=True, check=True, timeout=30,
     )  # fmt: skip
-    paths = json.loads(result.stdout)
-    if not isinstance(paths, list) or not all(isinstance(path, str) and Path(path).is_absolute() for path in paths):
-        raise ValueError("pip did not return absolute configuration paths")
-    return [Path(path) for path in paths]
+    return env_plan.pip_config_paths(result.stdout)
 
 
-def _user_config_routing(environment: dict[str, str], python: str, prefix: Path) -> list[str]:
+def _user_config_routing(environment: dict[str, str], python: str, prefix: Path, checkout: Path) -> list[str]:
     """Report only the paths of host configs that route packages or cannot be read safely."""
     home_key = "USERPROFILE" if sys.platform == "win32" else "HOME"
     home = Path(environment.get(home_key) or Path.home())
     routed: list[str] = []
-    files = _user_config_files(environment, home, sys.platform)
+    files = _user_config_files(environment, home, sys.platform, prefix)
     try:
-        files.extend(_pip_config_files(python, prefix, environment))
+        files.extend(_pip_config_files(python, prefix, environment, checkout))
     except (OSError, ValueError, subprocess.SubprocessError):
         routed.append("pip configuration discovery unavailable")
     for path in dict.fromkeys(files):
@@ -392,7 +355,7 @@ def _blocked(
     return None
 
 
-def _host_routing(environment: dict[str, str], python: str, prefix: Path) -> list[str]:
+def _host_routing(environment: dict[str, str], python: str, prefix: Path, checkout: Path) -> list[str]:
     """Refuse installer environment settings unless their routing effects are understood."""
     routed = sorted(
         name
@@ -401,7 +364,7 @@ def _host_routing(environment: dict[str, str], python: str, prefix: Path) -> lis
         or (name.upper().startswith("UV_") and name.upper() not in _NEUTRAL_UV_ENV)
         or (name.upper().startswith("PIP_") and name.upper() not in _NEUTRAL_PIP_ENV)
     )
-    return routed or _user_config_routing(environment, python, prefix)
+    return routed or _user_config_routing(environment, python, prefix, checkout)
 
 
 def _group_lines(groups: dict[str, Any], name: str, seen: frozenset[str] = frozenset()) -> list[str]:
@@ -459,11 +422,8 @@ def _lane(
 
 
 def _lane_file(data: bytes) -> tuple[dict[str, tuple[str, bool]], set[str]]:
-    """Read a selected requirements blob or mark it unmodeled when decoding fails."""
-    try:
-        declared, options = guard._from_requirements_txt(data.decode("utf-8-sig"))
-    except UnicodeDecodeError:
-        return {}, {"unmodeled requirements input"}
+    """Read a selected requirements blob, decoded as pip decodes it, or mark it unmodeled when decoding is refused."""
+    declared, options = guard._from_requirements_txt(data)
     return declared, {guard.requirement_routing_label(option) for option in options}
 
 
@@ -521,14 +481,30 @@ def plan_digest(plan: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def _interpreter_in_checkout(python: Path, repo: Path) -> bool:
+    """Check whether an interpreter launcher or its target is in the reviewed checkout."""
+    checkout = repo.resolve()
+    launch_locations = (python, python.parent.resolve() / python.name, python.resolve())
+    if any(path.is_relative_to(repo) or path.is_relative_to(checkout) for path in launch_locations):
+        return True
+    # Path comparisons on macOS are case-sensitive even on a case-insensitive volume.
+    return checkout.is_dir() and any(
+        parent.is_dir() and parent.samefile(checkout) for path in launch_locations for parent in path.parents
+    )
+
+
 def _plan_inputs(arguments: argparse.Namespace) -> dict[str, str]:
-    """Return the trust inputs in the form stored in the plan."""
+    """Return the plan inputs after checking that the launcher and its target are outside the reviewed tree."""
+    repo = Path(os.path.abspath(arguments.repo))
+    python = Path(os.path.abspath(arguments.python))
+    if _interpreter_in_checkout(python, repo):
+        raise ValueError("selected-interpreter-inside-reviewed-tree: select an interpreter outside the checkout")
     return {
-        "repo": str(arguments.repo.resolve()),
+        "repo": str(repo.resolve()),
         "base": arguments.base,
         "head": arguments.head,
         # Invoking a venv's symlink by its resolved target would skip that venv and its pip site settings.
-        "python": os.path.abspath(arguments.python),
+        "python": str(python),
         "env_root": str(arguments.env_root.resolve()),
     }
 
@@ -628,19 +604,39 @@ def _scan_project_routing(repo: str, sha: str, tree: list[str], selected_files: 
 
 def _probe_python(python: str) -> tuple[str, Path, Path]:
     """Read the interpreter's full version, active prefix and underlying executable."""
-    probe = "import json, sys; print(json.dumps([sys.version.split()[0], sys.prefix, sys.executable, sys._base_executable]))"
     done = subprocess.run(  # noqa: S603 - explicit selected interpreter or owned cached environment
-        [python, "-I", "-S", "-c", probe], capture_output=True, text=True, check=True, timeout=30
+        [python, "-I", "-S", "-c", env_plan.INTERPRETER_PROBE], capture_output=True, text=True, check=True, timeout=30
     )
-    version, prefix, launcher, executable = json.loads(done.stdout)
-    if not all(isinstance(value, str) and value for value in (version, prefix, launcher, executable)):
+    probed = env_plan.parse_interpreter_probe(done.stdout)
+    if probed is None:
         raise ValueError("Python probe did not report an interpreter identity")
+    version, prefix, launcher, executable = probed
     # Skip executable site hooks. Before Python 3.14, site also selects the venv prefix from pyvenv.cfg.
     launcher_dir = Path(launcher).parent
     venv_prefix = launcher_dir.parent
     if (launcher_dir / "pyvenv.cfg").is_file() or (venv_prefix / "pyvenv.cfg").is_file():
         prefix = str(venv_prefix)
     return version, Path(prefix).resolve(), Path(executable).resolve(strict=True)
+
+
+def _uv_effective_routing(install: list[str], environment: dict[str, str]) -> str | None:
+    """Ask uv which indexes the exact install step would use; name any routing or an undetermined configuration.
+
+    ``install`` is the install step's argv and ``environment`` its environment. uv prints its resolved settings for
+    ``--show-settings`` and exits without installing. The answer is ``None`` only when every resolved index is the
+    default index, with no flat index and no ``--no-index``; output this helper cannot read is refused as undetermined.
+    """
+    try:
+        done = subprocess.run(  # noqa: S603 - the plan's own uv install argv, no shell
+            [*install, "--show-settings"], env=environment, capture_output=True, encoding="utf-8", errors="replace",
+            timeout=30, check=False,
+        )  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return "uv effective configuration undetermined"
+    routing = env_plan.uv_index_routing(done.stdout or "", DEFAULT_INDEX) if done.returncode == 0 else None
+    if routing is None:
+        return "uv effective configuration undetermined"
+    return f"uv effective configuration: {', '.join(routing)}" if routing else None
 
 
 def _environment_key(python: str, version: str, executable: Path, requirements: list[str]) -> str:
@@ -660,8 +656,8 @@ def build_plan(arguments: argparse.Namespace, environment: dict[str, str]) -> di
     repo, checkout = inputs["repo"], Path(inputs["repo"])
     tree = sorted(guard._tree_entries(repo, arguments.head))
     changed = guard._changed_paths(repo, arguments.base, arguments.head)
-    base_deps, base_marks, report = _project_provenance(repo, arguments, tree, changed)
     lane, available, lane_marks = _lane(repo, arguments.head, arguments.group, arguments.extra, arguments.requirements)
+    base_deps, base_marks, report = _project_provenance(repo, arguments, tree, changed)
     routed = {
         mark.removeprefix(guard.UV_SOURCE_MARK)
         for mark in {*base_marks, *report["index_overrides"]}
@@ -672,27 +668,36 @@ def build_plan(arguments: argparse.Namespace, environment: dict[str, str]) -> di
     requirements, gated = _classify(lane, base_deps, arguments.exclude, routed)
     python = inputs["python"]
     version, prefix, executable = _probe_python(python)
-    blocked = _blocked(report, base_marks, lane_marks, _host_routing(environment, python, prefix))
+    blocked = _blocked(report, base_marks, lane_marks, _host_routing(environment, python, prefix, checkout))
     if blocked:
         requirements = []
+        blocked["detail"] = env_plan.redact_credentials(blocked["detail"])
     env_root = Path(inputs["env_root"])
-    env = env_root / _environment_key(python, version, executable, requirements)
-    env_python = env / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     cache_env = {"UV_CACHE_DIR": str(env_root / "uv"), "PRE_COMMIT_HOME": str(env_root / "pre-commit")}
     uv = shutil.which("uv") or "uv"
+    install = [
+        uv,
+        "pip",
+        "install",
+        "--no-config",
+        "--no-deps",
+        "--only-binary",
+        ":all:",
+        "--default-index",
+        DEFAULT_INDEX,
+    ]
+    env = env_root / _environment_key(python, version, executable, requirements)
+    env_python = env / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    if requirements and shutil.which("uv"):
+        # uv itself reports the indexes the install step would use; a uv that is absent fails at apply instead.
+        step = [*install, "--python", str(env_python), *requirements]
+        detail = _uv_effective_routing(step, installer_environment(environment, cache_env))
+        if detail:
+            blocked, requirements = {"cause": "user-index-routing", "detail": detail}, []
+            env = env_root / _environment_key(python, version, executable, requirements)
+            env_python = env / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     commands = [{"id": "venv", "argv": [uv, "venv", "--no-config", "--python", python, str(env)], "env": cache_env}]
     if requirements:
-        install = [
-            uv,
-            "pip",
-            "install",
-            "--no-config",
-            "--no-deps",
-            "--only-binary",
-            ":all:",
-            "--default-index",
-            DEFAULT_INDEX,
-        ]
         commands.append(
             {"id": "install", "argv": [*install, "--python", str(env_python), *requirements], "env": cache_env}
         )
@@ -809,7 +814,7 @@ def _reusable_environment(plan: dict[str, Any]) -> bool:
     others can enter, its own mode must also keep their writes out.
 
     Raises:
-        ApplyRefused: The environment directory exists but is not private to the invoking user.
+        ApplyRefused: The directory is unsafe or its interpreter points into the reviewed checkout.
     """
     env = Path(plan["env"])
     if not env.exists() and not env.is_symlink():
@@ -818,10 +823,13 @@ def _reusable_environment(plan: dict[str, Any]) -> bool:
     problem = private_directory_problem(env, enclosed=enclosed)
     if problem:
         raise ApplyRefused("env-root-unsafe", problem)
-    if not (env / "pyvenv.cfg").is_file() or not Path(plan["env_python"]).is_file():
+    python = Path(plan["env_python"])
+    if _interpreter_in_checkout(python, Path(plan["repo"])):
+        raise ApplyRefused("env-root-unsafe", "cached interpreter points into the reviewed tree")
+    if not (env / "pyvenv.cfg").is_file() or not python.is_file():
         return False
     try:
-        version, prefix, executable = _probe_python(plan["env_python"])
+        version, prefix, executable = _probe_python(str(python))
         key = _environment_key(plan["python"], version, executable, plan["requirements"])
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
@@ -831,33 +839,36 @@ def _reusable_environment(plan: dict[str, Any]) -> bool:
 def _run_step(command: dict[str, Any], environment: dict[str, str], timeout: int) -> dict[str, Any]:
     """Run one derived command and return its step record with a fixed cause when it failed."""
     started = time.monotonic()
+    cause = None
     try:
         done = subprocess.run(  # noqa: S603 - argv derived by this helper, no shell
             command["argv"],
             cwd=command.get("cwd"),
             env=installer_environment(environment, command["env"]),
             capture_output=True,
-            text=True,
             timeout=timeout,
             check=False,
         )
-        output, code = (done.stdout or "") + (done.stderr or ""), done.returncode
+        output = "\n".join(part.decode("utf-8", "replace") for part in (done.stdout, done.stderr) if part)
+        code = done.returncode
     except FileNotFoundError:
         output, code = f"executable not found: {command['argv'][0]}", 127
+    except PermissionError as error:
+        output, code, cause = str(error), 126, "permission-denied"
     except subprocess.TimeoutExpired:
         output, code = f"timeout after {timeout} seconds", 124
     step = {"id": command["id"], "exit_code": code, "duration_seconds": round(time.monotonic() - started, 3)}
-    step["output_tail"] = output[-4096:]
+    step["output_tail"] = env_plan.redact_credentials(output)[-4096:]
     if code != 0:
         unavailable = "pre-commit-unavailable" if command["id"] == "hooks" else "uv-unavailable"
-        step["cause"] = unavailable if code == 127 else _step_cause(output)
+        step["cause"] = cause or (unavailable if code == 127 else _step_cause(output))
     return step
 
 
 def _result(status: str, cause: str | None, steps: list[dict[str, Any]], detail: str | None = None) -> dict[str, Any]:
     """Return one apply result record."""
     record: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "status": status, "cause": cause, "steps": steps}
-    return record if detail is None else {**record, "detail": detail}
+    return record if detail is None else {**record, "detail": env_plan.redact_credentials(detail)}
 
 
 def apply_plan(plan: Any, arguments: argparse.Namespace, environment: dict[str, str] | None = None) -> dict[str, Any]:
@@ -884,9 +895,13 @@ def apply_plan(plan: Any, arguments: argparse.Namespace, environment: dict[str, 
         try:
             if command["id"] == "hooks":
                 _stage_hook_config(plan, command)
-        except (ApplyRefused, OSError) as error:
-            step_cause = error.cause if isinstance(error, ApplyRefused) else "permission-denied"
-            steps.append({"id": "hooks", "exit_code": None, "cause": step_cause, "output_tail": str(error)})
+        except (ApplyRefused, guard.GuardError, OSError) as error:
+            if isinstance(error, ApplyRefused):
+                step_cause = error.cause
+            else:
+                step_cause = "git-blob-read-failed" if isinstance(error, guard.GuardError) else "permission-denied"
+            tail = env_plan.redact_credentials(str(error))[-4096:]
+            steps.append({"id": "hooks", "exit_code": None, "cause": step_cause, "output_tail": tail})
             status, cause = "partial", step_cause
             break
         step = _run_step(command, environment, arguments.timeout_seconds)
@@ -950,7 +965,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             record = build_plan(arguments, dict(os.environ))
         except (guard.GuardError, OSError, ValueError, subprocess.SubprocessError) as error:
-            print(f"gate-env-plan-failed:{error}", file=sys.stderr)
+            print(f"gate-env-plan-failed:{env_plan.redact_credentials(str(error))}", file=sys.stderr)
             return 2
         ok = record["blocked"] is None
     else:

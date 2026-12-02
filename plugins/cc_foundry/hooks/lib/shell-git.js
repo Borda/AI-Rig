@@ -626,6 +626,10 @@ function groupingPosition(words, facts, next) {
 function conditionOpen(plain, facts) {
   let s = 0;
   while (s < plain.length && (facts[s] & WORD_BARE) !== 0 && COMMAND_OPENERS.has(plain[s])) s += 1;
+  if (s > 0 && plain[s - 1] === "time" && plain[s] === "-p" && (facts[s] & WORD_BARE) !== 0) {
+    s += 1;
+    while (s < plain.length && (facts[s] & WORD_BARE) !== 0 && COMMAND_OPENERS.has(plain[s])) s += 1;
+  }
   return (
     s < plain.length &&
     (facts[s] & WORD_BARE) !== 0 &&
@@ -681,6 +685,7 @@ function lexFrom(src, start, inSubst, acc, parentPipeline = null, parentFed = fa
   let redirectOperator = "";
   let redirectAt = start;
   let functionBodyPending = false;
+  let conditionGroups = 0;
   let groupClosed = false; // a `)` closed a grouping and no separator followed yet: a `(` now opens a glob word
   let functionParenAt = -1; // only a function signature's empty `()` leaves the following body at command position
   // index of the last grouping `(`, and of the last `|`: a `#` right after either is unsettled. Both start before the
@@ -858,8 +863,14 @@ function lexFrom(src, start, inSubst, acc, parentPipeline = null, parentFed = fa
     parameter = 0;
     return fd;
   };
+  // A test still open at a real command end (a separator, a closing `)`, the end of input) hides what follows it
+  // inside its words: the command is incomplete.
   const endCommand = () => {
     endWord();
+    if (inputGroups.at(-1)?.array !== true && (conditionGroups || conditionOpen(words.map(unmarkGlobs), facts))) {
+      broken ||= "unterminated double-bracket conditional";
+    }
+    conditionGroups = 0;
     hereString = false;
     redirectTarget = false;
     groupClosed = false;
@@ -962,6 +973,9 @@ function lexFrom(src, start, inSubst, acc, parentPipeline = null, parentFed = fa
       // right after a grouping `(` or a `|` bash reads a comment, but zsh may read `#` inside a pattern
       // (`[[ x == (#i)y ]]`, `case x in (a|#b)`) as a glob flag and run the rest of the line
       return unreadable(acc, UNREADABLE_SYNTAX.groupComment);
+    } else if (c === "#" && word === null && conditionGroups > 0) {
+      // inside a group of an open test bash reads `#` as part of a `=~` pattern word, zsh may as well: no comment
+      return unreadable(acc, UNREADABLE_SYNTAX.groupComment);
     } else if (c === "#" && word === null) {
       while (i < src.length && src[i] !== "\n") i += 1;
     } else if (acc.redirections && (c === "<" || c === ">") && next === "\\" && src[i + 2] === "\n") {
@@ -971,11 +985,26 @@ function lexFrom(src, start, inSubst, acc, parentPipeline = null, parentFed = fa
       // inside an array list every element is a word, so a `(` or `((` opening one is a zsh glob word, never a
       // group: an empty word list must not make the grouping-position tests answer true
       return unreadable(acc, UNREADABLE_SYNTAX.wordStartParen);
-    } else if (c === "(" && next === "(" && word === null && groupingPosition(words, facts, next)) {
+    } else if (
+      c === "(" &&
+      next === "(" &&
+      word === null &&
+      !conditionOpen(words.map(unmarkGlobs), facts) &&
+      groupingPosition(words, facts, next)
+    ) {
+      // inside an open test each `(` opens a group of its own: `((` is never an arithmetic command there
       const read = readArithmetic(src, i + 2, acc, pipeline, nesting + 1);
       if (read < 0) return -1;
       endCommand();
       i = read;
+    } else if (
+      parameter === 0 &&
+      c === "<" &&
+      next === "<" &&
+      (conditionGroups > 0 || conditionOpen(words.map(unmarkGlobs), facts))
+    ) {
+      // bash reads `<<` inside a `=~` group as pattern text, so a queued heredoc would swallow the lines that follow
+      return unreadable(acc, UNREADABLE_SYNTAX.heredocInTest);
     } else if (parameter === 0 && c === "<" && next === "<" && src[i + 2] === "<") {
       redirectAt = i;
       redirectFd = endWordBeforeRedirection() || "0";
@@ -1007,6 +1036,11 @@ function lexFrom(src, start, inSubst, acc, parentPipeline = null, parentFed = fa
       hereString = false;
       redirectTarget = true;
     } else if (c === "\n") {
+      endWord();
+      if (!pending.length && conditionOpen(words.map(unmarkGlobs), facts)) {
+        i += 1;
+        continue;
+      }
       endCommand();
       i = readHeredocBodies(src, i + 1, pending.splice(0), acc, inSubst, nesting + 1);
       if (i < 0) return -1;
@@ -1043,6 +1077,14 @@ function lexFrom(src, start, inSubst, acc, parentPipeline = null, parentFed = fa
       // a `(` opening a word after the command word starts a zsh glob word (`echo (*)(e:'cmd':)`), not a group
       return unreadable(acc, UNREADABLE_SYNTAX.wordStartParen);
     } else if (c === "(") {
+      if (conditionOpen(words.map(unmarkGlobs), facts)) {
+        // a glued `(` (`=~ ^a(b)$`) groups inside the test word: the test stays open and keeps its state
+        endWord();
+        conditionGroups += 1;
+        groupOpenAt = i;
+        i += 1;
+        continue;
+      }
       if (inputGroups.at(-1)?.phase === "pattern") {
         inputGroups.at(-1).parenthesized = true;
         endCommand();
@@ -1076,6 +1118,14 @@ function lexFrom(src, start, inSubst, acc, parentPipeline = null, parentFed = fa
       groupOpenAt = i;
       i += 1;
     } else if (c === ")") {
+      if (conditionGroups > 0) {
+        endWord();
+        // a `)` after the closing `]]` belongs to an enclosing group, never to the finished test
+        if (!conditionOpen(words.map(unmarkGlobs), facts)) broken ||= "unterminated double-bracket conditional";
+        conditionGroups -= 1;
+        i += 1;
+        continue;
+      }
       endCommand();
       // An unparenthesized case pattern ends with `)`, but does not close its surrounding stdin scope.
       if (inputGroups.at(-1)?.phase === "pattern") {
@@ -1095,7 +1145,18 @@ function lexFrom(src, start, inSubst, acc, parentPipeline = null, parentFed = fa
     } else if (c === ";" || c === "&" || c === "|") {
       // bash rejects a separator inside an array list and zsh reads it differently, so no element stays data
       if (inputGroups.at(-1)?.array) return unreadable(acc, UNREADABLE_SYNTAX.arrayList);
+      if (c === "|" && next !== "|" && next !== "&" && conditionGroups > 0) {
+        // an alternation inside a group of an open test (`=~ (a|b)`, zsh `== (a|b)`) is pattern text, not a pipe
+        appendUnquoted(c);
+        i += 1;
+        continue;
+      }
       endWord();
+      // Boolean operators inside a reserved-word test join operands in the same command.
+      if ((c === "&" || c === "|") && next === c && conditionOpen(words.map(unmarkGlobs), facts)) {
+        i += 2;
+        continue;
+      }
       const outputCommands = [...closedGroup, words];
       endCommand();
       if (c === ";" && (next === ";" || next === "&") && inputGroups.at(-1)?.end === "esac")
@@ -1121,6 +1182,7 @@ function lexFrom(src, start, inSubst, acc, parentPipeline = null, parentFed = fa
   }
   if (inSubst) return -1;
   if (parameter > 0) return unreadable(acc, "unterminated parameter expansion");
+  if (depth > 0) return unreadable(acc, "unterminated group");
   endCommand();
   if (pending.length) return unreadable(acc, "unterminated heredoc");
   if (acc.commands.length > MAX_COMMANDS) return unreadable(acc, "simple command limit exceeded");
@@ -1139,9 +1201,19 @@ function readArithmetic(src, start, acc, pipeline, nesting) {
       const end = readBackticks(src, i + 1, acc, false, pipeline, false, nesting + 1);
       if (end < 0) return -1;
       i = end - 1;
+    } else if (src[i] === "'" || src[i] === '"' || src[i] === "\\") {
+      // the shell matches parentheses around quoted text its own way; counting them raw would end the expression
+      // elsewhere than the shell does and hide the lines after it
+      return unreadable(acc, "ambiguous arithmetic command");
     } else if (src[i] === "(") depth += 1;
     else if (src[i] === ")" && depth > 0) depth -= 1;
     else if (src[i] === ")" && src[i + 1] === ")") return i + 2;
+    // a lone `)` at depth 0 is no arithmetic: both shells read `$((` as a substitution of a subshell there
+    else if (src[i] === ")") return unreadable(acc, "ambiguous arithmetic command");
+    // a word-start `#` is a comment in the substitution bash falls back to, and would hide the closing `))`
+    else if (src[i] === "#" && (i === start || /[\s();&|<>]/.test(src[i - 1]))) {
+      return unreadable(acc, "ambiguous arithmetic command");
+    }
   }
   return unreadable(acc, "unterminated arithmetic command");
 }
@@ -1318,6 +1390,7 @@ const UNREADABLE_SYNTAX = Object.freeze({
   zshQualifier: "a `(` group attached to a word, which zsh reads as glob qualifiers (`(e:…:)`, `(+name)`)",
   wordStartParen: "a `(` opening a word after the command word, which zsh reads as a glob word (`(*)(e:…:)`)",
   arrayList: "a `;`, `&` or `|` inside an array assignment list, which bash rejects and zsh reads as a separator",
+  heredocInTest: "a heredoc or here-string operator inside a `[[ … ]]` test, which bash reads as pattern text",
   groupComment: "a `#` right after a `(` or `|`, which zsh may read as a glob flag rather than a comment",
   quoteInExpansion: "a single quote inside a double-quoted `${…}`",
   printedSource: "printed shell source outside the decoded set",

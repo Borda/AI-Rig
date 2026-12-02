@@ -27,12 +27,15 @@ def _module(path: str, *symbols: str, rdeps: int = 0) -> dict:
 
 def _payload(*modules: dict, unmapped: tuple[str, ...] = ()) -> dict:
     """Build a diff-impact payload from changed-module entries."""
-    return {"changed_modules": list(modules), "unmapped_files": list(unmapped)}
+    return {"changed_modules": list(modules), "unmapped_files": list(unmapped), "index": {"query_complete": True}}
 
 
 def _callers(*pairs: tuple[str, str]):
     """Return a fake fn-blast answering with the given (caller qname, caller path) pairs for every symbol."""
-    return lambda _qname: {"blast_radius": [{"caller": c, "path": p} for c, p in pairs]}
+    return lambda _qname: {
+        "blast_radius": [{"caller": c, "path": p} for c, p in pairs],
+        "index": {"query_complete": True},
+    }
 
 
 class TestClassify:
@@ -119,6 +122,18 @@ class TestFailSafe:
         assert reason.startswith("impact unknown")
 
     @pytest.mark.parametrize(
+        ("index", "tier"),
+        [
+            pytest.param({"exhaustive": True}, "FULL", id="legacy-exhaustive-flag"),
+            pytest.param({"query_complete": True}, "LIGHT", id="explicitly-complete"),
+        ],
+    )
+    def test_legacy_diff_impact_requires_explicit_coverage(self, index: dict, tier: str) -> None:
+        """An old provider cannot trim review from an answer with no query completeness flag."""
+        payload = _payload(_module("src/pkg/viz.py")) | {"index": index}
+        assert rit.classify(payload, _callers())[0] == tier
+
+    @pytest.mark.parametrize(
         ("fields", "cause"),
         [
             pytest.param({"rdep_count": "unknown"}, rit.ImpactCause.BAD_ENTRY, id="non-numeric-importer-count"),
@@ -152,6 +167,7 @@ class TestFailSafe:
             pytest.param({"index": []}, id="index-not-an-object"),
             pytest.param({"index": {"stale": 1}}, id="stale-flag-not-boolean"),
             pytest.param({"index": {"root_mismatch": "true"}}, id="root-mismatch-flag-not-boolean"),
+            pytest.param({"index": {"query_complete": []}}, id="completeness-flag-not-boolean"),
         ],
     )
     def test_malformed_change_set_is_unknown_impact(self, fields: dict) -> None:
@@ -160,6 +176,23 @@ class TestFailSafe:
         tier, reason = rit.classify(payload, _callers())
 
         assert (tier, rit.cause_of(reason)) == ("FULL", rit.ImpactCause.UNREADABLE_OUTPUT)
+
+    @pytest.mark.parametrize(
+        ("complete", "tier", "cause"),
+        [
+            pytest.param(True, "LIGHT", None, id="complete-coverage"),
+            pytest.param(False, "FULL", rit.ImpactCause.QUERY_FAILED, id="incomplete-coverage"),
+        ],
+    )
+    def test_only_complete_index_evidence_can_trim_review(
+        self, complete: bool, tier: str, cause: rit.ImpactCause | None
+    ) -> None:
+        """An explicit coverage failure overrides an otherwise light change set."""
+        payload = _payload(_module("src/pkg/viz.py")) | {"index": {"query_complete": complete}}
+
+        actual, reason = rit.classify(payload, _callers())
+
+        assert (actual, rit.cause_of(reason)) == (tier, cause)
 
     @pytest.mark.parametrize(
         "entry",
@@ -173,7 +206,7 @@ class TestFailSafe:
     def test_malformed_caller_entry_is_a_failed_query(self, entry: object) -> None:
         """An unusable caller entry cannot count as evidence that a private function has no main-path callers."""
         payload = _payload(_module("src/pkg/core.py", "pkg.core::_prep"))
-        tier, reason = rit.classify(payload, lambda _qname: {"blast_radius": [entry]})
+        tier, reason = rit.classify(payload, lambda _qname: _callers()(_qname) | {"blast_radius": [entry]})
 
         assert (tier, rit.cause_of(reason)) == ("FULL", rit.ImpactCause.FN_BLAST_FAILED)
 
@@ -181,25 +214,33 @@ class TestFailSafe:
         """An earlier main-path caller cannot make the rest of a malformed query trustworthy."""
         payload = _payload(_module("src/pkg/core.py", "pkg.core::_prep"))
         callers = [{"caller": "pkg.core::run", "path": "src/pkg/core.py"}, None]
-        tier, reason = rit.classify(payload, lambda _qname: {"blast_radius": callers})
+        tier, reason = rit.classify(payload, lambda _qname: _callers()(_qname) | {"blast_radius": callers})
 
         assert (tier, rit.cause_of(reason)) == ("FULL", rit.ImpactCause.FN_BLAST_FAILED)
 
     @pytest.mark.parametrize(
-        ("exit_code", "stderr", "expected"),
+        ("exit_code", "stderr", "complete", "expected"),
         [
-            pytest.param(0, b"", "LIGHT", id="successful-empty-blast-radius"),
-            pytest.param(1, b"", "FULL", id="failed-query-with-empty-blast-radius"),
-            pytest.param(0, b"\xff", "FULL", id="undecodable-provider-output"),
+            pytest.param(0, b"", True, "LIGHT", id="successful-empty-blast-radius"),
+            pytest.param(1, b"", True, "FULL", id="failed-query-with-empty-blast-radius"),
+            pytest.param(0, b"\xff", True, "FULL", id="undecodable-provider-output"),
+            pytest.param(0, b"", False, "FULL", id="incomplete-empty-blast-radius"),
         ],
     )
     def test_caller_subprocess_must_succeed_to_trim_review(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_code: int, stderr: bytes, expected: str
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        exit_code: int,
+        stderr: bytes,
+        complete: bool,
+        expected: str,
     ) -> None:
         """Run a provider that prints valid caller JSON and vary whether its execution actually succeeds."""
         script = tmp_path / "provider.py"
+        answer = {"blast_radius": [], "index": {"query_complete": complete}}
         script.write_text(
-            f"import sys\nprint({json.dumps({'blast_radius': []})!r})\n"
+            f"import sys\nprint({json.dumps(answer)!r})\n"
             f"sys.stderr.buffer.write({stderr!r})\nraise SystemExit({exit_code})\n",
             encoding="utf-8",
         )
@@ -241,7 +282,11 @@ class TestStdinCap:
     @pytest.mark.parametrize(
         ("stdin_text", "expected_line"),
         [
-            pytest.param("{}", "FULL · impact unknown: no changed modules mapped", id="within-cap-parsed"),
+            pytest.param(
+                "{}",
+                "FULL · impact unknown: diff-impact query failed incomplete structural coverage",
+                id="within-cap-parsed",
+            ),
             pytest.param(
                 '{"changed_modules": []}' + " " * 64,
                 "FULL · impact unknown: diff-impact input exceeds 32 characters",

@@ -74,7 +74,7 @@ fi
 python --version 2>/dev/null | grep -qE "Python 3\.(1[0-9]|[2-9][0-9])" || { printf "! BLOCKED — later steps call bare python; %s works but python does not — make the shipped bin/python launcher or Python 3.10+ available as python on PATH\n" "$PYTHON_CMD"; exit 1; }
 printf "  Python: %s\n" "$PYTHON_CMD"
 
-PLUGIN_ROOT=$($PYTHON_CMD "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry 2>/dev/null)  # timeout: 15000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry 2>/dev/null)  # timeout: 15000
 case $? in
     0) ;;
     2) echo "! SECURITY: resolve_plugin_root.py rejected the candidate root — aborting setup"; exit 1 ;;
@@ -85,7 +85,7 @@ echo "$PLUGIN_ROOT" > "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}"  # persist for
 [ -f "$PLUGIN_ROOT/hooks/statusline.js" ] || { printf "! %s/hooks/statusline.js missing — aborting setup\n" "$PLUGIN_ROOT"; exit 1; }
 echo "PLUGIN_ROOT=$PLUGIN_ROOT"
 
-$PYTHON_CMD "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags approve --keep-state foundry-setup -- "$ARGUMENTS" >/dev/null || exit 1  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags approve --keep-state foundry-setup -- "$ARGUMENTS" >/dev/null || exit 1  # timeout: 15000
 IFS= read -r APPROVE_ALL < "${TMPDIR:-/tmp}/foundry-setup-approve-${CSID}" || { printf "! Approval sentinel missing — aborting setup\n"; exit 1; }
 echo "APPROVE_ALL=$APPROVE_ALL"
 
@@ -117,7 +117,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 echo --dry-run > "${TMPDIR:-/tmp}/foundry-setup-hooks-mode-${CSID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-python "$PLUGIN_ROOT/bin/settings_json.py" has-hooks ~/.claude/settings.json >/dev/null 2>&1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" has-hooks ~/.claude/settings.json >/dev/null 2>&1  # timeout: 5000
 ```
 
 `hooks` key exists: run the classifier below in `--dry-run` mode before the gate; it prints `foundry: N, user: M` without writing settings. Only commands executing a shipped foundry hook from the current plugin root, its installed-cache lineage, `${CLAUDE_PLUGIN_ROOT}/hooks/`, or the legacy `~/.claude/hooks/` directory (expanding `$HOME` and `~`) are stale foundry entries. Other commands are user-owned; the mere presence of `hooks` does not establish stale configuration. Unrecognized settings shapes are preserved and reported as user-owned.
@@ -127,7 +127,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
 IFS= read -r HOOK_FILTER_MODE < "${TMPDIR:-/tmp}/foundry-setup-hooks-mode-${CSID}" 2>/dev/null || HOOK_FILTER_MODE=--dry-run
-python "$PLUGIN_ROOT/bin/settings_json.py" filter-foundry-hooks ~/.claude/settings.json --root "$PLUGIN_ROOT" "$HOOK_FILTER_MODE" || { printf "! failed stripping hooks — settings.json unchanged\n"; exit 1; }  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" filter-foundry-hooks ~/.claude/settings.json --root "$PLUGIN_ROOT" "$HOOK_FILTER_MODE" || { printf "! failed stripping hooks — settings.json unchanged\n"; exit 1; }  # timeout: 5000
 ```
 
 `APPROVE_ALL=true`: when the dry-run output reports `user: M` with M > 0, print `[--approve] auto-accepting: keep existing hooks`, apply option (b). Otherwise remove only stale foundry entries (option a); report the printed counts and choice.
@@ -153,7 +153,7 @@ Check if statusLine already points to the **current** plugin's statusline.js (fi
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""  # reload (Check 43)
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }  # empty root makes contains("") true → stale entry kept
-python "$PLUGIN_ROOT/bin/settings_json.py" statusline-current ~/.claude/settings.json --root "$PLUGIN_ROOT" >/dev/null 2>&1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" statusline-current ~/.claude/settings.json --root "$PLUGIN_ROOT" >/dev/null 2>&1  # timeout: 5000
 ```
 
 Already set to current `$PLUGIN_ROOT`: report "statusLine already set to current plugin version — skipping." Otherwise Read the existing `statusLine`. An absent entry or a stale foundry command whose path proves the same installed-cache lineage may be updated below. A command executing a shipped hook basename from the legacy `~/.claude/hooks/` directory (expanding `$HOME` and `~`) is also stale foundry. A filename match alone does not prove ownership; treat any other existing value as custom.
@@ -164,7 +164,7 @@ For an existing entry, run the ownership probe below. Exit 0 proves a shipped fo
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-python "$PLUGIN_ROOT/bin/settings_json.py" statusline-owned ~/.claude/settings.json --root "$PLUGIN_ROOT" >/dev/null 2>&1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" statusline-owned ~/.claude/settings.json --root "$PLUGIN_ROOT" >/dev/null 2>&1  # timeout: 5000
 STATUSLINE_OWNED=$?
 [ "$STATUSLINE_OWNED" -le 1 ] || { printf "! statusLine ownership probe failed — aborting setup\n"; exit 1; }
 printf 'STATUSLINE_OWNED=%s\n' "$STATUSLINE_OWNED"
@@ -178,7 +178,7 @@ Writes `statusLine` key to `~/.claude/settings.json`:
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""  # reload: fresh shell (Check 43)
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-python "$PLUGIN_ROOT/bin/settings_json.py" set-statusline ~/.claude/settings.json --command "node \"$PLUGIN_ROOT/hooks/statusline.js\"" || { printf "! failed updating statusLine — settings.json unchanged\n"; exit 1; }  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" set-statusline ~/.claude/settings.json --command "node \"$PLUGIN_ROOT/hooks/statusline.js\"" || { printf "! failed updating statusLine — settings.json unchanged\n"; exit 1; }  # timeout: 5000
 ```
 
 Writeback happens in-bash above (`settings_json.py` atomic rename — no Write-tool permission prompt, headless-safe). Report: `  statusLine: set to current plugin version`.
@@ -197,7 +197,7 @@ Writes merged `permissions.allow` and `permissions.deny` arrays:
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""  # reload: fresh shell (Check 43)
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-python "$PLUGIN_ROOT/bin/merge_settings_permissions.py" --allow "$PLUGIN_ROOT/.claude-plugin/permissions-allow.json" --drop-allow-file "$PLUGIN_ROOT/.claude-plugin/permissions-allow-retired.json" --deny "$PLUGIN_ROOT/.claude-plugin/permissions-deny.json" --retire-deny-file "$PLUGIN_ROOT/.claude-plugin/permissions-deny-retired.json" || { printf "! permissions merge failed — settings.json unchanged\n"; exit 1; }  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/merge_settings_permissions.py" --allow "$PLUGIN_ROOT/.claude-plugin/permissions-allow.json" --drop-allow-file "$PLUGIN_ROOT/.claude-plugin/permissions-allow-retired.json" --deny "$PLUGIN_ROOT/.claude-plugin/permissions-deny.json" --retire-deny-file "$PLUGIN_ROOT/.claude-plugin/permissions-deny-retired.json" || { printf "! permissions merge failed — settings.json unchanged\n"; exit 1; }  # timeout: 5000
 ```
 
 Writeback happens in-bash above (atomic rename). Report from the script's two output lines: "Added N new permissions.allow entries (M already present)." plus the total retired allow entries removed (`dropped`), and "Added N new permissions.deny entries (M already present)." plus how many retired deny entries were removed (`retired`).
@@ -226,10 +226,10 @@ fi
 Bridge is optional. Resolve its installed path from the registry before offering enablement; an absent installation skips only bridge enablement, then continues to env defaults:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-BRIDGE_ROOT=$(python "$PLUGIN_ROOT/bin/get_plugin_install_path.py" borda-ai-rig bridge 2>/dev/null) || BRIDGE_ROOT=""  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+BRIDGE_ROOT=$(python -I "$PLUGIN_ROOT/bin/get_plugin_install_path.py" borda-ai-rig bridge 2>/dev/null) || BRIDGE_ROOT=""  # timeout: 5000
 [ -n "$BRIDGE_ROOT" ] && [ -d "$BRIDGE_ROOT" ] || { printf "  bridge: skipped (not installed)\n"; exit 0; }
-python "$PLUGIN_ROOT/bin/settings_json.py" plugin-enabled ~/.claude/settings.json --name "bridge@borda-ai-rig" >/dev/null 2>&1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" plugin-enabled ~/.claude/settings.json --name "bridge@borda-ai-rig" >/dev/null 2>&1  # timeout: 5000
 ```
 
 Printed `bridge: skipped (not installed)`: report skipped, continue to env defaults. Otherwise rc 0: report "enabledPlugins already set — skipping." Installed but not enabled: use `AskUserQuestion`: (a) **Skip bridge enablement** ★ recommended · (b) **Enable installed bridge plugin**. Only explicit option (b) runs the write below.
@@ -239,10 +239,10 @@ Printed `bridge: skipped (not installed)`: report skipped, continue to env defau
 Writes `enabledPlugins["bridge@borda-ai-rig"]` key:
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-BRIDGE_ROOT=$(python "$PLUGIN_ROOT/bin/get_plugin_install_path.py" borda-ai-rig bridge 2>/dev/null) || BRIDGE_ROOT=""  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+BRIDGE_ROOT=$(python -I "$PLUGIN_ROOT/bin/get_plugin_install_path.py" borda-ai-rig bridge 2>/dev/null) || BRIDGE_ROOT=""  # timeout: 5000
 [ -n "$BRIDGE_ROOT" ] && [ -d "$BRIDGE_ROOT" ] || { printf "  bridge: skipped (not installed)\n"; exit 0; }
-python "$PLUGIN_ROOT/bin/settings_json.py" enable-plugin ~/.claude/settings.json --name "bridge@borda-ai-rig" || { printf "! failed updating enabledPlugins — settings.json unchanged\n"; exit 1; }  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" enable-plugin ~/.claude/settings.json --name "bridge@borda-ai-rig" || { printf "! failed updating enabledPlugins — settings.json unchanged\n"; exit 1; }  # timeout: 5000
 ```
 
 Writeback happens in-bash above (`settings_json.py` atomic rename).
@@ -254,7 +254,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""  # reload: fresh shell (Check 43)
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
 # A user who deliberately set "0" keeps it; only absent keys get the shipped default
-python "$PLUGIN_ROOT/bin/settings_json.py" merge-env ~/.claude/settings.json --defaults "$PLUGIN_ROOT/.claude-plugin/env-defaults.json" || { printf "! failed merging env defaults — settings.json unchanged\n"; exit 1; }  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" merge-env ~/.claude/settings.json --defaults "$PLUGIN_ROOT/.claude-plugin/env-defaults.json" || { printf "! failed merging env defaults — settings.json unchanged\n"; exit 1; }  # timeout: 5000
 ```
 
 Writeback happens in-bash above (`settings_json.py` atomic rename). Report: `  env: N default(s) added (M already set)`. Existing values never overwritten — a key already present keeps user's value, including a deliberate `"0"`.
@@ -267,7 +267,7 @@ ADV=""
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
 if [ -f ".claude/settings.json" ]; then
-    ADV=$(python "$PLUGIN_ROOT/bin/settings_json.py" advisor-model .claude/settings.json 2>/dev/null)  # timeout: 5000
+    ADV=$(python -I "$PLUGIN_ROOT/bin/settings_json.py" advisor-model .claude/settings.json 2>/dev/null)  # timeout: 5000
 fi
 echo "$ADV" > "${TMPDIR:-/tmp}/foundry-setup-adv-${CSID}"
 echo "ADV=$ADV"
@@ -282,7 +282,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r ADV < "${TMPDIR:-/tmp}/foundry-setup-adv-${CSID}" 2>/dev/null || ADV=""  # reload: fresh shell
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-python "$PLUGIN_ROOT/bin/settings_json.py" advisor-matches ~/.claude/settings.json --model "$ADV" >/dev/null 2>&1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" advisor-matches ~/.claude/settings.json --model "$ADV" >/dev/null 2>&1  # timeout: 5000
 ```
 
 Already equal: report `  advisorModel already set to <value> — skipping.`
@@ -297,7 +297,7 @@ IFS= read -r ADV < "${TMPDIR:-/tmp}/foundry-setup-adv-${CSID}" 2>/dev/null || AD
 [ -n "$ADV" ] || { printf "! advisorModel sentinel empty — settings.json unchanged\n"; exit 1; }
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-python "$PLUGIN_ROOT/bin/settings_json.py" set-advisor ~/.claude/settings.json --model "$ADV" || { printf "! failed updating advisorModel — settings.json unchanged\n"; exit 1; }  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" set-advisor ~/.claude/settings.json --model "$ADV" || { printf "! failed updating advisorModel — settings.json unchanged\n"; exit 1; }  # timeout: 5000
 ```
 
 Writeback happens in-bash above (`settings_json.py` atomic rename — no Write-tool permission prompt). Report `  advisorModel: set to <value>`.
@@ -324,9 +324,9 @@ mkdir -p ~/.claude/rules  # timeout: 5000
 
 ```bash
 # re-resolve — state doesn't persist across steps; use installed cache path, not local fallback
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry 2>/dev/null)  # timeout: 15000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry 2>/dev/null)  # timeout: 15000
 [ -z "$PLUGIN_ROOT" ] && { printf "! setup Phase 1 — could not resolve PLUGIN_ROOT; run claude plugin install foundry@borda-ai-rig first\n"; exit 1; }
-python "$PLUGIN_ROOT/bin/symlink_with_guard.py" cleanup --plugin-root "$PLUGIN_ROOT"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/symlink_with_guard.py" cleanup --plugin-root "$PLUGIN_ROOT"  # timeout: 15000
 ```
 
 The script walks `~/.claude/rules/` and `TEAM_PROTOCOL.md`, removes every link the current version doesn't provide — an obsolete rule, a dangling link left by a source rename, or a pre-namespace unprefixed link now superseded by `foundry-<name>.md`. Each removal prints `  removed obsolete: <name>`.
@@ -347,7 +347,7 @@ IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/nu
 # reset Phase 3 choice sentinels, approved list and scan marker — a prior run's answer or scan must not leak into Phase 4
 echo false > "${TMPDIR:-/tmp}/foundry-setup-skip-conflicts-${CSID}"; echo false > "${TMPDIR:-/tmp}/foundry-setup-replace-all-${CSID}"; echo false > "${TMPDIR:-/tmp}/foundry-setup-per-item-${CSID}"; echo false > "${TMPDIR:-/tmp}/foundry-setup-scan-ok-${CSID}"; : > "${TMPDIR:-/tmp}/foundry-setup-approved-${CSID}.txt"
 # file + exit status, never process substitution (its status is lost: a failed scan would read as zero conflicts and skip consent); no mapfile — absent in zsh
-python "$PLUGIN_ROOT/bin/symlink_with_guard.py" scan --plugin-root "$PLUGIN_ROOT" > "${TMPDIR:-/tmp}/foundry-setup-conflicts-${CSID}.txt" || { printf "! BLOCKED — conflict scan failed (exit %s); nothing linked — fix the error above, re-run /foundry:setup\n" "$?"; exit 1; }  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/symlink_with_guard.py" scan --plugin-root "$PLUGIN_ROOT" > "${TMPDIR:-/tmp}/foundry-setup-conflicts-${CSID}.txt" || { printf "! BLOCKED — conflict scan failed (exit %s); nothing linked — fix the error above, re-run /foundry:setup\n" "$?"; exit 1; }  # timeout: 30000
 echo true > "${TMPDIR:-/tmp}/foundry-setup-scan-ok-${CSID}"
 echo "--- LINK_CONFLICTS ---"; cat "${TMPDIR:-/tmp}/foundry-setup-conflicts-${CSID}.txt"; echo "--- end LINK_CONFLICTS ---"
 ```
@@ -438,7 +438,7 @@ for src in "$PLUGIN_ROOT/rules/"*.md; do
         mv "$sidecar" "${sidecar}.bak-$(date -u +%Y%m%dT%H%M%SZ)" || exit 1
     fi
     if [ -e "$dest" ] || [ -L "$dest" ]; then unlink "$dest" || exit 1; fi
-    tier=$(python "$PLUGIN_ROOT/bin/symlink_with_guard.py" create --plugin-root "$PLUGIN_ROOT" --src "$src" --dest "$dest") || exit 1  # timeout: 5000
+    tier=$(python -I "$PLUGIN_ROOT/bin/symlink_with_guard.py" create --plugin-root "$PLUGIN_ROOT" --src "$src" --dest "$dest") || exit 1  # timeout: 5000
     printf "  linked (%s): %s\n" "$tier" "$base"
 done  # timeout: 10000
 dest="$HOME/.claude/TEAM_PROTOCOL.md"
@@ -459,7 +459,7 @@ else
         mv "$sidecar" "${sidecar}.bak-$(date -u +%Y%m%dT%H%M%SZ)" || exit 1
     fi
     if [ -e "$dest" ] || [ -L "$dest" ]; then unlink "$dest" || exit 1; fi
-    tier=$(python "$PLUGIN_ROOT/bin/symlink_with_guard.py" create --plugin-root "$PLUGIN_ROOT" --src "$PLUGIN_ROOT/TEAM_PROTOCOL.md" --dest "$dest") || exit 1  # timeout: 5000
+    tier=$(python -I "$PLUGIN_ROOT/bin/symlink_with_guard.py" create --plugin-root "$PLUGIN_ROOT" --src "$PLUGIN_ROOT/TEAM_PROTOCOL.md" --dest "$dest") || exit 1  # timeout: 5000
     printf "  linked (%s): TEAM_PROTOCOL.md\n" "$tier"
 fi
 # NO skills loop — deliberate: SKILL.md dir under ~/.claude/skills/ becomes user-level skill, shadows CC's bundled skill; _shared excluded too (own-plugin resolver). Phase 1 purges leftover links
@@ -475,7 +475,7 @@ Report first — deletes nothing:
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""  # reload: fresh shell (Check 43)
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-python "$PLUGIN_ROOT/bin/purge_plugin_cache.py" --protect "$PLUGIN_ROOT" --protect "${CLAUDE_PLUGIN_ROOT}"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/purge_plugin_cache.py" --protect "$PLUGIN_ROOT" --protect "${CLAUDE_PLUGIN_ROOT}"  # timeout: 30000
 ```
 
 Output `nothing to purge …`: print it, skip to Step 12 (no prompt).
@@ -494,7 +494,7 @@ IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/nu
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
 EXPECT_COUNT='<N>'
 case "$EXPECT_COUNT" in ''|*[!0-9]*) printf "! BLOCKED — cache count placeholder must be replaced with the reported integer\n"; exit 1 ;; esac
-python "$PLUGIN_ROOT/bin/purge_plugin_cache.py" --apply --expect-count "$EXPECT_COUNT" --protect "$PLUGIN_ROOT" --protect "${CLAUDE_PLUGIN_ROOT}"  # timeout: 60000
+python -I "$PLUGIN_ROOT/bin/purge_plugin_cache.py" --apply --expect-count "$EXPECT_COUNT" --protect "$PLUGIN_ROOT" --protect "${CLAUDE_PLUGIN_ROOT}"  # timeout: 60000
 ```
 
 Substitute `<N>` with count from report line before running. Versions newer than age floor are deferred by design, clear on a later run — that's not a failure.

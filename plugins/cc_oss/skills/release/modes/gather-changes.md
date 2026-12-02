@@ -9,7 +9,7 @@
 Find common base tag across ALL branches via `git tag --list` sorted by version, then `git merge-base --end-of-options HEAD <tag-commit>`. Use as range lower bound when current branch has no direct tag ancestry.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload Shared-setup vars (Check 41)
 IFS= read -r LAST_TAG < "${TMPDIR:-/tmp}/release-setup-${CSID}/LAST_TAG" 2>/dev/null || LAST_TAG=""
@@ -23,7 +23,7 @@ IFS= read -r RELEASE_MODE < "${TMPDIR:-/tmp}/release-mode-${CSID}" 2>/dev/null |
 [ -n "$RANGE" ] || IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
 if [ -z "$RANGE" ] && [ "$DO_APPEND" = "true" ]; then
     # marker present+valid -> "<sha>..HEAD"; else "$LAST_TAG..HEAD" (non-append default)
-    RANGE=$(python "$PLUGIN_ROOT/bin/release_append_marker.py" resolve --branch "$BRANCH_REF" --last-tag "$LAST_TAG")  # timeout: 5000
+    RANGE=$(python -I "$PLUGIN_ROOT/bin/release_append_marker.py" resolve --branch "$BRANCH_REF" --last-tag "$LAST_TAG")  # timeout: 5000
 else
     RANGE="${RANGE:-$LAST_TAG..HEAD}"
 fi
@@ -44,7 +44,7 @@ git merge-base --is-ancestor --end-of-options "$FROZEN_END" "$FROZEN_HEAD" || { 
 if [ "$DO_APPEND" = "true" ]; then
     [ "$FROZEN_END" = "$FROZEN_HEAD" ] || { echo "Error: append range does not end at frozen HEAD" >&2; exit 1; }
 fi
-if [ "$(python "$PLUGIN_ROOT/bin/release_append_marker.py" is-valid --branch "$BRANCH_REF" --last-tag "$LAST_TAG")" = true ]; then
+if [ "$(python -I "$PLUGIN_ROOT/bin/release_append_marker.py" is-valid --branch "$BRANCH_REF" --last-tag "$LAST_TAG")" = true ]; then
     IFS= read -r SAVED_MARKER < ".temp/release-state-v2/$BRANCH_KEY/marker" || { echo "Error: saved marker unreadable" >&2; exit 1; }
     if [ "$DO_APPEND" = "true" ]; then
         [ "$FROZEN_START" = "$SAVED_MARKER" ] || { echo "Error: append range does not start at saved marker" >&2; exit 1; }
@@ -115,13 +115,13 @@ Cross-reference commit bodies against PR descriptions to understand why the chan
 **Subtract work already shipped off-branch.** `SHIPPED_ELSEWHERE_TAGS` (Shared setup) lists stable tags newer than `$LAST_TAG` that descend from it but are not reachable from HEAD — a maintenance branch's 1.11.1 and 1.11.2 next to HEAD's 1.11.0. `$LAST_TAG..HEAD` still contains what those tags backported, so it would be announced as new. Empty list → nothing to do, `$SHIPPED_FILE` stays empty.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
 IFS= read -r SHIPPED_TAGS < "${TMPDIR:-/tmp}/release-setup-${CSID}/SHIPPED_ELSEWHERE_TAGS" 2>/dev/null || SHIPPED_TAGS=""
 SHIPPED_FILE="${TMPDIR:-/tmp}/release-shipped-${CSID}"
 : > "$SHIPPED_FILE"
-[ -z "$SHIPPED_TAGS" ] || python "$PLUGIN_ROOT/bin/release_shipped_elsewhere.py" --range "$RANGE" --tags "$SHIPPED_TAGS" --out "$SHIPPED_FILE" || { echo "! BLOCKED — shipped-elsewhere subtraction failed; do not claim the range holds only new work" >&2; exit 1; }  # timeout: 90000
+[ -z "$SHIPPED_TAGS" ] || python -I "$PLUGIN_ROOT/bin/release_shipped_elsewhere.py" --range "$RANGE" --tags "$SHIPPED_TAGS" --out "$SHIPPED_FILE" || { echo "! BLOCKED — shipped-elsewhere subtraction failed; do not claim the range holds only new work" >&2; exit 1; }  # timeout: 90000
 git log --no-merges --format='%H%x09%s' --end-of-options "$RANGE" | awk -F'\t' 'NR==FNR{if($2=="shipped")x[$1]=1;next}!($1 in x)' "$SHIPPED_FILE" -  # timeout: 5000
 ```
 
@@ -131,11 +131,11 @@ The default-branch list is discovery context, not the contributor inventory. Que
 
 ```bash
 # Commit association follows the release range, including maintenance-branch merges.
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -n "$RANGE" ] || IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
 [ -n "$RANGE" ] || { echo "Error: release range unresolved; cannot enumerate candidate commits" >&2; exit 1; }
-python "$PLUGIN_ROOT/bin/gh_batch_query.py" commit-prs --range "$RANGE" --exclude-file "${TMPDIR:-/tmp}/release-shipped-${CSID}" --offset-file "${TMPDIR:-/tmp}/release-assoc-offset-${CSID}" || { echo "Error: PR association coverage unavailable; retain gap, do not claim complete credits" >&2; exit 1; }  # timeout: 180000
+python -I "$PLUGIN_ROOT/bin/gh_batch_query.py" commit-prs --range "$RANGE" --exclude-file "${TMPDIR:-/tmp}/release-shipped-${CSID}" --offset-file "${TMPDIR:-/tmp}/release-assoc-offset-${CSID}" || { echo "Error: PR association coverage unavailable; retain gap, do not claim complete credits" >&2; exit 1; }  # timeout: 180000
 ```
 
 One batched GraphQL request covers 25 commits (500 per run, about 20 requests). stderr printing `NEXT_OFFSET=<n>` → re-run this exact block until it stops printing it; association coverage is incomplete until then. Each output line is one commit's record `{commit, pull_requests: [{number, title, author, base, merge_commit_sha}]}`, merged PRs only; a `coverage_gap` field (commit unknown to GitHub, or more than 100 associated PRs) is an explicit coverage gap, never an empty association.

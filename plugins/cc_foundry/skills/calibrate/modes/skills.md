@@ -44,7 +44,7 @@ For skill targets (target name starts with `/`): the pipeline template's Phase 2
 
 `/research:plan` and `/research:judge` are separate skills, not modes: resolve their own SKILL.md via registry first, falling back to source-tree path:
 
-- `/research:plan`: `python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research` → append `/skills/plan/SKILL.md`; the resolver prefers the active install record and excludes orphaned cache versions; skip calibration for this target if no root resolves (research plugin not installed)
+- `/research:plan`: `python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research` → append `/skills/plan/SKILL.md`; the resolver prefers the active install record and excludes orphaned cache versions; skip calibration for this target if no root resolves (research plugin not installed)
 - `/research:judge`: same helper → append `/skills/judge/SKILL.md`; skip calibration for this target if no root resolves (research plugin not installed)
 
 Read resolved path (plan wizard steps P-P0–P-P3 for `/research:plan`; steps J1–J6 for `/research:judge`). `<TARGET>` remains the plugin-prefixed skill name (`/research:plan`, `/research:judge`); only `<RUN_SLUG>` uses kebab form (`research-plan`, `research-judge`).
@@ -56,10 +56,10 @@ For `/research:plan`, calibration measures output completeness: generate synthet
 Load the pipeline template first — no `~/.claude/skills/` copy exists (setup symlinks only `rules/*.md` and `TEAM_PROTOCOL.md`):
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/calibrate-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
-python "$PLUGIN_ROOT/bin/load_mode.py" calibrate templates pipeline-prompt.md $([ "$LOCAL_MODE" = "true" ] && echo --local)  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/load_mode.py" calibrate templates pipeline-prompt.md $([ "$LOCAL_MODE" = "true" ] && echo --local)  # timeout: 5000
 ```
 
 Each subagent receives the pipeline template printed above with substitutions:

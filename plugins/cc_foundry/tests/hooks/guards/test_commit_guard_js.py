@@ -1262,9 +1262,11 @@ class TestFailClosed:
         hook = tmp_path / "throwing-hooks" / "commit-guard.js"
         (hook.parent / "lib").mkdir(parents=True)
         hook.write_bytes((hooks / "commit-guard.js").read_bytes())
-        (hook.parent / "lib" / "shell-git.js").write_bytes((hooks / "lib" / "shell-git.js").read_bytes())
+        for name in ("shell-git.js", "command-classifier.js", "approval-store.js"):
+            (hook.parent / "lib" / name).write_bytes((hooks / "lib" / name).read_bytes())
         (hook.parent / "lib" / "approval-grants.js").write_text(
-            "module.exports = new Proxy({}, { get: () => () => { throw new Error('library fault'); } });\n",
+            "module.exports = new Proxy({ SCOPES: [] }, { get: (target, key) => "
+            "target[key] ?? (() => { throw new Error('library fault'); }) });\n",
             encoding="utf-8",
             newline="\n",
         )
@@ -1453,7 +1455,7 @@ class TestTokenValidity:
     @pytest.mark.parametrize(
         ("overrides", "reason"),
         [
-            pytest.param({"version": 2}, "unknown record version", id="unknown-version"),
+            pytest.param({"version": 3}, "unknown record version", id="unknown-version"),
             pytest.param({"scope": "gh-read"}, "unknown scope", id="other-scope"),
             pytest.param({"answer": "Decline"}, "does not hold answer", id="other-answer"),
             pytest.param({"head": None}, "lacks head", id="missing-head"),
@@ -2093,11 +2095,12 @@ class TestMissingLibrary:
 
     @pytest.fixture
     def lexer_only_hook(self, bare_hook: Path) -> Path:
-        """Give the copied hook ``lib/shell-git.js`` but not ``lib/approval-grants.js``."""
+        """Give the copied hook the lexer and the command classifier but not the approval store or its backend."""
         lib = bare_hook.parent / "lib"
         lib.mkdir()
-        source = Path(__file__).resolve().parents[3] / "hooks" / "lib" / "shell-git.js"
-        (lib / "shell-git.js").write_bytes(source.read_bytes())
+        source = Path(__file__).resolve().parents[3] / "hooks" / "lib"
+        for name in ("shell-git.js", "command-classifier.js"):
+            (lib / name).write_bytes((source / name).read_bytes())
         return bare_hook
 
     @pytest.mark.parametrize(
@@ -2144,4 +2147,4 @@ class TestMissingLibrary:
         result = _run_copied_hook(lexer_only_hook, git_repo, _bash_event(command))
 
         assert result.returncode == expected, result.stderr
-        assert ("approval-grants.js" in result.stderr) == (expected == 2)
+        assert ("approval store" in result.stderr) == (expected == 2)

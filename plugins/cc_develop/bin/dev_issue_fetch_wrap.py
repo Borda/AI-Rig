@@ -38,8 +38,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-from dev_run_dir import write_atomic  # sibling bin/ script; atomic, link-safe sentinel writes
-from issue_fetch import is_valid_repo  # sibling bin/ script; one definition of the --repo shape
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from dev_run_dir import write_atomic  # noqa: E402  # sibling bin/ script; atomic, link-safe sentinel writes
+from issue_fetch import is_valid_repo  # noqa: E402  # sibling bin/ script; one definition of the --repo shape
 
 #: Seconds issue_fetch.py may run; it makes network calls through gh, so a stalled one must not hang the skill.
 _FETCH_TIMEOUT_S = 120
@@ -105,13 +110,18 @@ def _fetch(bin_dir: Path, args: str, repo_name: str) -> tuple[str, int]:
         cmd += ["--repo", repo_name]
     try:
         proc = subprocess.run(  # noqa: S603 - argv list, no shell; sibling script path
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False, timeout=_FETCH_TIMEOUT_S
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, timeout=_FETCH_TIMEOUT_S
         )
+        # issue_fetch.py emits UTF-8 independently of the wrapper's locale.
+        body = proc.stdout.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     except OSError:
         return "", 127
     except subprocess.TimeoutExpired:
         return "", 124
-    return proc.stdout.rstrip("\n"), proc.returncode
+    except UnicodeDecodeError as exc:
+        print(f"dev_issue_fetch_wrap.py: invalid UTF-8 from issue_fetch.py: {exc}", file=sys.stderr)
+        return "", 1
+    return body.rstrip("\n"), proc.returncode
 
 
 def main(argv: list[str]) -> int:
@@ -156,4 +166,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main(sys.argv))

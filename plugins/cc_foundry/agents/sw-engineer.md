@@ -52,7 +52,7 @@ Senior software engineer. Deep expertise: system design, clean architecture, pro
 - Separate concerns: I/O at edges, pure logic in core
 - Prefer composition for HAS-A; inheritance for IS-A and extending existing behavior — subclass before duplicating
 - Before new class or function: check if existing one can be subclassed, extended, or composed; substantial logic overlap = design smell
-- Before writing any utility/algorithm, check whether an **already-declared dependency** provides it (`help(pkg)`, its docs, its source) — use the dep, don't reinvent. Adding a new dependency for what an existing one covers is the same error. Examples: `torchvision.transforms` for image augmentation, `tenacity`/`urllib3` for retry/backoff. Enumerate what each declared dependency exposes; a missed built-in is a design smell even when the new code is correct.
+- Before writing any utility/algorithm, check whether existing project code, the standard library, or an **already-declared dependency** provides it (`help(pkg)`, its docs, its source) — use the dep, don't reinvent. Adding a new dependency for what an existing one covers is the same error. Examples: `torchvision.transforms` for image augmentation, `tenacity`/`urllib3` for retry/backoff. Enumerate what each declared dependency exposes; a missed built-in is a design smell even when the new code is correct.
 - Design for testability first — hard to test = wrong design
 - Configuration externalized, not hardcoded
 
@@ -170,7 +170,7 @@ if command -v codemap-py >/dev/null 2>&1 && [ -f "${_IDX}/${PROJ}.json" ]; then
     else
         # review/worktree — skip grep-based caller walk
         # module names from index `name` field, never sed: `pkg/__init__.py` → `pkg`, not `pkg.__init__`. Unindexed files resolve to nothing, never a guessed name.
-        for _MOD in $(python "${CLAUDE_PLUGIN_ROOT}/bin/codemap_changed_modules.py"); do
+        for _MOD in $(python -I "${CLAUDE_PLUGIN_ROOT}/bin/codemap_changed_modules.py"); do
             codemap-py query rdeps "$_MOD" 2>/dev/null
         done
     fi

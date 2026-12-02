@@ -11,13 +11,16 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import merge_action_items as mai
 import pytest
+import run_record
 from _oss_shell_plugin import render_shell
 from _resolve_source import read_resolve_source
 from _review_fixtures import assessment, concern, finding_row
@@ -32,7 +35,16 @@ _BASH = shutil.which("bash")
 #: The Bash tool runs the login shell, zsh on macOS; PR-scoped intake must behave the same under both.
 _ZSH = shutil.which("zsh")
 _SESSION = "gap-triage"
-_REVISION = "abcdef1234567"
+_REVISION = "abcdef1234567" + "a" * 27
+_LOCAL_HEAD_LOOKUP = (
+    "import sys; from pathlib import Path; "
+    # the shipped entry point sets both streams to UTF-8 before it prints; this stand-in must do the same
+    "[s.reconfigure(encoding='utf-8', errors=s.errors, newline='\\n') for s in (sys.stdout, sys.stderr)]; "
+    "sys.path.insert(0, str(Path(sys.argv[1]).parent)); "
+    "import find_review_report as gate; "
+    f"gate.current_head_sha = lambda pr, timeout: {_REVISION!r} if pr == '7' else ''; "
+    "sys.exit(gate.main(sys.argv[2:]))"
+)
 
 
 def _bash_block_after(marker: str, source: Path = _SKILL) -> str:
@@ -44,6 +56,7 @@ def _publication(run_dir: Path, outcome: str = "MAJOR_REVISION") -> Path:
     """Write a complete, empty version-one review publication with one completed QA assessment."""
     run_dir.mkdir(parents=True)
     report = run_dir / "review-report.md"
+    (run_dir / "head-sha.txt").write_text(f"{_REVISION}\n", encoding="utf-8", newline="\n")
     gate = f"REVIEW_V1_REJECT_SCOPE @{_REVISION}" if outcome == "REJECT" else "REVIEW_V1_PASS"
     report.write_text(
         f"---\nTitle: Review\nPR: #7\nReview contract: 1\nRating scale: source-5-v2\n"
@@ -99,7 +112,7 @@ def _write_envelope(run_dir: Path, data: dict, findings: list[dict]) -> None:
     rows = "".join(json.dumps(row) + "\n" for row in findings)
     (run_dir / "findings.jsonl").write_text(rows, encoding="utf-8", newline="\n")
     # A versioned allocated run is consumable only with the parent's record that it passed the gates.
-    (run_dir / "review-publication.published").write_text("", encoding="utf-8")
+    (run_dir / "review-publication.published").write_text("", encoding="utf-8", newline="\n")
 
 
 def _envelope(run_dir: Path) -> dict:
@@ -177,7 +190,7 @@ class _Project:
             "TMPDIR": self.tmp.as_posix(),
         }
         self.sentinel("resolve-pr-number").write_text(f"{pr_number}\n", encoding="utf-8", newline="\n")
-        self.sentinel("resolve-intake-degraded").write_text("", encoding="utf-8")
+        self.sentinel("resolve-intake-degraded").write_text("", encoding="utf-8", newline="\n")
         self.sentinel("oss-resolve-active").write_text(f"{pr_number}\n", encoding="utf-8", newline="\n")
 
     def sentinel(self, name: str) -> Path:
@@ -186,8 +199,18 @@ class _Project:
 
     def run(self, block: str) -> subprocess.CompletedProcess:
         """Execute a shipped block from the project root, as the Bash tool would."""
+        python = shlex.quote(Path(sys.executable).as_posix())
+        local_head_lookup = shlex.quote(_LOCAL_HEAD_LOOKUP)
+        provider = (
+            "workflow_python() {\n"
+            '  case "$1:$2" in\n'
+            f'    -I:*/find_review_report.py) shift; {python} -I -c {local_head_lookup} "$@" ;;\n'
+            f'    *) {python} "$@" ;;\n'
+            "  esac\n"
+            "}\n"
+        )
         return subprocess.run(
-            [self.shell, "-c", render_shell(block, _PLUGIN, "oss")],
+            [self.shell, "-c", provider + render_shell(block, _PLUGIN, "oss")],
             cwd=self.root,
             env=self.env,
             encoding="utf-8",
@@ -200,6 +223,8 @@ class _Project:
         """Create the run's item directory, as Step 3a/3b would, holding the given GitHub items."""
         impl = self.root / "impl"
         impl.mkdir()
+        # Step 3 creates the run record before any report merge mirrors into it
+        run_record.init_record(impl, skill="resolve", frozen_head="a" * 40)
         rows = "".join(json.dumps(item) + "\n" for item in github_items)
         (impl / "action-items.jsonl").write_text(rows, encoding="utf-8", newline="\n")
         self.sentinel("resolve-impl-dir").write_text(f"{impl.as_posix()}\n", encoding="utf-8", newline="\n")
@@ -496,16 +521,16 @@ class TestIntakeInstructions:
         skill = " ".join(read_resolve_source(_SKILL).split())
         stub = skill[skill.index("### Report source resolution") : skill.index("### Create all workflow tasks upfront")]
         assert "<!-- loads: report-intake.md -->" in stub
-        assert 'python "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/report-intake.md"' in stub
+        assert 'python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/report-intake.md"' in stub
         assert "#### Gap triage" not in skill
         assert "**Intake proceed** — only on" not in skill
         assert "fill_gaps_scope.py" not in skill
 
     def test_reject_gate_routes_incomplete_reports_to_triage(self) -> None:
-        """The every-mode reject gate stops on its own exit 1 except for an incomplete report, which goes to triage."""
+        """Only the named incomplete-report status can continue to triage after a nonzero exit."""
         text = " ".join(read_resolve_source(_SKILL).split())
         gate = text[text.index("### Reject-gate check") : text.index("### Report source resolution")]
-        stop = gate.index("Every other exit 1")
+        stop = gate.index("Any nonzero exit other than the `incomplete-review-report` exit 1")
         assert "is not yet a stop, in any mode: run **Report source resolution** next" in gate
         assert "stops here" in gate[stop:]
 
@@ -534,7 +559,7 @@ class TestAcceptDegradedMerge:
         """
         report = build(tmp_path / "review")
         items = tmp_path / "action-items.jsonl"
-        items.write_text("", encoding="utf-8")
+        items.write_text("", encoding="utf-8", newline="\n")
         argv = ["--items", str(items), "--findings", str(report.with_name("findings.jsonl")), *flags]
         assert mai.main(argv) == returncode
         assert len(mai.read_jsonl(items)) == merged
@@ -553,7 +578,6 @@ class TestAcceptDegradedMerge:
         full instead of reusing proof from an envelope the strict gate refused.
         """
         report = build(tmp_path / "review")
-        (report.parent / "head-sha.txt").write_text(f"{_REVISION}\n", encoding="utf-8", newline="\n")
         items = tmp_path / "impl" / "action-items.jsonl"
         findings = str(report.with_name("findings.jsonl"))
         mai.main(["--items", str(items), "--findings", findings, "--accept-degraded"])
@@ -595,7 +619,7 @@ class TestAcceptDegradedMerge:
         impl = workspace.impl_dir([{"id": 1, "type": "[gh][req]", "summary": "online request", "status": "pending"}])
         workspace.run_all((_report_source, _intake_proceed))
         candidates = workspace.run(_bash_block_after("Step 1 — choose the findings file"))
-        (impl / "report-links.jsonl").write_text("", encoding="utf-8")
+        (impl / "report-links.jsonl").write_text("", encoding="utf-8", newline="\n")
         merge = workspace.run(_bash_block_after("Step 2 — for each printed pair"))
         assert candidates.returncode == 0, candidates.stdout + candidates.stderr
         assert merge.returncode == 0, merge.stdout + merge.stderr

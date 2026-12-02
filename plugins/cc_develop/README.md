@@ -288,7 +288,7 @@ ______________________________________________________________________
 
 **Workflow**:
 
-1. **Scope analysis** (`foundry:sw-engineer`): existing patterns, reuse opportunities, affected files, compatibility concerns. GitHub issue number given → fetches full issue + comments (upstream if `--repo`).
+1. **Scope analysis** (`foundry:sw-engineer`): existing patterns, required reuse inventory (project code, standard library, declared dependencies), affected files, compatibility concerns. GitHub issue number given → fetches full issue + comments (upstream if `--repo`).
 2. **Source verification** (conditional): feature calls external library API → detects installed version from `pyproject.toml`, fetches official docs via WebFetch, cites relevant passage in code comments.
 3. **Demo use-case**: crystallises API contract as inline doctest (simple functions) or example script (complex features with setup). Demo must fail against current code before proceeding. Gate enforced via exit code — not output text.
 4. **TDD implementation loop** (`foundry:sw-engineer`): tests pass in non-overlapping groups by default (`--no-batch` for one run per piece of functionality), full-directory baseline on the first cycle only; every later cycle and the review run only the tests each change touches (`dev_test_targets.py`).
@@ -320,7 +320,7 @@ ______________________________________________________________________
 
 ![/develop:fix, /develop:feature and /develop:refactor execution architecture: solo spine, team branches and gates (animated)](assets/images/change-arch.svg)
 
-**Purpose**: Reproduce-first bug resolution. Captures bug in failing regression test before any fix.
+**Purpose**: Reproduce-first bug resolution. Captures bug in failing regression test before any fix. Before writing fix code it checks project code, the standard library and declared dependencies for existing functionality, and records the result in the report.
 
 **When to use**: fixing known bug with traceback, failing test, or GitHub issue.
 
@@ -383,7 +383,7 @@ ______________________________________________________________________
 
 **Execution architecture** — same diagram: see `/develop:fix`.
 
-**Purpose**: Test-first refactoring. Audits test coverage, adds characterization tests for gaps, restructures code with safety net catching any behavior change.
+**Purpose**: Test-first refactoring. Audits test coverage, adds characterization tests for gaps, restructures code with safety net catching any behavior change. Before writing a new helper it checks project code, the standard library and declared dependencies, replacing hand-rolled code with an existing equivalent where found.
 
 **When to use**: restructuring existing code — extracting classes, simplifying logic, cleaning API, removing dead code — without changing observed behavior.
 
@@ -558,6 +558,7 @@ Reviews assess material improvement claims against revision-bound tests or measu
 **Workflow**:
 
 1. **Identify scope**: collects Python files from path or `git diff HEAD`. Classifies diff FIX / REFACTOR / FEATURE / CHORE / MIXED.
+   - Run-record commands use the normal Bash permission flow.
    - Review depth follows the code path, not the diff size: with Codemap, every changed function's transitive callers set an `Impact:` tier.
    - `FULL` means the change reaches a public function outside tests and leaf modules (visualization, plotting, examples, docs). `LIGHT` means it stays off that path. A stale or mismatched index, a failed query or malformed change or caller data yields `FULL` with the cause shown under `Impact:`. `conftest.py`, `docs/conf.py`, setup/release/build entrypoints and `scripts/` always receive `FULL`.
    - A FIX skips `foundry:perf-optimizer` + `foundry:solution-architect` only at `LIGHT`; CHORE skips `foundry:qa-specialist`, `foundry:perf-optimizer`, `foundry:solution-architect`.
@@ -997,9 +998,9 @@ The [`bin/`](bin/) directory holds 40 deterministic helpers; this table lists on
 - `RIG_AUDIT=0` disables audit writing without changing any permission decision.
 
 ```bash
-PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-python "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" verify
-python "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" prune --older-than 30 --dry-run
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" verify
+python -I "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" prune --older-than 30 --dry-run
 ```
 
 - `verify` exits 1 only when a record's own hash fails to verify; torn framing from concurrent appends and every classification are warnings. `record_hash` detects a record that changed after it was written — it is not tamper-evidence, because the same user owns the log, the hooks and the checker.

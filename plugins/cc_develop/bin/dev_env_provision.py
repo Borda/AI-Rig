@@ -13,6 +13,7 @@ feature and refactor targeted pytest recovery and the closing check named by dev
 from __future__ import annotations
 
 import argparse
+import ast
 import configparser
 import errno
 import hashlib
@@ -21,7 +22,6 @@ import math
 import os
 import platform
 import re
-import shlex
 import shutil
 import stat
 import subprocess
@@ -30,9 +30,16 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import astuple
 from itertools import chain
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
+# The shared declaration reader ships beside this file; ``python -I`` leaves the script directory off ``sys.path``.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import _env_plan as env_plan
 
 try:
     from packaging.requirements import InvalidRequirement, Requirement
@@ -70,7 +77,7 @@ else:
 
 INDEX = "https://pypi.org/simple"
 _NAME = r"[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?"
-_DIRECT = re.compile(r"@|[/\\]|^[a-z][a-z0-9+.-]*:|\.(?:whl|zip|tgz|tar(?:\.gz|\.bz2|\.xz)?)$", re.I)
+_DIRECT = re.compile(r"@|[/\\]|^[a-z][a-z0-9+.-]*:", re.I)
 _IMPORT = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 _FAILURES = {
     "direct-reference": r"direct reference refused|url dependenc|transitive url",
@@ -88,7 +95,7 @@ def _name(value: str) -> str:
         >>> _name("My_Package.Extras")
         'my-package-extras'
     """
-    return re.sub(r"[-_.]+", "-", value.lower())
+    return env_plan.normalize_name(value)
 
 
 def _repo_root() -> Path:
@@ -139,29 +146,9 @@ def _toml_items(data: dict, args: argparse.Namespace) -> Iterator[object]:
     yield from entries if isinstance(entries, list) else (None,)
 
 
-#: pip's requirements-file options by long spelling, with the class this provisioner gives each and whether it takes a
-#: value: ``route`` sends names to another index or source, ``include`` reads another file, ``editable`` names a local
-#: or direct project, ``neutral`` only picks wheels, pre-releases or hashes. It mirrors pip's own option set (and the
-#: contributor-code guard's table in the oss and Codex Rig plugins), kept here because develop depends on no other
-#: plugin. An option outside it counts as ``route``, so an unmodelled spelling never passes as harmless.
-_REQUIREMENTS_OPTIONS: dict[str, tuple[str, bool]] = {
-    "--index-url": ("route", True), "--pypi-url": ("route", True), "--extra-index-url": ("route", True),
-    "--find-links": ("route", True), "--trusted-host": ("route", True), "--no-index": ("route", False),
-    "--requirement": ("include", True), "--constraint": ("include", True), "--build-constraint": ("include", True),
-    "--editable": ("editable", True),
-    "--no-binary": ("neutral", True), "--only-binary": ("neutral", True), "--prefer-binary": ("neutral", False),
-    "--require-hashes": ("neutral", False), "--no-require-hashes": ("neutral", False), "--pre": ("neutral", False),
-    "--all-releases": ("neutral", True), "--only-final": ("neutral", True), "--use-feature": ("neutral", True),
-    "--hash": ("neutral", True), "--config-settings": ("neutral", True), "--global-option": ("neutral", True),
-}  # fmt: skip
-#: Short spellings pip accepts; each takes a value, attached (``-iURL``) or as the next token.
-_SHORT_OPTIONS = {
-    "-i": "--index-url", "-f": "--find-links", "-r": "--requirement", "-c": "--constraint", "-e": "--editable",
-    "-C": "--config-settings",
-}  # fmt: skip
-#: A comment as pip strips it: ``#`` at the line start or after whitespace.
-_COMMENT = re.compile(r"(^|\s+)#.*$")
-_ENCODING = re.compile(r"coding[:=][ \t]*([-\w.]+)", re.ASCII)
+#: pip's requirements-file options by long spelling, with their class and whether each takes a value; owned by the
+#: shared declaration reader (a propagated copy ships in this plugin). An option outside it counts as ``route``.
+_REQUIREMENTS_OPTIONS = env_plan.REQUIREMENTS_OPTIONS
 _ENV_REFERENCE = re.compile(r"\$\{[A-Z0-9_]+\}")
 #: Receipt cause for each option class that keeps a line out of the plan (``neutral`` options are simply ignored).
 _OPTION_CAUSES = {"route": "index-routing", "include": "requirement-include", "editable": "direct-reference"}
@@ -174,61 +161,32 @@ def _logical_lines(text: str) -> list[str]:
         >>> _logical_lines("requests==2.32.3 \\\n    --hash=sha256:aa\n# note\nidna==3.7  # pinned\n")
         ['requests==2.32.3     --hash=sha256:aa', 'idna==3.7']
     """
-    lines: list[str] = []
-    pending = ""
-    for raw in text.removeprefix("\ufeff").splitlines():
-        comment = _COMMENT.match(raw)
-        if raw.endswith("\\") and not comment:
-            pending += raw.strip("\\")
-            continue
-        line = _COMMENT.sub("", pending + (" " if comment else "") + raw).strip()
-        pending = ""
-        lines += [line] if line else []
-    tail = _COMMENT.sub("", pending).strip()
-    return lines + ([tail] if tail else [])
+    return env_plan.logical_lines(text)
 
 
 def _line_options(line: str) -> list[tuple[str, str, str]]:
-    """Read canonical pip option names, classes and values from one option line."""
-    try:
-        tokens = shlex.split(line)
-    except ValueError:
-        return [("requirements option", "route", "")]
-    options, index = [], 0
-    while index < len(tokens):
-        token = tokens[index]
-        index += 1
-        if token.startswith("--"):
-            name, equals, attached = token.partition("=")
-            matches = [option for option in _REQUIREMENTS_OPTIONS if option.startswith(name)] if len(name) > 2 else []
-            option = name if name in _REQUIREMENTS_OPTIONS or len(matches) != 1 else matches[0]
-            value = attached if equals else None
-        elif token.startswith("-"):
-            option, value = _SHORT_OPTIONS.get(token[:2], token), token[2:] or None
-        else:
-            continue  # a stray value; its option was already classified
-        kind, takes_value = _REQUIREMENTS_OPTIONS.get(option, ("route", False))
-        if takes_value and value is None and index < len(tokens):
-            value, index = tokens[index], index + 1
-        label = option if option in _REQUIREMENTS_OPTIONS else "requirements option"
-        options.append((label, kind, value or ""))
+    """Read canonical pip option names, classes and values from one option line.
+
+    An option pip does not define is labelled ``requirements option`` rather than by its own spelling, so receipt text
+    never echoes an unknown token; a line with no readable option counts as one routing option.
+    """
+    options = [
+        (option if option in _REQUIREMENTS_OPTIONS else "requirements option", kind, value)
+        for option, kind, value in env_plan.line_options(line)
+    ]
     return options or [("requirements option", "route", "")]
 
 
-def _requirement_lines(text: str, receipt: dict) -> tuple[list[str], set[str], bool]:
+def _requirement_lines(text: str | None, receipt: dict) -> tuple[list[str], set[str], bool]:
     """Read requirement texts and flag files that do not establish default-index routing.
 
-    Per-requirement options (``--hash`` and the like) are dropped, as pip splits a requirement line at its first option.
-    An option line is recorded under ``skipped`` with the cause its class names and contributes no name.
+    Neutral per-requirement options such as hashes are dropped. Other trailing options make the file's routing
+    undetermined. An option line is recorded under ``skipped`` with the cause its class names and contributes no name.
     """
     requirements: list[str] = []
     sources: set[str] = set()
     routed = False
-    if "\0" in text or any(
-        match[1].lower().replace("_", "-") not in {"utf-8", "utf8"}
-        for line in text.removeprefix("\ufeff").split("\n", 2)[:2]
-        if line.lstrip().startswith("#") and (match := _ENCODING.search(line))
-    ):
+    if text is None:  # the shared decoder refused the file's encoding
         receipt["skipped"].append({"requirement": "unmodeled requirements input", "cause": "index-routing"})
         return requirements, sources, True
     for line in _logical_lines(text):
@@ -237,7 +195,11 @@ def _requirement_lines(text: str, receipt: dict) -> tuple[list[str], set[str], b
             routed = True
             continue
         if not line.lstrip("'\"\\").startswith("-"):
-            requirements.append(re.split(r"\s+(?=-)", line, maxsplit=1)[0].strip())
+            if requirement := env_plan.requirement_part(line):
+                requirements.append(requirement)
+            else:
+                receipt["skipped"].append({"requirement": "unmodeled requirements input", "cause": "index-routing"})
+                routed = True
             continue
         names, file_routed = _requirements_option_routing(line, receipt)
         sources.update(names)
@@ -284,6 +246,7 @@ _UNMODELED_INSTALLER_FILES = {
     "pdm.lock", "poetry.lock", "pylock.toml",
 }  # fmt: skip
 _INSTALLER_SCRIPT_SUFFIXES = {".yml", ".yaml", ".cfg", ".ini", ".sh", ".ps1", ".bat", ".cmd"}
+_ROOT_INSTALLER_SCRIPTS = {"makefile", "gnumakefile", "noxfile.py"}
 _ROUTING_DIRECTIVE = re.compile(
     r"(?i)\b(?:extra[-_]index[-_]?url|index[-_]?url|pypi[-_]url|find[-_]links|no[-_]index|trusted[-_]host)\b"
     r"|--(?:default-index|index|build-constraint|constraint|requirement|config-file)(?=[\s=])"
@@ -377,7 +340,7 @@ def _toml_routing(data: dict, uv_config: dict) -> tuple[set[str], bool]:
 
 
 def _project_routing(
-    data: dict, uv_config: dict, requirements: list[str], receipt: dict
+    data: dict, uv_config: dict, requirements: list[str | None], receipt: dict
 ) -> tuple[list[str], set[str], bool]:
     """Read requirements and combine their routing with the project's TOML declarations."""
     names, routed = _toml_routing(data, uv_config)
@@ -398,22 +361,43 @@ def _installer_variable_routes(name: str) -> bool:
     return name.startswith("PIP_") and name[4:].lower().replace("_", "-") not in _NEUTRAL_PIP_CONFIG
 
 
+def _nox_routes(source: str) -> bool:
+    """Check literal arguments to Nox installer calls without evaluating the file."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return True
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr not in {"install", "run"}:
+            continue
+        args = [arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else "" for arg in node.args]
+        if node.func.attr == "install":
+            args.insert(0, "pip")
+        if args and args[0] in {"pip", "pip3", "uv"} and _ROUTING_DIRECTIVE.search(" ".join(args)):
+            return True
+    return False
+
+
 def _unmodeled_project_config(repo: Path) -> bool:
     """Refuse opaque installer manifests and routing directives in project automation."""
     if any((repo / name).exists() or (repo / name).is_symlink() for name in _UNMODELED_INSTALLER_FILES):
         return True
-    root_scripts = (path for path in repo.iterdir() if path.suffix.lower() in _INSTALLER_SCRIPT_SUFFIXES)
     automation = (repo / name for name in (".github", ".circleci", ".buildkite", "ci", "scripts"))
     scripts = (path for directory in automation for path in directory.rglob("*"))
-    for path in chain(root_scripts, scripts):
-        if path.suffix.lower() not in _INSTALLER_SCRIPT_SUFFIXES or path.name in {"pip.conf", "pip.ini"}:
+    for path in chain(repo.iterdir(), scripts):
+        root_entrypoint = path.parent == repo and path.name.lower() in _ROOT_INSTALLER_SCRIPTS
+        if not root_entrypoint and path.suffix.lower() not in _INSTALLER_SCRIPT_SUFFIXES:
             continue
-        if path.is_dir():
+        if path.is_dir() or path.name in {"pip.conf", "pip.ini"}:
             continue
         content = _read_declaration(repo, path).decode("utf-8-sig")
         if _ROUTING_DIRECTIVE.search(content) or any(
             _installer_variable_routes(name) for name in _INSTALLER_VARIABLE.findall(content)
         ):
+            return True
+        if root_entrypoint and path.name.lower() == "noxfile.py" and _nox_routes(content):
             return True
     return False
 
@@ -436,54 +420,32 @@ def _python_prefix(python: str, timeout: float) -> Path:
     return Path(prefix)
 
 
+def _interpreter_identity(python: str, timeout: float) -> list[object]:
+    """Probe the selected interpreter's version and base binary without loading its startup hooks.
+
+    A version manager's shim keeps one path and modification time while the interpreter behind it changes, so the
+    environment bucket is keyed by what the launcher actually runs, never by the launcher alone.
+    """
+    base = Path(shutil.which(python) or python).absolute()
+    if base == Path(sys.executable):
+        launched = getattr(sys, "_base_executable", sys.executable)
+        output = json.dumps([sys.version.split()[0], sys.prefix, sys.executable, launched])
+    else:
+        output = _run([str(base), "-I", "-S", "-B", "-c", env_plan.INTERPRETER_PROBE], Path(sys.prefix), timeout)
+    probed = env_plan.parse_interpreter_probe(output)
+    if probed is None:
+        raise ValueError("selected interpreter did not report its version and base executable")
+    executable = Path(probed[3]).resolve(strict=True)
+    return list(astuple(env_plan.InterpreterIdentity.from_stat(probed[0], executable, executable.stat())))
+
+
 def _host_config_files(prefix: Path) -> list[Path]:
-    """List the site, user and system uv and pip configuration paths for this host."""
-    env, home, system = os.environ, Path.home(), platform.system()
-    xdg = Path(env.get("XDG_CONFIG_HOME") or home / ".config")
-    site_config = "pip.ini" if system == "Windows" else "pip.conf"
-    files = [prefix / site_config, xdg / "uv/uv.toml", xdg / "pip/pip.conf", home / ".pip/pip.conf"]
-    if system == "Windows":
-        program_data = Path(env.get("PROGRAMDATA") or "C:/ProgramData")
-        files += [program_data / "uv/uv.toml", program_data / "pip/pip.ini", home / "pip/pip.ini"]
-        if app_data := env.get("APPDATA"):
-            files += [Path(app_data) / "uv/uv.toml", Path(app_data) / "pip/pip.ini"]
-        return files
-    config_dirs = (env.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(os.pathsep)
-    files.extend(Path(directory) / "uv/uv.toml" for directory in config_dirs if directory)
-    files.append(Path("/etc/uv/uv.toml"))
-    if system == "Darwin":
-        files += [root / "Library/Application Support/pip/pip.conf" for root in (home, Path("/"))]
-        return [*files, home / ".config/pip/pip.conf"]
-    files.append(Path("/etc/pip.conf"))
-    files += [
-        Path(directory) / "pip/pip.conf" for directory in config_dirs if directory
-    ]  # fmt: skip
-    return files
+    """List the site, user and system uv and pip configuration paths for this host, by the shared table."""
+    return env_plan.host_config_files(os.environ, Path.home(), platform.system(), prefix)
 
 
-_PIP_CONFIG_PROBE = """\
-import json, site, sys, sysconfig
-from pathlib import Path
-active = sys.argv[1]
-install = sysconfig.get_config_var("prefix") or sys.base_prefix
-roots = [*site.getsitepackages([active, sys.base_prefix]), sysconfig.get_path("purelib")]
-paths = [root for root in roots if root and (Path(root) / "pip").is_dir()]
-if not paths:
-    import ensurepip
-    root = Path(sysconfig.get_config_var("WHEEL_PKG_DIR") or Path(ensurepip.__file__).parent / "_bundled")
-    paths = [str(path) for path in sorted(root.glob("pip-*.whl"), reverse=True)]
-sys.path.extend(paths)
-from pip._internal.configuration import get_configuration_files
-files = set()
-for sys.prefix in (active, install):
-    for sources in get_configuration_files().values():
-        files.update(sources)
-print(json.dumps(sorted(files)))
-"""
-
-
-def _pip_config_files(python: str, prefix: Path, timeout: float) -> list[Path]:
-    """Ask the selected interpreter's pip where it loads config, with site startup disabled."""
+def _pip_config_files(python: str, prefix: Path, timeout: float, checkout: Path) -> list[Path]:
+    """Ask the selected interpreter's pip where it loads config, with site startup disabled and no checkout code."""
     base = Path(shutil.which(python) or python).absolute()
     cwd = Path(__file__).resolve().parent
     env = _installer_env(cwd)
@@ -494,20 +456,14 @@ def _pip_config_files(python: str, prefix: Path, timeout: float) -> list[Path]:
     )
     try:
         result = subprocess.run(  # noqa: S603 - explicitly selected interpreter, isolated startup
-            [str(base), "-I", "-S", "-B", "-c", _PIP_CONFIG_PROBE, str(prefix)],
+            [str(base), "-I", "-S", "-B", "-c", env_plan.PIP_CONFIG_PROBE, str(prefix), str(checkout)],
             cwd=cwd, env=env, capture_output=True, encoding="utf-8", check=True, timeout=timeout,
         )  # fmt: skip
     except subprocess.TimeoutExpired as exc:
         raise _Issue("timeout", "pip configuration discovery timed out") from exc
     except (OSError, subprocess.CalledProcessError):
         raise _Issue("index-routing", "pip configuration discovery unavailable") from None
-    files = json.loads(result.stdout)
-    if not isinstance(files, list) or not all(isinstance(path, str) and Path(path).is_absolute() for path in files):
-        relative = [path for path in files if not isinstance(path, str) or not Path(path).is_absolute()]
-        raise ValueError(
-            f"pip did not return absolute configuration paths: {relative if isinstance(files, list) else files!r}"
-        )
-    return [Path(path) for path in files]
+    return env_plan.pip_config_paths(result.stdout)
 
 
 def _host_config_routing(path: Path) -> bool:
@@ -531,7 +487,7 @@ def _host_config_routing(path: Path) -> bool:
     return bool(keys - _NEUTRAL_PIP_CONFIG)
 
 
-def _host_routing(python: str, timeout: float) -> bool:
+def _host_routing(python: str, timeout: float, checkout: Path) -> bool:
     """Detect host settings before a clean installer invocation can discard them."""
     if any(map(_installer_variable_routes, os.environ)):
         return True
@@ -540,13 +496,16 @@ def _host_routing(python: str, timeout: float) -> bool:
     files = _host_config_files(prefix)
     if any(map(_host_config_routing, files)):
         return True
-    return any(map(_host_config_routing, _pip_config_files(python, prefix, deadline - time.monotonic())))
+    pip_files = _pip_config_files(python, prefix, deadline - time.monotonic(), checkout)
+    return any(map(_host_config_routing, pip_files))
 
 
 def _parse_requirement(spec: str) -> Requirement | None:
     """Validate the full installer grammar before trusting the name it declares."""
     if Requirement is None:
         raise _Issue("installer-missing", "a PEP 508 requirement parser is unavailable")
+    if env_plan.parse_requirement(spec) is None:
+        return None  # the shared grammar refuses a name followed by name characters and no operator
     try:
         return Requirement(spec)
     except InvalidRequirement:
@@ -559,7 +518,7 @@ def _direct_name(spec: str) -> str | None:
     if parsed and parsed.url:
         return _name(parsed.name)
     try:
-        filename = Path(unquote(urlsplit(spec.replace("\\", "/")).path)).name
+        filename = Path(unquote(urlsplit(spec.partition(";")[0].strip().replace("\\", "/")).path)).name
         if filename.lower().endswith(".whl"):
             return parse_wheel_filename(filename)[0]
         return parse_sdist_filename(filename)[0]
@@ -573,13 +532,14 @@ def _select(items: Iterator[object], excluded: set[str], receipt: dict) -> tuple
     sources: set[str] = set()
     routed = False
     for entry in items:
-        spec = entry.strip() if isinstance(entry, str) else ""
+        spec = entry.strip(" \t") if isinstance(entry, str) else ""
         parsed = _parse_requirement(spec) if spec else None
-        if parsed and not parsed.url and not _DIRECT.search(parsed.name):
+        archive = env_plan.is_archive_requirement(spec)
+        if parsed and not (parsed.url or archive):
             name = _name(parsed.name)
             if name not in excluded:
                 candidates[spec] = name
-        elif parsed or _DIRECT.search(spec):
+        elif parsed or archive or _DIRECT.search(spec):
             name = _direct_name(spec)
             if name:
                 sources.add(name)
@@ -599,7 +559,7 @@ def _read_declaration(repo: Path, path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _project_declarations(repo: Path) -> tuple[str, dict[str, dict], list[str]]:
+def _project_declarations(repo: Path) -> tuple[str, dict[str, dict], list[str | None]]:
     """Read and hash the same bytes used to decide project routing and requirements."""
     toml_paths = (repo / "pyproject.toml", repo / "uv.toml", repo / "uv.lock")
     digest = hashlib.sha256(os.fsencode(repo.as_posix()))
@@ -617,7 +577,7 @@ def _project_declarations(repo: Path) -> tuple[str, dict[str, dict], list[str]]:
         if path in toml_paths:
             toml[path.name] = tomllib.loads(content.decode("utf-8"))
         else:
-            requirements.append(content.decode("utf-8-sig"))
+            requirements.append(env_plan.decode_requirements(content))
     return digest.hexdigest(), toml, requirements
 
 
@@ -636,7 +596,7 @@ def _plan(repo: Path, args: argparse.Namespace, receipt: dict, deadline: float) 
     timeout = min(args.timeout, deadline - time.monotonic())
     routed = routed or lock_routed or direct_routed or _unmodeled_project_config(repo)
     if candidates and not routed:
-        routed = _host_routing(args.python, timeout)
+        routed = _host_routing(args.python, timeout, repo)
     for spec, name in candidates.items():
         if routed or name in source_names:
             receipt["skipped"].append({"requirement": spec, "cause": "index-routing"})
@@ -774,8 +734,8 @@ class _Issue(Exception):
     """Carry a bounded failure diagnostic through an operation that cannot continue."""
 
     def __init__(self, cause: str, detail: str):
-        """Store the closed cause and a short diagnostic."""
-        super().__init__(detail[-1500:])
+        """Store the closed cause and a short diagnostic with URL credentials masked before truncation."""
+        super().__init__(env_plan.redact_credentials(detail)[-1500:])
         self.cause = cause
 
 
@@ -808,7 +768,7 @@ def _install_command(uv: str | None, python: Path, specs: list[str]) -> list[str
         >>> _install_command("uv", Path("python"), ["pytest"])[-3:]
         ['--only-binary', ':all:', 'pytest']
     """
-    if any(not (req := _parse_requirement(spec)) or req.url or _DIRECT.search(req.name) for spec in specs):
+    if any(not (req := _parse_requirement(spec)) or req.url or env_plan.is_archive_requirement(spec) for spec in specs):
         raise _Issue("unsafe-spec", "installer received an invalid or direct requirement")
     if uv:
         command = [
@@ -979,7 +939,8 @@ def _provision(repo: Path, digest: str, args: argparse.Namespace, receipt: dict,
         raise ValueError("temporary environment root is inside the repository")
     base = Path(shutil.which(args.python) or args.python).absolute()
     info = base.stat()
-    identity = [digest, receipt["planned"], "--no-deps", base.resolve().as_posix(), info.st_mtime_ns]
+    interpreter = _interpreter_identity(args.python, min(args.timeout, deadline - time.monotonic()))
+    identity = [digest, receipt["planned"], "--no-deps", base.resolve().as_posix(), info.st_mtime_ns, interpreter]
     bucket = root / hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     for directory in (root, bucket):
         directory.mkdir(mode=0o700, exist_ok=True)

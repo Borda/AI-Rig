@@ -47,7 +47,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from shutil import which
 
-from resolve_commit_hooks import commit_with_hooks
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from resolve_commit_hooks import commit_with_hooks  # noqa: E402
 
 #: Matches ASCII control characters, including newlines, that must not reach a commit message.
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -617,7 +622,6 @@ def main(argv: list[str] | None = None) -> int:
     Examples:
         No doctest — subprocess-dependent; covered by pytest.
     """
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     args = list(sys.argv[1:] if argv is None else argv)
 
     # Honour only ``-h/--help`` via argparse; every other flag flows through the manual
@@ -651,4 +655,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

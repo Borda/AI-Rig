@@ -45,7 +45,7 @@ def ledger_file(tmp_path: Path) -> Path:
     path.write_text(
         json.dumps(
             {
-                "schema_version": 2,
+                "schema_version": 3,
                 "implementation_author": "author",
                 "current_snapshot": {"revision": "HEAD", "diff_digest": "a" * 64},
             }
@@ -84,6 +84,46 @@ def test_malformed_json_returns_coded_errors(
     assert result.stdout == ""
     assert json.loads(result.stderr)["status"] == "invalid"
     assert "Traceback" not in result.stderr
+
+
+def _linked_header(directory: Path, link: object) -> Path:
+    """Write a schema-3 header whose prior link names ``link`` and has no completed round."""
+    header = {
+        "schema_version": 3,
+        "implementation_author": "author",
+        "current_snapshot": {"revision": "HEAD", "diff_digest": "a" * 64},
+        "prior_ledger": link,
+        "prior_ledger_digest": "0" * 64,
+    }
+    path = directory / "loop-ledger.json"
+    path.write_text(json.dumps(header), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    "prior",
+    [pytest.param(None, id="prior-absent"), *_INVALID_JSON],
+)
+def test_unreadable_prior_link_returns_coded_errors(tmp_path: Path, prior: bytes | None) -> None:
+    """A prior link that cannot be read stays inside the invalid-input exit contract, as an unreadable round log does.
+
+    The link is a supported header key of schema 3, so the refusal must come from reading the prior ledger, never from
+    the schema being unknown.
+    """
+    run = tmp_path / "run"
+    run.mkdir()
+    if prior is not None:
+        (tmp_path / "prior").mkdir()
+        (tmp_path / "prior" / "loop-ledger.json").write_bytes(prior)
+    path = _linked_header(run, "../prior/loop-ledger.json")
+
+    result = _cli(path)
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert json.loads(result.stderr)["status"] == "invalid"
+    assert "Traceback" not in result.stderr
+    assert "unsupported-schema-version" not in result.stderr
 
 
 @pytest.mark.parametrize("payload", _INVALID_JSON)
@@ -151,17 +191,38 @@ def test_historical_clean_ledger_cannot_pass_current_acceptance(
 
 
 def test_round_append_write_failure_returns_error(
-    loop_module: ModuleType, ledger_file: Path, round_record: dict[str, object]
+    loop_module: ModuleType, ledger_file: Path, round_record: dict[str, object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Report a failed round-log write and retain the staged record."""
+    """Report a failed round-log write and retain the staged record.
+
+    The write itself is refused at the append boundary; a round log that exists but is not a regular file is already
+    refused when the ledger is read, before any write is attempted.
+    """
     staged = ledger_file.with_name("loop-rounds.jsonl.rec")
     staged.write_text(json.dumps(round_record), encoding="utf-8")
-    ledger_file.with_name("loop-rounds.jsonl").mkdir()
+
+    def refuse_write(log: Path, record: dict[str, object], *, max_bytes: int | None = None) -> None:
+        """Fail the append the way a read-only or full file system does."""
+        raise PermissionError(13, "round log not writable", str(log))
+
+    monkeypatch.setattr(loop_module, "_append_line", refuse_write)
 
     errors = loop_module.append_round(ledger_file)
 
     assert errors[0].startswith("append-round-write-failed:")
     assert staged.is_file()
+
+
+def test_round_log_that_is_a_directory_is_refused_on_read(
+    loop_module: ModuleType, ledger_file: Path, round_record: dict[str, object]
+) -> None:
+    """A round log path that is a directory is refused when read, never taken as a ledger without rounds."""
+    ledger_file.with_name("loop-rounds.jsonl.rec").write_text(json.dumps(round_record), encoding="utf-8")
+    ledger_file.with_name("loop-rounds.jsonl").mkdir()
+
+    errors = loop_module.append_round(ledger_file)
+
+    assert errors[0].startswith("ledger-read-failed:")
 
 
 def test_round_append_unlink_failure_keeps_success_and_warns(

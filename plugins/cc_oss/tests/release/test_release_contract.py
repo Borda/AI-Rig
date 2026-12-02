@@ -16,6 +16,7 @@ _RECORD = {
 }
 #: Helper arguments the gather block must pass, then the name of the resumable offset file it hands over.
 _EXPECTED_ARGV = [
+    "-I",
     "plug/bin/gh_batch_query.py",
     "commit-prs",
     "--range",
@@ -93,7 +94,7 @@ def _recorded_call(calls: Path) -> tuple[list[str], str]:
     The exclusion file is reduced to its name like the offset file: both live below the per-test temporary directory.
     """
     argv = calls.read_text(encoding="utf-8").split()
-    argv[0] = Path(argv[0]).relative_to(calls.parent).as_posix()
+    argv[1] = Path(argv[1]).relative_to(calls.parent).as_posix()
     flag_at = argv.index("--exclude-file")
     argv[flag_at + 1] = Path(argv[flag_at + 1]).name
     return argv[:-1], Path(argv[-1]).name

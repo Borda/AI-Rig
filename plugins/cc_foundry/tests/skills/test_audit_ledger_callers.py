@@ -21,7 +21,7 @@ def _append_command(relative: str) -> str:
         token.replace('\\"', '"')
         for line in lines
         for token in line.split("`")
-        if token.startswith("python ") and "append_ledger.py" in token
+        if token.startswith("python -I ") and "append_ledger.py" in token
     )
     return next(commands)
 
@@ -38,7 +38,7 @@ def test_audit_mode_append_authorizes_only_its_run(tmp_path: Path, relative: str
     run_dir.mkdir(parents=True)
     command = _append_command(relative).replace("<RUN_DIR>", str(run_dir))
     arguments = shlex.split(command)
-    ledger = Path(arguments[2])
+    ledger = Path(arguments[3])
     staged = Path(str(ledger) + ".rec")
     staged.write_text(record, encoding="utf-8")
     result = subprocess.run(
@@ -51,7 +51,7 @@ def test_audit_mode_append_authorizes_only_its_run(tmp_path: Path, relative: str
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert arguments[3:] == ["--run-root", str(run_dir)]
+    assert arguments[4:] == ["--run-root", str(run_dir)]
     assert ledger.read_text(encoding="utf-8") == record
     assert not staged.exists()
 
@@ -80,7 +80,7 @@ def test_error_history_append_names_its_run_and_history_root(tmp_path: Path) -> 
     assert result.returncode == 0, result.stderr
     assert (history / "audit-errors.jsonl").read_text(encoding="utf-8") == record
     assert staged.read_text(encoding="utf-8") == record
-    assert shlex.split(command)[3:] == [
+    assert shlex.split(command)[4:] == [
         "--run-root",
         str(run_dir),
         "--history-root",

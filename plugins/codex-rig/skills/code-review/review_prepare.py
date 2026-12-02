@@ -23,6 +23,8 @@ Local path reviews declare ``--scope-path``; otherwise the complete local patch 
 For PR task preparation and replacement, pass the parent-retained original checkout receipt digest with
 ``--checkout-sha256 SHA256`` for static review of verified PR source. For protected intervals, pass the active snapshot
 and parent-retained digest with ``--pr-integrity SNAPSHOT SHA256``.
+For eligible static parent fallback, use ``prepare-parent-fallback --from-run RUN --out ALLOCATION
+--checkout-sha256 SHA256`` to verify and retain the collector evidence before promoting the new allocation.
 Committed reviews also require immutable ``--expected-head`` and
 ``--expected-diff-base`` object IDs. Preparation binds
 actual selected bytes and diff to the collected local/PR source or exact committed comparison. Dispatch every generated
@@ -96,6 +98,7 @@ import collect_pr  # noqa: E402
 import contributor_run_integrity  # noqa: E402
 import review_execution_validation  # noqa: E402
 import review_worktree_replay  # noqa: E402
+from create_run import same_pr_url  # noqa: E402
 from parallel_execution import _SECRET_PATTERNS, _runtime_parent_rows, review_fixture_discovery  # noqa: E402
 from review_worktree_cleanup import (  # noqa: E402
     filesystem_content_digest,
@@ -2295,6 +2298,70 @@ def _require_pr_dispatch_integrity(
         raise ValueError("review-pr-dispatch-integrity-surface-mismatch")
 
 
+def prepare_parent_fallback(source: Path, out: Path, checkout_digest: str) -> dict[str, Any]:
+    """Transfer verified static PR collection into a separate allocation for fresh parent inspection."""
+    if source.is_symlink() or out.is_symlink():
+        raise ValueError("review-parent-fallback-directory-invalid")
+    source, out = source.resolve(strict=True), out.resolve(strict=True)
+    if source == out or source in out.parents or out in source.parents:
+        raise ValueError("review-parent-fallback-directory-invalid")
+    entry_path = out / "review-entry.json"
+    if not entry_path.is_file() or entry_path.is_symlink():
+        raise ValueError("review-parent-fallback-allocation-invalid")
+    entry = validator._load_json(entry_path)
+    validator._require_pr_artifacts(source, {"schema_version": 3})
+    collector_names = set(collect_pr.COLLECTOR_EVIDENCE_ARTIFACTS)
+    files = {}
+    for name in collect_pr.COLLECTOR_EVIDENCE_ARTIFACTS:
+        retained, target = source / name, out / name
+        if retained.is_symlink() or target.is_symlink():
+            raise ValueError(f"review-parent-fallback-artifact-invalid:{name}")
+        if retained.exists():
+            if not retained.is_file() or (target.exists() and not target.is_file()):
+                raise ValueError(f"review-parent-fallback-artifact-invalid:{name}")
+            files[target] = retained.read_bytes()
+        elif target.exists():
+            raise ValueError(f"review-frozen-artifact-conflict:{name}")
+    for name in ("files.txt", "checkout-state.json", "source-worktree-context.json"):
+        if out / name not in files:
+            raise ValueError(f"missing-pr-artifact:{name}")
+    pr = json.loads(files[out / "pr.json"])
+    if (
+        entry.get("schema_version") != 1
+        or entry.get("allocated_as") != out.name
+        or not same_pr_url(entry.get("pr_url"), pr.get("url"))
+        or set(out.iterdir()) - files.keys() - {entry_path}
+    ):
+        raise ValueError("review-parent-fallback-allocation-invalid")
+    _require_pr_dispatch_integrity(source, None, checkout_digest)
+    receipt = files[out / "local-checkout.json"]
+    if hashlib.sha256(receipt).hexdigest() != checkout_digest:
+        raise ValueError("review-pr-dispatch-checkout-receipt-invalid")
+    checkout = json.loads(receipt)
+    routing = json.loads(files[out / "pr-routing.json"])
+    if (
+        not same_pr_url(checkout.get("pr_url"), pr.get("url"))
+        or not same_pr_url(checkout.get("pr_url"), routing.get("pr_url"))
+        or pr.get("number") != checkout.get("pr_number")
+        or routing.get("pr_number") != checkout.get("pr_number")
+        or pr.get("headRefOid") != checkout.get("expected_head")
+        or routing.get("head_oid") != checkout.get("expected_head")
+        or pr.get("baseRefOid") != checkout.get("diff_base_oid")
+        or routing.get("base_oid") != checkout.get("diff_base_oid")
+        or checkout.get("checkout_mode") != "review"
+        or checkout.get("checkout_method") != "git-detached-review-worktree"
+    ):
+        raise ValueError("review-parent-fallback-source-identity-mismatch")
+    paths = sorted(review_routing.read_review_paths(source, "files.txt"))
+    _source_snapshot(source, Path(checkout["worktree"]), None, paths, None, None)
+    if {path.name for path in source.iterdir()} & collector_names != {path.name for path in files} or any(
+        (source / path.name).read_bytes() != content for path, content in files.items()
+    ):
+        raise ValueError("review-parent-fallback-source-changed")
+    _freeze(files)
+    return {"status": "source-collected", "files": len(files)}
+
+
 def main() -> int:
     """Prepare or assemble one review wave with concise machine-readable output."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -2337,6 +2404,10 @@ def main() -> int:
         batch_parser.add_argument(
             "--codex-home", type=Path, default=Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
         )
+    fallback_parser = commands.add_parser("prepare-parent-fallback", help="Retain verified static PR collection.")
+    fallback_parser.add_argument("--from-run", required=True, type=Path)
+    fallback_parser.add_argument("--out", required=True, type=Path)
+    fallback_parser.add_argument("--checkout-sha256", required=True)
     recovery_parser = commands.add_parser("recover-native-provenance")
     direct_retry_parser = commands.add_parser("prepare-direct-retry")
     direct_retry_parser.add_argument("--out", required=True, type=Path)
@@ -2435,6 +2506,8 @@ def main() -> int:
             )
         elif args.command == "assemble":
             print(json.dumps(assemble(args.out, args.codex_home, args.challenge_only)))
+        elif args.command == "prepare-parent-fallback":
+            print(json.dumps(prepare_parent_fallback(args.from_run, args.out, args.checkout_sha256)))
         elif args.command == "prepare-repair":
             print(json.dumps(prepare_repair(args.out, args.codex_home, args.role, args.kind)))
         elif args.command == "prepare-direct-retry":

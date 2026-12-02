@@ -45,7 +45,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from get_plugin_install_path import resolve_install_path
+# Isolated Python omits the script directory; resolve the sibling shipped with this CLI.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from get_plugin_install_path import resolve_install_path  # noqa: E402
 
 TOOL_LABEL = "codemap-py"  # binary name, warn prefix, and plugin name — all one label
 #: Fallback basename prefix of the index-currency sentinel when the caller passes no --currency-prefix.

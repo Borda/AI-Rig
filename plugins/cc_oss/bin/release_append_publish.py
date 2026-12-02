@@ -31,7 +31,12 @@ import tempfile
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 
-from release_append_marker import refuse_legacy, state_relative, unique_root_commit
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from release_append_marker import refuse_legacy, state_relative, unique_root_commit  # noqa: E402
 
 #: Release artifact files, in order, that are published together with the changelog.
 ARTIFACTS = ("DRAFT.md", "SUMMARY.md", "MIGRATION.md")
@@ -822,4 +827,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     raise SystemExit(main())

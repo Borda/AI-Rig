@@ -1,7 +1,7 @@
 {
   "skills/fortify/SKILL.md": [
     "allowed-tools: Read, Write, Bash, Agent, TaskCreate, TaskUpdate, AskUserQuestion",
-    "python \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
+    "python -I \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
     "cold resolve; every later site",
     "*[!0-9]*) echo \"\u26a0 --max-ablations $VALUE_MAX_ABLATIONS leaves no components to ablate beyond the",
     "*) [ \"$VALUE_MAX_ABLATIONS\" -le 1 ] && echo \"\u26a0 --max-ablations $VALUE_MAX_ABLATIONS leaves no",
@@ -45,7 +45,7 @@
   "skills/judge/SKILL.md": [
     "allowed-tools: Read, Write, Bash, Glob, Agent, Skill, TaskCreate, TaskUpdate, AskUserQuestion",
     "- Clear at J1 start (stale prior run) and at end of J6 after terminal summary printed.",
-    "python \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
+    "python -I \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
     "cold resolve; every later site",
     "echo \"$RUN_DIR\" > \"${TMPDIR:-/tmp}/judge-run-dir-${CSID}\"  # persist for J3 block (Check 41)",
     "**Spawn note**: follow `agent-resolution.md` \u00a7Agent waits \u2014 no polling for every J3 spawn",
@@ -95,7 +95,7 @@
   ],
   "skills/plan/SKILL.md": [
     "allowed-tools: Read, Write, Edit, Bash, Grep, Glob, Agent, TaskCreate, TaskUpdate, AskUserQuestion",
-    "python \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
+    "python -I \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
     "cold resolve; every later site",
     "_STRIPPED=$(echo \"$CLEAN_ARGS\" | sed -E 's/^\"(.*)\"$/\\1/; s/^'\\''(.*)'\\''$/\\1/')  # timeout: 5000",
     "NONFLAG_TOKEN_COUNT=$(echo \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | wc -l | tr",
@@ -116,7 +116,7 @@
   ],
   "skills/retro/SKILL.md": [
     "allowed-tools: Read, Write, Bash, Glob, Agent, TaskCreate, TaskUpdate, AskUserQuestion",
-    "python \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
+    "python -I \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
     "cold resolve; every later site",
     "- `experiments.jsonl`: full iteration history \u2014 validate each line parses as JSON. If last line",
     "RUN_ID_ARG=$(echo \"$CLEAN_ARGS\" | awk '{for (i=1; i<=NF; i++) if ($i !~ /^--/) { print $i; exit }}')",
@@ -126,7 +126,7 @@
     "echo \"$RUN_ID\" > \"${TMPDIR:-/tmp}/retro-run-id-resolved-${CSID}\"",
     "mkdir -p \"$RUN_DIR/scripts\"  # timeout: 3000",
     "echo \"$RUN_DIR\" > \"${TMPDIR:-/tmp}/retro-run-dir-${CSID}\"  # T3 + fallback path reload from temp",
-    "METRIC_DIRECTION=$(python \"$PLUGIN_ROOT/bin/read_state_field.py\"",
+    "METRIC_DIRECTION=$(python -I \"$PLUGIN_ROOT/bin/read_state_field.py\"",
     "echo \"$RETRO_RESULT\" > \"${TMPDIR:-/tmp}/retro-result-${CSID}\"",
     "[ \"$RETRO_EXIT\" -eq 2 ] && { echo \"retro: Input error (exit 2) \u2014 run-id '$RUN_ID' missing,",
     "**Contract** \u2014 script reads JSONL, extracts metric values for ALL iterations with `status ==",
@@ -134,7 +134,7 @@
     "Write the combined results (parsed JSON plus computed `r`) to `$RUN_DIR/stats-results.json` via",
     "**Scale check** (after loading baseline_metric in T1): if `baseline_metric > 100 * threshold`,",
     "The bundled scanner writes `$RUN_DIR/dead-iters.json` and `$RUN_DIR/suspicious-jumps.json` together",
-    "python \"$PLUGIN_ROOT/bin/retro_scan.py\" --jsonl \"$RETRO_JSONL\" --out-dir \"$RUN_DIR\"",
+    "python -I \"$PLUGIN_ROOT/bin/retro_scan.py\" --jsonl \"$RETRO_JSONL\" --out-dir \"$RUN_DIR\"",
     "Use `$RUN_DIR/suspicious-jumps.json` from the T3 scanner.",
     "Pre-compute all file paths before spawning; substitute actual computed values for every",
     "- File `$RUN_DIR/retrospective.md` exists and has content \u2192 success",
@@ -146,7 +146,7 @@
   "skills/run/SKILL.md": [
     "allowed-tools: Read, Write, Edit, Bash, Grep, Glob, Agent, TaskCreate, TaskUpdate, AskUserQuestion",
     "- no keyword match \u2192 `perf` (default fallback) \u2014 rationale: perf-optimizer profiles before changing",
-    "python \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
+    "python -I \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
     "cold resolve; every later site",
     "echo \"$CLAUDE_SKILL_DIR\" > \"${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}\"",
     "**`--hypothesis <path>` parsing**: if `--hypothesis` in args, extract path token following it.",
@@ -188,7 +188,7 @@
   ],
   "skills/sweep/SKILL.md": [
     "allowed-tools: Read, Write, Edit, Bash, Grep, Glob, Agent, Skill, TaskCreate, TaskUpdate,",
-    "python \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
+    "python -I \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
     "cold resolve; every later site",
     "On (a): proceed to flag extraction below. On (b): print follow-up hint and stop. Check AFTER",
     "**Mandatory P-P1 codebase scan** \u2014 sweep MUST execute P-P1 to derive `metric_cmd` and `guard_cmd`",
@@ -210,7 +210,7 @@
   ],
   "skills/topic/SKILL.md": [
     "allowed-tools: Read, Write, Bash, Grep, Glob, Agent, WebSearch, WebFetch, TaskCreate, TaskUpdate,",
-    "python \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
+    "python -I \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
     "cold resolve; every later site",
     "**Task hygiene** \u2014 follow CLAUDE.md \u00a7Task Management",
     "- Always create **\"Print report header\"** as its own task (all paths \u2014 single-agent Step 3,",
@@ -250,7 +250,7 @@
   "skills/verify/SKILL.md": [
     "allowed-tools: Read, Write, Bash, Grep, Glob, Agent, WebFetch, TaskCreate, TaskUpdate,",
     "**Pay for the paper once**: whatever the source above, write resolved paper content to",
-    "python \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
+    "python -I \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit",
     "cold resolve; every later site",
     "# codemap: writes true/false to research-verify-codemap-enabled-${CSID}; strict --codemap",
     "echo \"$RUN_DIR\" > \"${TMPDIR:-/tmp}/verify-${_VTAG}-run-dir-${CSID}\"",

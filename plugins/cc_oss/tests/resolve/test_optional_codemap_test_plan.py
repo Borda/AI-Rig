@@ -24,7 +24,7 @@ BASH = shutil.which("bash")
 
 _TEST_IMPACT = '{"test_files": ["tests/test_leaf.py"], "index": {"query_complete": true}}'
 _CONSUMER_COMMAND = re.compile(
-    r'(?:IFS= read -r CODEMAP_ENABLED < .*?; export CODEMAP_ENABLED;|CODEMAP_ENABLED=\$\(cat .*?\)) python "[^"\n]+/resolve_test_plan.py" targeted'
+    r'(?:IFS= read -r CODEMAP_ENABLED < .*?; export CODEMAP_ENABLED;|CODEMAP_ENABLED=\$\(cat .*?\)) python -I "[^"\n]+/resolve_test_plan.py" targeted'
 )
 
 

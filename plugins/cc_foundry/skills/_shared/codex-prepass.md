@@ -7,7 +7,7 @@ When the caller selects Codex pre-pass, check bridge availability and the diff:
 _CB="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/bin/check_bridge.py}"
 [ -n "$_CB" ] || _CB=$(ls plugins/cc_*/bin/check_bridge.py 2>/dev/null | head -1)
 # -f guard: an empty path would make python run a __main__.py in the cwd instead of failing
-[ -f "$_CB" ] && CODEX_STATUS=$(python "$_CB" --status 2>/dev/null) || CODEX_STATUS="absent"
+[ -f "$_CB" ] && CODEX_STATUS=$(python -I "$_CB" --status 2>/dev/null) || CODEX_STATUS="absent"
 CODEX_AVAILABLE=false
 if [ "$CODEX_STATUS" = "available" ]; then
     CODEX_AVAILABLE=true

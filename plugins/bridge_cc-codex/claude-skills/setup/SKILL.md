@@ -27,7 +27,7 @@ Configure, authenticate, repair, and verify the bridge with separate operator ap
 For one resolved target, invoke:
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/bin/bridge_setup.py" --current-host claude --workspace "<launch-workspace>" --action "<action>" --target "<target>" --scope "<scope>" --live "<live>"
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/bridge_setup.py" --current-host claude --workspace "<launch-workspace>" --action "<action>" --target "<target>" --scope "<scope>" --live "<live>"
 ```
 
 Deterministic planner performs credential-free inspection, returns setup result JSON defined by `schemas/setup-result.schema.json`.

@@ -271,7 +271,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.mode == "write":
         return _write(args)
     # Bash compares the printed word exactly; Windows text mode would end it with a carriage return.
-    sys.stdout.reconfigure(newline="\n")  # type: ignore[union-attr]
     scan = _load(args.scan)
     if args.mode == "check-scan":
         print(decide_scan(scan, args.head))
@@ -285,4 +284,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

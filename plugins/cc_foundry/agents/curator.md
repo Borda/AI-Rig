@@ -95,7 +95,7 @@ Use after editing any agent or skill file. Reviews whether roles still distinct 
 
 When **editing or creating** any agent/skill file that contains or will contain fenced code blocks:
 
-1. Run `PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT; python "$PLUGIN_ROOT/bin/load_shared_doc.py" foundry skills/_shared bin-authoring-guide.md` via the Bash tool
+1. Run `PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT; python -I "$PLUGIN_ROOT/bin/load_shared_doc.py" foundry skills/_shared bin-authoring-guide.md` via the Bash tool
 2. Apply extraction gate to any inline code block being added or already present:
    - G1 (Size) > 100 tokens · G2 no LLM-decision branch · G3 has independent computational identity
    - Score positives: testable +2 · reuse +2 · token drain +2 · lintable +1 · run-frequency +1 · standalone-debuggable +1

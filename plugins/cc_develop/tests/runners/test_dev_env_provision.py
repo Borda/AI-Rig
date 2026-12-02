@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import site
 import subprocess
 import sys
 import zipfile
@@ -441,6 +442,61 @@ def test_unmodeled_installer_files_route_all_names(project, capsys, filename):
     assert receipt["skipped"] == [{"requirement": "pytest", "cause": "index-routing"}]
 
 
+@pytest.mark.parametrize("filename", ["Makefile", "makefile", "GNUmakefile", "noxfile.py"])
+def test_root_installer_entrypoint_routes_requirements(project, capsys, filename):
+    """Block default-index plans when a root build or test entry point specifies installer routing."""
+    script = (
+        'def install(session):\n    session.install("--index-url", "https://index.invalid/simple", "demo")\n'
+        if filename == "noxfile.py"
+        else "install:\n\tpip install --index-url https://index.invalid/simple demo\n"
+    )
+    (project / filename).write_text(script, encoding="utf-8")
+    (project / "requirements.txt").write_text("demo\n", encoding="utf-8")
+
+    assert provision.main(["--repo", str(project), "--plan-only"]) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt["planned"] == []
+    assert receipt["skipped"] == [{"requirement": "demo", "cause": "index-routing"}]
+
+
+@pytest.mark.parametrize(
+    "call", ['session.install("-i", mirror, "demo")', 'session.run("uv", "pip", "install", "--index", mirror, "demo")']
+)
+def test_root_nox_literal_installer_options_route_requirements(project, capsys, call):
+    """Keep Python installer argument boundaries, including literal flags with a variable value."""
+    (project / "noxfile.py").write_text(f"def tests(session):\n    {call}\n", encoding="utf-8")
+    (project / "requirements.txt").write_text("demo\n", encoding="utf-8")
+
+    assert provision.main(["--repo", str(project), "--plan-only"]) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt["planned"] == []
+    assert receipt["skipped"] == [{"requirement": "demo", "cause": "index-routing"}]
+
+
+@pytest.mark.parametrize(
+    ("declaration", "skip"),
+    [
+        pytest.param("demo --frobnicate", "unmodeled requirements input", id="unknown-option"),
+        pytest.param(
+            "demo --index-url https://index.invalid/simple", "unmodeled requirements input", id="routing-option"
+        ),
+        pytest.param("demo.txz ; os_name == 'nt'", "direct requirement", id="archive-with-marker"),
+    ],
+)
+def test_ambiguous_requirements_refuse_default_index(project, capsys, declaration, skip):
+    """Keep the undecidable declaration and other names off the default index with explicit reasons."""
+    (project / "requirements.txt").write_text(f"{declaration}\nother\n", encoding="utf-8")
+
+    assert provision.main(["--repo", str(project), "--plan-only"]) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    cause = "direct-reference" if skip == "direct requirement" else "index-routing"
+    assert receipt["planned"] == []
+    assert receipt["skipped"] == [
+        {"requirement": skip, "cause": cause},
+        {"requirement": "other", "cause": "index-routing"},
+    ]
+
+
 @pytest.mark.parametrize(
     "variable",
     [
@@ -609,6 +665,55 @@ def test_installer_failure_is_closed_data(project, monkeypatch, output, cause):
     with pytest.raises(provision._Issue) as raised:
         provision._run(["installer"], project, 1)
     assert raised.value.cause == cause
+
+
+def test_installer_failure_receipt_redacts_before_truncating(project, monkeypatch):
+    """Keep long installer URLs from leaking userinfo when a bounded diagnostic is stored."""
+    output = f"Failed to fetch https://{'x' * 1600}:token@proxy.invalid/simple?token=other"
+    failure = subprocess.CompletedProcess([], 1, "", output)
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: failure)
+    receipt = {"planned": ["demo"], "failed": []}
+
+    assert not provision._install(lambda argv: provision._run(argv, project, 1), "uv", Path(sys.executable), receipt)
+    assert receipt["failed"] == [
+        {
+            "requirements": ["demo"],
+            "cause": "network",
+            "detail": "Failed to fetch https://***@proxy.invalid/simple?token=***",
+        }
+    ]
+
+
+def test_pip_probe_refuses_project_site_packages(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the real probe's named failure behind Develop's generic routing diagnostic."""
+    prefix = project / "active"
+    package = Path(site.getsitepackages([str(prefix)])[0]) / "pip"
+    (package / "_internal").mkdir(parents=True)
+    (package / "__init__.py").touch()
+    (package / "_internal" / "__init__.py").touch()
+    (package / "_internal" / "configuration.py").write_text(
+        "def get_configuration_files(): return {}\n", encoding="utf-8"
+    )
+    run = subprocess.run
+    failures: list[subprocess.CalledProcessError] = []
+
+    def observe(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        """Record the real probe failure before the consumer translates it."""
+        try:
+            return run(argv, **kwargs)
+        except subprocess.CalledProcessError as error:
+            if provision.env_plan.PIP_CONFIG_PROBE in argv:
+                failures.append(error)
+            raise
+
+    monkeypatch.setattr(subprocess, "run", observe)
+    with pytest.raises(provision._Issue, match="pip configuration discovery unavailable") as raised:
+        provision._pip_config_files(sys.executable, prefix, 30, project)
+
+    assert raised.value.cause == "index-routing"
+    assert len(failures) == 1
+    assert failures[0].returncode != 0
+    assert "pip configuration discovery would load code from the reviewed tree" in failures[0].stderr
 
 
 def test_no_toml_reader_is_unavailable(project, monkeypatch, capsys):
@@ -944,6 +1049,7 @@ def test_installer_refuses_invalid_requirement_grammar(spec):
         pytest.param("-ihttps://user:secret@index.invalid/simple", "--index-url", id="short-attached"),
         pytest.param('--pre "--find-links" https://user:secret@index.invalid/wheels', "--find-links", id="quoted"),
         pytest.param("-r https://user:secret@index.invalid/requirements.txt", "--requirement", id="include"),
+        pytest.param("--build-constraint bounds.txt", "requirements option", id="unsupported-build-constraint"),
         pytest.param("--future-option=https://user:secret@index.invalid", "requirements option", id="unknown-option"),
         pytest.param(
             "--index-url https://user:secret@index.invalid/${TOKEN}",
@@ -981,3 +1087,65 @@ def test_marker_excluded_name_leaves_unseeded_environment_ready(project, capsys,
     args = provision._args([])
     assert provision._inspect(lambda argv: provision._run(argv, bucket, 10), python, args, receipt)
     assert receipt["failed"] == []
+
+
+def test_planned_name_is_declared_name(project, capsys):
+    """A string where a list of dependencies belongs is never split into one planned name per character."""
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "local"\ndependencies = "requests"\n[project.optional-dependencies]\nextra = "pytest"\n',
+        encoding="utf-8",
+    )
+
+    assert provision.main(["--repo", str(project), "--plan-only"]) == 0
+    receipt = json.loads(capsys.readouterr().out)
+
+    assert receipt["planned"] == []
+    assert {item["requirement"] for item in receipt["skipped"]} == {"invalid requirement"}
+
+
+def test_cached_environment_matches_selected_interpreter(project, installer, monkeypatch, capsys):
+    """A launcher that now runs another interpreter gets its own environment, never the one built for the old one."""
+    (project / "requirements.txt").write_text("pytest>=8\n", encoding="utf-8")
+    identities = iter(
+        [["3.12.1", "/opt/a/bin/python3.12", 1, 2, 3, 4], ["3.13.0", "/opt/b/bin/python3.13", 5, 6, 7, 8]]
+    )
+    monkeypatch.setattr(provision, "_interpreter_identity", lambda python, timeout: next(identities), raising=False)
+
+    assert provision.main(["--repo", str(project)]) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert provision.main(["--repo", str(project)]) == 0
+    second = json.loads(capsys.readouterr().out)
+
+    assert second["env_python"] != first["env_python"]
+    assert second["reused"] is False
+
+
+@pytest.mark.parametrize(
+    ("content", "planned"),
+    [
+        pytest.param(b"\xef\xbb\xbfpytest\n", ["pytest"], id="byte-order-mark"),
+        pytest.param(b"pytest\n\xff\n", [], id="not-utf8"),
+        pytest.param(b"# -*- coding: latin-1 -*-\npytest\n", [], id="declared-latin1"),
+        pytest.param(b"pytest\x00\n", [], id="nul"),
+    ],
+)
+def test_requirements_file_decoded_as_pip_decodes_it(project, capsys, content, planned):
+    """A byte-order mark is stripped as pip strips it; an encoding pip would choose by host or version is refused."""
+    (project / "requirements.txt").write_bytes(content)
+
+    assert provision.main(["--repo", str(project), "--plan-only"]) == 0
+    receipt = json.loads(capsys.readouterr().out)
+
+    assert receipt["planned"] == planned
+    if not planned:
+        assert {"requirement": "unmodeled requirements input", "cause": "index-routing"} in receipt["skipped"]
+
+
+def test_requirements_utf8_bom_wins_over_encoding_cookie(project, capsys):
+    """Plan a requirement from BOM-prefixed UTF-8 despite a contradictory cookie."""
+    (project / "requirements.txt").write_bytes(b"\xef\xbb\xbf# coding: latin-1\npytest==8.0\n")
+
+    assert provision.main(["--repo", str(project), "--plan-only"]) == 0
+    receipt = json.loads(capsys.readouterr().out)
+
+    assert receipt["planned"] == ["pytest==8.0"]

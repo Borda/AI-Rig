@@ -80,8 +80,13 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-import run_pytest_short  # sibling bin/ script; its allowlist and path fence also guard plan mode
-from dev_run_dir import read_sentinel  # sibling bin/ script; session-scoped sentinel reads
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+import run_pytest_short  # noqa: E402  # sibling bin/ script; its allowlist and path fence also guard plan mode
+from dev_run_dir import read_sentinel  # noqa: E402  # sibling bin/ script; session-scoped sentinel reads
 
 #: Loop skills whose ``dev-<skill>-dev-dir`` sentinel names the run directory ``--skill`` records into.
 SKILLS = ("feature", "fix", "refactor")
@@ -550,8 +555,6 @@ def _select_plan(args: argparse.Namespace, repo: Path, codemap_enabled: bool) ->
 def main(argv: list[str] | None = None) -> int:
     """Check completed evidence or print and optionally execute the targeted plan."""
     args = _parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     if args.env is not None and (not args.run or args.check_record):
         return _error("--env requires a selector --run")
     if args.check_record:
@@ -618,4 +621,7 @@ def _verify_retry_targets(tests: list[str], record_dir: Path | None, fixed: str 
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     sys.exit(main())

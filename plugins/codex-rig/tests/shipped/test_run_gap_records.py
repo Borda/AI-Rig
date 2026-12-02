@@ -9,6 +9,7 @@ returned summary instead of raising, so the delivered result is never affected.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from types import ModuleType
@@ -26,6 +27,15 @@ OTHER_HEAD = "b" * 40
 PROCESS_GAP = "(-0.03) Parent-only review has no independent specialist assessments."
 CUDA_GAP = "(-0.02) CUDA kernels were not exercised: this host has no NVIDIA GPU."
 HOST_FACT = "(-0.00) One macOS host ran every check."
+_PCI_PROBE = {
+    "resource_class": "cuda",
+    "requested_count": 1,
+    "found_count": 0,
+    "probe_kind": "pci-listing",
+    "cause_class": "physical-absence",
+}
+
+
 #: Per-command author identity, so a runner without a global Git identity can commit; global config stays untouched.
 GIT_IDENTITY = (
     "-c",
@@ -55,15 +65,20 @@ def _pr_run(
     *,
     head: str = HEAD,
     gaps: list[str] | None = None,
+    inventory: bool = False,
     gates: dict[str, Any] | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> Path:
     """Write a promoted PR review run for ``octo/demo`` pull request 7 under the checkout's artifact root."""
     run = checkout / ".reports" / "codex" / "code-review" / "pr-7" / run_name
     _write_json(run / "pr-routing.json", {"base_repo": "octo/demo", "pr_number": 7, "head_oid": head})
+    lines = [PROCESS_GAP, CUDA_GAP, HOST_FACT] if gaps is None else gaps
+    inventory_lines = lines if inventory else [CUDA_GAP] if gaps is None else []
     result_metadata = {
-        "confidence_gaps": [PROCESS_GAP, CUDA_GAP, HOST_FACT] if gaps is None else gaps,
-        "confidence_gap_closures": [],
+        "confidence_gaps": lines,
+        "confidence_gap_closures": [
+            {"gap": line, "status": "unresolved", "absence": _PCI_PROBE} for line in inventory_lines
+        ],
         "execution_mode": "parallel",
         "fanout_substituted": False,
         "reviewer_assessments": [{"role": "Main reviewer"}],
@@ -164,7 +179,7 @@ def test_unknown_execution_mode_records_nothing(records: ModuleType, tmp_path: P
             ("environment-provisionable", None),
             id="build-not-provisioned",
         ),
-        pytest.param("No NVIDIA GPU installed on this runner.", ("hardware-absent", "cuda"), id="gpu-not-installed"),
+        pytest.param("No NVIDIA GPU installed on this runner.", ("process", None), id="gpu-not-installed"),
         pytest.param("CUDA toolkit not installed.", ("environment-provisionable", None), id="toolkit"),
         pytest.param("No CUDA 12 toolkit was installed.", ("process", None), id="versioned-toolkit"),
         pytest.param("torch wheel built without CUDA", ("environment-provisionable", None), id="wheel-build"),
@@ -177,7 +192,7 @@ def test_unknown_execution_mode_records_nothing(records: ModuleType, tmp_path: P
         pytest.param("No hardware regression on the CUDA path.", ("process", None), id="regression"),
         pytest.param(
             "No GPU. Consider the CUDA runtime separately.",
-            ("hardware-absent", "multi-gpu"),
+            ("process", None),
             id="independent-generic-device-absence",
         ),
         pytest.param("cuda-absent: CUDA tests skipped on this host.", ("process", None), id="label-without-absence"),
@@ -202,9 +217,7 @@ def test_gap_line_classification(records: ModuleType, line: str, expected: tuple
     [
         "0 NVIDIA GPUs on this runner.",
         "CUDA tests skipped: zero GPUs.",
-        "Not one NVIDIA GPU is provisioned.",
         "Not one of the NVIDIA GPUs is attached.",
-        "0 NVIDIA GPUs in CI.",
         "Not any NVIDIA GPUs on this VM.",
         "0 GPUs and the CUDA tests were skipped.",
         "Not any NVIDIA GPUs are attached.",
@@ -212,19 +225,19 @@ def test_gap_line_classification(records: ModuleType, line: str, expected: tuple
         "NVIDIA GPUs: 0.",
     ],
 )
-def test_absent_device_quantity_keeps_deduction(records: ModuleType, line: str) -> None:
-    """A zero quantity modifies the device and retains the confidence deduction."""
+def test_prose_quantity_keeps_unproven_deduction(records: ModuleType, line: str) -> None:
+    """A numeric claim in prose retains its deduction without establishing absence."""
     drafts, omitted = records.confidence_gap_drafts({"confidence_gaps": [f"(-0.03) {line}"]})
 
     assert omitted == []
-    assert [(draft.id, draft.deduction) for draft in drafts] == [("cuda-absent", 0.03)]
+    assert [(draft.gap_class, draft.hardware_class, draft.deduction) for draft in drafts] == [("process", None, 0.03)]
 
 
 def test_generic_zero_gpu_inventory_limits_multi_gpu_capacity(records: ModuleType) -> None:
-    """An explicitly empty GPU inventory proves insufficient capacity without identifying a vendor."""
+    """An empty inventory stated only in prose is still unproven."""
     kind = records.classify_gap_text("Zero GPUs.")
 
-    assert (kind.gap_class, kind.hardware_class) == ("hardware-absent", "multi-gpu")
+    assert (kind.gap_class, kind.hardware_class) == ("process", None)
 
 
 @pytest.mark.parametrize(
@@ -260,12 +273,12 @@ def test_generic_zero_gpu_inventory_limits_multi_gpu_capacity(records: ModuleTyp
         ),
         pytest.param(
             "NVIDIA GPU unavailable because the driver is missing, and the host has no NVIDIA GPU.",
-            ("hardware-absent", "cuda"),
+            ("environment-provisionable", None),
             id="independent-absence",
         ),
         pytest.param(
             "No NVIDIA GPU; the CUDA driver is not installed.",
-            ("hardware-absent", "cuda"),
+            ("environment-provisionable", None),
             id="independent-provisioning",
         ),
         pytest.param(
@@ -283,7 +296,7 @@ def test_generic_zero_gpu_inventory_limits_multi_gpu_capacity(records: ModuleTyp
 def test_software_cause_binds_to_its_device_report(
     records: ModuleType, line: str, expected: tuple[str, str | None]
 ) -> None:
-    """Only a device report explained by a software cause loses its hardware classification."""
+    """Provisioning wording routes prose without supplying physical inventory."""
     kind = records.classify_gap_text(line)
 
     assert (kind.gap_class, kind.hardware_class) == expected
@@ -299,14 +312,14 @@ def test_software_cause_binds_to_its_device_report(
         pytest.param("GPUs: 0 used.", None, id="inventory-shaped-utilization"),
         pytest.param("Only one GPU is available because the driver is not installed.", None, id="software-capacity"),
         pytest.param("This has capacity for 1.0 NVIDIA GPUs.", None, id="fractional-count"),
-        pytest.param("Only one GPU is installed on this host.", "multi-gpu", id="installed-capacity"),
-        pytest.param("Only one NVIDIA GPU is available.", "multi-gpu", id="available-capacity"),
-        pytest.param("The runner has only one GPU.", "multi-gpu", id="host-inventory"),
-        pytest.param("Multi-GPU tests skipped: only one GPU.", "multi-gpu", id="capacity-fragment"),
+        pytest.param("Only one GPU is installed on this host.", None, id="installed-capacity"),
+        pytest.param("Only one NVIDIA GPU is available.", None, id="available-capacity"),
+        pytest.param("The runner has only one GPU.", None, id="host-inventory"),
+        pytest.param("Multi-GPU tests skipped: only one GPU.", None, id="capacity-fragment"),
     ],
 )
 def test_single_device_count_describes_gpu_capacity(records: ModuleType, line: str, hardware: str | None) -> None:
-    """Only a count that describes GPU inventory or availability limits multi-GPU coverage."""
+    """No count in prose establishes a multi-GPU hardware class."""
     assert records.classify_gap_text(line).hardware_class == hardware
 
 
@@ -402,8 +415,16 @@ def test_provisioning_cause_is_omitted_never_recorded_as_hardware(records: Modul
     ],
 )
 def test_stated_device_absence_keeps_hardware_deduction(records: ModuleType, line: str, hardware: str) -> None:
-    """A stated device absence takes precedence over provisioning wording and host facts."""
-    drafts, omitted = records.confidence_gap_drafts({"confidence_gaps": [f"(-0.02) {line}"]})
+    """Structured inventory establishes the class independently of the display wording."""
+    gap = f"(-0.02) {line}"
+    absence = {
+        **_PCI_PROBE,
+        "resource_class": hardware,
+        "requested_count": 2 if hardware == "multi-gpu" else 1,
+        "probe_kind": "system-inventory",
+    }
+    closure = {"gap": gap, "status": "unresolved", "absence": absence}
+    drafts, omitted = records.confidence_gap_drafts({"confidence_gaps": [gap], "confidence_gap_closures": [closure]})
 
     assert [(draft.id, draft.gap_class, draft.deduction) for draft in drafts] == [
         (f"{hardware}-absent", "hardware-absent", 0.02)
@@ -469,14 +490,14 @@ def test_provisioning_cause_is_never_registered_as_a_known_limit(records: Module
 def test_promotion_keeps_deduction_when_absence_follows_free_text(
     records: ModuleType, tmp_path: Path, line: str
 ) -> None:
-    """A trailing device statement records a deduction without qualifying the whole reason for a waiver."""
+    """A trailing device assertion keeps its deduction without establishing hardware or a waiver."""
     run = _pr_run(tmp_path, "run-001", gaps=[f"(-0.03) {line}"])
 
     summary = records.record_promoted_run(run, "code-review")
 
     assert (summary["status"], summary["appended"]) == ("recorded", 1)
     [record] = _ledger(records, run)
-    assert (record["id"], record["deduction"]) == ("cuda-absent", 0.03)
+    assert (record["class"], record["deduction"]) == ("process", 0.03)
     assert "known_limits_registered" not in summary
     assert not (tmp_path / ".notes" / "known-limits.json").exists()
 
@@ -517,7 +538,7 @@ def test_repository_spelling_is_one_identity(records: ModuleType, tmp_path: Path
             ],
         },
     )
-    run = _pr_run(tmp_path, "run-001", gaps=["(-0.00) cuda-absent: No NVIDIA GPU here. (known limit)"])
+    run = _pr_run(tmp_path, "run-001", gaps=["(-0.00) cuda-absent: No NVIDIA GPU here. (known limit)"], inventory=True)
     _write_json(run / "pr-routing.json", {"base_repo": "Octo/Demo", "pr_number": 7, "head_oid": HEAD})
 
     summary = records.record_promoted_run(run, "code-review")
@@ -613,7 +634,7 @@ def test_identical_head_rerun_carries_instead_of_restating(records: ModuleType, 
     """A rerun on the same head and version carries every earlier gap, restates none and closes a dropped one."""
     first = _pr_run(tmp_path, "run-001")
     records.record_promoted_run(first, "code-review")
-    second = _pr_run(tmp_path, "run-002", gaps=[PROCESS_GAP.upper(), HOST_FACT])
+    second = _pr_run(tmp_path, "run-002", gaps=[PROCESS_GAP, HOST_FACT])
 
     summary = records.record_promoted_run(second, "code-review")
 
@@ -656,7 +677,7 @@ def test_second_promotion_appends_nothing(records: ModuleType, tmp_path: Path) -
     ("reason", "eligible"),
     [
         pytest.param("No NVIDIA GPU here.", True, id="device-absence"),
-        pytest.param("No NVIDIA GPU here; the CUDA driver is not installed.", False, id="provisioning-reason"),
+        pytest.param("", False, id="missing-registry-reason"),
     ],
 )
 def test_only_eligible_registry_reasons_replace_the_observation(
@@ -679,7 +700,7 @@ def test_only_eligible_registry_reasons_replace_the_observation(
     }
     _write_json(tmp_path / ".notes" / "known-limits.json", limits)
     observation = "This host has no NVIDIA GPU."
-    run = _pr_run(tmp_path, "run-001", gaps=[f"(-0.00) cuda-absent: {observation} (known limit)"])
+    run = _pr_run(tmp_path, "run-001", gaps=[f"(-0.00) cuda-absent: {observation} (known limit)"], inventory=True)
 
     summary = records.record_promoted_run(run, "code-review")
 
@@ -695,7 +716,7 @@ def test_only_eligible_registry_reasons_replace_the_observation(
 def test_deleted_registry_entry_records_the_hardware_gap_fresh_with_its_deduction(
     records: ModuleType, tmp_path: Path
 ) -> None:
-    """A known limit the maintainer removed is not carried; the rerun records it fresh, deducted, and registers it.
+    """A removed limit is not carried or restored when the rerun observes and deducts the gap.
 
     The earlier run stored the limit without a deduction, so carrying it unflagged would lose the deduction: the rerun's
     own observation decides instead.
@@ -709,7 +730,9 @@ def test_deleted_registry_entry_records_the_hardware_gap_fresh_with_its_deductio
         "host_class": records.gap_ledger.host_class_fields(records.gap_ledger.current_host_class()),
     }
     _write_json(path, {"schema": "known-limits", "schema_version": 1, "repo": "octo/demo", "limits": [entry]})
-    first = _pr_run(tmp_path, "run-001", gaps=["(-0.00) cuda-absent: No NVIDIA GPU here. (known limit)"])
+    first = _pr_run(
+        tmp_path, "run-001", gaps=["(-0.00) cuda-absent: No NVIDIA GPU here. (known limit)"], inventory=True
+    )
     assert records.record_promoted_run(first, "code-review")["status"] == "recorded"
     assert records.gap_ledger.latest_by_id(_ledger(records, first))["cuda-absent"]["known_limit"] is True
     _write_json(path, {"schema": "known-limits", "schema_version": 1, "repo": "octo/demo", "limits": []})
@@ -720,12 +743,17 @@ def test_deleted_registry_entry_records_the_hardware_gap_fresh_with_its_deductio
     assert summary["status"] == "recorded", summary
     cuda = records.gap_ledger.latest_by_id(_ledger(records, second))["cuda-absent"]
     assert ("carried_from" in cuda, "known_limit" in cuda, cuda["deduction"]) == (False, False, 0.02)
-    assert summary["known_limits_registered"] == ["cuda-absent"]
+    assert json.loads(path.read_text(encoding="utf-8"))["limits"] == []
 
 
 @pytest.fixture
 def cuda_limit(records: ModuleType, tmp_path: Path) -> str:
     """List the current host's CUDA limit with a runner prefix in its reason."""
+    return _write_cuda_limit(records, tmp_path)
+
+
+def _write_cuda_limit(records: ModuleType, tmp_path: Path) -> str:
+    """Write a maintainer's CUDA waiver into the fixture's live registry."""
     reason = "Test runner: no NVIDIA GPU."
     entry = {
         "id": "cuda-absent",
@@ -743,7 +771,7 @@ def cuda_limit(records: ModuleType, tmp_path: Path) -> str:
 
 def test_documented_known_limit_line_preserves_waiver(records: ModuleType, tmp_path: Path, cuda_limit: str) -> None:
     """Strip the presentation ID and marker before checking the registry's full reason."""
-    run = _pr_run(tmp_path, "run-001", gaps=[f"(-0.00) cuda-absent: {cuda_limit} (known limit)"])
+    run = _pr_run(tmp_path, "run-001", gaps=[f"(-0.00) cuda-absent: {cuda_limit} (known limit)"], inventory=True)
 
     summary = records.record_promoted_run(run, "code-review")
 
@@ -754,7 +782,9 @@ def test_documented_known_limit_line_preserves_waiver(records: ModuleType, tmp_p
 
 def test_known_limit_marker_allows_final_punctuation(records: ModuleType, tmp_path: Path, cuda_limit: str) -> None:
     """A period after the confidence marker leaves the observed hardware reason eligible for the waiver."""
-    run = _pr_run(tmp_path, "run-001", gaps=["(-0.00) cuda-absent: Test runner: no NVIDIA GPU (known limit)."])
+    run = _pr_run(
+        tmp_path, "run-001", gaps=["(-0.00) cuda-absent: Test runner: no NVIDIA GPU (known limit)."], inventory=True
+    )
 
     summary = records.record_promoted_run(run, "code-review")
 
@@ -776,11 +806,132 @@ def test_latest_process_event_has_the_current_deduction(records: ModuleType, tmp
     assert latest["deduction"] == 0.02
 
 
+def test_reported_push_gap_survives_refused_evidence_and_refreshes_when_fixed(
+    records: ModuleType, tmp_path: Path
+) -> None:
+    """Refused evidence keeps a reported gap open, and corrected evidence supersedes the carry."""
+    publication = {"status": "failed", "reason": "Initial failure", "evidence": "original.log"}
+    first = _pr_run(tmp_path, "run-001", gaps=[], metadata={"worktree_publication": publication})
+    assert records.record_promoted_run(first, "code-review")["appended"] == 1
+
+    publication.update(reason="Remote rejected push", evidence=str(tmp_path / "push.log"))
+    second = _pr_run(tmp_path, "run-002", gaps=[], metadata={"worktree_publication": publication})
+    refused = records.record_promoted_run(second, "code-review")
+    assert refused["dropped"][0]["id"] == "push-not-landed"
+    assert (refused["carried"], refused["closed"]) == (1, 0)
+    assert len(_ledger(records, second)) == 1
+
+    publication["evidence"] = "push.log"
+    _pr_run(tmp_path, "run-002", gaps=[], metadata={"worktree_publication": publication})
+    corrected = records.record_promoted_run(second, "code-review")
+    assert corrected["appended"] == 1
+    latest = _ledger(records, second)[-1]
+    assert (latest["summary"], latest["evidence"]) == ("Push failed. Remote rejected push", "push.log")
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement", "expected"),
+    [
+        pytest.param("reason", "Remote rejected push", "Push failed. Remote rejected push", id="summary-only"),
+        pytest.param("evidence", "new.log", "new.log", id="evidence-only"),
+    ],
+)
+def test_changed_push_detail_supersedes_carried_event(
+    records: ModuleType, tmp_path: Path, field: str, replacement: str, expected: str
+) -> None:
+    """A change to either summary or evidence alone warrants a fresh record at the same deduction."""
+    publication = {"status": "failed", "reason": "Initial failure", "evidence": "original.log"}
+    first = _pr_run(tmp_path, "run-001", gaps=[], metadata={"worktree_publication": publication})
+    assert records.record_promoted_run(first, "code-review")["appended"] == 1
+    original = _ledger(records, first)[0]
+
+    publication[field] = replacement
+    second = _pr_run(tmp_path, "run-002", gaps=[], metadata={"worktree_publication": publication})
+    refreshed = records.record_promoted_run(second, "code-review")
+    latest = _ledger(records, second)[-1]
+    assert (refreshed["carried"], refreshed["appended"], refreshed["closed"]) == (1, 1, 0)
+    assert latest["deduction"] == original["deduction"]
+    assert latest["summary" if field == "reason" else field] == expected
+
+
+def test_presentation_line_uses_its_structured_observation_and_waiver(
+    records: ModuleType, tmp_path: Path, cuda_limit: str
+) -> None:
+    """A known-limit annotation is preserved using its attached probe and host-scoped registry match."""
+    line = "(-0.00) known limit: Review host inventory checked (known limit)."
+    metadata = {"confidence_gap_closures": [{"gap": line, "status": "unresolved", "absence": _PCI_PROBE}]}
+    run = _pr_run(tmp_path, "run-001", gaps=[line], metadata=metadata)
+    records.record_promoted_run(run, "code-review")
+    [latest] = _ledger(records, run)
+    assert (latest["id"], latest.get("known_limit"), latest["deduction"]) == ("cuda-absent", True, None)
+
+
+def test_latest_hardware_event_refreshes_changed_probe(records: ModuleType, tmp_path: Path) -> None:
+    """A rerun with the same deduction records the current probe when its command changes."""
+    line = "(-0.03) No NVIDIA GPU on this host."
+    first_meta = {"confidence_gap_closures": [{"gap": line, "status": "unresolved", "absence": _PCI_PROBE}]}
+    first = _pr_run(tmp_path, "run-001", gaps=[line], metadata=first_meta)
+    records.record_promoted_run(first, "code-review")
+    new_probe = {**_PCI_PROBE, "probe_kind": "system-inventory"}
+    second_meta = {"confidence_gap_closures": [{"gap": line, "status": "unresolved", "absence": new_probe}]}
+    second = _pr_run(tmp_path, "run-002", gaps=[line], metadata=second_meta)
+    records.record_promoted_run(second, "code-review")
+    latest = records.gap_ledger.latest_by_id(_ledger(records, second))["cuda-absent"]
+    assert latest["absence"] == new_probe
+    assert latest["deduction"] == 0.03
+
+
+def test_archived_smi_event_remains_readable_without_new_admission(records: ModuleType, tmp_path: Path) -> None:
+    """An event written before the inventory rule can be closed in place and cannot carry into a rerun."""
+    first = _pr_run(tmp_path, "run-001", gaps=[CUDA_GAP], inventory=True)
+    records.record_promoted_run(first, "code-review")
+    (old,) = _ledger(records, first)
+    old["absence"] = {**_PCI_PROBE, "probe_kind": "nvidia-smi"}
+    ledger = first / "gaps.jsonl"
+    ledger.write_text(json.dumps(old) + "\n", encoding="utf-8")
+    second = _pr_run(tmp_path, "run-002", gaps=[PROCESS_GAP])
+
+    assert _ledger(records, first) == [old]
+    summary = records.record_promoted_run(second, "code-review")
+    assert (summary["carried"], summary["appended"], summary["notes"]) == (0, 1, []), summary
+    (written,) = _ledger(records, second)
+    assert written["summary"] == "Parent-only review has no independent specialist assessments."
+
+    _pr_run(tmp_path, "run-001", gaps=[])
+    summary = records.record_promoted_run(first, "code-review")
+    assert summary["closed"] == 1, summary
+    archived, closed = _ledger(records, first)
+    assert archived == old
+    assert closed["status"] == "closed"
+    assert "absence" not in closed
+
+
+def test_prose_only_device_absence_remains_unproven(records: ModuleType) -> None:
+    """A sentence claiming device absence retains a deduction without becoming a hardware gap."""
+    drafts, omitted = records.confidence_gap_drafts({"confidence_gaps": ["(-0.03) No NVIDIA GPU on this host."]})
+    assert omitted == []
+    [draft] = drafts
+    assert (draft.gap_class, draft.hardware_class, draft.deduction) == ("process", None, 0.03)
+
+
+def test_conflicting_hardware_id_keeps_unproven_deduction(records: ModuleType) -> None:
+    """An observation of another class cannot prove the hardware claim named in the report."""
+    line = "(-0.03) multi-gpu-absent: Inventory checked."
+    metadata = {
+        "confidence_gaps": [line],
+        "confidence_gap_closures": [{"gap": line, "status": "unresolved", "absence": _PCI_PROBE}],
+    }
+    drafts, omitted = records.confidence_gap_drafts(metadata)
+    assert omitted == []
+    [draft] = drafts
+    assert (draft.gap_class, draft.hardware_class, draft.deduction) == ("process", None, 0.03)
+
+
 def test_latest_hardware_event_records_a_new_waiver(records: ModuleType, tmp_path: Path, cuda_limit: str) -> None:
     """A current qualifying waiver supersedes an earlier observation that kept a deduction."""
-    first = _pr_run(tmp_path, "run-001", gaps=["(-0.03) NVIDIA GPU not detected."])
+    first = _pr_run(tmp_path, "run-001", gaps=["(-0.03) NVIDIA GPU not detected."], inventory=True)
     assert records.record_promoted_run(first, "code-review")["appended"] == 1
-    second = _pr_run(tmp_path, "run-002", gaps=[f"(-0.00) cuda-absent: {cuda_limit} (known limit)"])
+    second = _pr_run(tmp_path, "run-002", gaps=[f"(-0.00) cuda-absent: {cuda_limit} (known limit)"], inventory=True)
 
     summary = records.record_promoted_run(second, "code-review")
 
@@ -791,10 +942,9 @@ def test_latest_hardware_event_records_a_new_waiver(records: ModuleType, tmp_pat
 
 def test_concurrent_limit_registration_preserves_reported_deduction(records: ModuleType, tmp_path: Path) -> None:
     """A limit registered after scoring cannot retroactively lower the run's reported deduction."""
-    run = _pr_run(tmp_path, "run-001", gaps=["(-0.06) This host has no NVIDIA GPU."])
+    run = _pr_run(tmp_path, "run-001", gaps=["(-0.06) This host has no NVIDIA GPU."], inventory=True)
     assert records.main(["prepare", "--run", str(run)]) == 0
-    concurrent = _pr_run(tmp_path, "run-002", gaps=[CUDA_GAP], head=OTHER_HEAD)
-    assert records.record_promoted_run(concurrent, "code-review")["known_limits_registered"] == ["cuda-absent"]
+    _write_cuda_limit(records, tmp_path)
 
     summary = records.record_promoted_run(run, "code-review")
 
@@ -805,7 +955,7 @@ def test_concurrent_limit_registration_preserves_reported_deduction(records: Mod
 
 def test_limit_removal_preserves_scored_waiver(records: ModuleType, tmp_path: Path, cuda_limit: str) -> None:
     """Finalize against the registry observed at scoring even after its listed limit is removed."""
-    run = _pr_run(tmp_path, "run-001", gaps=[f"(-0.00) cuda-absent: {cuda_limit} (known limit)"])
+    run = _pr_run(tmp_path, "run-001", gaps=[f"(-0.00) cuda-absent: {cuda_limit} (known limit)"], inventory=True)
     assert records.main(["prepare", "--run", str(run)]) == 0
     (tmp_path / records.KNOWN_LIMITS_PATH).unlink()
 
@@ -814,12 +964,18 @@ def test_limit_removal_preserves_scored_waiver(records: ModuleType, tmp_path: Pa
     assert summary["status"] == "recorded", summary
     (record,) = _ledger(records, run)
     assert (record.get("known_limit"), record["deduction"]) == (True, None)
+    assert not (tmp_path / records.KNOWN_LIMITS_PATH).exists()
 
 
 def test_scoped_confidence_uses_current_limit_rationale(records: ModuleType, tmp_path: Path, cuda_limit: str) -> None:
     """For a scoped review the current deduction comes from the matching rationale, separate from its prior weight."""
     gap = f"qa qa-output.md: cuda-absent: {cuda_limit} (unresolved) - (-0.03) Earlier deduction."
-    closure = {"gap": gap, "status": "unresolved", "rationale": f"(-0.00) cuda-absent: {cuda_limit} (known limit)."}
+    closure = {
+        "gap": gap,
+        "status": "unresolved",
+        "rationale": f"(-0.00) cuda-absent: {cuda_limit} (known limit).",
+        "absence": _PCI_PROBE,
+    }
     run = _pr_run(tmp_path, "run-001", gaps=[gap], metadata={"confidence_gap_closures": [closure]})
 
     summary = records.record_promoted_run(run, "code-review")
@@ -829,15 +985,50 @@ def test_scoped_confidence_uses_current_limit_rationale(records: ModuleType, tmp
     assert (record.get("known_limit"), record["deduction"], record["reason"]) == (True, None, cuda_limit)
 
 
-def test_unmarked_zero_deduction_does_not_report_a_waiver(records: ModuleType, tmp_path: Path, cuda_limit: str) -> None:
-    """A zero contribution from a different accounting rule is not a known-limit claim."""
-    run = _pr_run(tmp_path, "run-001", gaps=[f"(-0.00) cuda-absent: {cuda_limit}"])
+def test_unmarked_zero_deduction_matches_listed_waiver(records: ModuleType, tmp_path: Path, cuda_limit: str) -> None:
+    """A zero hardware deduction requires the same registry match as an explicit waiver."""
+    run = _pr_run(tmp_path, "run-001", gaps=[f"(-0.00) cuda-absent: {cuda_limit}"], inventory=True)
 
     summary = records.record_promoted_run(run, "code-review")
 
     assert summary["status"] == "recorded", summary
     (record,) = _ledger(records, run)
-    assert (record.get("known_limit"), record["deduction"]) == (None, 0)
+    assert (record.get("known_limit"), record["deduction"]) == (True, None)
+
+
+@pytest.mark.parametrize("prefix", ["(-0.00) ", ""])
+@pytest.mark.parametrize("suffix", [" (known limit)", ""])
+def test_unlisted_hardware_waiver_is_named(records: ModuleType, tmp_path: Path, prefix: str, suffix: str) -> None:
+    """An undeducted hardware claim is checked and diagnosed without changing the report's score."""
+    run = _pr_run(
+        tmp_path, "run-001", gaps=[f"{prefix}cuda-absent: This host has no NVIDIA GPU.{suffix}"], inventory=True
+    )
+
+    summary = records.record_promoted_run(run, "code-review")
+
+    assert summary["status"] == "recorded", summary
+    assert summary["notes"] == ["known-limit-unverified:cuda-absent"]
+    (record,) = _ledger(records, run)
+    assert record.get("known_limit") is None
+    assert record["deduction"] == (0 if prefix else None)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "(-0.02) User declined the push. CUDA probe found 0 of 1.",
+        "(-0.00) Full test suite not run. CUDA probe found 0 of 1.",
+    ],
+)
+def test_prose_exclusions_do_not_suppress_linked_absence(records: ModuleType, tmp_path: Path, line: str) -> None:
+    """Push and full-suite wording cannot suppress a linked physical inventory observation."""
+    run = _pr_run(tmp_path, "run-001", gaps=[line], inventory=True)
+
+    summary = records.record_promoted_run(run, "code-review")
+
+    assert (summary["status"], summary["appended"]) == ("recorded", 1), summary
+    (record,) = _ledger(records, run)
+    assert (record["id"], record["absence"]) == ("cuda-absent", _PCI_PROBE)
 
 
 @pytest.mark.parametrize("waiver_first", [True, False])
@@ -847,7 +1038,7 @@ def test_waiver_leaves_another_observations_deduction(
     """A waiver leaves an independently deducted observation of the same device intact in either order."""
     deducted = "NVIDIA GPU not detected."
     lines = [f"(-0.00) cuda-absent: {cuda_limit} (known limit)", f"(-0.03) {deducted}"]
-    run = _pr_run(tmp_path, "run-001", gaps=lines if waiver_first else lines[::-1])
+    run = _pr_run(tmp_path, "run-001", gaps=lines if waiver_first else lines[::-1], inventory=True)
 
     summary = records.record_promoted_run(run, "code-review")
 
@@ -861,10 +1052,10 @@ def test_fresh_hardware_deduction_supersedes_carried_waiver(
     records: ModuleType, tmp_path: Path, cuda_limit: str
 ) -> None:
     """An earlier run's waived absence leaves the new run's deduction intact across carry and retry."""
-    first = _pr_run(tmp_path, "run-001", gaps=[f"(-0.00) cuda-absent: {cuda_limit} (known limit)"])
+    first = _pr_run(tmp_path, "run-001", gaps=[f"(-0.00) cuda-absent: {cuda_limit} (known limit)"], inventory=True)
     assert records.record_promoted_run(first, "code-review")["status"] == "recorded"
     assert _ledger(records, first)[0]["known_limit"] is True
-    second = _pr_run(tmp_path, "run-002", gaps=["(-0.03) NVIDIA GPU not detected."])
+    second = _pr_run(tmp_path, "run-002", gaps=["(-0.03) NVIDIA GPU not detected."], inventory=True)
 
     summary = records.record_promoted_run(second, "code-review")
 
@@ -928,6 +1119,26 @@ def test_local_review_subject_comes_from_the_invoking_checkout(records: ModuleTy
     assert written["run"]["route"] == "serial-fallback"
 
 
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        pytest.param("broken", id="corrupt"),
+        pytest.param('{"pr_number":', id="truncated"),
+        pytest.param("[]", id="non-object"),
+    ],
+)
+def test_bad_pr_routing_does_not_fall_back_to_local_subject(
+    records: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, receipt: str
+) -> None:
+    """An invalid present receipt cannot relabel a review using a valid local origin."""
+    run = _pr_run(tmp_path, "run-001", gaps=[PROCESS_GAP])
+    (run / "pr-routing.json").write_text(receipt, encoding="utf-8")
+    monkeypatch.setattr(records, "_git", lambda *_args: "git@github.com:octo/other.git")
+
+    assert records.record_promoted_run(run, "code-review") == {"status": "skipped", "code": "subject-unknown"}
+    assert not (run / "gaps.jsonl").exists()
+
+
 def test_unknown_subject_is_skipped(records: ModuleType, tmp_path: Path) -> None:
     """A run outside any checkout and without PR routing has no subject, so nothing is recorded."""
     _write_json(tmp_path / "result.json", {"status": "pass", "metadata": {"confidence_gaps": [PROCESS_GAP]}})
@@ -936,3 +1147,39 @@ def test_unknown_subject_is_skipped(records: ModuleType, tmp_path: Path) -> None
 
     assert summary == {"status": "skipped", "code": "subject-unknown"}
     assert not (tmp_path / "gaps.jsonl").exists()
+
+
+def test_promotion_reports_malformed_sibling_and_carries_valid_history(records: ModuleType, tmp_path: Path) -> None:
+    """A malformed sibling remains visible while the next eligible ledger is still carried."""
+    first = _pr_run(tmp_path, "run-001", gaps=[PROCESS_GAP])
+    assert records.record_promoted_run(first, "code-review")["appended"] == 1
+    sibling = _pr_run(tmp_path, "run-002", gaps=[])
+    malformed = sibling / "gaps.jsonl"
+    malformed.write_text("invalid json\n", encoding="utf-8")
+    os.utime(first / "gaps.jsonl", (1_700_000_000, 1_700_000_000))
+    os.utime(malformed, (1_700_000_100, 1_700_000_100))
+    current = _pr_run(tmp_path, "run-003", gaps=[PROCESS_GAP])
+
+    outcome = records.record_promoted_run(current, "code-review")
+    assert outcome["carried"] == 1
+    assert any("run-002" in note and "not valid JSON" in note for note in outcome["notes"])
+
+
+@pytest.mark.skipif(not FILE_SYMLINKS_AVAILABLE, reason="this host does not permit file symlinks")
+def test_promotion_refuses_symlinked_pr_routing_without_local_fallback(
+    records: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A linked PR receipt cannot silently turn a PR review into a local review."""
+    run = _pr_run(tmp_path, "run-001", gaps=[PROCESS_GAP])
+    routing = run / "pr-routing.json"
+    target = tmp_path / "routing.json"
+    routing.rename(target)
+    routing.symlink_to(target)
+    monkeypatch.setattr(records, "_git", lambda *_args: "git@github.com:octo/demo.git")
+
+    assert records.record_promoted_run(run, "code-review") == {"status": "skipped", "code": "subject-unknown"}
+    assert not (run / "gaps.jsonl").exists()
+    routing.unlink()
+    target.rename(routing)
+    assert records.record_promoted_run(run, "code-review")["status"] == "recorded"
+    assert _ledger(records, run)[0]["subject"]["pr"] == 7

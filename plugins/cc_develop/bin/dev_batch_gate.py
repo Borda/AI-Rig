@@ -25,8 +25,15 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
-from dev_run_dir import read_sentinel, write_sentinel
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+
+from dev_run_dir import read_sentinel, write_sentinel  # noqa: E402
 
 #: Skills that run the batch-mode procedure.
 BATCH_SKILLS = ("feature", "refactor")

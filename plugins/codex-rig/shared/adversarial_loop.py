@@ -14,19 +14,38 @@ integers, so continued improvement reaches a terminal result within a finite num
 cap. It checks record shape and consistency, but does not establish that a named reviewer, revision, digest, or report
 really exists; those fields are traceability evidence for an external owner to inspect.
 
-The current schema 2 splits the ledger in two files so completed rounds are only ever appended. ``loop-ledger.json`` is
+The current schema 3 splits the ledger in two files so completed rounds are only ever appended. ``loop-ledger.json`` is
 a small header (``schema_version``, ``implementation_author``, ``current_snapshot``) that the owner rewrites as the
 current snapshot moves. The sibling ``loop-rounds.jsonl`` holds one round object per line in index order. A header
 named ``<prefix>ledger.json`` pairs with ``<prefix>rounds.jsonl``, so a copied ``prior-loop-ledger.json`` keeps its own
-round log. An absent round log means no completed round. Historical schema 1 kept every round inline in one rewritten
-JSON file; those archives stay readable through the same loader, but a current result requires schema 2.
+round log. An absent round log means no completed round.
+
+Schema 3 adds two rules to that layout. Every finding's evidence list carries three entries beside its ``invariant:``
+line: ``found:`` (what is wrong), ``evidence:`` (the file and line, output or counterexample that proves it) and
+``why:`` (the consequence if left), each a prefix followed by text beyond Unicode whitespace and U+FEFF.
+A continuation may link the ledger it carries findings from through the optional header pair ``prior_ledger``
+(the prior header's path, relative to this
+header's directory, with ``/`` separators) and ``prior_ledger_digest`` (that ledger's ``ledger_digest``). Only an
+occurrence unchanged from the latest earlier occurrence of its signature on record (the linked prior ledger's final
+occurrence, or this ledger's own earlier round once the signature appears in it) may omit the three entries. Tier,
+structural flag, disposition, and evidence list must match. Every prior link requires a matching continuation origin.
+
+Schema 2 is the same layout without either rule. Ledgers started under it keep loading, validating, digesting and
+passing acceptance. A schema-2 ledger with entry-free completed rounds keeps appending without entries. A new loop and a
+loop with schema-3 entries in its history must use a schema-3 header (``schema-v3-required``).
+Historical schema 1 kept every round inline in one rewritten JSON file; those archives stay readable through the same
+loader, but a current result requires schema 2 or 3.
 
 ## Usage
 
 Run ``python <dir>/adversarial_loop.py --ledger path/to/loop-ledger.json``, where ``<dir>`` is the directory that
-ships this file: ``shared/`` in Codex Rig, ``bin/`` in each Claude plugin. Import ``load_ledger`` to assemble the
-header and round log into the object ``validate_ledger`` checks, ``summarize_ledger`` for the inferred status, reason,
-and open-finding scores, and ``ledger_digest`` for the identity a continuation records for a ledger on disk.
+ships this file: ``shared/`` in Codex Rig, ``bin/`` in each Claude plugin. Import ``read_ledger`` to read a header and
+its round log once and get the object ``validate_ledger`` checks, its linked prior findings and the digest of exactly
+those bytes; ``load_ledger``, ``resolve_prior`` and ``ledger_digest`` return one of the three each. ``summarize_ledger``
+gives the inferred status, reason, and open-finding scores. A caller that validates a linked ledger passes the loaded
+prior as the ``prior`` argument of ``validate_ledger``, ``summarize_ledger`` and ``validate_actions``; without it,
+every finding must carry its entries. A caller that holds the digest and the findings of one ledger takes both from one
+``read_ledger`` call, so they always describe the same bytes.
 
 Record each completed round by writing it as one JSON object to ``loop-rounds.jsonl.rec`` beside the header, then
 running the CLI with ``--append``: the staged round is validated against the earlier rounds, appended as one line, and
@@ -76,9 +95,15 @@ same way.
 ## Failure
 
 The contract blocks clean acceptance without current-snapshot independent coverage, stops plateau and nonconverging
-loops, and rejects malformed records or history that loses a stable finding. Scope and authority checks for
-structural or severe fixes remain with the parent workflow. A repeated fix without root-cause evidence is rejected by
-the optional action validation.
+loops, and rejects malformed records or history that loses a stable finding. Loading a linked ledger refuses a prior
+ledger whose files no longer match the recorded digest (``prior-ledger-digest-mismatch``), that cannot be read or has
+a symlinked path component, a non-regular file or a file larger than the read cap (``prior-ledger-unreadable``), that
+does not validate (``prior-ledger-invalid``) or that exceeds the link-chain cap (``prior-ledger-chain-too-deep``).
+``read_ledger`` and ``resolve_prior`` also refuse an evidence origin that names another digest than the link
+(``prior-ledger-digest-conflict``) before reading the round log. With origin binding, every outgoing link needs its own
+run's valid continuation origin. Scope and authority checks
+for structural or severe fixes remain with the parent workflow. A repeated fix without root-cause evidence is rejected
+by the optional action validation.
 
 ## Used by
 
@@ -87,19 +112,43 @@ separately scoped review run. It deliberately contains no resume override, dispa
 """
 
 import argparse
+import errno
 import hashlib
 import json
 import math
+import os
 import re
+import stat
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-#: Current schema revision of the loop ledger header; a ledger with any other version is rejected.
-SCHEMA_VERSION = 2
+#: Current schema revision of the loop ledger header: the split layout plus finding entries and the prior-ledger link.
+SCHEMA_VERSION = 3
+#: Split layout without finding entries or a prior link; ledgers started under it still grow and pass acceptance.
+_LAST_ENTRY_FREE_LEDGER = 2
 #: Historical single-file schema with every round inline; readable archives, never a current result.
 HISTORICAL_SCHEMA_VERSION = 1
+#: Revisions keeping a small header beside an append-only round log; a tuple, so an unhashable version compares safely.
+_SPLIT_SCHEMA_VERSIONS = (_LAST_ENTRY_FREE_LEDGER, SCHEMA_VERSION)
+#: Revisions a loop may still append rounds and cost records to, and that early stop and ``--require-clean`` accept.
+_RECORDING_SCHEMA_VERSIONS = _SPLIT_SCHEMA_VERSIONS
+#: Optional schema-3 header pair linking the prior ledger a continuation carries findings from; both or neither.
+_PRIOR_LINK_KEYS = {"prior_ledger", "prior_ledger_digest"}
+#: Largest ledger header or round log the helper reads, in bytes; a bigger file is refused rather than read whole.
+_MAX_LEDGER_FILE_BYTES = 64 * 1024 * 1024
+#: Most prior links one load follows; a longer chain is refused by name instead of exhausting the recursion limit.
+_MAX_PRIOR_CHAIN = 32
+#: Evidence prefixes every schema-3 finding carries: what is wrong, what proves it, and the consequence if left.
+_FINDING_ENTRY_PREFIXES = ("found:", "evidence:", "why:")
+#: Finding fields that must match the latest earlier occurrence for a carried finding to omit its entries.
+_CARRIED_FIELDS = ("tier", "structural", "disposition", "evidence")
+#: An on-disk read must distinguish an unread origin from an explicitly absent one in an evidence snapshot.
+_UNREAD_ORIGIN = object()
+#: An entry needs text beyond Unicode White_Space and the byte-order mark U+FEFF.
+_ENTRY_TEXT = re.compile(r"[^\x09-\x0d\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]")
 #: Allowed values for a finding's disposition field.
 _DISPOSITIONS = {"open", "fixed-pending-verification", "verified-fixed", "rejected"}
 #: Severity tiers a finding may carry, mapped to the weight each adds to a round's weighted score.
@@ -187,11 +236,126 @@ def rounds_path(ledger_path: Path) -> Path:
     return ledger_path.with_name(f"{prefix}rounds.jsonl")
 
 
-def _read_rounds(path: Path) -> list[object]:
-    """Read one JSON value per line from a round log; an absent log has no completed round."""
-    if not path.is_file():
-        return []
-    text = path.read_text(encoding="utf-8")
+class _BoundPrior(dict[str, dict[str, Any]]):
+    """Prior findings from a ledger verified against a matching continuation link."""
+
+    def __init__(self, link: tuple[str, str], payload: dict[str, Any]) -> None:
+        """Retain the verified link, payload, and final occurrences for downstream validation."""
+        super().__init__(_final_occurrences(payload))
+        self.link = link
+        self.payload = payload
+
+
+@dataclass(frozen=True)
+class LoadedLedger:
+    """One ledger read from disk once: what validation checks, its linked prior, and the identity of those bytes.
+
+    Attributes:
+        payload: The ledger object ``validate_ledger`` checks; a split header gains its ``rounds`` list.
+        prior: The linked prior's final occurrences, or ``None`` when the link provides no entry exemptions.
+        digest: The ``ledger_digest`` of exactly ``header_bytes`` and ``log_bytes``.
+        header_bytes: The header file's bytes as read.
+        log_bytes: The round log's bytes as read, or ``None`` when the header has no round log on disk.
+    """
+
+    payload: object
+    prior: _BoundPrior | None
+    digest: str
+    header_bytes: bytes
+    log_bytes: bytes | None
+
+
+def _check_path_components(path: Path, anchor: Path) -> None:
+    """Refuse symlinks and Windows junctions in the components added to a trusted directory."""
+    current = anchor
+    junction_tag = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
+    # Walk before resolving: removing '..' or resolving an alias would hide components the OS traverses.
+    for component in path.relative_to(anchor).parts:
+        current /= component
+        info = current.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == junction_tag:
+            raise OSError(errno.ELOOP, "ledger-file-symlink", str(current))
+
+
+def read_bounded_file(path: Path, *, follow_symlink: bool = False, anchor: Path | None = None) -> bytes:
+    """Read a regular ledger or evidence file up to the ledger file size limit.
+
+    The file is opened without blocking and checked through its open descriptor, so a FIFO or directory is refused
+    instead of read, and a file past ``_MAX_LEDGER_FILE_BYTES`` is refused instead of read whole into memory.
+
+    Args:
+        path: The file to read.
+        follow_symlink: Allow symlinks in the path. Otherwise, check the components added below the trusted anchor.
+        anchor: Already resolved trusted directory from which the path was built. When omitted, resolve the file's
+            parent as the trusted directory and check only the filename.
+
+    Returns:
+        The file's exact bytes.
+
+    Raises:
+        FileNotFoundError: When the file does not exist.
+        OSError: When it cannot be opened or read, is a refused symlink, is not a regular file, or is too large.
+    """
+    if not follow_symlink:
+        if anchor is None:
+            anchor = path.parent.resolve()
+            path = anchor / path.name
+        _check_path_components(path, anchor)
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    if not follow_symlink:
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EINVAL, "ledger-file-not-regular", str(path))
+        chunks: list[bytes] = []
+        remaining = _MAX_LEDGER_FILE_BYTES + 1
+        while remaining > 0:
+            chunk = os.read(descriptor, min(remaining, 1 << 20))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    finally:
+        os.close(descriptor)
+    data = b"".join(chunks)
+    if len(data) > _MAX_LEDGER_FILE_BYTES:
+        raise OSError(errno.EFBIG, "ledger-file-too-large", str(path))
+    return data
+
+
+def _read_log(header_path: Path, *, follow_symlink: bool, anchor: Path | None = None) -> bytes | None:
+    """Read the round log beside a header, or ``None`` when it does not exist; anything else unreadable raises."""
+    try:
+        return read_bounded_file(rounds_path(header_path), follow_symlink=follow_symlink, anchor=anchor)
+    except FileNotFoundError:
+        return None
+
+
+def _is_split(payload: object) -> bool:
+    """Return whether a parsed header uses the split layout (schema 2 or 3) with a sibling round log."""
+    return isinstance(payload, dict) and payload.get("schema_version") in _SPLIT_SCHEMA_VERSIONS
+
+
+def _framed_digest(header: bytes, payload: object, log: bytes | None) -> str:
+    """Digest one ledger's bytes: a split header framed by its length and followed by its log, anything else alone."""
+    if not _is_split(payload):
+        return hashlib.sha256(header).hexdigest()
+    return hashlib.sha256(len(header).to_bytes(8, "big") + header + (log or b"")).hexdigest()
+
+
+def _rounds_from_bytes(log: bytes | None) -> list[object]:
+    """Parse one JSON value per line from round-log bytes; an absent or empty log has no completed round.
+
+    Line ends are read as text mode reads them, so a log written with CRLF line ends parses like its LF form.
+
+    Examples:
+        >>> _rounds_from_bytes(b'{"index": 1}\\r\\n{"index": 2}\\r\\n')
+        [{'index': 1}, {'index': 2}]
+        >>> _rounds_from_bytes(None)
+        []
+    """
+    text = (log or b"").decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     if not text:
         return []
     rounds: list[object] = []
@@ -205,42 +369,332 @@ def _read_rounds(path: Path) -> list[object]:
     return rounds
 
 
-def load_ledger(path: Path) -> object:
-    """Assemble the ledger object that validation checks from its on-disk files.
+def _assemble(payload: object, log: bytes | None) -> object:
+    """Join a parsed header and its round-log bytes into the object validation checks, without following a link.
 
-    A schema-2 header gains the ``rounds`` list read from its sibling round log; a header that also carries inline
-    rounds is rejected, because two copies of history could disagree. Any other JSON value, including a historical
-    schema-1 file with inline rounds, is returned unchanged for validation to accept or reject.
-
-    Raises:
-        OSError: When the header or round log cannot be read.
-        ValueError: When either file is not valid JSON or the header duplicates its round log.
+    A split-layout header (schema 2 or 3) gains the ``rounds`` list parsed from its round log; a header that also
+    carries inline rounds is rejected, because two copies of history could disagree. Any other JSON value, including a
+    historical schema-1 file with inline rounds, is returned unchanged for validation to accept or reject.
     """
-    payload = json.loads(path.read_bytes())
-    if not isinstance(payload, dict) or payload.get("schema_version") != SCHEMA_VERSION:
+    if not _is_split(payload):
         return payload
     if "rounds" in payload:
         raise ValueError("ledger-header-inline-rounds-forbidden")
-    return {**payload, "rounds": _read_rounds(rounds_path(path))}
+    return {**payload, "rounds": _rounds_from_bytes(log)}
 
 
-def ledger_digest(path: Path) -> str:
+def _declares_link(payload: dict[str, Any]) -> bool:
+    """Return whether a ledger object is a schema-3 header naming either key of the prior-ledger link."""
+    version = payload.get("schema_version")
+    return type(version) is int and version == SCHEMA_VERSION and bool(_PRIOR_LINK_KEYS & payload.keys())
+
+
+def _relative_link(value: object) -> bool:
+    """Return whether a prior-ledger link is a relative ``/``-separated path that resolves the same way on every host.
+
+    A colon is refused anywhere: Windows reads ``D:`` in any component as a drive that joins onto another drive, and a
+    colon after a name as an alternate data stream, while POSIX reads both as plain names.
+
+    Examples:
+        >>> [_relative_link(value) for value in ("../prior-run/loop-ledger.json", "prior/loop-ledger.json")]
+        [True, True]
+        >>> [_relative_link(value) for value in ("/abs/loop-ledger.json", "C:loop-ledger.json", "a\\\\b.json", " ", 3)]
+        [False, False, False, False, False]
+        >>> [_relative_link(value) for value in ("dir/D:/prior-ledger.json", "prior/loop-ledger.json:stream")]
+        [False, False]
+    """
+    if not isinstance(value, str) or not _text(value) or any(mark in value for mark in ("\\", "\x00", ":")):
+        return False
+    windows = PureWindowsPath(value)
+    return not (PurePosixPath(value).is_absolute() or windows.drive or windows.root)
+
+
+def _link_errors(root: dict[str, Any]) -> list[str]:
+    """Return value errors for the prior-ledger keys a header names; a missing partner key is reported elsewhere."""
+    errors: list[str] = []
+    if "prior_ledger" in root and not _relative_link(root["prior_ledger"]):
+        errors.append("prior-ledger-path-invalid")
+    digest = root.get("prior_ledger_digest")
+    if "prior_ledger_digest" in root and (not isinstance(digest, str) or _DIGEST.fullmatch(digest) is None):
+        errors.append("prior-ledger-digest-invalid")
+    return errors
+
+
+def prior_link_errors(payload: object) -> list[str]:
+    """Return what is wrong with a ledger header's prior link, so a caller can refuse it before validation runs.
+
+    A link key on a header that is not schema 3, a missing partner key and a malformed value are each named with the
+    code ``validate_ledger`` reports for them; a header that names no link key has nothing wrong.
+
+    Examples:
+        >>> prior_link_errors({"schema_version": 3, "prior_ledger": "../p/loop-ledger.json"})
+        ['ledger-missing-fields:prior_ledger_digest']
+        >>> prior_link_errors({"schema_version": 2, "prior_ledger_digest": "0" * 64})
+        ['ledger-unexpected-fields:prior_ledger_digest']
+        >>> prior_link_errors({"schema_version": 3})
+        []
+    """
+    if not isinstance(payload, dict):
+        return []
+    named = sorted(_PRIOR_LINK_KEYS & payload.keys())
+    if not named:
+        return []
+    if not _declares_link(payload):
+        return [f"ledger-unexpected-fields:{','.join(named)}"]
+    missing = sorted(_PRIOR_LINK_KEYS - payload.keys())
+    errors = [f"ledger-missing-fields:{','.join(missing)}"] if missing else []
+    return errors + _link_errors(payload)
+
+
+def _well_formed_link(payload: object) -> tuple[str, str] | None:
+    """Return a schema-3 header's ``(relative path, digest)`` link, or ``None`` when it names none or a malformed one.
+
+    A malformed or incomplete link resolves nothing here: ``validate_ledger`` reports it and exempts no finding.
+
+    Examples:
+        >>> link = {"prior_ledger": "../prior-run/loop-ledger.json", "prior_ledger_digest": "0" * 64}
+        >>> _well_formed_link({"schema_version": 3, **link})
+        ('../prior-run/loop-ledger.json', '0000000000000000000000000000000000000000000000000000000000000000')
+        >>> [_well_formed_link(value) for value in ({"schema_version": 2, **link}, {"schema_version": 3})]
+        [None, None]
+    """
+    if not isinstance(payload, dict) or not _declares_link(payload) or not _PRIOR_LINK_KEYS <= payload.keys():
+        return None
+    if _link_errors(payload):
+        return None
+    return payload["prior_ledger"], payload["prior_ledger_digest"]
+
+
+def _final_occurrences(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Map every signature a validated ledger recorded to its last occurrence, whatever its disposition.
+
+    Examples:
+        >>> first, last = {"signature": "a", "tier": "low"}, {"signature": "a", "tier": "nit"}
+        >>> _final_occurrences({"rounds": [{"findings": [first]}, {"findings": [last]}]})
+        {'a': {'signature': 'a', 'tier': 'nit'}}
+    """
+    return {finding["signature"]: finding for record in payload["rounds"] for finding in record["findings"]}
+
+
+def _read_link_origin(path: Path) -> object:
+    """Read the outgoing link's bounded evidence file beside a ledger in a resolved run directory."""
+    try:
+        evidence = json.loads(read_bounded_file(path.with_name("loop-evidence.json"), anchor=path.parent))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError) as error:
+        raise ValueError("prior-link-origin-invalid") from error
+    if not isinstance(evidence, dict):
+        raise ValueError("prior-link-origin-invalid")
+    return evidence.get("origin")
+
+
+def _require_link_origin(path: Path, link: tuple[str, str], origin: object) -> None:
+    """Require the run's continuation origin to name the linked ledger's path and digest."""
+    if origin is None or origin == {"kind": "first-run", "caller_run": None, "prior_ledger_sha256": None}:
+        raise ValueError("prior-link-without-continuation")
+    if not isinstance(origin, Mapping) or set(origin) != {"kind", "caller_run", "prior_ledger_sha256"}:
+        raise ValueError("prior-link-origin-invalid")
+    caller, digest = origin["caller_run"], origin["prior_ledger_sha256"]
+    if (
+        origin["kind"] != "continuation"
+        or not isinstance(caller, str)
+        or "\x00" in caller
+        or not Path(caller).is_absolute()
+        or ".." in Path(caller).parts
+        or not isinstance(digest, str)
+        or not _DIGEST.fullmatch(digest)
+    ):
+        raise ValueError("prior-link-origin-invalid")
+    if digest != link[1]:
+        raise ValueError("prior-ledger-digest-conflict")
+    target = path.parent / link[0]
+    if Path(os.path.abspath(target)) != Path(caller) / "loop-ledger.json":
+        raise ValueError("prior-ledger-caller-run-conflict")
+
+
+def _resolve_link(path: Path, link: tuple[str, str], chain: frozenset[Path]) -> _BoundPrior:
+    """Verify a schema-3 header's prior link and return the bound prior findings and payload.
+
+    The prior's header and round log are read once, as bounded regular files without symlinks in the components added to
+    the resolved directory of the linking header. The digest is compared on those bytes before parsing the rounds or
+    following another link. The findings returned are the ones the digest covered. The prior ledger must itself validate
+    against its own link. Any failure to parse the prior's own files is ``prior-ledger-invalid``, while a refusal of the
+    prior's own link keeps its code. ``chain`` holds the prior ledgers already being resolved, so a link loop is refused
+    rather than followed, and a chain longer than ``_MAX_PRIOR_CHAIN`` is refused by name. Every nested link must match
+    its own run's origin.
+    """
+    if len(chain) >= _MAX_PRIOR_CHAIN:
+        raise ValueError("prior-ledger-chain-too-deep")
+    relative, recorded = link
+    anchor = path.parent
+    target = anchor.joinpath(*PurePosixPath(relative).parts)
+    parse_error: Exception | None = None
+    try:
+        header = read_bounded_file(target, anchor=anchor)
+        identity = target.resolve()
+        try:
+            payload: object = json.loads(header)
+        except (ValueError, RecursionError) as error:  # bad bytes, bad JSON, an oversized integer, absurd nesting
+            payload, parse_error = None, error
+        log = _read_log(target, follow_symlink=False, anchor=anchor) if _is_split(payload) else None
+    except (OSError, RuntimeError) as error:
+        raise ValueError("prior-ledger-unreadable") from error
+    if _framed_digest(header, payload, log) != recorded:
+        raise ValueError("prior-ledger-digest-mismatch")
+    if identity in chain:
+        raise ValueError("prior-ledger-cycle")
+    if parse_error is not None:
+        raise ValueError("prior-ledger-invalid") from parse_error
+    try:
+        prior = _assemble(payload, log)
+    except (ValueError, RecursionError) as error:
+        raise ValueError("prior-ledger-invalid") from error
+    next_link = _well_formed_link(prior)
+    earlier = None
+    if next_link is not None:
+        _require_link_origin(identity, next_link, _read_link_origin(identity))
+        earlier = _resolve_link(identity, next_link, chain | {identity})
+    if not isinstance(prior, dict) or validate_ledger(prior, earlier):
+        raise ValueError("prior-ledger-invalid")
+    return _BoundPrior(link, prior)
+
+
+def read_ledger(
+    path: Path,
+    origin_digest: str | None = None,
+    *,
+    origin: object = _UNREAD_ORIGIN,
+    expected_digest: str | None = None,
+    strict: bool = False,
+) -> LoadedLedger:
+    """Read one ledger header and its round log once, and return what validation checks with the digest of those bytes.
+
+    The header is read and parsed first. When ``origin_digest`` is given and the header's prior link names another
+    digest, the conflict is refused before the round log is read or the link followed, so a lineage conflict is never
+    reported as a defect of the files behind it. The round log is read next, the digest is taken over exactly the bytes
+    that were parsed (and compared with ``expected_digest`` when given), and the prior link is followed last.
+
+    Args:
+        path: The ledger header; its round log sits beside it.
+        origin_digest: Optional digest to compare before reading the log. It does not by itself authorize a link.
+        origin: This run's evidence origin, or ``None`` when a loaded evidence snapshot has no origin. Every link
+            must match its run's origin. Read the bounded sibling ``loop-evidence.json`` when this argument is omitted
+            and for each nested link.
+        expected_digest: Digest the caller pinned for this ledger, or ``None``; a mismatch is refused as
+            ``ledger-digest-mismatch`` before the prior link is followed.
+        strict: Refuse symlinked header and round log files below the trusted run directory. Prior links always
+            refuse symlinks in their added path components, regardless of how the top-level files are read.
+
+    Returns:
+        The assembled ledger, eligible linked prior findings, and the digest and bytes read.
+
+    Raises:
+        OSError: When the header or round log cannot be read, or is not a bounded regular file.
+        ValueError: When either file is not valid JSON, the header duplicates its round log,
+            ``prior-ledger-digest-conflict`` when ``origin_digest`` and the link name different ledgers,
+            ``prior-link-without-continuation`` when a required origin is missing, ``prior-link-origin-invalid``
+            when it is malformed or unreadable, ``prior-ledger-caller-run-conflict`` when it names another path,
+            ``ledger-digest-mismatch`` when the bytes read differ from ``expected_digest``, or the link
+            does not name a readable, matching and valid ledger (``prior-ledger-digest-mismatch``,
+            ``prior-ledger-unreadable``, ``prior-ledger-invalid``, ``prior-ledger-cycle``,
+            ``prior-ledger-chain-too-deep``).
+
+    Examples:
+        >>> import tempfile
+        >>> header = {"schema_version": 3, "implementation_author": "a", "current_snapshot": {}}
+        >>> with tempfile.TemporaryDirectory() as run:
+        ...     path = Path(run) / "loop-ledger.json"
+        ...     _ = path.write_text(json.dumps(header), encoding="utf-8")
+        ...     loaded = read_ledger(path)
+        ...     (loaded.payload["rounds"], loaded.prior, loaded.digest == ledger_digest(path))
+        ([], None, True)
+    """
+    anchor = None
+    if strict:
+        anchor = path.parent.resolve()
+        path = anchor / path.name
+    header = read_bounded_file(path, follow_symlink=not strict, anchor=anchor)
+    payload = json.loads(header)
+    link = _well_formed_link(payload)
+    if link is not None and origin_digest is not None and link[1] != origin_digest:
+        raise ValueError("prior-ledger-digest-conflict")
+    if link is not None:
+        path = path.parent.resolve() / path.name
+        _require_link_origin(path, link, _read_link_origin(path) if origin is _UNREAD_ORIGIN else origin)
+    log = _read_log(path, follow_symlink=not strict, anchor=anchor) if _is_split(payload) else None
+    digest = _framed_digest(header, payload, log)
+    if expected_digest is not None and digest != expected_digest:
+        raise ValueError("ledger-digest-mismatch")
+    assembled = _assemble(payload, log)
+    if link is None:
+        return LoadedLedger(assembled, None, digest, header, log)
+    prior = _resolve_link(path, link, frozenset())
+    return LoadedLedger(assembled, prior, digest, header, log)
+
+
+def load_ledger(path: Path) -> object:
+    """Assemble the ledger object that validation checks from its on-disk files.
+
+    A split-layout header (schema 2 or 3) gains the ``rounds`` list read from its sibling round log; a header that also
+    carries inline rounds is rejected, because two copies of history could disagree. Any other JSON value, including a
+    historical schema-1 file with inline rounds, is returned unchanged for validation to accept or reject. A schema-3
+    header's prior link is verified while loading, but its findings never enter the returned object: ``read_ledger``
+    returns them as its ``prior`` for the separate ``prior`` argument of ``validate_ledger``.
+
+    Raises:
+        OSError: When the header or round log cannot be read.
+        ValueError: Every refusal ``read_ledger`` raises for the retained ledger and origin.
+    """
+    return read_ledger(path).payload
+
+
+def resolve_prior(ledger_path: Path, origin_digest: str | None = None) -> dict[str, dict[str, Any]] | None:
+    """Return the linked prior ledger's final occurrence of every signature, the ``prior`` that validation compares.
+
+    A caller that also needs the ledger itself or its digest takes all three from one ``read_ledger`` call instead, so
+    they describe the same bytes or needs origin binding. A header without an eligible prior returns ``None``,
+    which exempts nothing.
+
+    Args:
+        ledger_path: Header of the ledger whose prior link is followed.
+        origin_digest: Prior-ledger digest an evidence origin recorded for the same continuation, or ``None``.
+
+    Returns:
+        The prior findings keyed by signature, or ``None`` when the header has no link.
+
+    Raises:
+        OSError: When the header or round log cannot be read.
+        ValueError: Every refusal ``read_ledger`` raises, ``prior-ledger-digest-conflict`` included.
+
+    Examples:
+        >>> import tempfile
+        >>> header = {"schema_version": 3, "implementation_author": "a", "current_snapshot": {}}
+        >>> with tempfile.TemporaryDirectory() as run:
+        ...     path = Path(run) / "loop-ledger.json"
+        ...     _ = path.write_text(json.dumps(header), encoding="utf-8")
+        ...     resolve_prior(path, origin_digest="0" * 64) is None
+        True
+    """
+    return read_ledger(ledger_path, origin_digest).prior
+
+
+def ledger_digest(path: Path, *, anchor: Path | None = None) -> str:
     """Return the identity digest a continuation records for one ledger on disk.
 
     A historical single-file ledger keeps the digest of its exact bytes, so archived continuation records still verify.
-    A schema-2 ledger digests the length-framed header bytes followed by its round-log bytes, so any change to either
-    file, including whitespace, changes the identity. An absent round log contributes no bytes.
+    A split-layout ledger (schema 2 or 3) digests the length-framed header bytes followed by its round-log bytes, so any
+    change to either file, including whitespace or the prior link, changes the identity. An absent round log contributes
+    no bytes. A header that is not valid JSON is digested as its bytes. The digest follows neither the ledger's prior
+    link nor filesystem symlinks below the trusted run directory, which defaults to the resolved parent of ``path``.
     """
-    header = path.read_bytes()
+    header = read_bounded_file(path, anchor=anchor)
     try:
-        payload = json.loads(header)
+        payload: object = json.loads(header)
     except (ValueError, RecursionError):
         payload = None
-    if not isinstance(payload, dict) or payload.get("schema_version") != SCHEMA_VERSION:
-        return hashlib.sha256(header).hexdigest()
-    log = rounds_path(path)
-    log_bytes = log.read_bytes() if log.is_file() else b""
-    return hashlib.sha256(len(header).to_bytes(8, "big") + header + log_bytes).hexdigest()
+    log = _read_log(path, follow_symlink=False, anchor=anchor) if _is_split(payload) else None
+    return _framed_digest(header, payload, log)
 
 
 def _one_line(text: str) -> str:
@@ -255,16 +709,64 @@ def _one_line(text: str) -> str:
     return ascii(text)[1:-1]
 
 
-def _append_line(log: Path, record: dict[str, Any]) -> None:
-    """Append one JSON record as its own line, first closing a final line an earlier writer left without a newline."""
+def _append_line(log: Path, record: dict[str, Any], *, max_bytes: int | None = None) -> None:
+    """Append one JSON line, counting a needed separator toward the optional file limit."""
+    line = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
+    size, separator = 0, b""
     try:
         with log.open("rb") as handle:
-            handle.seek(-1, 2)
-            unterminated = handle.read(1) != b"\n"
+            size = handle.seek(0, os.SEEK_END)
+            if size:
+                handle.seek(-1, os.SEEK_END)
+                if handle.read(1) != b"\n":
+                    separator = b"\n"
+    except FileNotFoundError:
+        pass
     except OSError:
-        unterminated = False
-    with log.open("a", encoding="utf-8", newline="\n") as handle:
-        handle.write(("\n" if unterminated else "") + json.dumps(record, sort_keys=True) + "\n")
+        # Metrics are advisory and historically allow appending to a write-only log.
+        if max_bytes is not None:
+            raise
+    if max_bytes is not None and size + len(separator) + len(line) > max_bytes:
+        raise ValueError("ledger-file-too-large")
+    with log.open("ab") as handle:
+        handle.write(separator + line)
+
+
+def _staged_round(path: Path) -> dict[str, Any]:
+    """Read a staged round object and report malformed or missing input by code."""
+    try:
+        record = json.loads(path.read_bytes())
+    except OSError as error:
+        raise ValueError(f"append-record-missing:{path.name}") from error
+    except (ValueError, RecursionError) as error:
+        raise ValueError("append-record-invalid-json") from error
+    if not isinstance(record, dict):
+        raise ValueError("append-record-object-required")
+    return record
+
+
+def _has_finding_entries(rounds: list[object]) -> bool:
+    """Recognize schema-3 entry triples in an existing log even if the header now says schema 2."""
+    for record in rounds:
+        if not isinstance(record, dict) or not isinstance(record.get("findings"), list):
+            continue
+        for finding in record["findings"]:
+            evidence = finding.get("evidence") if isinstance(finding, dict) else None
+            if isinstance(evidence, list) and all(isinstance(item, str) for item in evidence):
+                if not _missing_finding_prefixes(evidence):
+                    return True
+    return False
+
+
+def _round_append_errors(loaded: LoadedLedger, record: dict[str, Any]) -> list[str]:
+    """Check that the header may record rounds and that appending this round preserves ledger validity."""
+    ledger = loaded.payload
+    if not isinstance(ledger, dict) or ledger.get("schema_version") not in _RECORDING_SCHEMA_VERSIONS:
+        return ["append-requires-current-schema"]
+    rounds = ledger["rounds"]
+    if ledger["schema_version"] == _LAST_ENTRY_FREE_LEDGER and (not rounds or _has_finding_entries(rounds)):
+        return ["schema-v3-required"]
+    return validate_ledger({**ledger, "rounds": [*rounds, record]}, loaded.prior)
 
 
 def append_round(ledger_path: Path) -> list[str]:
@@ -272,30 +774,30 @@ def append_round(ledger_path: Path) -> list[str]:
 
     The owner writes one round object to ``<round log>.rec``; this action re-serializes it as one line, appends it, and
     deletes the staged file. Validation covers the whole extended ledger, so a non-contiguous index, a dropped earlier
-    signature, or a round after a terminal stop is refused and nothing is appended.
+    signature, or a round after a terminal stop is refused and nothing is appended. A schema-3 header's prior link is
+    resolved first, and the staged round is judged against the linked prior findings, so only an occurrence unchanged
+    from the latest earlier occurrence on record may omit its finding entries. A new loop records at schema 3: the first
+    round of a schema-2 header and appends to a schema-2 header above entry-bearing history are refused
+    (``schema-v3-required``). The resulting log must fit the read cap (``ledger-file-too-large``).
     """
     log = rounds_path(ledger_path)
     staged = log.with_name(f"{log.name}.rec")
     try:
-        record = json.loads(staged.read_bytes())
-    except OSError:
-        return [f"append-record-missing:{staged.name}"]
-    except (ValueError, RecursionError):
-        return ["append-record-invalid-json"]
-    if not isinstance(record, dict):
-        return ["append-record-object-required"]
+        record = _staged_round(staged)
+    except ValueError as error:
+        return [str(error)]
     try:
-        ledger = load_ledger(ledger_path)
+        loaded = read_ledger(ledger_path)
     except (OSError, ValueError, RecursionError) as error:
         return [f"ledger-read-failed:{error}"]
-    if not isinstance(ledger, dict) or ledger.get("schema_version") != SCHEMA_VERSION:
-        return ["append-requires-current-schema"]
-    errors = validate_ledger({**ledger, "rounds": [*ledger["rounds"], record]})
+    errors = _round_append_errors(loaded, record)
     if errors:
         return errors
-    warnings = _missing_origin_warnings(ledger["rounds"], record)
+    warnings = _missing_origin_warnings(loaded.payload["rounds"], record)
     try:
-        _append_line(log, record)
+        _append_line(log, record, max_bytes=_MAX_LEDGER_FILE_BYTES)
+    except ValueError as error:
+        return [str(error)]
     except OSError as error:
         return [f"append-round-write-failed:{type(error).__name__}"]
     try:
@@ -446,12 +948,13 @@ def append_metrics(ledger_path: Path) -> list[str]:
     except (ValueError, RecursionError):  # bad bytes, bad JSON, an integer past the digit limit, absurd nesting
         return ["append-metrics-record-invalid-json"]
     try:
-        ledger = load_ledger(ledger_path)
+        loaded = read_ledger(ledger_path)
     except (OSError, ValueError, RecursionError) as error:
         return [f"ledger-read-failed:{error}"]
-    if not isinstance(ledger, dict) or ledger.get("schema_version") != SCHEMA_VERSION:
+    ledger, prior = loaded.payload, loaded.prior
+    if not isinstance(ledger, dict) or ledger.get("schema_version") not in _RECORDING_SCHEMA_VERSIONS:
         return ["append-metrics-requires-current-schema"]
-    errors = validate_ledger(ledger) or _validate_metrics(record, len(ledger["rounds"]))
+    errors = validate_ledger(ledger, prior) or _validate_metrics(record, len(ledger["rounds"]))
     if errors:
         return errors
     record["route"] = record["route"].strip()
@@ -495,8 +998,80 @@ def _validate_snapshot(value: object, name: str, errors: list[str]) -> dict[str,
     return snapshot
 
 
-def _validate_finding(value: object, round_index: int, errors: list[str]) -> dict[str, Any] | None:
-    """Validate one stable finding record without asserting provenance of its evidence."""
+def _missing_prefixes(evidence: list[str], required: tuple[str, ...]) -> list[str]:
+    """Return the required prefixes that no evidence entry begins with exactly, followed by nonblank text.
+
+    Examples:
+        >>> _missing_prefixes(["found: guard absent", "why:   "], ("found:", "evidence:", "why:"))
+        ['evidence:', 'why:']
+        >>> _missing_prefixes(["Found: capitalised", "found:"], ("found:",))
+        ['found:']
+    """
+    return [
+        prefix
+        for prefix in required
+        if not any(item.startswith(prefix) and item[len(prefix) :].strip() for item in evidence)
+    ]
+
+
+def _missing_finding_prefixes(evidence: list[str]) -> list[str]:
+    """Return schema-3 finding prefixes without a suffix beyond Unicode whitespace and U+FEFF."""
+    return [
+        prefix
+        for prefix in _FINDING_ENTRY_PREFIXES
+        if not any(item.startswith(prefix) and _ENTRY_TEXT.search(item, len(prefix)) for item in evidence)
+    ]
+
+
+def _carried_unchanged(finding: dict[str, Any], carried: Mapping[str, dict[str, Any]] | None) -> bool:
+    """Return whether an occurrence repeats the latest earlier occurrence of its signature on record unchanged.
+
+    ``carried`` holds that latest occurrence: the linked prior ledger's final one, replaced by this ledger's own earlier
+    round once the signature appears in it.
+
+    Tier, structural flag, disposition, and the whole evidence list must match.
+
+    Examples:
+        >>> closed = {"signature": "s", "tier": "low", "structural": False, "disposition": "verified-fixed"}
+        >>> closed["evidence"] = ["closure proof"]
+        >>> [_carried_unchanged(closed, {"s": closed}), _carried_unchanged(closed, None)]
+        [True, False]
+        >>> _carried_unchanged({**closed, "disposition": "open"}, {"s": closed})
+        False
+    """
+    earlier = carried.get(finding["signature"]) if carried is not None else None
+    return earlier is not None and all(finding.get(field) == earlier.get(field) for field in _CARRIED_FIELDS)
+
+
+def _finding_entry_errors(
+    finding: dict[str, Any], round_index: int, carried: Mapping[str, dict[str, Any]] | None
+) -> list[str]:
+    """Name each of ``found:``, ``evidence:`` and ``why:`` a schema-3 finding lacks, unless it is carried unchanged.
+
+    The caller has already checked the signature and that the evidence is a list of nonblank strings.
+    """
+    if _carried_unchanged(finding, carried):
+        return []
+    return [
+        f"round-{round_index}-finding-missing-{prefix.removesuffix(':')}:{finding['signature']}"
+        for prefix in _missing_finding_prefixes(finding["evidence"])
+    ]
+
+
+def _validate_finding(
+    value: object,
+    round_index: int,
+    errors: list[str],
+    schema_version: int = _LAST_ENTRY_FREE_LEDGER,
+    carried: Mapping[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Validate one stable finding record without asserting provenance of its evidence.
+
+    Under schema 3 the evidence must also carry ``found:``, ``evidence:`` and ``why:`` entries, unless the occurrence is
+    unchanged from ``carried``, the latest earlier occurrence of each signature on record (the linked prior ledger's
+    final one, or this ledger's own earlier round once the signature appears in it). Schemas 1 and 2 need no entries;
+    the default keeps that schema-2 shape check for callers that validate a lone finding.
+    """
     finding = _exact_keys(value, _FINDING_KEYS, f"round-{round_index}-finding", errors)
     if finding is None:
         return None
@@ -513,13 +1088,24 @@ def _validate_finding(value: object, round_index: int, errors: list[str]) -> dic
     evidence = finding.get("evidence")
     if not isinstance(evidence, list) or any(not _text(item) for item in evidence):
         errors.append(f"round-{round_index}-finding-evidence-list-required")
-    elif isinstance(disposition, str) and disposition in {"rejected", "verified-fixed"} and not evidence:
+        return finding
+    if isinstance(disposition, str) and disposition in {"rejected", "verified-fixed"} and not evidence:
         errors.append(f"round-{round_index}-{disposition}-finding-evidence-required")
+    if schema_version == SCHEMA_VERSION and _text(finding.get("signature")):
+        errors.extend(_finding_entry_errors(finding, round_index, carried))
     return finding
 
 
-def _validate_rounds(payload: dict[str, Any], errors: list[str]) -> list[dict[str, Any]]:
-    """Validate review-round shape, independence claims, and retained finding history."""
+def _validate_rounds(
+    payload: dict[str, Any], errors: list[str], carried: Mapping[str, dict[str, Any]] | None
+) -> list[dict[str, Any]]:
+    """Validate review-round shape, independence claims, and retained finding history.
+
+    ``carried`` is the linked prior ledger's final occurrence of each signature, or ``None`` when nothing is exempt from
+    the schema-3 finding entries.
+    """
+    version = payload.get("schema_version")
+    schema_version = version if type(version) is int else _LAST_ENTRY_FREE_LEDGER
     value = payload.get("rounds")
     if not isinstance(value, list):
         errors.append("rounds-list-required")
@@ -527,6 +1113,9 @@ def _validate_rounds(payload: dict[str, Any], errors: list[str]) -> list[dict[st
     author = payload.get("implementation_author")
     author_identity = author.strip().casefold() if isinstance(author, str) else None
     prior_findings: dict[str, dict[str, Any]] = {}
+    # A linked ledger exempts a carried occurrence only against the latest occurrence on record: this ledger's own
+    # earlier round once the signature appeared in it, so a close recorded here makes a later open a reopen.
+    carried = dict(carried) if carried is not None else None
     rounds: list[dict[str, Any]] = []
     for expected_index, value_round in enumerate(value, start=1):
         round_record = _exact_keys(value_round, _ROUND_KEYS, f"round-{expected_index}", errors)
@@ -556,7 +1145,7 @@ def _validate_rounds(payload: dict[str, Any], errors: list[str]) -> list[dict[st
             continue
         current_findings: dict[str, dict[str, Any]] = {}
         for value_finding in findings_value:
-            finding = _validate_finding(value_finding, expected_index, errors)
+            finding = _validate_finding(value_finding, expected_index, errors, schema_version, carried)
             if finding is None or not _text(finding.get("signature")):
                 continue
             signature = finding["signature"]
@@ -572,26 +1161,58 @@ def _validate_rounds(payload: dict[str, Any], errors: list[str]) -> list[dict[st
             elif current.get("structural") != prior.get("structural"):
                 errors.append(f"round-{expected_index}-finding-structural-changed:{signature}")
         prior_findings = current_findings
+        if carried is not None:
+            carried.update(current_findings)
     return rounds
 
 
-def validate_ledger(payload: object) -> list[str]:
-    """Return deterministic contract errors for one adversarial-review ledger."""
+def _carried_for_link(
+    payload: dict[str, Any], prior: Mapping[str, dict[str, Any]] | None, errors: list[str]
+) -> _BoundPrior | None:
+    """Check that any entry exemption comes from a prior resolved for the ledger's header link."""
+    link = _well_formed_link(payload)
+    if link is None:
+        return None
+    if not isinstance(prior, _BoundPrior) or prior.link != link:
+        errors.append("prior-link-without-continuation")
+        return None
+    return prior
+
+
+def validate_ledger(payload: object, prior: Mapping[str, dict[str, Any]] | None = None) -> list[str]:
+    """Return deterministic contract errors for one adversarial-review ledger.
+
+    Args:
+        payload: Ledger object as ``load_ledger`` assembles it; prior findings never travel inside it.
+        prior: The bound prior findings from ``read_ledger`` or ``resolve_prior``. A well-formed schema-3 link
+            requires the bound result for that link, and only then may unchanged occurrences omit finding entries.
+
+    Examples:
+        >>> snapshot = {"revision": "HEAD", "diff_digest": "a" * 64}
+        >>> header = {"implementation_author": "author", "current_snapshot": snapshot, "rounds": []}
+        >>> [validate_ledger({"schema_version": version, **header}) for version in (1, 2, 3)]
+        [[], [], []]
+        >>> validate_ledger({"schema_version": 2, "prior_ledger": "../p/loop-ledger.json", **header})
+        ['ledger-unexpected-fields:prior_ledger']
+    """
     errors: list[str] = []
-    root = _exact_keys(payload, _ROOT_KEYS, "ledger", errors)
+    linked = isinstance(payload, dict) and _declares_link(payload)
+    root = _exact_keys(payload, (_ROOT_KEYS | _PRIOR_LINK_KEYS) if linked else _ROOT_KEYS, "ledger", errors)
     if root is None:
         return errors
     version = root.get("schema_version")
     if (
         not isinstance(version, int)
         or isinstance(version, bool)
-        or version not in {SCHEMA_VERSION, HISTORICAL_SCHEMA_VERSION}
+        or version not in {SCHEMA_VERSION, _LAST_ENTRY_FREE_LEDGER, HISTORICAL_SCHEMA_VERSION}
     ):
         errors.append("unsupported-schema-version")
     if not _text(root.get("implementation_author")):
         errors.append("implementation-author-required")
     _validate_snapshot(root.get("current_snapshot"), "current-snapshot", errors)
-    rounds = _validate_rounds(root, errors)
+    if linked:
+        errors.extend(_link_errors(root))
+    rounds = _validate_rounds(root, errors, _carried_for_link(root, prior, errors))
     if not errors:
         summary = _summary_from_valid(root)
         reviewed_rounds = summary["rounds"]
@@ -687,9 +1308,13 @@ def _summary_from_valid(payload: dict[str, Any]) -> dict[str, object]:
     return {"status": "active", "reason": round_summaries[-1]["decision"], "scores": scores, "rounds": round_summaries}
 
 
-def summarize_ledger(payload: object) -> dict[str, object]:
-    """Summarize a valid ledger or raise ValueError with its validation errors."""
-    errors = validate_ledger(payload)
+def summarize_ledger(payload: object, prior: Mapping[str, dict[str, Any]] | None = None) -> dict[str, object]:
+    """Summarize a valid ledger or raise ValueError with its validation errors.
+
+    ``prior`` is the linked prior ledger's final occurrence of each signature (``resolve_prior``), passed on to
+    ``validate_ledger``; it never changes the summary of a ledger that validates.
+    """
+    errors = validate_ledger(payload, prior)
     if errors:
         raise ValueError(";".join(errors))
     if not isinstance(payload, dict):
@@ -700,11 +1325,11 @@ def summarize_ledger(payload: object) -> dict[str, object]:
 def early_stop_eligibility(payload: dict[str, Any]) -> tuple[bool, str]:
     """Say whether the latest completed round allows stopping reviews before a clean result.
 
-    Eligible means the ledger uses the current schema, the loop is still active, the latest round was independent and
-    reviewed the current snapshot, and no security, critical, high or medium finding is open or pending verification.
-    Any stop the summary already reports (clean, plateau, nonconverging, stale review, unavailable independence) is
-    returned as that reason, never eligible, and a historical schema is refused as ``--require-clean`` refuses it. The
-    caller must pass a ledger that already passed ``validate_ledger``.
+    Eligible means the ledger uses a split-layout schema (2 or 3), the loop is still active, the latest round was
+    independent and reviewed the current snapshot, and no security, critical, high or medium finding is open or pending
+    verification. Any stop the summary already reports (clean, plateau, nonconverging, stale review, unavailable
+    independence) is returned as that reason, never eligible, and the historical schema 1 is refused as
+    ``--require-clean`` refuses it. The caller must pass a ledger that already passed ``validate_ledger``.
 
     Args:
         payload: Validated ledger with its rounds merged in.
@@ -716,7 +1341,7 @@ def early_stop_eligibility(payload: dict[str, Any]) -> tuple[bool, str]:
         >>> early_stop_eligibility({"schema_version": SCHEMA_VERSION, "rounds": []})
         (False, 'independence-unavailable')
     """
-    if payload["schema_version"] != SCHEMA_VERSION:
+    if payload["schema_version"] not in _RECORDING_SCHEMA_VERSIONS:
         return False, "schema-not-current"
     summary = _summary_from_valid(payload)
     if summary["status"] == "stopped":
@@ -734,18 +1359,19 @@ def early_stop_eligibility(payload: dict[str, Any]) -> tuple[bool, str]:
     return True, "no-medium-or-higher"
 
 
-def validate_actions(ledger: object, payload: object) -> list[str]:
+def validate_actions(ledger: object, payload: object, prior: Mapping[str, dict[str, Any]] | None = None) -> list[str]:
     """Bind parent triage and resolution evidence to each open reviewed finding.
 
-    Schema 3 counts recurrence per invariant: an action's identity is its signature plus every ``invariant:`` evidence
-    text in its matching ledger finding; every action invariant must also appear there after normalization. Identity
-    includes keys connected transitively through earlier findings, regardless of disposition. A reworded invariant
-    under a known signature and a new route-named signature under a known invariant are therefore both
+    Actions schema 3 counts recurrence per invariant: an action's identity is its signature plus every ``invariant:``
+    evidence text in its matching ledger finding; every action invariant must also appear there after normalization.
+    Identity includes keys connected transitively through earlier findings, regardless of disposition. A reworded
+    invariant under a known signature and a new route-named signature under a known invariant are therefore both
     repeats. All dispositions enter history; findings sharing a key inside one round count once.
-    Schemas 1 and 2 count signatures only, requiring root cause for a fix repeated from the previous round and stopping
-    a fix after two earlier open occurrences.
+    Actions schemas 1 and 2 count signatures only, requiring root cause for a fix repeated from the previous round and
+    stopping a fix after two earlier open occurrences. ``prior`` is the linked prior ledger's final occurrence of each
+    signature (``resolve_prior``), used only to validate the ledger itself.
     """
-    errors = validate_ledger(ledger)
+    errors = validate_ledger(ledger, prior)
     if errors:
         return errors
     if not isinstance(ledger, dict):
@@ -891,11 +1517,7 @@ def _missing_evidence_prefixes(evidence: list[str], decision: object, action_ver
         required = _FIX_EVIDENCE_PREFIXES
     elif action_version == 3:
         required = (_INVARIANT_PREFIX,)
-    return [
-        prefix
-        for prefix in required
-        if not any(item.startswith(prefix) and item[len(prefix) :].strip() for item in evidence)
-    ]
+    return _missing_prefixes(evidence, required)
 
 
 def _legacy_recurrence_errors(
@@ -1182,14 +1804,15 @@ def main(argv: list[str] | None = None) -> int:
         if metrics_errors:
             print(f"warning: metrics-rejected:{_one_line(','.join(metrics_errors))}", file=sys.stderr)
     try:
-        payload = load_ledger(args.ledger)
+        loaded = read_ledger(args.ledger)
+        payload, prior = loaded.payload, loaded.prior
     except (OSError, ValueError, RecursionError) as error:
         print(
             json.dumps({"status": "invalid", "reason": "ledger-read-failed", "errors": [str(error)]}, sort_keys=True),
             file=sys.stderr,
         )
         return 1
-    errors = validate_ledger(payload)
+    errors = validate_ledger(payload, prior)
     if not errors and args.actions is not None:
         try:
             with args.actions.open(encoding="utf-8") as handle:
@@ -1197,14 +1820,14 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError, RecursionError) as error:
             errors.append(f"actions-read-failed:{error}")
         else:
-            errors.extend(validate_actions(payload, actions))
+            errors.extend(validate_actions(payload, actions, prior))
     if errors:
         print(
             json.dumps({"status": "invalid", "reason": "invalid-ledger", "errors": errors}, sort_keys=True),
             file=sys.stderr,
         )
         return 1
-    summary = summarize_ledger(payload)
+    summary = summarize_ledger(payload, prior)
     if args.progress and summary["rounds"]:
         try:
             progress = _render_progress(payload, len(summary["rounds"]))
@@ -1219,14 +1842,10 @@ def main(argv: list[str] | None = None) -> int:
         eligible, early_reason = early_stop_eligibility(payload)
         print(f"early-stop: {'eligible' if eligible else 'not-eligible'} ({early_reason})", file=sys.stderr)
     print(json.dumps(summary, sort_keys=True))
-    if args.require_clean and payload["schema_version"] != SCHEMA_VERSION:
+    if args.require_clean and payload["schema_version"] not in _RECORDING_SCHEMA_VERSIONS:
         print("require-clean-schema-not-current", file=sys.stderr)
         return 1
-    return (
-        0
-        if not args.require_clean or (payload["schema_version"] == SCHEMA_VERSION and summary["reason"] == "clean")
-        else 1
-    )
+    return 0 if not args.require_clean or summary["reason"] == "clean" else 1
 
 
 if __name__ == "__main__":
