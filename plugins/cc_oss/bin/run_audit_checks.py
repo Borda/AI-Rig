@@ -29,7 +29,8 @@ Missing pip-audit:
 Exit codes:
     0 — all data-gathering checks ran (warnings on optional/missing tools)
     1 — bad args
-    2 — gh CLI not authenticated or invalid tag (option-injection guard)
+    2 — gh CLI not authenticated (stdout ``gh not authenticated``), or an invalid tag or ``--range``
+        (option-injection guard; stderr ``run_audit_checks: invalid ...``) — the printed line names the cause
 """
 
 from __future__ import annotations
@@ -57,9 +58,10 @@ _SIGNALS_RE: re.Pattern[str] = re.compile(r"FIXME|HACK|XXX")
 _DOCS_RE: re.Pattern[str] = re.compile(r"readme|\.md$|docs/", re.IGNORECASE)
 #: Allowlist for LAST_TAG / discovered tag: either a SemVer-style version tag
 #: (optional leading ``v``, two or three numeric components, optional pre-release
-#: suffix) or a short SHA (7–40 hex chars).  Replaces the original deny-list
+#: suffix) or a commit id of 7–64 hex chars (abbreviated or full, SHA-1 or SHA-256 object format — the
+#: release skill pins its range to full ids).  Replaces the original deny-list
 #: (``startswith('-')``) which let arbitrary git ref expressions through (A03:2021).
-_TAG_OR_SHA_RE: re.Pattern[str] = re.compile(r"^(?:v?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[a-zA-Z0-9.]+)?|[0-9a-f]{7,40})$")
+_TAG_OR_SHA_RE: re.Pattern[str] = re.compile(r"^(?:v?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[a-zA-Z0-9.]+)?|[0-9a-f]{7,64})$")
 #: ``git describe`` flags that skip pre-release tags (rc, dev, alpha, beta) when finding the last release tag.
 _EXCLUDE_TAG_FLAGS: tuple[str, ...] = (
     "--exclude=*rc*",
@@ -265,13 +267,13 @@ def _derive_range(git: str, range_arg: str) -> tuple[str, int]:
             else:
                 rev = _run([git, "rev-list", "--max-parents=0", "HEAD"])
                 last_tag = rev.splitlines()[0] if rev else ""
-        # Allowlist: only accept SemVer-style tags or 7-40 hex short SHAs.
+        # Allowlist: only accept SemVer-style tags or 7-64 hex commit ids.
         # Anything else (option-style ``--foo``, ref expressions ``HEAD~``,
         # arbitrary text) is rejected outright (A03:2021).
         # fullmatch: ``$`` under ``match`` also accepts a trailing newline after the tag
         if not last_tag or not _TAG_OR_SHA_RE.fullmatch(last_tag):
             print(
-                f"run_audit_checks: invalid tag (must be SemVer or 7-40 hex SHA): {last_tag!r}",
+                f"run_audit_checks: invalid tag (must be SemVer or 7-64 hex commit id): {last_tag!r}",
                 file=sys.stderr,
             )
             return "", 2

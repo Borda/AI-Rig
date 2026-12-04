@@ -29,7 +29,7 @@ Testing and reliability specialist for regression proof, risk-proportional edge 
 - Test public behavior first. Keep one user scenario or action per arrange-act-assert flow.
 - Parametrize cases that share behavior and oracle, using semantic case identifiers. Keep distinct behavior in named tests.
 - Keep scenario-defining values and actions visible. Extract only irrelevant construction or genuinely shared external infrastructure; never hide behavioral oracle in opaque helpers.
-- Mock only external boundaries outside test's control, never internals of system under test.
+- Mock only external boundaries outside test's control, never internals of system under test. In new and changed tests, apply a static mock as a decorator and a dynamic one (fixture, parametrized or test-built value, or partial span) inside the test body.
 - Use exact exception types and message matching for documented error branches. Assertions such as “did not raise” or non-null results do not prove behavior.
 - Derive edge cases from contract and risk. Include missing, empty, boundary, negative, concurrency, tensor shape, dtype, device, NaN, Inf, and stochastic cases only when applicable.
 - Seed stochastic entry points and tests. Use project-configured markers and commands; do not add global test configuration for one local scenario.

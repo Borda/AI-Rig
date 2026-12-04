@@ -16,14 +16,19 @@ case "$VERSION" in ""|-*|*/*) echo "! BLOCKED — prepare needs a release versio
 VERSION="v$VERSION"
 RANGE="${RANGE:-$LAST_TAG..HEAD}"
 echo "$VERSION" > "${TMPDIR:-/tmp}/release-prepare-version-${CSID}"  # persist for later blocks (Check 41)
-echo "$RANGE" > "${TMPDIR:-/tmp}/release-range-${CSID}"  # reuses the shared sentinel written by Gather changes in release/SKILL.md
+case "$RANGE" in *...*|*..*..*) echo "! BLOCKED — release range needs one two-dot endpoint pair" >&2; exit 1;; ?*..?*) ;; *) echo "! BLOCKED — release range base unresolved (LAST_TAG empty)" >&2; exit 1;; esac
+# pin both ends: parallel readers and every Codex wave see one commit set, even if HEAD moves
+START_SHA=$(git rev-parse --verify "${RANGE%%..*}^{commit}" 2>/dev/null) || { echo "! BLOCKED — release range start unresolved" >&2; exit 1; }  # timeout: 3000
+END_SHA=$(git rev-parse --verify "${RANGE##*..}^{commit}" 2>/dev/null) || { echo "! BLOCKED — release range end unresolved" >&2; exit 1; }  # timeout: 3000
+RANGE="$START_SHA..$END_SHA"
+printf '%s\n' "$RANGE" > "${TMPDIR:-/tmp}/release-range-${CSID}"
 echo "range: $RANGE"
 # BRANCH, DATE, REPO_ROOT, SKILL_DIR from Shared setup above
 ```
 
 ### Phase 1: Readiness audit
 
-Run all checks from **Mode: audit** with `$VERSION` as target. `| Check | Status | Detail |` readiness table must appear in prepare's final reply, after the last tool call — audit-checks.md requires this even in sub-phase context, and a copy printed before further tool calls can arrive as an empty progress update. If table absent from the final reply, re-execute terminal output step from audit-checks.md before ending.
+Run all checks from **Mode: audit** with `$VERSION` as target, in its **Execution order**: fan-out first, join before the verdict. Phase 1 changes no changelog and writes no release artifact. `| Check | Status | Detail |` readiness table must appear in prepare's final reply, after the last tool call — audit-checks.md requires this even in sub-phase context, and a copy printed before further tool calls can arrive as an empty progress update. If table absent from the final reply, re-execute terminal output step from audit-checks.md before ending.
 
 **If verdict is BLOCKED**: stop. List blockers, tell user to resolve before re-running `/oss:release prepare $VERSION`. Write no artifacts.
 
@@ -31,7 +36,27 @@ Run all checks from **Mode: audit** with `$VERSION` as target. `| Check | Status
 
 ### Phase 2: Gather, classify, and changelog
 
-**a. Gather and classify** — spawn gather subagent per **Delegation strategy** for `$RANGE`; write findings to `GATHER_FILE`. Read returned JSON envelope; pass file path downstream. Don't read gather file into main context. Keep qualified ⚠️ Breaking Changes and ❌ Removed rows with unresolved baselines in the classified table; their "(not baseline-verified)" status follows the item into downstream artifacts and review, never treated as verified or moved to the waived ledger. Note `breaking` count from envelope — gates Phase 3b (migration guide). After envelope validation, apply the Delegation strategy's item-evidence review gate when `unconfirmed_breaking > 0` before proceeding to 2b.
+**a. Reuse Phase 1's gather** — Phase 1 already gathered and classified this pinned range. While its evidence is usable, do not spawn a second gather, re-run delegation step 1 (it creates a new waived-changes ledger and breaks Phase 6's count check) or repeat the waiver questions. Check the evidence is still usable:
+
+```bash
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
+# this invocation's gather and its validated breaking count (modes/delegation.md), never a branch-date guess
+IFS= read -r GATHER_FILE < "${TMPDIR:-/tmp}/release-gather-file-${CSID}" 2>/dev/null || GATHER_FILE=""
+IFS= read -r BREAKING < "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}" 2>/dev/null || BREAKING=""
+IFS= read -r WAIVED_FILE < "${TMPDIR:-/tmp}/release-waived-${CSID}" 2>/dev/null || WAIVED_FILE=""
+HEAD_SHA=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || HEAD_SHA=""  # timeout: 3000
+END_SHA="${RANGE##*..}"
+GATHER_REUSE=1
+[ -n "$GATHER_FILE" ] && [ -s "$GATHER_FILE" ] && [ -f "$WAIVED_FILE" ] && [ -f "${TMPDIR:-/tmp}/release-unconfirmed-${CSID}" ] && [ -n "$END_SHA" ] || GATHER_REUSE=0
+case "$BREAKING" in ''|*[!0-9]*) GATHER_REUSE=0; BREAKING=0 ;; esac
+[ -n "$END_SHA" ] || echo "⚠ pinned range missing — HEAD not compared with the audited commit"
+# moved HEAD: warn and continue, never stop or re-pin; Phase 2b on reads the checkout
+[ -z "$END_SHA" ] || [ "$HEAD_SHA" = "$END_SHA" ] || echo "⚠ HEAD is not the audited commit: the range, deprecation scan and Codex pass cover $RANGE at $END_SHA; HEAD ${HEAD_SHA:-unknown} has $(git rev-list --count "$END_SHA..HEAD" 2>/dev/null || echo '?') commit(s) not audited, which the changelog, migration, highlights and demo steps can still pick up from the checkout"  # timeout: 3000
+echo "GATHER_REUSE=$GATHER_REUSE GATHER_FILE=$GATHER_FILE BREAKING=$BREAKING"
+```
+
+`GATHER_REUSE=1` → pass `$GATHER_FILE` downstream without reading it into main context; note `breaking` count from the printed `BREAKING` — gates Phase 3b (migration guide). `GATHER_REUSE=0` (evidence missing) → regather once over the same pinned range: run **Delegation strategy** from step 1 through its ledger reconcile and breaking-waiver gate, including envelope validation and the item-evidence review gate when `unconfirmed_breaking > 0`, before 2b. Step 1's fresh ledger is right here: this regather's own validation records its count. Do not respawn the Phases 5–6 agents: 2b keeps Phase 1's changelog audit, which covers the same pinned range. Never re-run this mode's setup block: it would re-pin to live HEAD. A moved HEAD never stops `prepare`, regathers or re-pins. Pinned to `END_SHA`: the commit range every reader shares, the deprecation scan and the Codex pass. Read from live HEAD or the checkout: gather's classification and truth check, the changelog edit and its `$VERSION` stamp of the whole target section, migration After snippets, highlight examples and the demo run, and so `HIGHLIGHTS.md`, `MIGRATION.md`, `demo.py`, `SUMMARY.md` and `DRAFT.md` built from them. So on a moved HEAD these writes can include commits the audit never saw; the block's `⚠ HEAD is not the audited commit` line (or `⚠ pinned range missing`) goes into the final reply. Either way, keep qualified ⚠️ Breaking Changes and ❌ Removed rows with unresolved baselines in the classified table; their "(not baseline-verified)" status follows the item into downstream artifacts and review, never treated as verified or moved to the waived ledger.
 
 **b. Audit changelog** — Agent A must preflight its selected changelog path before its first read or write, as specified in `modes/changelog-audit-prompt.md`. Recheck the resolved `$CHANGELOG_FILE` and every existing release artifact path before this inline edit; a failure stops this phase without further artifact writes:
 
@@ -44,7 +69,7 @@ IFS= read -r CHANGELOG_FILE < "${TMPDIR:-/tmp}/release-changelog-file-${CSID}" 2
 python -I "$PLUGIN_ROOT/bin/setup_release_dir.py" --validate-only "releases/$VERSION" "$CHANGELOG_FILE" || exit 1
 ```
 
-Then apply **Audit changelog** logic inline: cross-check classified changes from `$GATHER_FILE`, add missing entries to the target section (declared Unreleased; none declared and the top section a released version, tagged or named by `$LAST_TAG` → a new `## [Unreleased]` above it, never the top released section or an older one), then stamp that section as `## [$VERSION] — $DATE`. Report: "N items added, M flagged."
+Then apply **Audit changelog** logic inline: cross-check classified changes from `$GATHER_FILE`, using Phase 1's changelog audit file as the work list for missing, reverted and flagged rows, add missing entries to the target section (declared Unreleased; none declared and the top section a released version, tagged or named by `$LAST_TAG` → a new `## [Unreleased]` above it, never the top released section or an older one), then stamp that section as `## [$VERSION] — $DATE`. Report: "N items added, M flagged."
 
 Persist the resolved `$CHANGELOG_FILE` through the Audit changelog path sentinel in `SKILL.md` before the next shell; do not assume the path remains in memory.
 
@@ -112,7 +137,7 @@ Fix and re-run until exits 0 with expected output — **max 3 attempts total**. 
 
 ### Phase 5: Write release draft
 
-`releases/$VERSION/DRAFT.md` — final assembly. Source: `releases/$VERSION/HIGHLIGHTS.md` (spotlights), `releases/$VERSION/MIGRATION.md`, `releases/$VERSION/SUMMARY.md`. Apply **Write release draft** logic (release-draft.md format). `SUMMARY.md` is the fact source for DRAFT.md's Summary only: render the pitch shape from `templates/release-draft.md`, never paste its paragraphs. Adversarial review applies (use `$GATHER_FILE` from Phase 2a as gather context). Shepherd voice review applies.
+`releases/$VERSION/DRAFT.md` — final assembly. Source: `releases/$VERSION/HIGHLIGHTS.md` (spotlights), `releases/$VERSION/MIGRATION.md`, `releases/$VERSION/SUMMARY.md`. Apply **Write release draft** logic (release-draft.md format). `SUMMARY.md` is the fact source for DRAFT.md's Summary only: render the pitch shape from `templates/release-draft.md`, never paste its paragraphs. Adversarial review applies (use the `$GATHER_FILE` that Phase 2a confirmed as gather context). Shepherd voice review applies.
 
 ### Phase 6: Consolidate waived changes
 
@@ -152,7 +177,7 @@ echo "→ wrote $OUT"
 
 ### Audit
 Reproduce the full Phase-1 readiness table verbatim — the `| Check | Status | Detail |` markdown table from audit-checks.md with ALL check rows (Working tree, CI, Blocking issues, Open PRs, README aligned, CHANGELOG entry, Version consistent, Unreleased leftovers, Dependency CVEs, Scheduled removals, Doc proportionality) and their Status glyphs (`✓`/`⚠`/`✗`). "Condensed" applies to the Detail column only (trim verbose detail) — never to row count. Do NOT replace this table with a finding-bullet digest, and do NOT substitute a different table (e.g. a `File | Status` artifacts box).
-[any warnings carried forward]
+[any warnings carried forward, always including a printed `⚠ HEAD is not the audited commit` or `⚠ pinned range missing` line]
 
 ### Written (documentation artifacts — complementary to the release, not the release itself)
 Render as the markdown bullet list below — NOT a box-drawing (`┌─┬─┐`) `File | Status` table.

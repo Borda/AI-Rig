@@ -6,7 +6,7 @@ Long-running skills (``oss:resolve``, ``oss:review``, ``research:fortify``, the
 
 * **Advisory lock files** in the git *common* directory, so the lock is shared
   across every linked worktree of the same repository.
-* **Git worktrees** under ``.claude/worktrees/`` (or a skill-specific root).
+* **Git worktrees** under ``.worktrees/`` and ``.claude/worktrees/`` (or a skill-specific root).
 
 Both are written on acquisition and removed on the happy path only. A crashed,
 interrupted or killed run leaks them. A leaked lock on an abandoned branch is
@@ -30,9 +30,13 @@ Design notes that are easy to get wrong:
 * **Age remains a secondary guard.** PID reuse, and lock files copied between
   machines, both defeat liveness alone.
 
-Worktree handling is deliberately asymmetric: a worktree holding uncommitted
-work is *reported*, never removed, no matter how old it is, and worktrees whose
-name does not match a managed prefix are left alone entirely.
+Worktree handling is deliberately asymmetric: a worktree holding work is
+*reported*, never removed, no matter how old it is, and worktrees whose name
+does not match a managed prefix are left alone entirely. "Work" is anything
+removal would destroy: uncommitted or untracked files, ignored entries other
+than the rebuildable caches in ``REBUILDABLE_IGNORED``, any registered worktree
+nested inside it, and commits made in the tree that no branch, remote or tag
+reaches. Foundry's SessionEnd hook (``hooks/task-log.js``) applies the same rule.
 
 **Orphans are opt-in.** An unregistered directory under ``--root`` (an *orphan*:
 ``git worktree add`` interrupted, or registration pruned) has no git state to
@@ -76,9 +80,11 @@ import argparse
 import ctypes
 import glob
 import os
+import re
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -96,6 +102,19 @@ DEFAULT_WORKTREE_MIN_AGE_DAYS = 14
 #: deliverables that are never auto-removed.
 DEFAULT_MANAGED_PREFIXES: tuple[str, ...] = ("agent-", "oss-")
 
+#: Directories swept when ``--root`` is omitted: skills create worktrees under ``.worktrees/``, while the host's
+#: own subagent isolation (``agent-*``) still uses ``.claude/worktrees/``. A default root resolving outside the
+#: repository is skipped and reported; the others are still swept.
+DEFAULT_WORKTREE_ROOTS: tuple[str, ...] = (".worktrees", ".claude/worktrees")
+
+#: Root shared with the user and other tools. A managed name proves nothing there, so only trees carrying
+#: ``WORKTREE_OWNER_MARKER`` are candidates, whether the root is a default or given with ``--root``.
+SHARED_WORKTREE_ROOT = ".worktrees"
+
+#: Ownership marker a skill create block writes into the tree's private git admin dir
+#: (``git rev-parse --absolute-git-dir``), outside the checkout, so it never shows as a change.
+WORKTREE_OWNER_MARKER = "ai-rig-managed"
+
 #: Win32 ``PROCESS_QUERY_LIMITED_INFORMATION`` — the least privilege that still
 #: answers "does this PID exist"; available on Vista+ and succeeds for processes
 #: whose full information the caller may not read.
@@ -107,6 +126,38 @@ _WIN_ERROR_ACCESS_DENIED = 5
 #: Dirty-entry count reported when git cannot say whether a registered worktree
 #: is clean. Any positive value keeps it out of the removable tier.
 _DIRTY_UNKNOWN = 1
+
+#: Ignored entries a sweep may delete together with their tree, matched against the entry's own name: caches and
+#: environments that tools rebuild on demand. Every other ignored entry (``local.env``, ``.temp/`` run output,
+#: ``build/``, a nested ``.worktrees``) is user work and keeps the tree. Foundry's ``hooks/task-log.js`` holds the
+#: same list, and a foundry test keeps the two equal.
+REBUILDABLE_IGNORED: frozenset[str] = frozenset(
+    {
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".hypothesis",
+        ".ipynb_checkpoints",
+        ".cache",
+        ".tox",
+        ".nox",
+        ".venv",
+        "venv",
+        "node_modules",
+        ".DS_Store",
+    }
+)
+
+#: Status arguments that list every entry removal would delete. ``--untracked-files`` is explicit because a user's
+#: ``status.showUntrackedFiles=no`` would otherwise hide new files, and ``-z`` keeps paths unquoted.
+_STATUS_ARGS = ("status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=matching")
+
+#: Revisions that keep a commit after its worktree is gone; the reflog of the tree's own HEAD is not one of them.
+_KEEPING_REFS = ("--not", "--branches", "--remotes", "--tags")
+
+#: A reflog line: old id, new id, then the identity and message.
+_REFLOG_LINE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) ")
 
 
 class LockVerdict(str, Enum):
@@ -123,6 +174,7 @@ class WorktreeTier(str, Enum):
 
     MAIN = "main"
     PROTECTED = "protected"
+    UNMARKED = "unmarked"
     LIVE = "live"
     DIRTY = "dirty"
     REMOVABLE = "removable"
@@ -164,9 +216,10 @@ class WorktreeState:
     Attributes:
         path: Absolute path of the worktree.
         registered: Whether git lists it in ``git worktree list``.
-        dirty_files: Count of uncommitted entries; ``0`` for a clean tree.
+        dirty_files: Count of work items removal would destroy; ``0`` for a tree holding none.
         age_days: Days since the directory was last modified.
         tier: Classification produced by :func:`classify_worktree`.
+        held: Plain-English list of the work behind a positive ``dirty_files``, for the report.
     """
 
     path: Path
@@ -174,6 +227,67 @@ class WorktreeState:
     dirty_files: int
     age_days: float
     tier: WorktreeTier
+    held: str = ""
+
+
+@dataclass(slots=True, frozen=True)
+class HeldWork:
+    """What removing one registered worktree would destroy.
+
+    Attributes:
+        entries: Uncommitted, untracked, or non-rebuildable ignored status entries.
+        nested: Registered worktrees inside the tree.
+        commits: Commits made in the tree that no branch, remote or tag reaches.
+        unknown: Whether git could not answer one of the checks; the tree is then kept.
+    """
+
+    entries: int = 0
+    nested: int = 0
+    commits: int = 0
+    unknown: bool = False
+
+    @property
+    def total(self) -> int:
+        """Return the work-item count, at least ``_DIRTY_UNKNOWN`` when any check failed.
+
+        Examples:
+            >>> HeldWork(entries=2, commits=1).total, HeldWork(unknown=True).total, HeldWork().total
+            (3, 1, 0)
+        """
+        counted = self.entries + self.nested + self.commits
+        return max(counted, _DIRTY_UNKNOWN) if self.unknown else counted
+
+    def describe(self) -> str:
+        """Name each kind of work found, for the kept-tree report line.
+
+        Examples:
+            >>> HeldWork(entries=2, nested=1).describe()
+            '2 uncommitted, untracked or ignored entries, 1 nested worktree'
+            >>> HeldWork(commits=1, unknown=True).describe()
+            '1 commit on no branch, remote or tag, state unreadable'
+        """
+        parts = []
+        if self.entries:
+            parts.append(
+                f"{self.entries} uncommitted, untracked or ignored {_plural(self.entries, 'entry', 'entries')}"
+            )
+        if self.nested:
+            parts.append(f"{self.nested} nested {_plural(self.nested, 'worktree', 'worktrees')}")
+        if self.commits:
+            parts.append(f"{self.commits} {_plural(self.commits, 'commit', 'commits')} on no branch, remote or tag")
+        if self.unknown:
+            parts.append("state unreadable")
+        return ", ".join(parts)
+
+
+def _plural(count: int, one: str, many: str) -> str:
+    """Pick the noun form for *count*.
+
+    Examples:
+        >>> _plural(1, "entry", "entries"), _plural(2, "entry", "entries")
+        ('entry', 'entries')
+    """
+    return one if count == 1 else many
 
 
 def _pid_alive_posix(pid: int) -> bool:
@@ -395,15 +509,16 @@ def classify_worktree(
     return WorktreeTier.REMOVABLE
 
 
-def _git(args: list[str], cwd: Path | None = None) -> str:
-    """Run a git command and return its stdout, or ``""`` on any failure.
+def _run_git(args: list[str], cwd: Path | None, stdin: str | None) -> str:
+    """Run a git command, optionally feeding *stdin*, and return its stdout, or ``""`` on any failure.
 
     Args:
         args: Arguments after ``git``.
         cwd: Working directory for the call.
+        stdin: Text written to the command's standard input, or ``None`` to inherit it.
 
     Returns:
-        Captured stdout with trailing whitespace stripped.
+        Captured stdout with surrounding whitespace stripped.
 
     Examples:
         No doctest — requires a git repository; covered by pytest.
@@ -412,14 +527,33 @@ def _git(args: list[str], cwd: Path | None = None) -> str:
         completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
             ["git", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", *args],  # noqa: S607 - git resolved via PATH on purpose
             cwd=str(cwd) if cwd else None,
+            input=stdin,
             capture_output=True,
-            text=True,
+            # Git prints paths as UTF-8 (raw under -z); the locale codec (cp1252 on Windows) would raise on them.
+            encoding="utf-8",
+            errors="surrogateescape",
             check=False,
             timeout=30,
         )
     except (OSError, subprocess.SubprocessError):
         return ""
     return completed.stdout.strip() if completed.returncode == 0 else ""
+
+
+def _git(args: list[str], cwd: Path | None = None) -> str:
+    """Run a git command and return its stdout, or ``""`` on any failure.
+
+    Args:
+        args: Arguments after ``git``.
+        cwd: Working directory for the call.
+
+    Returns:
+        Captured stdout with surrounding whitespace stripped.
+
+    Examples:
+        No doctest — requires a git repository; covered by pytest.
+    """
+    return _run_git(args, cwd, None)
 
 
 def _file_age_minutes(path: Path, now: float) -> float:
@@ -532,29 +666,146 @@ def _registered_worktrees(repo_root: Path) -> dict[Path, bool]:
     return result
 
 
-def _dirty_count(path: Path) -> int:
-    """Count uncommitted entries in the worktree at *path*.
+def _rebuildable(entry: str) -> bool:
+    """Report whether an ignored status entry is itself a cache or environment that tools rebuild on demand.
+
+    Only the entry's own name counts: git prints an ignored cache directory as one entry, while an ignored file
+    inside a tracked directory that merely shares a cache's name (``tools/venv/local.env``) is still work.
+
+    Examples:
+        >>> _rebuildable("src/__pycache__/"), _rebuildable(".venv/"), _rebuildable("local.env")
+        (True, True, False)
+        >>> _rebuildable(".worktrees/inner/"), _rebuildable("tools/venv/local.env")
+        (False, False)
+    """
+    return entry.rstrip("/").rsplit("/", 1)[-1] in REBUILDABLE_IGNORED
+
+
+def _status_work_entries(path: Path) -> int | None:
+    """Count status entries removal would destroy: changes, untracked files and non-rebuildable ignored entries.
 
     Args:
-        path: Worktree directory.
+        path: Registered worktree directory. Never an unregistered directory without its own ``.git`` entry: git
+            would walk up and report the enclosing repository instead.
 
     Returns:
-        Number of ``git status --porcelain`` lines. When git itself fails
-        (no output and ``git rev-parse --git-dir`` also fails) the tree is
-        unverifiable, so the result is ``_DIRTY_UNKNOWN`` and the worktree is
-        classified dirty rather than removable. Callers must not invoke this
-        for an unregistered directory without its own ``.git`` entry: git
-        would walk up and report the enclosing repository instead.
+        The count, or ``None`` when git cannot read the tree (empty output with ``git rev-parse --git-dir`` also
+        failing), so an unverifiable tree is never mistaken for an empty one.
 
     Examples:
         No doctest — requires a git repository; covered by pytest.
     """
-    out = _git(["status", "--porcelain"], cwd=path)
-    lines = [line for line in out.splitlines() if line.strip()]
-    if lines:
-        return len(lines)
-    # Empty output is ambiguous: a clean tree, or git failing. Fail closed.
-    return 0 if _git(["rev-parse", "--git-dir"], cwd=path) else _DIRTY_UNKNOWN
+    out = _git([*_STATUS_ARGS], cwd=path)
+    if not out:
+        return 0 if _git(["rev-parse", "--git-dir"], cwd=path) else None
+    count = 0
+    fields = iter(out.split("\0"))
+    for field in fields:
+        if not field or (field.startswith("!! ") and _rebuildable(field[3:])):
+            continue
+        count += 1
+        if field.startswith("!! "):
+            continue
+        if "R" in field[:2] or "C" in field[:2]:
+            next(fields, None)  # a rename or copy carries its source path as the next field
+    return count
+
+
+def _creation_and_positions(path: Path) -> tuple[str | None, list[str]] | None:
+    """Read the tree's own HEAD reflog: the commit it was created at, and every commit HEAD has pointed to.
+
+    The creation commit is trusted only from a first entry whose old id is all zeros; after reflog expiry the oldest
+    surviving entry can be one of the tree's own commits, which must never be excluded as the starting point.
+
+    Args:
+        path: Registered worktree directory.
+
+    Returns:
+        ``(creation commit or None, recorded commits)``; ``(None, [])`` when the tree keeps no reflog file, or
+        ``None`` when its admin dir or reflog cannot be read.
+
+    Examples:
+        No doctest — requires a git repository; covered by pytest.
+    """
+    admin = _git(["rev-parse", "--absolute-git-dir"], cwd=path)
+    if not admin:
+        return None
+    try:
+        lines = (Path(admin) / "logs" / "HEAD").read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return None, []
+    except OSError:
+        return None
+    entries = [match.groups() for match in map(_REFLOG_LINE.match, lines) if match]
+    creation = entries[0][1] if entries and not entries[0][0].strip("0") else None
+    return creation, [new for _, new in entries]
+
+
+def _unreached_commits(path: Path) -> int | None:
+    """Count commits made in the tree that no branch, remote or tag reaches.
+
+    Every commit the tree's HEAD reflog records counts, minus the commit the tree was created at and its history: a
+    detached review snapshot of a fetched PR head that never gained a commit stays reclaimable, while a commit made
+    there and left behind by moving HEAD is kept, because removing the tree deletes the only reflog naming it.
+
+    Args:
+        path: Registered worktree directory.
+
+    Returns:
+        The count, or ``None`` when git cannot answer.
+
+    Examples:
+        No doctest — requires a git repository; covered by pytest.
+    """
+    reflog = _creation_and_positions(path)
+    if reflog is None:
+        return None
+    creation, positions = reflog
+    revisions = ["HEAD", *dict.fromkeys(positions)]
+    if creation:
+        revisions.append(f"^{creation}")
+    # Stdin, not argv: a long reflog would overflow the Windows command-line limit.
+    out = _run_git(["rev-list", "--count", "--stdin", *_KEEPING_REFS], path, "\n".join(revisions) + "\n")
+    return int(out) if out.isdigit() else None
+
+
+def _nested_worktrees(path: Path, registered: Iterable[Path]) -> int:
+    """Count registered worktrees strictly inside *path*.
+
+    Examples:
+        >>> base = Path.cwd().resolve()
+        >>> _nested_worktrees(base / "t", [base, base / "t", base / "t" / ".worktrees" / "inner"])
+        1
+    """
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = path
+    return sum(1 for other in registered if resolved in other.parents)
+
+
+def _held_work(path: Path, registered: Iterable[Path]) -> HeldWork:
+    """Collect everything removing the registered worktree at *path* would destroy.
+
+    Args:
+        path: Registered worktree directory.
+        registered: Resolved paths of every registered worktree; empty means the listing failed.
+
+    Returns:
+        The work found; ``unknown`` is set when any check could not be answered.
+
+    Examples:
+        No doctest — requires a git repository; covered by pytest.
+    """
+    registered = list(registered)
+    entries = _status_work_entries(path)
+    commits = _unreached_commits(path)
+    return HeldWork(
+        entries=entries or 0,
+        nested=_nested_worktrees(path, registered),
+        commits=commits or 0,
+        unknown=entries is None or commits is None or not registered,
+    )
 
 
 def sweep_worktrees(
@@ -565,6 +816,7 @@ def sweep_worktrees(
     now: float,
     *,
     include_orphans: bool = False,
+    require_marker: bool = False,
 ) -> list[WorktreeState]:
     """Inspect every worktree directory under *root*.
 
@@ -575,11 +827,13 @@ def sweep_worktrees(
 
     Args:
         repo_root: Repository root, used to enumerate registrations.
-        root: Directory holding worktrees (e.g. ``.claude/worktrees``).
+        root: Directory holding worktrees (e.g. ``.worktrees``).
         min_age_days: Minimum age before removal is considered.
         managed_prefixes: Name prefixes this tool is allowed to remove.
         now: Reference epoch seconds.
         include_orphans: Inspect managed unregistered directories for removal eligibility.
+        require_marker: Tier every child without ``WORKTREE_OWNER_MARKER`` in its git admin dir ``UNMARKED``,
+            for a root shared with other owners. An orphan has no admin dir left, so it is never marked.
 
     Returns:
         One :class:`WorktreeState` per subdirectory or symlinked child, sorted
@@ -591,6 +845,7 @@ def sweep_worktrees(
     if not root.is_dir():
         return []
     registered = _registered_worktrees(repo_root)
+    admin_boundary = _admin_boundary(repo_root) if require_marker else None
     states: list[WorktreeState] = []
     for path in sorted(root.iterdir()):
         # Never followed: rmtree cannot remove a link, and its target may lie outside root.
@@ -610,7 +865,15 @@ def sweep_worktrees(
             age_days = max(0.0, (now - path.stat().st_mtime) / 86400.0)
         except OSError:
             age_days = 0.0
-        dirty = _dirty_count(path) if is_registered else 0
+        if require_marker and not _owner_marked(path, admin_boundary):
+            states.append(
+                WorktreeState(
+                    path=path, registered=is_registered, dirty_files=0, age_days=age_days, tier=WorktreeTier.UNMARKED
+                )
+            )
+            continue
+        held = _held_work(path, registered) if is_registered else HeldWork()
+        dirty = held.total
         tier = classify_worktree(
             path.name,
             is_main=registered.get(resolved, False),
@@ -620,12 +883,16 @@ def sweep_worktrees(
             min_age_days=min_age_days,
             managed_prefixes=managed_prefixes,
         )
+        reason = held.describe()
         if tier is WorktreeTier.ORPHAN and include_orphans:
             dirty = _orphan_dirty_count(path, repo_root)
             if dirty:
                 tier = WorktreeTier.DIRTY
+                reason = "unregistered, not empty or not provably this repository's"
         states.append(
-            WorktreeState(path=path, registered=is_registered, dirty_files=dirty, age_days=age_days, tier=tier)
+            WorktreeState(
+                path=path, registered=is_registered, dirty_files=dirty, age_days=age_days, tier=tier, held=reason
+            )
         )
     return states
 
@@ -644,22 +911,54 @@ def _has_own_git(path: Path) -> bool:
     return os.path.lexists(path / ".git")
 
 
+def _admin_boundary(repo_root: Path) -> Path | None:
+    """Return the directory holding every linked worktree's private admin dir, or ``None`` when git cannot say."""
+    common = _git(["rev-parse", "--git-common-dir"], cwd=repo_root)
+    return (repo_root / common).resolve() / "worktrees" if common else None
+
+
+def _linked_admin_dir(path: Path, boundary: Path) -> Path | None:
+    """Return the admin dir named by *path*'s ``.git`` file, read without running git, when it lies under *boundary*.
+
+    Running git inside an unregistered directory would walk up to the enclosing repository, so the ``gitdir:`` line
+    is parsed directly. A ``.git`` directory, a symlinked ``.git`` or a target outside *boundary* yields ``None``.
+
+    Raises:
+        OSError: When the ``.git`` file cannot be read.
+        UnicodeError: When it is not UTF-8.
+
+    Examples:
+        No doctest — filesystem-dependent; covered by pytest with tmp_path.
+    """
+    marker = path / ".git"
+    if not marker.is_file() or marker.is_symlink():
+        return None
+    text = marker.read_text(encoding="utf-8").strip()
+    if not text.startswith("gitdir: "):
+        return None
+    gitdir = (path / text.removeprefix("gitdir: ")).resolve()
+    if not gitdir.is_relative_to(boundary) or gitdir == boundary:
+        return None
+    return gitdir
+
+
+def _owner_marked(path: Path, boundary: Path | None) -> bool:
+    """Report whether the worktree at *path* carries the skill ownership marker; any doubt reads as unmarked."""
+    if boundary is None:
+        return False
+    try:
+        admin = _linked_admin_dir(path, boundary)
+        return admin is not None and (admin / WORKTREE_OWNER_MARKER).is_file()
+    except (OSError, ValueError, UnicodeError):
+        return False
+
+
 def _orphan_dirty_count(path: Path, repo_root: Path) -> int:
     """Keep non-empty or foreign orphans without running Git inside an unregistered directory."""
     try:
         if _has_own_git(path):
-            marker = path / ".git"
-            if not marker.is_file() or marker.is_symlink():
-                return _DIRTY_UNKNOWN
-            text = marker.read_text(encoding="utf-8").strip()
-            if not text.startswith("gitdir: "):
-                return _DIRTY_UNKNOWN
-            common = _git(["rev-parse", "--git-common-dir"], cwd=repo_root)
-            if not common:
-                return _DIRTY_UNKNOWN
-            boundary = (repo_root / common).resolve() / "worktrees"
-            gitdir = (path / text.removeprefix("gitdir: ")).resolve()
-            if not gitdir.is_relative_to(boundary) or gitdir == boundary:
+            boundary = _admin_boundary(repo_root)
+            if boundary is None or _linked_admin_dir(path, boundary) is None:
                 return _DIRTY_UNKNOWN
             return _DIRTY_UNKNOWN if any(entry.name != ".git" for entry in path.iterdir()) else 0
         return _DIRTY_UNKNOWN if next(path.iterdir(), None) is not None else 0
@@ -740,7 +1039,7 @@ def _remove_worktree(state: WorktreeState, repo_root: Path) -> bool:
         return True
     if state.tier is WorktreeTier.REMOVABLE:
         # Recheck: the sweep snapshot may be stale, and an unverifiable tree counts as dirty.
-        if _dirty_count(state.path) != 0:
+        if _held_work(state.path, _registered_worktrees(repo_root)).total != 0:
             return False
         # No rmtree fallback: git declines dirty, locked or submodule worktrees on purpose.
         _git(["worktree", "remove", str(state.path)], cwd=repo_root)
@@ -872,6 +1171,55 @@ def _validate_worktree_root(root: Path, repo_root: Path) -> None:
         raise ValueError(f"--root must be within the repository, got: {resolved}")
 
 
+def _sweep_roots(root_arg: str | None, repo_root: Path) -> tuple[list[Path], list[str]] | None:
+    """Select the worktree roots to sweep and the report lines for default roots that were skipped.
+
+    An explicit ``--root`` escaping the repository refuses the whole run. A default root that does (a symlinked
+    ``.worktrees`` on another disk) is only skipped, so the other default root is still swept.
+
+    Args:
+        root_arg: Raw ``--root`` value, or ``None`` for the defaults.
+        repo_root: Git toplevel of the invoking working directory.
+
+    Returns:
+        ``(roots, skip lines)``, or ``None`` after reporting a refused explicit ``--root`` on stderr.
+
+    Examples:
+        No doctest — path-resolution dependent; covered by pytest.
+    """
+    if root_arg:
+        try:
+            _validate_worktree_root(Path(root_arg), repo_root)
+        except ValueError as exc:
+            print(f"! SECURITY: {exc}", file=sys.stderr)
+            return None
+        return [Path(root_arg)], []
+    roots: list[Path] = []
+    skipped: list[str] = []
+    for name in DEFAULT_WORKTREE_ROOTS:
+        try:
+            _validate_worktree_root(repo_root / name, repo_root)
+        except ValueError:
+            skipped.append(f"· skipped — {name} resolves outside the repository; not swept")
+            continue
+        roots.append(repo_root / name)
+    return roots, skipped
+
+
+def _is_shared_root(root: Path, repo_root: Path) -> bool:
+    """Report whether *root* is shared with the user and other tools: named or resolving to a ``.worktrees`` directory.
+
+    A root resolving to the same directory as ``<repo>/.worktrees`` counts too, so an alias never loosens the marker
+    rule. Foundry's SessionEnd hook decides the same way.
+    """
+    try:
+        resolved = root.resolve()
+        shared = (repo_root / SHARED_WORKTREE_ROOT).resolve()
+    except (OSError, RuntimeError):
+        return True
+    return SHARED_WORKTREE_ROOT in (root.name, resolved.name) or resolved == shared
+
+
 def run_worktrees(args: argparse.Namespace, repo_root: Path, now: float) -> int:
     """Execute the ``worktrees`` subcommand.
 
@@ -896,23 +1244,33 @@ def run_worktrees(args: argparse.Namespace, repo_root: Path, now: float) -> int:
             file=sys.stderr,
         )
         return 2
-    root = Path(args.root) if args.root else repo_root / ".claude" / "worktrees"
-    try:
-        _validate_worktree_root(root, repo_root)
-    except ValueError as exc:
-        print(f"! SECURITY: {exc}", file=sys.stderr)
+    selected = _sweep_roots(args.root, repo_root)
+    if selected is None:
         return 2
-    states = sweep_worktrees(repo_root, root, args.min_age_days, prefixes, now, include_orphans=args.include_orphans)
+    roots, lines = selected
+    states = [
+        state
+        for root in roots
+        for state in sweep_worktrees(
+            repo_root,
+            root,
+            args.min_age_days,
+            prefixes,
+            now,
+            include_orphans=args.include_orphans,
+            require_marker=_is_shared_root(root, repo_root),
+        )
+    ]
     eligible = RECLAIMABLE_WORKTREES if args.include_orphans else RECLAIMABLE_WORKTREES - {WorktreeTier.ORPHAN}
     reclaimable = [s for s in states if s.tier in eligible]
-    lines: list[str] = []
     for state in states:
         if state.tier is WorktreeTier.DIRTY:
-            lines.append(
-                f"⚠ dirty — {state.path.name}: {state.dirty_files} uncommitted, {state.age_days:.0f} d — NOT removed, review by hand"
-            )
+            held = state.held or f"{state.dirty_files} uncommitted"
+            lines.append(f"⚠ dirty — {state.path.name}: {held}, {state.age_days:.0f} d — NOT removed, review by hand")
         elif state.tier is WorktreeTier.PROTECTED:
             lines.append(f"· protected — {state.path.name} (unmanaged name; never auto-removed)")
+        elif state.tier is WorktreeTier.UNMARKED:
+            lines.append(f"· unmarked — {state.path.name} (no skill ownership marker; never auto-removed)")
         elif state.tier is WorktreeTier.SYMLINK:
             lines.append(f"· symlink — {state.path.name} (skipped; never followed or removed)")
         elif state.tier is WorktreeTier.ORPHAN and not args.include_orphans:
@@ -926,8 +1284,8 @@ def run_worktrees(args: argparse.Namespace, repo_root: Path, now: float) -> int:
         verb = "removable" if not args.apply else "removed" if ok else "kept (removal declined)"
         mark = "⚠" if ok else "✗"
         lines.append(f"{mark} {verb} — {state.path.name} ({kind}, {state.age_days:.0f} d)")
-    if not reclaimable:
-        lines.append(f"✓ no reclaimable worktrees under {root}")
+    if not reclaimable and roots:
+        lines.append(f"✓ no reclaimable worktrees under {', '.join(str(root) for root in roots)}")
     _emit(lines, args.quiet)
     if not reclaimable:
         return 0
@@ -964,7 +1322,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--root",
         default=None,
         help="Directory holding worktrees; must resolve inside the invoking repository "
-        "(default: <repo>/.claude/worktrees).",
+        "(default: both <repo>/.worktrees and <repo>/.claude/worktrees).",
     )
     trees.add_argument(
         "--min-age-days",

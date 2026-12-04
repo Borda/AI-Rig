@@ -55,7 +55,7 @@
     },
     "0375b780dafc428b67ccecbebac38e9d2f1cde480635f032f931bc92503871d9": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "03bf64ec874aa978e479325828b1e0bbcfe9905324a3a645d9ca6f66b05f59f7": {
       "kind": "command",
@@ -113,7 +113,7 @@
     },
     "08aacfadcefef123acee0a11862999f809e8f7d94aff4a4a338889614df6099e": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "08b6284ef6de2a82c2e58fa981a71ec4583798fc08934866b4fdbeca897dd8dd": {
       "kind": "command",
@@ -243,7 +243,7 @@
     },
     "1027cb1533fc079f9fdf5d88951805274ab6b7d1b4637a93fd7a122efaeb0350": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:66"
+      "src": "skills/_shared/worktree-isolation.md:86"
     },
     "1099221d4efe30066fed21fc10498218f6fc7dc7acac18f8046daf2f3a9e9799": {
       "kind": "block",
@@ -290,6 +290,10 @@
     "11ef38dce1eb5dde6bfd9d7803a4eb17d3629f9051179ab356708b74bc2fcc28": {
       "kind": "command",
       "src": "skills/_shared/preflight-helpers.md:15"
+    },
+    "12269161dba044ecf4618433be0f21242a57a3346f964fa75b0f640379b6caba": {
+      "kind": "command",
+      "src": "skills/_shared/worktree-isolation.md:45"
     },
     "126ed86f2bd0b623e997f9ab45f58da87cb73397d7d677c5ce121da1fcad4676": {
       "kind": "command",
@@ -347,7 +351,7 @@
     },
     "14d5ba0795ff86f25b8833476b34d11cee3041aa2bf849c54aa259cf140ff6b4": {
       "kind": "block",
-      "src": "skills/_shared/worktree-isolation.md:55",
+      "src": "skills/_shared/worktree-isolation.md:75",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/heal_git_artifacts.py\" worktrees --include-orphans --apply"
     },
     "1535f7ff69e210bf8e6d8a0726e0c9f213419dc6be421e2c05fc287412040957": {
@@ -498,7 +502,7 @@
     },
     "1e187faf4508f16965c939e7a45fe7b589aab4743f58e5d3e1868d223d3e7776": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:66"
+      "src": "skills/_shared/worktree-isolation.md:86"
     },
     "1e21c35b23a1e048524b0868d6b9b4346b48d8445803b00dd161ceeeca3b011b": {
       "kind": "command",
@@ -552,7 +556,7 @@
     },
     "22b95bc07f7d1137910f18c8acec2337e573686ef131cd118f0e9df70b4d6154": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "232b2de26282e788bf55bc5f4002c1c635bd2c6a703ed51ae70d142e1aecd5a7": {
       "kind": "block",
@@ -726,7 +730,7 @@
     },
     "30fb019efe5ef81540f57b89fdc1953f6bb25e2922a3a45a1eac22e44e884860": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "314948bc2f8c799422542293e81ab339a6e697758dd5024cae33c4beadf65131": {
       "kind": "block",
@@ -750,10 +754,6 @@
       "kind": "command",
       "src": "skills/_shared/foundry--quality-stack.md:144"
     },
-    "32370c0bdd90e39db77303200e947219bad6217f58a9b20e36bf9e3be72f903a": {
-      "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:30"
-    },
     "32982b12252eb7a1cf74294bc039469770439dfa04c9160fd85d2b3b260f7dca": {
       "kind": "block",
       "src": "skills/feature/SKILL.md:136",
@@ -775,6 +775,10 @@
     "34b244a279b5b406e45cd81d1ec2a3f3b8ee7b8e599684e31c856720f995e2ad": {
       "kind": "command",
       "src": "skills/_shared/batch-bisect.md:106"
+    },
+    "34c4b46dc99c4758116e422f252a24db6751d39f667d8dfb74048c1ce580cd71": {
+      "kind": "command",
+      "src": "skills/_shared/worktree-isolation.md:45"
     },
     "34e2eb43bfe3a9a63993a88e1d9934fb4c66edcf9cc8d360971361d3531dd3cb": {
       "kind": "command",
@@ -822,7 +826,7 @@
     },
     "37068aaa158080e5fb3d1990815697d01acb9a2d21bcfcbccf8dda846525bede": {
       "kind": "block",
-      "src": "skills/_shared/worktree-isolation.md:47",
+      "src": "skills/_shared/worktree-isolation.md:67",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/heal_git_artifacts.py\" worktrees --include-orphans"
     },
     "37118195258364822b37d82b8a968fe6f02f061939cc65d22ac4ae4ca2046873": {
@@ -1130,7 +1134,7 @@
     },
     "4ae11e4c9915f4e588139a5da7b57f69d37d2b337bd78c2c036f1fdadd69bd12": {
       "kind": "block",
-      "src": "skills/_shared/worktree-isolation.md:66"
+      "src": "skills/_shared/worktree-isolation.md:86"
     },
     "4af452e3a084fe0812ddba088db6bcdaf554b6bf56e480f8e20f85c8be066c68": {
       "kind": "block",
@@ -1286,6 +1290,10 @@
       "kind": "command",
       "src": "skills/debug/SKILL.md:238"
     },
+    "547cf91a606ede016b30b6f24b8424a5c14e0c57942d1f851323f218fd2588ae": {
+      "kind": "command",
+      "src": "skills/_shared/worktree-isolation.md:29"
+    },
     "556090315736d7755a615c1cfba39ed30722d6e6d02fb5467b911ee1825285f2": {
       "kind": "command",
       "src": "skills/review/SKILL.md:179"
@@ -1428,7 +1436,7 @@
     },
     "5c7d98cf454a6061e92ace5e680c7291e46f8da97cb68f1ed3a661b58c038ee0": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "5ca0d5777102ab9378e34404428ee95c0a7ccbb0ccd94181795ecde6d2a3c874": {
       "kind": "command",
@@ -1526,11 +1534,15 @@
     },
     "6126e0ae3130364c7e63bb36c9a6fdbd5f5aef7fe011a3f92bd843b5a24acdda": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:30"
+      "src": "skills/_shared/worktree-isolation.md:45"
     },
     "6158b60ef3c53091dfc8b44f73ed24fdb98ecfc01e2f5e28f52b33efbbeb5b8f": {
       "kind": "command",
       "src": "skills/feature/modes/team-mode.md:80"
+    },
+    "61637af87b25092f74dcc55b092d42b922b6f5c8158e0fa6aa34f3705b2749f4": {
+      "kind": "block",
+      "src": "skills/_shared/worktree-isolation.md:45"
     },
     "6190c0468a878dc74315864c471d1951fdae764a93dea0adff25d7e92f391070": {
       "kind": "command",
@@ -1555,7 +1567,7 @@
     },
     "63c416fd33c56052931233cc6b9f4c60dfede60b1a21947fc296c9478930d21f": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "64288770496f639b69ec70d64a00949efaf4b9a6356a84ba6350efaf0808a162": {
       "kind": "command",
@@ -1580,7 +1592,7 @@
     },
     "65ba4a32a17a6d3d7a3bb60f4c42668a78be2121215da9a57f8fa32d4ccf1f6d": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:87"
+      "src": "skills/_shared/worktree-isolation.md:107"
     },
     "65bee8b339cbbcae45f35a36f5158cb9c52b5b91269bf6034e9510ac2d7737fa": {
       "kind": "command",
@@ -1752,7 +1764,7 @@
     },
     "70dba14b4bfed99331c73fa19d73ba7145578fb5415d3c8ca974b66902f7ce88": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "70ddb77afefdf26c14bb823f69de5d55deca53194107af1c879f193f177d567e": {
       "kind": "command",
@@ -1780,7 +1792,7 @@
     },
     "72fd8bf78ca3a77018b23d3f6bf96fc85dbeb655913bcc085ec5b58a87ab882d": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "730d755d42e52c4ef45f0d7233d69eda0055b91f121166c574320d01aca8f2da": {
       "kind": "command",
@@ -1812,7 +1824,7 @@
     },
     "75b9dd0711609dd785e2bc906e64e0d7e2127a62cbacd10cf75ca5fe1f11ba31": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "76023681615db3a128c951342b4a2aceec393420209a086bb877e88b65de7074": {
       "kind": "command",
@@ -1828,7 +1840,7 @@
     },
     "768d6bfd8cf156448b9f2ba498f2b8d0cc7687d27c58f1f664f5a3a353618bec": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:30"
+      "src": "skills/_shared/worktree-isolation.md:45"
     },
     "76ad73982ac260ad6da0b634ee9fd0d950b018f837ff1e783c536b362c66840f": {
       "kind": "command",
@@ -1857,7 +1869,7 @@
     },
     "78df95a0a5a99110e6e25c919afe07de0fccf1ff1e4a6e3850614bf557e54dcf": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:66"
+      "src": "skills/_shared/worktree-isolation.md:86"
     },
     "7a58d40414be9a383ac4df28e11833a101bed6ef7e4c972b2a35c9b06db19d04": {
       "kind": "command",
@@ -2043,7 +2055,7 @@
     },
     "86e5f2d23c5acfb5641ac291e7bbc855623be7793096992624ff8c255dce4df3": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:30"
+      "src": "skills/_shared/worktree-isolation.md:45"
     },
     "87393678a9929ad6f6787653950abdb76d8ab6e7ffcae4d8d77d365e6a01e162": {
       "kind": "command",
@@ -2146,7 +2158,7 @@
     },
     "8fc9ff48f36fa69bb05f193d0e9d94a92eb305b791afd48a4dd0198487aa2425": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "900039b411173b11af984ab3e8e69e9c636c02eb9a44a592545826a4a5053652": {
       "kind": "command",
@@ -2206,6 +2218,10 @@
       "kind": "block",
       "src": "skills/_shared/foundry--quality-stack.md:342"
     },
+    "924af96df6d59d16037fdcfaa2d10b16468a4c06cd877492fac5524d41f5ba2e": {
+      "kind": "command",
+      "src": "skills/_shared/worktree-isolation.md:45"
+    },
     "929b2a7ff13acc13636950eff7c9fc3f7d5fb0416c0e054193dc17a2e0d796c9": {
       "kind": "command",
       "src": "skills/_shared/batch-bisect.md:158"
@@ -2248,7 +2264,7 @@
     },
     "9551aabef508ddb810d9bb48f4d9265cb58a3ddf4c79733ab1299fc7da1fdd34": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:30"
+      "src": "skills/_shared/worktree-isolation.md:45"
     },
     "95decf9c6617a6ae594fe73131b38c43132508a76ffdf3123ad7629800a8a2ae": {
       "kind": "command",
@@ -2450,6 +2466,10 @@
       "kind": "command",
       "src": "skills/_shared/batch-bisect.md:7"
     },
+    "a0f447b147a2faf178317fb20ae88c44b959033aa8962831435f4f8722fd2cf7": {
+      "kind": "command",
+      "src": "skills/_shared/worktree-isolation.md:29"
+    },
     "a12b4b76aa16459a7c49f3e385e628a8b118eb0d02cc37260aa05b1804fc535f": {
       "kind": "command",
       "src": "skills/_shared/foundry--quality-stack.md:144"
@@ -2511,7 +2531,7 @@
     },
     "a3fb9ec23537d933fca4aeb36c3b3d0a1d031a98c6af1f63264282a6a4cc11e2": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "a46b2a2ac6347d738459480660c56dbc764f1849b0e6712ba46ca04afbf93e8f": {
       "kind": "command",
@@ -2626,7 +2646,7 @@
     },
     "acf723d9c6e16ef1e2ce89385eac9bd571d01cbdc3b976b357862d4bef321d85": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:30"
+      "src": "skills/_shared/worktree-isolation.md:45"
     },
     "ad49d204519ed62a8a0dd849a55d074d0e7561bcf523196e38340289f36b0550": {
       "kind": "command",
@@ -2642,7 +2662,7 @@
     },
     "adf12557ff2d75121e4cd412d3ffa7f4c8566fbbd363acf5221ff0004ae68c4a": {
       "kind": "block",
-      "src": "skills/_shared/worktree-isolation.md:87"
+      "src": "skills/_shared/worktree-isolation.md:107"
     },
     "adfc39421f3c4739ca97d92e20ea72eb26ad31f47cb4f2904a1226f0f1c312a0": {
       "kind": "command",
@@ -2697,6 +2717,10 @@
     "b20a76820ed6870e5e4e55913c124ccc2e3e36cbb0adb87dfc6fdec2d922eab0": {
       "kind": "command",
       "src": "skills/debug/SKILL.md:151"
+    },
+    "b2427e1f5e97b614549ad70813c29f8c72c0365e2ea265e9f1632cf06b0f3b3f": {
+      "kind": "command",
+      "src": "skills/_shared/worktree-isolation.md:45"
     },
     "b29d697bbe47432a752c001cba379b09945d4f1fa4819828d38e4e3204bb48a0": {
       "kind": "block",
@@ -2762,7 +2786,7 @@
     },
     "b799cdd62476a9492756645fda0c79c831df5be3b24dec54763288aae573a0d9": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:30"
+      "src": "skills/_shared/worktree-isolation.md:45"
     },
     "b7f1de7740fbc36c5797d5d85cfcababca5168a40ab83ffeb4530a2076a8be70": {
       "kind": "command",
@@ -2828,7 +2852,7 @@
     },
     "bcd3e4fdbbda5a8b03a05e4895b91ec99792e7515bedef9d22be59ea0756b94a": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "bd3dbadcb120276bf0f9a9c73d9e661ab27ccac45660034d27a822727d1f629f": {
       "kind": "command",
@@ -2841,6 +2865,10 @@
     "be50408d032146e0abe17d6c0d7db325848d1cdafc6a55c1f0ef63e987c2e0c5": {
       "kind": "command",
       "src": "skills/fix/SKILL.md:646"
+    },
+    "be90d40d1c2bf427563200c5ed5db5d549320acd0c99c3abcb1f4ed812c9397d": {
+      "kind": "command",
+      "src": "skills/_shared/worktree-isolation.md:29"
     },
     "beb117b08ca537a24bbbc8f6505dfcfca8fe8be284c28c8e921b4e6b37e916bb": {
       "kind": "command",
@@ -2924,6 +2952,10 @@
       "kind": "block",
       "src": "skills/feature/SKILL.md:393",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _DEV_DIR < \"${TMPDIR:-/tmp}/dev-feature-dev-dir-${CSID}\" 2>/dev/null || _DEV_DIR=\"\"\nIFS= read -r _PLAN_FILE < \"${TMPDIR:-/tmp}/dev-plan-file-${CSID}\" 2>/dev/null || _PLAN_FILE=\"\"\nIFS= read -r _PYTEST_CMD < \"${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}\" 2>/dev/null || _PYTEST_CMD=\"\"\n_PRESERVE=\"dev-dir=$_DEV_DIR, plan-file=${_PLAN_FILE:-none}, pytest-cmd=$_PYTEST_CMD\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel dev-feature-keep-items \"develop:feature\" \"demo+edit (after scope analysis and plan)\" \"$_DEV_DIR\" \"$_PRESERVE\" \"write demo test (Step 2) \u2192 TDD loop (Step 3) \u2192 review (Step 4)\" -- calls_ahead=30 \"drop=scope analysis and plan exploration\"\nIFS= read -r _DEV_SHARED < \"${TMPDIR:-/tmp}/dev-shared-${CSID}\" 2>/dev/null || _DEV_SHARED=\"\"\n[ -z \"$_DEV_SHARED\" ] && _DEV_SHARED=\"plugins/cc_develop/skills/_shared\"\npython -I \"$PLUGIN_ROOT/bin/compaction_boundary.py\" \"$_DEV_SHARED\""
+    },
+    "c2cb541237530000437ea0e33b345715de91db86382033776ca0b7cc0fd501a5": {
+      "kind": "command",
+      "src": "skills/_shared/worktree-isolation.md:45"
     },
     "c2d0608882410dcf3673db4eba6d816cd1692e7cba983978b3b77b815a284f5a": {
       "kind": "command",
@@ -3108,7 +3140,7 @@
     },
     "cd3c76bfa8450ae0a4234a5d8619c222a421e1d86efd3537cbf7dc2917460639": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "cd7ee4e6a3df3e5c4f311a837b619a6dc1ec6a952e41006d5c97315190cf0709": {
       "kind": "block",
@@ -3139,10 +3171,6 @@
       "kind": "command",
       "src": "skills/debug/SKILL.md:195"
     },
-    "cdefdfe7dfe6584b08c45e9b00240c38e032ae5bb5afac06366a789d50c9ecd9": {
-      "kind": "block",
-      "src": "skills/_shared/worktree-isolation.md:30"
-    },
     "cf2d9730ae79f1db78817101c40670b3a901941297713a711717eae7157be2b3": {
       "kind": "block",
       "src": "skills/refactor/SKILL.md:453",
@@ -3167,6 +3195,10 @@
     "d02a483759ffa608138be81b2e6732593b1eb47551d1e1362b070d8a39cec8d5": {
       "kind": "command",
       "src": "skills/review/SKILL.md:744"
+    },
+    "d02bffb1096ce4a4c01930c242cce9998edd45484fc513f3af7191632484c91c": {
+      "kind": "block",
+      "src": "skills/_shared/worktree-isolation.md:29"
     },
     "d02d6ad1be25735e02a8db7aeb4049b445a82b30c1d7ddbed91327f1b5f5bce2": {
       "kind": "command",
@@ -3280,7 +3312,7 @@
     },
     "d74cb3154d896ab9e748a5ff1592c893cbd3dd1d797d02a7f7cfb7b5c7362e68": {
       "kind": "block",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "d7a08f22729525c65ff92fd43e3999d04c70c343970740832bff4400ecd9997f": {
       "kind": "command",
@@ -3498,10 +3530,6 @@
       "src": "skills/feature/SKILL.md:257",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/dev-feature-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\npython -I \"$PLUGIN_ROOT/bin/derive_codemap_target.py\" --keep-state dev-feature -- \"$CLEAN_ARGS\" || exit $?\nIFS= read -r TARGET_MODULE < \"${TMPDIR:-/tmp}/dev-feature-target-module-${CSID}\" 2>/dev/null || TARGET_MODULE=\"\"\nIFS= read -r TARGET_FN < \"${TMPDIR:-/tmp}/dev-feature-target-fn-${CSID}\" 2>/dev/null || TARGET_FN=\"\"\nexport TARGET_MODULE TARGET_FN"
     },
-    "e41f1095501ec5dac539cca47d065b45af6cddfe71213804e2cb2af64e2edf58": {
-      "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:30"
-    },
     "e42f19d7c42db09a7f8e5bbed65b5a557f04ed32f64331ee4ea930834f8f21eb": {
       "kind": "command",
       "src": "skills/feature/SKILL.md:642"
@@ -3514,6 +3542,10 @@
       "kind": "block",
       "src": "skills/refactor/SKILL.md:123",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nINPUT_FILE=\"${TMPDIR:-/tmp}/dev-refactor-arguments-${CSID}.txt\"\n[ -f \"$INPUT_FILE\" ] && [ ! -L \"$INPUT_FILE\" ] && [ -O \"$INPUT_FILE\" ] || { echo \"! BLOCKED \u2014 invocation input missing or untrusted; Write the arguments to the printed Invocation input file first\"; exit 1; }\nARGUMENT_BLOB=$(cat \"$INPUT_FILE\" && printf x) || exit 1\nARGUMENT_BLOB=${ARGUMENT_BLOB%x}\npython -I \"$PLUGIN_ROOT/bin/extract-keep-flag.py\" dev-refactor \"$ARGUMENT_BLOB\""
+    },
+    "e51a9f1f4d6d7e6be3d0bf3ee4775f7a8f09f7635766b6a0e57ddeb216daa71e": {
+      "kind": "command",
+      "src": "skills/_shared/worktree-isolation.md:45"
     },
     "e54e9a7550aa86c22493cc1610ee74ed9f921055dbd2e2a84848147891ce7109": {
       "kind": "block",
@@ -3576,9 +3608,13 @@
       "kind": "command",
       "src": "skills/feature/SKILL.md:42"
     },
+    "e8c5abe7fa23f8faf5807a6a5a4447254fa5876b9bef41639550c6e46b9ed8a7": {
+      "kind": "command",
+      "src": "skills/_shared/worktree-isolation.md:45"
+    },
     "e8e22010bf5ebb347e52923785e994ca0f08c52020b26fb9ccfe8febb6f4ebcd": {
       "kind": "command",
-      "src": "skills/_shared/worktree-isolation.md:102"
+      "src": "skills/_shared/worktree-isolation.md:122"
     },
     "e91b8bec52e9bf80ba4e314a57ea3a543402301d73ee49993063db301c627e65": {
       "kind": "command",
@@ -3885,6 +3921,10 @@
       "kind": "command",
       "src": "skills/fix/SKILL.md:106"
     },
+    "fb7beecf5383335e0f91f9cf4f41b5ad2fe4f67a107076ec2a836ca630fc95c4": {
+      "kind": "command",
+      "src": "skills/_shared/worktree-isolation.md:29"
+    },
     "fbd4ca8b68165314882d1f8e869fa7ba354f56f304c1ae39f3b1a73ad204b227": {
       "kind": "command",
       "src": "skills/_shared/batch-bisect.md:106"
@@ -3958,6 +3998,6 @@
       "src": "skills/debug/SKILL.md:378"
     }
   },
-  "plugin": "cc_develop@0.55.0",
+  "plugin": "cc_develop@0.56.0",
   "schema": 2
 }

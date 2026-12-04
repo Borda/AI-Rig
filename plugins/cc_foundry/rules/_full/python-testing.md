@@ -48,18 +48,27 @@ Mirror `src/` layout in `tests/unit/`: `src/foo/bar.py` → `tests/unit/foo/test
 
 ## Mocking
 
-Decorator or context manager — never hand-assigned attributes (`mod.fn = fake`), which leak into every later test in the session when an assertion fails before restore.
+<!-- policy-sibling: plugins/cc_foundry/agents/qa-specialist.md (Mocking discipline), plugins/codex-rig/shared/global-baseline-details.md (§Testing details), plugins/codex-rig/roles/qa-specialist/ROLE.md -->
+
+Static mock as a decorator, dynamic mock inside the test body — never hand-assigned attributes (`mod.fn = fake`), which leak into every later test in the session when an assertion fails before restore.
 
 ```python
-@mock.patch("pkg.mod.fetch", autospec=True, return_value={"ok": True})  # patch WHERE USED, not where defined
+@mock.patch("pkg.mod.fetch", autospec=True, return_value={"ok": True})  # static; patch WHERE USED, not where defined
 def test_x(mock_fetch): ...
+
+
+def test_y(tmp_path):
+    with mock.patch("pkg.mod.cache_dir", autospec=True, return_value=tmp_path):  # dynamic: needs fixture value
+        ...
 ```
 
+- **Static mock → decorator**: target and replacement are fully written when the test is defined (constant, literal `return_value` or `side_effect`). `@mock.patch(..., autospec=True)` spans the whole test and adds no indented body.
+- **Dynamic mock → inside the test body**: the replacement needs a fixture, a parametrized argument or a value the test builds, or the patch must cover only part of the test. Use `with mock.patch(...)` or `monkeypatch.setattr`.
+  - Applies to new and changed tests; never rewrite existing tests for this alone.
 - **Patch the reference, not the origin** — `pkg.consumer.fetch`, not `pkg.source.fetch`; `from x import fetch` binds a new name the origin patch never reaches.
 - `autospec=True` (or `spec=`) on anything non-trivial — a bare `Mock` happily accepts calls the real object would reject, so the test passes after the real signature changes.
-  - Prefer the `@mock.patch(..., autospec=True)` decorator over a `with patch(...)` block: the patch then spans the whole test and adds no indented body.
   - Every `patch(...)`, `mock.patch(...)`, and `patch.object(...)` names its replacement shape: one of `autospec`, `spec`, `spec_set`, `new`, `new_callable`, or `wraps`, or a replacement object as the second positional argument. A patch with none of these is an unspecced `MagicMock`.
-- Prefer `monkeypatch` (pytest fixture) for env vars, `cwd`, and attributes — auto-restores at teardown, no decorator stacking.
+- `monkeypatch` (pytest fixture) for env vars and `cwd`, static or not — auto-restores at teardown, no decorator stacking.
 - Mock only what crosses a process boundary you don't own: network, clock, filesystem, subprocess, randomness. Mocking your own logic asserts the mock, not the code.
   - Speed never justifies mocking the thing under test. Tests whose contract is the real interaction — integration, packaging, installed-package, live-service, and end-to-end hook runs — stay real; mock only the boundaries that test does not cover.
 - **Never add a mock to silence a newly failing test** — see §Test-Softening Anti-patterns; that hides the regression the test just caught.

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.89.0
+
+- New `/foundry:session status` mode (aliases `summary`, `recap`) answers in plain English what the session is for, what was accomplished and discovered, what is still pending, and whether it is safe to close, without writing files, changing tasks or parking items. Plain `/foundry:session` now runs it instead of asking which mode you want, and each trigger phrase maps to one mode.
+  - It counts work held only locally across every worktree, not only the first 40 shown: stash entries, branches, uncommitted or new files even when `status.showUntrackedFiles=no` hides them, and commits on no branch, remote or tag, including ones a detached tree has since moved away from, while an untouched review snapshot is not counted. A repository without a remote can close with a plain Yes. Unreadable state, an unlistable `.plans` included, reads as unknown, and unknown-owner changes or compacted history never give a plain Yes. Session-start task triage stays read-only when you ask where the session stands.
+  - `sweep` reads the task list without changing it, and a mistyped mode offers the closest spellings.
+- Worktrees created by name now belong under `.worktrees/` of the primary checkout, also when started from a linked worktree, instead of beside the repository or under `.claude/`, with a removal rule; session-end and manual cleanup cover both `.worktrees/` and the host's `.claude/worktrees/`.
+  - Under the shared `.worktrees/`, cleanup removes only trees a skill marked as its own, and a `.worktrees` that resolves outside the repository is skipped while the other location is still swept.
+  - Both sweeps keep a tree holding uncommitted or new files, ignored files other than rebuildable caches, a nested worktree, or a commit made there on no branch, remote or tag; an untouched review snapshot stays reclaimable. The session-end sweep judges each root by where it resolves and no longer force-removes.
+- Python testing rule: new and renamed test names drop articles and similar words (`a`, `an`, `the`, `this`, `that`, `these`, `those`, `which`, `its`) while keeping words that change meaning such as `not`, `only` or `without`, so names are shorter and scan faster. Existing tests are not renamed.
+- Python testing rules and the `qa-specialist` agent place mocks by kind: one fully written when the test is defined goes on a decorator, and one that needs a fixture, a parametrized or test-built value, or covers only part of a test is patched inside the test body. `monkeypatch` stays the tool for environment variables and the working directory. New and changed tests only.
+
 ## 0.88.0
 
 - Git and GitHub approval guards use the same approval store and classify push, force, dry-run and GitHub write actions consistently. The self-grant guard also protects the new store from direct execution.

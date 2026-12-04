@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.46.2
+
+- Indexing and reference search skip `.worktrees/`, so worktree copies no longer inflate results.
+
 ## 0.46.1
 
 - Claude Codemap skills run Python helpers and inline Python in isolated mode (`python -I`), keeping modules in the working checkout from shadowing the standard library. Helpers still load their bundled modules and preserve UTF-8 output for non-ASCII paths and diagnostics.

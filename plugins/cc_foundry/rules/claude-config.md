@@ -16,6 +16,14 @@ paths:
 - No hardcoded absolute user paths — use `.claude/`, `~/`, or `git rev-parse --show-toplevel`
 - **Artifact dirs** belong at project root, not inside `.claude/` — see `artifact-lifecycle.md`
 
+## Worktree Placement
+
+<!-- policy-sibling: plugins/cc_foundry/rules/foundry-config.md (§Worktrees), plugins/codex-rig/assets/AGENTS.md (worktree bullet), plugins/codex-rig/shared/global-baseline-details.md (§Named worktrees), plugins/opencode-rig/src/resources/references/worktree-rules.md -->
+
+- Worktree created by name (`git worktree add`) → `<repo>/.worktrees/<name>`, never beside the repository, unless user or project names another place. `<repo>` = primary checkout, also when launched from a linked worktree: parent of `git rev-parse --path-format=absolute --git-common-dir` (ordinary `.git` layout; submodule or separate git dir → current toplevel). Missing `<repo>/.worktrees/.gitignore` → write one holding `*`. Throwaway tree → session scratch dir.
+- Host-made trees (`isolation: "worktree"`, `EnterWorktree` by name) stay under `.claude/worktrees/`; tool-owned run trees stay where their tool puts them.
+- Own tree's branch merged or dropped → `git worktree remove <path>`. Automatic sweeps reclaim only idle managed trees holding no work — no uncommitted, untracked or non-cache ignored file, nested worktree, or commit made there on no branch, remote or tag — and under `.worktrees/` only skill-marked ones. Removal deletes ignored files without warning: list them first (`git -C <path> status --short --ignored --untracked-files=normal`) and keep anything wanted. Never `--force` over uncommitted work; another owner's tree → ask.
+
 ## Bash Timeouts
 
 Every Bash call must include explicit `timeout` — **3× expected P90 duration**. Never rely on default 120 s cap; fail fast, let caller retry.

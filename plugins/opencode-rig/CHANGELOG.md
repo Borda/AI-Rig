@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.19.0
+
+- Setup's global instructions block now also installs OpenCode's commit attribution: where setup installs that block, every commit an OpenCode session writes ends with `Co-authored-by: OpenCode <219766164+opencode-agent[bot]@users.noreply.github.com>`, the bot account's ID address so GitHub can link it, and commit message lines are never hard-wrapped. When setup skips the block, ad-hoc commits carry no trailer and the skip warning says so. The `rig-implement` and `code-remediate` commit handoff carries the same trailer and rule on every install. A repository's own commit rules take priority over these attribution and formatting rules where they conflict, without widening commit, push or approval authority.
+- `rig-release` collects the read-only release range evidence beside the full gate run where the host runs calls side by side, and makes no edit until the gate result is back (unmeasured).
+- Setup's global instructions block also tells OpenCode to put worktrees it creates by name under the primary checkout's self-ignoring `.worktrees/`, even from a linked worktree, to keep wanted ignored files, never force over uncommitted work and ask before removing another owner's tree; run setup again to update an installed block.
+- `rig-implement` places a worktree it creates for a task leaf under the project's `.worktrees/` and removes it once finished, and source-scope evidence walks skip `.worktrees/`. It follows the same global worktree rule, a user or project override included.
+- Setup refuses to rewrite a global instructions file that is not valid UTF-8 instead of changing its bytes, and `remove` restores a file that ended in a lone carriage return byte for byte.
+
 ## 0.18.0
 
 - The review sandbox extracts the authorized commit archive with relative names, so GNU tar on Windows no longer reads a drive letter in the archive path as a remote host, and mounts the committed bytes whatever line-ending conversion the user's Git applies on output.

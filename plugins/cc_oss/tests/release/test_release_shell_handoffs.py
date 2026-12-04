@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from _oss_shell_plugin import render_shell
+from _review_repo_builder import commit, git, init_repo
 from _skill_source import read_skill_source
 from _text_io import bash_block_after, bash_blocks, bash_path
 
@@ -87,6 +88,9 @@ def test_host_substitution_preserves_mode_tail(
     tmp_path: Path, arguments: str, expected_rest: str, sentinel: str, expected_value: str
 ) -> None:
     """Literal host substitution reaches downstream modes without an exported ARGUMENTS variable."""
+    # ``audit`` and ``prepare`` setup pins the range, so the previous tag must resolve to a real commit.
+    commit(init_repo(tmp_path), {}, "base")
+    git(tmp_path, "tag", "v1")
     block = next(block for block in bash_blocks(_text()) if "parse-skill-flags.py" in block)
     completed = _run(block.replace("$ARGUMENTS", arguments), tmp_path)
 
@@ -311,16 +315,18 @@ gh() {
 @_skip_shell_unavailable
 @pytest.mark.parametrize("has_gather", [True, False])
 def test_adversarial_context_is_resolved_before_spawn(tmp_path: Path, has_gather: bool) -> None:
-    """The reviewer receives literal gather-file guidance or a literal range fallback."""
+    """The reviewer gets this run's literal gather file or a literal range fallback, never another run's file."""
     setup = tmp_path / "release-setup-handoff"
     setup.mkdir()
     (setup / "BRANCH").write_text("main\n", encoding="utf-8", newline="\n")
     (setup / "DATE").write_text("2026-11-11\n", encoding="utf-8", newline="\n")
     (tmp_path / "release-range-handoff").write_text("v1..v2\n", encoding="utf-8", newline="\n")
-    (tmp_path / ".temp").mkdir()
-    gather = tmp_path / ".temp/release-gather-main-2026-11-11.md"
-    gather.write_text("classified commits\n", encoding="utf-8")
-    gather.rename(gather if has_gather else gather.with_name("unrelated.md"))
+    run_gather = ".temp/release-gather-main-2026-11-11-a1b2c3d4/gather.md"
+    (tmp_path / run_gather).parent.mkdir(parents=True)
+    (tmp_path / ".temp/release-gather-main-2026-11-11.md").write_text("another session\n", encoding="utf-8")
+    if has_gather:
+        (tmp_path / run_gather).write_text("classified commits\n", encoding="utf-8")
+    (tmp_path / "release-gather-file-handoff").write_text(run_gather + "\n", encoding="utf-8", newline="\n")
     mode = _text("modes/adversarial-review.md")
     block = bash_blocks(mode)[0]
 
@@ -332,9 +338,7 @@ def test_adversarial_context_is_resolved_before_spawn(tmp_path: Path, has_gather
     assert values["RANGE"] == "v1..v2"
     assert values["ADVERSARIAL_DIR"] == ".temp/release-adversarial-topic-branch-2026-11-12"
     assert (tmp_path / values["ADVERSARIAL_DIR"]).is_dir()
-    assert (
-        ".temp/release-gather-main-2026-11-11.md" if has_gather else "git log v1..v2 --no-merges --oneline"
-    ) in values["GATHER_CONTEXT"]
+    assert (run_gather if has_gather else "git log v1..v2 --no-merges --oneline") in values["GATHER_CONTEXT"]
     prompt = mode.split("<gather context>\n", 1)[1].split("\n</gather context>", 1)[0]
     assert prompt == "<GATHER_CONTEXT>"
     assert "$(" not in prompt

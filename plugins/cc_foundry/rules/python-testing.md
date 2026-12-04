@@ -31,6 +31,7 @@ paths:
 ## Test Names
 
 - Name the observable outcome, never a verdict on it. Filler tokens carry no information about what broke: never use `correctly`, `properly`, `successfully`, `works`, `should`, or `as_expected` as a name token (`test_rejects_unknown_flag`, not `test_parse_works_correctly`).
+- Drop words that lengthen a name without adding meaning: never use `a`, `an`, `the`, `this`, `that`, `these`, `those`, `which`, or `its` as a name token (`test_remove_restores_user_file`, not `test_the_remove_restores_a_file_of_the_user`). Applies to test modules, classes, functions, methods and `pytest.param` ids. Keep words that change the meaning, such as `not`, `no`, `never`, `only`, `without`, `when`, `before`, `after`; a token that quotes a literal identifier or value under test stays. Applies to new and renamed tests: never rename existing tests for this alone unless asked.
 
 ## Uncollected Tests
 

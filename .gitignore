@@ -12,6 +12,7 @@
 **/.claude/state/
 **/.claude/logs/
 **/.claude/worktrees/
+.worktrees/
 **/.claude/scheduled_tasks.lock
 
 # Per-machine permission overrides (auto-appended by "always allow" clicks,

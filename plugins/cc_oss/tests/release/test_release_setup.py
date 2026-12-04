@@ -390,6 +390,17 @@ def test_unsafe_baseline_is_refused_before_reuse(
     assert not out_dir.exists()
 
 
+def test_release_baseline_accepts_sha256() -> None:
+    """Release setup accepts a full SHA-256 object ID."""
+    rs._validate_baseline("f" * 64)
+
+
+def test_release_baseline_rejects_oversized_sha() -> None:
+    """Release setup rejects longer object IDs and reports the supported range."""
+    with pytest.raises(ValueError, match="7-64 hex SHA"):
+        rs._validate_baseline("f" * 65)
+
+
 def test_overlapping_invocations_keep_their_published_baselines(
     git_sequence: Callable[..., list[list[str]]], capsys: pytest.CaptureFixture[str], out_dir: Path
 ) -> None:

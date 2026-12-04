@@ -14,7 +14,7 @@ IFS= read -r CHANGELOG_AUDIT_FILE < "${TMPDIR:-/tmp}/release-changelog-audit-${C
 IFS= read -r CHANGELOG_FILE < "${TMPDIR:-/tmp}/release-changelog-file-${CSID}" 2>/dev/null || CHANGELOG_FILE=""
 ```
 
-Read `$CHANGELOG_AUDIT_FILE` for audit findings; report added/flagged/unsourced counts from delegation envelope. If file missing (delegation skipped), fall back to inline below.
+Read `$CHANGELOG_AUDIT_FILE` for audit findings; report flagged/unsourced counts from delegation envelope. The delegated audit is report-only: `audit` changes no changelog, and `prepare` applies its missing-entry rows inline in Phase 2b, after the readiness verdict. If file missing (delegation skipped), fall back to inline below.
 
 **`notes` mode or delegation fallback**:
 

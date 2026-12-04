@@ -54,6 +54,35 @@ def test_heuristics_pick_named_and_importing_tests_and_report_unmapped(project: 
     assert report["pytest_args"] == ["-p", "no:xdist", "--", "tests/test_mod.py", "tests/test_usage.py"]
 
 
+@pytest.mark.parametrize(
+    "copy_root",
+    [
+        pytest.param(".worktrees/dev-x", id="skill-worktree"),
+        pytest.param(".claude/worktrees/agent-x", id="host-worktree"),
+    ],
+)
+def test_heuristics_skip_test_copies_in_nested_worktrees(project: Path, copy_root: str) -> None:
+    """Never select a worktree's copy of a test: it is stale, and a review snapshot holds untrusted PR code."""
+    copy = project / copy_root / "tests"
+    copy.mkdir(parents=True)
+    (copy / "test_mod.py").write_text("def test_value():\n    assert True\n", encoding="utf-8")
+
+    report = HELPER.choose(project, ["src/pkg/mod.py"], "HEAD", False, None)
+
+    assert report["targets"] == ["tests/test_mod.py", "tests/test_usage.py"]
+
+
+def test_heuristics_select_project_tests_kept_under_dot_claude(project: Path) -> None:
+    """Only worktree copies are skipped: project tests elsewhere under ``.claude`` (hook tests) are still selected."""
+    hook_tests = project / ".claude" / "hooks" / "tests"
+    hook_tests.mkdir(parents=True)
+    (hook_tests / "test_mod.py").write_text("def test_value():\n    assert True\n", encoding="utf-8")
+
+    report = HELPER.choose(project, ["src/pkg/mod.py"], "HEAD", False, None)
+
+    assert report["targets"] == [".claude/hooks/tests/test_mod.py", "tests/test_mod.py", "tests/test_usage.py"]
+
+
 def test_changed_tests_and_config_are_reported(project: Path) -> None:
     """Run a changed test directly and leave changed test configuration to the canonical gate.
 

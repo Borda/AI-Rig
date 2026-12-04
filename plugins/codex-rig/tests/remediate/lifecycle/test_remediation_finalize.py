@@ -2105,6 +2105,55 @@ class TestFinalizePromotion:
         assert (tmp_path / "final.md").read_bytes() == output.encode()
         assert "Approve / Deny" in json.loads(capsys.readouterr().out)["next_action"]["action"]
 
+    @pytest.mark.integration
+    def test_initial_publication_requires_machine_delivery_before_approval(
+        self,
+        tmp_path: Path,
+        pr_delivery_argv: list[str],
+        tmp_path_factory: pytest.TempPathFactory,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Attest only a candidate whose delivery evidence is present and whose checkout still matches it."""
+        _prepare_committed_delivery(tmp_path, pr_delivery_argv, tmp_path_factory.mktemp("source"), "explicit")
+        delivery_path = tmp_path / "worktree-delivery.json"
+        delivery_bytes = delivery_path.read_bytes()
+        delivery = json.loads(delivery_bytes)
+        delivery_path.unlink()
+        (tmp_path / "worktree-delivery.md").write_text(
+            f"Status: worktree-only.\nLocal destination: {delivery['checkout']}; branch {delivery['branch']}; "
+            f"HEAD {delivery['head']}. Git common directory: {delivery['common_dir']}.\n",
+            encoding="utf-8",
+        )
+        draft_path = Path(pr_delivery_argv[pr_delivery_argv.index("--handoff") + 1])
+        draft = json.loads(draft_path.read_bytes())
+        draft["artifacts"] = [{"label": f"Source checkout: {delivery['checkout']}", "path": delivery["checkout"]}]
+        draft_path.write_text(json.dumps(draft), encoding="utf-8")
+        candidate_receipt = tmp_path / "publication-candidate-validation.json"
+
+        assert HELPER.main(pr_delivery_argv) == 1
+        blocked = json.loads(capsys.readouterr().out)
+        assert blocked["steps"][-1]["code"] == "publication-evidence-missing:worktree-delivery.json"
+        assert not candidate_receipt.exists()
+        assert not (tmp_path / "publication-offer.json").exists()
+        assert not (tmp_path / "publication-attempt.json").exists()
+
+        delivery_path.write_bytes(delivery_bytes)
+        assert HELPER.main(pr_delivery_argv) == 0
+        ready = json.loads(capsys.readouterr().out)
+        assert ready["steps"][-1] == {
+            "step": "attest-publication-candidate",
+            "status": "pass",
+            "detail": {"receipt": str(candidate_receipt)},
+        }
+        assert "initial PR worktree publication gate" in ready["next_action"]["action"]
+        HELPER.worktree_publication._committed_result(tmp_path, "result.candidate.json")
+
+        git_text(Path(delivery["checkout"]), "commit", "--allow-empty", "-m", "New local tip")
+        assert HELPER.main(pr_delivery_argv) == 1
+        stale = json.loads(capsys.readouterr().out)
+        assert stale["steps"][-1]["code"] == "publication-delivery-mismatch"
+        assert not candidate_receipt.exists()
+
     def test_candidate_cannot_silently_forget_a_publication_opt_out(
         self, pr_delivery_argv: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

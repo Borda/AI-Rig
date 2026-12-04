@@ -32,7 +32,7 @@ echo "audit-rc: $AUDIT_RC"
 printf '%s\n' "$AUDIT_OUT" | grep -q '^pip-audit-status: not-installed' && echo "PIP_AUDIT_MISSING=1" || echo "PIP_AUDIT_MISSING=0"
 ```
 
-Script exits `2` (`audit-rc: 2`) if `gh` not authenticated — surface as `BLOCKED` verdict immediately, skip interpretive steps below.
+`audit-rc: 2` → verdict `BLOCKED`; skip the interpretive steps below. Name the cause from the printed line: `gh not authenticated` (stdout) is a login failure; `run_audit_checks: invalid tag` or `run_audit_checks: invalid --range` (stderr) is a rejected tag or range, never an auth failure. Inside the audit fan-out this is an early stop (`modes/audit.md` §Execution order): stop the Codex runner, spawn no Phases 5–6 agents, and print the verdict only after the join.
 
 ### Check 4a interpretation (after data is in `$AUDIT_OUT`)
 
@@ -127,7 +127,7 @@ Date: [date] | Range: [last-tag]..HEAD ([N] commits)
 | Scheduled removals  | ✓ All removed / ✗ N still present | [symbol names with `remove_in` version] |
 | Doc proportionality | ✓ / ⚠ N features undertreated | [undertreated features] |
 | Upstream review verdict | ✓ None blocking / ✗ Blocking | [review result] |
-| Codex adversarial audit | ✓ Clean / ⚠ N findings / — skipped (codex unavailable) | [audit findings] |
+| Codex adversarial audit | ✓ Clean / ⚠ N findings / ⚠ not completed (<fault>) / — skipped (codex unavailable) | [audit findings; not completed: unreviewed groups and skipped paths, never verdict-blocking] |
 
 ### Verdict
 **READY** — no blockers. Run `/release prepare <version>` to write artifacts.

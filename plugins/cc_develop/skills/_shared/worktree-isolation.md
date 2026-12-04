@@ -24,7 +24,22 @@ IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-${WT_SKILL}-worktree-${CSID
 
 `WORKTREE_ENABLED` != `true` → skip rest of file, run in main tree.
 
-1. Guard — already in a worktree (`git rev-parse --git-common-dir` ≠ `.git`)? → skip Enter, warn `⚠ already in worktree — --worktree no-op`, continue in current tree.
+1. Guard — already in a linked worktree? The block compares absolute `--git-dir` with `--git-common-dir`: equal in the primary checkout, subdirectories included; different only in a linked worktree. Prints `⚠ already in worktree — --worktree no-op` → it set the gate to `false`; skip rest of §Enter, continue in current tree.
+
+```bash
+# timeout: 5000
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r WT_SKILL < "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}" 2>/dev/null || WT_SKILL=""
+case "$WT_SKILL" in feature|fix|refactor|debug|review) ;; *) echo "! BLOCKED — calling skill missing; re-run Worktree isolation"; exit 1;; esac
+_GIT_DIR=$(git rev-parse --path-format=absolute --git-dir) && _COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
+if [ "$_GIT_DIR" = "$_COMMON_DIR" ]; then
+    echo "primary checkout — create the worktree"
+else
+    printf '%s\n' false > "${TMPDIR:-/tmp}/dev-${WT_SKILL}-worktree-${CSID}" || exit 1   # later steps read gate: no worktree entered
+    echo "⚠ already in worktree — --worktree no-op"
+fi
+```
+
 2. Create + enter (deterministic HEAD base). Derive a lowercase goal slug with only `[a-z0-9._-]`, ≤48 chars; empty goal → `dev-$WT_SKILL`. Persist `_ORIG_ROOT` (main tree) for §Deliverable + §Exit — capture **before** entering:
 
 ```bash
@@ -32,12 +47,17 @@ IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-${WT_SKILL}-worktree-${CSID
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r WT_SKILL < "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}" 2>/dev/null || WT_SKILL=""
 case "$WT_SKILL" in feature|fix|refactor|debug|review) ;; *) echo "! BLOCKED — calling skill missing; re-run Worktree isolation"; exit 1;; esac
-WT_SLUG=$(printf '%s\n' "$ARGUMENTS" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9._-' '-' | cut -c1-48)
+WT_SLUG=$(printf '%s' "$ARGUMENTS" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9._-' '-' | cut -c1-48)
 [ -n "$WT_SLUG" ] || WT_SLUG="dev-$WT_SKILL"
 git rev-parse --show-toplevel > "${TMPDIR:-/tmp}/dev-${WT_SKILL}-orig-root-${CSID}"   # main-tree root, read later
 git rev-parse HEAD > "${TMPDIR:-/tmp}/dev-${WT_SKILL}-wt-base-${CSID}"   # exact base for the final ahead check
 git status --porcelain 2>/dev/null | head -1 | grep -q . && echo "⚠ uncommitted changes will NOT appear in the worktree — commit/stash first if needed"
-WT=".claude/worktrees/dev-${WT_SKILL}-${WT_SLUG}"
+_PRIMARY_ROOT=$(git rev-parse --show-toplevel) || exit 1   # kept when common dir has no checkout parent (submodule, separate git dir)
+_COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) && [ "$(git -C "${_COMMON_DIR%/*}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$_COMMON_DIR" ] && _PRIMARY_ROOT=${_COMMON_DIR%/*}
+WT_ROOT="$_PRIMARY_ROOT/.worktrees"   # primary checkout, not cwd or a linked checkout: never nests
+mkdir -p "$WT_ROOT" && { [ -f "$WT_ROOT/.gitignore" ] || printf '*\n' > "$WT_ROOT/.gitignore"; } || exit 1   # self-ignoring: no project .gitignore entry needed
+WT="$WT_ROOT/dev-${WT_SKILL}-${WT_SLUG}"
+git -C "$_PRIMARY_ROOT" check-ignore -q "$WT" || echo "⚠ $WT_ROOT/.gitignore does not ignore new trees — add a '*' line, else git add -A stages them"
 git worktree add -b "dev-${WT_SKILL}-${WT_SLUG}" "$WT" HEAD || exit $?   # branch off current HEAD, not origin/default
 echo "$WT" > "${TMPDIR:-/tmp}/dev-${WT_SKILL}-wt-${CSID}"   # final path, read by EnterWorktree below
 ```
@@ -58,7 +78,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --include-orphans --apply
 ```
 
-> Candidates are only clean, registered-or-orphaned, ≥14-day-old `agent-*`/`oss-*` trees — subagent-isolation and oss-skill trees, not yours. Both calls pass `--include-orphans`, so the approved list and the removal cover the same unregistered dirs; symlinks are never followed or removed. **`dev-*` is never a candidate** — §Exit contracts those as deliverables you review and merge yourself. Uncommitted work is reported, kept at any age.
+> Candidates are only clean, registered-or-orphaned, ≥14-day-old `agent-*`/`oss-*` trees — subagent-isolation and oss-skill trees, not yours. Under the shared `.worktrees/` only trees an oss skill marked as its own count; unmarked ones, orphans included, are listed `unmarked` and kept. Both calls pass `--include-orphans`, so the approved list and the removal cover the same unregistered dirs; symlinks are never followed or removed. **`dev-*` is never a candidate** — §Exit contracts those as deliverables you review and merge yourself. Work is reported, kept at any age: uncommitted or untracked files, ignored files other than rebuildable caches, nested worktrees, commits made there on no branch, remote or tag.
 
 3. Reload `WT_SKILL` from `dev-worktree-skill-${CSID}` and the final `WT` from `${TMPDIR:-/tmp}/dev-${WT_SKILL}-wt-${CSID}`, then call `EnterWorktree(path=<the resolved WT>)` — the possibly disambiguated path, never the original slug — switches session CWD into the worktree. All later edits, tests, codemap scans land there.
 4. Warm-start codemap (optional, cheap) — copy main index in so first query is `current`, not cold scan:

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # Built-in directory names pruned from every scan. Never project source, but can hold
-# worktree copies of the whole repo (.claude/, .codex/) that would otherwise inflate the
+# worktree copies of the whole repo (.worktrees/, .claude/, .codex/) that would otherwise inflate the
 # index and create qualname collisions, plus the usual build/cache/venv dirs.
 #: Directory names always pruned from a scan, such as VCS, virtualenv, build and cache directories.
 SKIP_DIRS = {
@@ -27,6 +27,7 @@ SKIP_DIRS = {
     "htmlcov",
     ".claude",
     ".codex",
+    ".worktrees",
     ".experiments",
     ".temp",
     ".developments",

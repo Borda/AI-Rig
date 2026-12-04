@@ -61,13 +61,13 @@ _EXCLUDE_FLAGS: tuple[str, ...] = (
     "--exclude=*beta*",
 )
 #: Keep baseline inputs within the same SemVer/SHA allow-list as run_audit_checks.py.
-_TAG_OR_SHA_RE = re.compile(r"^(?:v?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[a-zA-Z0-9.]+)?|[0-9a-f]{7,40})$")
+_TAG_OR_SHA_RE = re.compile(r"^(?:v?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[a-zA-Z0-9.]+)?|[0-9a-f]{7,64})$")
 
 
 def _validate_baseline(ref: str) -> None:
     """Refuse a baseline outside the release audit's SemVer or hexadecimal SHA allow-list."""
     if ref.startswith("-") or not _TAG_OR_SHA_RE.fullmatch(ref):
-        raise ValueError(f"invalid release baseline (must be SemVer or 7-40 hex SHA): {ref!r}")
+        raise ValueError(f"invalid release baseline (must be SemVer or 7-64 hex SHA): {ref!r}")
 
 
 def _resolve(cmd: str) -> str:

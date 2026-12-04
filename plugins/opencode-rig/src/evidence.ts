@@ -21,7 +21,17 @@ const EMPTY_TREE: Readonly<Record<string, string>> = {
   sha256: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
 }
 const MAX_WALK_FILES = 5_000
-const IGNORED_SEGMENTS = new Set(["node_modules", ".git", ".opencode-rig", ".reports", ".cache", "dist", "coverage"])
+const IGNORED_SEGMENTS = new Set([
+  "node_modules",
+  ".git",
+  ".opencode-rig",
+  ".reports",
+  ".cache",
+  "dist",
+  "coverage",
+  // Task worktrees are separate checkouts, never part of the parent's source scope.
+  ".worktrees",
+])
 
 function git(cwd: string, args: readonly string[]): string | undefined {
   return gitBuffer(cwd, args)?.toString("utf8")

@@ -109,12 +109,42 @@ def test_one_row_per_line_and_sorted_rows(tmp_path: Path, capsys: pytest.Capture
         pytest.param(".git/info", id="git"),
         pytest.param("releases/1.2.0", id="release-artifacts"),
         pytest.param(".reports/review", id="report-artifacts"),
+        pytest.param(".worktrees/oss-x", id="skill-worktree"),
+        pytest.param(".claude/worktrees/agent-x", id="host-worktree"),
     ],
 )
 def test_excluded_trees_are_skipped(tmp_path: Path, capsys: pytest.CaptureFixture[str], directory: str) -> None:
-    """Dependency, tooling and release-artifact trees are never scanned."""
+    """Dependency, tooling, release-artifact and nested worktree trees are never scanned."""
     _write(tmp_path, {f"{directory}/README.md": "unreleased\n"})
     assert _run(tmp_path, capsys, "--version", "1.2.0") == (0, [])
+
+
+def test_fallback_walk_never_enters_excluded_trees(tmp_path: Path) -> None:
+    """Without git, the filesystem walk prunes excluded trees instead of walking a whole worktree copy to drop it.
+
+    Project docs under ``.claude`` outside its worktrees, and a nested ``releases`` docs directory, are still walked.
+    """
+    _write(
+        tmp_path,
+        {
+            ".worktrees/oss-x/README.md": "x\n",
+            ".claude/worktrees/agent-x/README.md": "x\n",
+            "node_modules/pkg/README.md": "x\n",
+            "releases/1.2.0/notes.md": "x\n",
+            ".claude/skills/notes.md": "x\n",
+            "docs/releases/notes.md": "x\n",
+        },
+    )
+
+    walked = sorted(path.as_posix() for path in sul._walked(tmp_path))
+
+    assert walked == [".claude/skills/notes.md", "docs/releases/notes.md"]
+
+
+def test_claude_config_docs_are_scanned(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Only ``.claude/worktrees`` is excluded; project docs elsewhere under ``.claude`` are still scanned."""
+    _write(tmp_path, {".claude/skills/notes.md": "Coming soon.\n"})
+    assert _run(tmp_path, capsys) == (1, [".claude/skills/notes.md:1: coming soon"])
 
 
 def test_nested_releases_directory_is_scanned(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

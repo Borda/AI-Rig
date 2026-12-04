@@ -63,6 +63,15 @@ Inspect `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/collect_diff.py --help`; coll
 
 Write `<run-directory>/change-table.md`: every candidate SHA, PR/source evidence, disposition and reason, release section, user impact, breaking status, docs need, verification. Group related changes in prose while retaining every supporting commit/PR. Write `contributors.md` with complete human attribution and exclusions, and `changelog-audit.md` with scope, preserved history/detail, additions and unresolved discrepancies. These are required evidence even when changelog writing is not selected; audit mode records findings without editing it.
 
+#### Overlap long checks
+
+Once this step has pinned the release head and scope, start slow work that needs no draft, and continue steps 04 and 05 while it runs:
+
+- The required gates of step 06, in a clean detached worktree or snapshot at the pinned head. `notes`, `prepare` and `demo` write into the caller checkout, so they never gate that checkout early.
+- Independent read-only specialist passes that need only the pinned scope: start each as soon as step 04 selects it under `../../shared/specialist-orchestration.md`. The `challenger` pass waits for the readiness conclusion it challenges.
+
+Join every early gate and specialist result before step 07; give no readiness verdict while one is outstanding. A moved release head or changed pinned scope invalidates the early run: rerun it under step 06. When the runtime cannot run work side by side, or existing authority does not allow the separate snapshot, run in step order and record that.
+
 ### 04: Verify release readiness
 
 Required checks:
@@ -106,7 +115,7 @@ Before selecting a demo as complete, use the explicit `shared/release_evidence.p
 
 ### 06: Run required checks from `../../shared/quality-gates.md`
 
-Inspect `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/run_gates.py --help`; run every project-required release gate with explicit commands/skip reasons and `--expected-head <release-head-full-sha>`. Execute from a verified clean checkout of that exact commit; when the caller's checkout differs or contains edits, use a separate clean detached worktree/snapshot without switching, resetting, or discarding caller work. Keep the absolute run directory outside the tested source or Git-ignored. Verify commands, imports and environment resolve to this snapshot rather than an installed copy or another checkout.
+Gates already started under step 03 §Overlap long checks count here once joined at the unchanged release head. Inspect `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/run_gates.py --help`; run every project-required release gate with explicit commands/skip reasons and `--expected-head <release-head-full-sha>`. Execute from a verified clean checkout of that exact commit; when the caller's checkout differs or contains edits, use a separate clean detached worktree/snapshot without switching, resetting, or discarding caller work. Keep the absolute run directory outside the tested source or Git-ignored. Verify commands, imports and environment resolve to this snapshot rather than an installed copy or another checkout.
 
 The runner records each executable check's expected head and observed Git head/status before and after execution. A mismatch, dirty state or failed inspection blocks the gate, even if its command exits zero. Do not remove the flag, substitute a fabricated receipt, or downgrade this failure to a warning. Skipped checks retain explicit reasons and need no execution receipt. Record source location, environment/import verification and observed receipts in `draft-review.md`; unavailable execution remains blocked where required.
 

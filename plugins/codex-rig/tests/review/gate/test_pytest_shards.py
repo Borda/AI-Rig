@@ -454,7 +454,8 @@ def test_shards_refuse_selectors_that_collect_a_test_twice(project, monkeypatch,
     _, checkout, output = project
     with (checkout / "third/test_good.py").open("a", encoding="utf-8") as stream:
         stream.write('\n@pytest.mark.parametrize("value", [1, 2])\ndef test_parameter(value):\n    assert value\n')
-    assert _run(project, monkeypatch, arguments, "--shards", "2", "--timeout-seconds", "3") == 2
+    # The budget only bounds a hang: nothing runs here, and one collection on a loaded Windows host can exceed 3 s.
+    assert _run(project, monkeypatch, arguments, "--shards", "2", "--timeout-seconds", "30") == 2
     assert message in capsys.readouterr().err
     assert not (output / "gates.json").exists()
 

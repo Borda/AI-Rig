@@ -391,6 +391,26 @@ class TestCommitDisposition:
         )
         assert "Result validation alone must never skip this continuation" in handoff
 
+    def test_incomplete_verification_reaches_the_local_snapshot_choice(
+        self, result_step: str, commit_step: str
+    ) -> None:
+        """A quality-gate failure leaves an eligible local snapshot reachable without inventing consent."""
+        assert "Offer a local snapshot before finalization" in result_step
+        assert "Incomplete verification is the only blocker" in result_step
+        assert "ownership, destination, operation state and hook requirements" in result_step
+        assert "an explicit no-commit or leave-unstaged decision" in result_step
+        assert "#incomplete-verification-snapshot-choice" in result_step
+        offer = _between(
+            commit_step, "#### Incomplete verification snapshot choice", "#### Ordinary commit disposition"
+        )
+        assert "Ask once for a local snapshot" in offer
+        assert "replaces the ordinary verified-commit question and standing-grant grouping default" in offer
+        assert "before writing a `pending` disposition for a failed or timed-out result" in offer
+        assert "Only an affirmative commit-mode answer invokes the explicit local snapshot exception" in offer
+        assert "leave-unstaged answer records `declined`" in offer
+        assert "records `blocked` with the missing authorization" in offer
+        assert "A local snapshot does not change publication eligibility" in offer
+
     def test_explicit_commit_overrides_verification_readiness_and_discloses_failures(
         self, result_step: str, commit_step: str, handoff: str, native_contract: str
     ) -> None:

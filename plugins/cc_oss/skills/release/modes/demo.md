@@ -47,10 +47,18 @@ For each headline feature, read actual diff or changed source file to understand
 2. **Ask Codex (if available)**:
    ```bash
    PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-   CODEX_STATUS=$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo "absent")  # timeout: 5000
-   [ "$CODEX_STATUS" = "available" ] && CODEX_OK="available" || CODEX_OK=""
+   export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+   CODEX_OK=no
+   # audit's Codex pass hit a provider stop this run: no further bridge call (bridge status ignores quota)
+   if [ -s "${TMPDIR:-/tmp}/release-codex-stop-${CSID}" ]; then
+       echo "⚠ Codex provider stopped earlier in this run — skipping bridge:advise"
+   else
+       CODEX_STATUS=$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo "absent")  # timeout: 5000
+       [ "$CODEX_STATUS" = "available" ] && CODEX_OK=available
+   fi
+   echo "CODEX_OK=$CODEX_OK"
    ```
-   If `$CODEX_OK` non-empty, call `Skill(skill="bridge:advise", args="Read the complete ## Demo attempts log printed above and inspect <REPO_ROOT>. Locate a real-world demo using existing project artifacts, tests, examples, or documented APIs. Return one viable approach with exact source paths and commands; do not modify files.")`. If Codex returns a viable approach, use it — stop, skip steps 3–4.
+   If the block prints `CODEX_OK=available`, call `Skill(skill="bridge:advise", args="Read the complete ## Demo attempts log printed above and inspect <REPO_ROOT>. Locate a real-world demo using existing project artifacts, tests, examples, or documented APIs. Return one viable approach with exact source paths and commands; do not modify files.")`. If Codex returns a viable approach, use it — stop, skip steps 3–4.
 3. **Ask user**: invoke `AskUserQuestion` with `## Demo attempts` log (and Codex outcome if attempted), asking user to either provide real-world assets or explicitly approve synthetic demo.
 4. **Synthetic demo only on explicit approval**: proceed with synthetic/fabricated demo content only if step 3 `AskUserQuestion` response explicitly authorises it.
 

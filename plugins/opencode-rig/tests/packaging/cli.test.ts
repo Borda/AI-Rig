@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { parse } from "jsonc-parser"
 import { describe, expect, it } from "vitest"
 import { PACKAGE_ROOT, Project, RESOURCES_DIR } from "../helpers/harness.ts"
@@ -9,8 +10,18 @@ import { PACKAGE_ROOT, Project, RESOURCES_DIR } from "../helpers/harness.ts"
 const CLI = join(PACKAGE_ROOT, "bin", "opencode-rig.mjs")
 const PACKAGE_VERSION = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")).version as string
 const VERSION_PATTERN = PACKAGE_VERSION.replaceAll(".", "\\.")
-const PRINCIPLES_PATH = join(RESOURCES_DIR, "references", "delivery-principles.md")
-const PRINCIPLES_BODY = `${readFileSync(PRINCIPLES_PATH, "utf8").replace(/\r\n/g, "\n").replace(/\n+$/, "")}\n`
+// The block's references come from the list setup itself uses, so a new reference needs no edit here.
+const { GLOBAL_INSTRUCTION_FILES } = (await import(pathToFileURL(CLI).href)) as {
+  GLOBAL_INSTRUCTION_FILES: readonly string[]
+}
+
+/** Normalize a shipped reference the same way setup does before it stamps the block. */
+function shippedBody(path: string): string {
+  const text = readFileSync(path, "utf8").replace(/\r\n/g, "\n")
+  return text.endsWith("\n") ? text : `${text}\n`
+}
+
+const INSTRUCTIONS_BODY = GLOBAL_INSTRUCTION_FILES.map((file) => shippedBody(join(PACKAGE_ROOT, file))).join("\n")
 const SHIPPED = JSON.parse(readFileSync(join(RESOURCES_DIR, "permissions.json"), "utf8")).permissions as Array<{
   action: string
   resource: string
@@ -534,19 +545,30 @@ describe("opencode-rig CLI", () => {
 })
 
 describe("opencode-rig setup global instructions", () => {
-  it("writes the shipped delivery principles as a body-digest managed block", () => {
+  it("writes the shipped global instructions as a body-digest managed block", () => {
     const project = new Project()
     const result = cli(project, ["setup"])
     expect(result.status).toBe(0)
     expect(project.exists("home/.config/opencode/AGENTS.md")).toBe(true)
 
     const text = readFileSync(globalInstructionsFile(project), "utf8")
-    expect(text).toBe(managedBlock(PRINCIPLES_BODY))
+    expect(text).toBe(managedBlock(INSTRUCTIONS_BODY))
+    expect(text).toContain("Co-authored-by: OpenCode <219766164+opencode-agent[bot]@users.noreply.github.com>")
+    expect(text).toContain("Never hard-wrap a commit message line")
+    expect(text).toContain("Worktrees created by name go in `<repo>/.worktrees/<name>`")
     // The body carries shipped text only: no plugin version and no install path, so a bump and a
     // second run never rewrite the user's file.
     expect(text).not.toContain(PACKAGE_VERSION)
     expect(text).not.toContain(PACKAGE_ROOT)
-    expect(text).toContain(`sha256=${digest(PRINCIPLES_BODY)}`)
+    expect(text).toContain(`sha256=${digest(INSTRUCTIONS_BODY)}`)
+  })
+
+  it("installs the OpenCode trailer exactly once", () => {
+    const project = new Project()
+    expect(cli(project, ["setup"]).status).toBe(0)
+    const text = readFileSync(globalInstructionsFile(project), "utf8")
+    const trailer = "Co-authored-by: OpenCode <219766164+opencode-agent[bot]@users.noreply.github.com>"
+    expect(text.split(trailer).length - 1).toBe(1)
   })
 
   it("is idempotent and keeps the block current on a second setup", () => {
@@ -556,7 +578,7 @@ describe("opencode-rig setup global instructions", () => {
 
     const second = cli(project, ["setup"])
     expect(second.status).toBe(0)
-    expect(second.stdout).toContain("delivery-principles block current")
+    expect(second.stdout).toContain("global instructions block current")
     expect(readFileSync(globalInstructionsFile(project), "utf8")).toBe(first)
   })
 
@@ -570,7 +592,7 @@ describe("opencode-rig setup global instructions", () => {
     const project = new Project()
     expect(cli(project, ["check"]).stdout).toMatch(/GLOBAL   .*absent \(run setup\)/)
     expect(cli(project, ["setup"]).status).toBe(0)
-    expect(cli(project, ["check"]).stdout).toContain("delivery-principles block current")
+    expect(cli(project, ["check"]).stdout).toContain("global instructions block current")
   })
 
   it("refuses to create the file when ~/.claude/CLAUDE.md exists and would be shadowed", () => {
@@ -583,6 +605,8 @@ describe("opencode-rig setup global instructions", () => {
     const setup = cli(project, ["setup"])
     expect(setup.status).toBe(0)
     expect(setup.stdout).toMatch(/WARN .*exists and OpenCode reads this file instead of it/)
+    // The skipped block also carries OpenCode's commit attribution, so the warning names that loss too.
+    expect(setup.stdout).toContain("commit attribution rule is skipped too, with its worktree rule")
     expect(setup.stdout).toContain(claudeInstructionsFile(project))
     expect(setup.stdout).toContain("--adopt-claude-instructions")
     expect(project.exists("home/.config/opencode/AGENTS.md")).toBe(false)
@@ -607,7 +631,7 @@ describe("opencode-rig setup global instructions", () => {
     const setup = cli(project, ["setup", "--adopt-claude-instructions"])
     expect(setup.status).toBe(0)
     const text = readFileSync(globalInstructionsFile(project), "utf8")
-    expect(text.startsWith(managedBlock(PRINCIPLES_BODY))).toBe(true)
+    expect(text.startsWith(managedBlock(INSTRUCTIONS_BODY))).toBe(true)
     expect(text.endsWith(claude)).toBe(true)
     expect(cli(project, ["check"]).status).toBe(0)
 
@@ -623,7 +647,7 @@ describe("opencode-rig setup global instructions", () => {
 
     expect(cli(project, ["setup"]).status).toBe(0)
     const text = readFileSync(globalInstructionsFile(project), "utf8")
-    expect(text).toBe(`${user}\n${managedBlock(PRINCIPLES_BODY)}`)
+    expect(text).toBe(`${user}\n${managedBlock(INSTRUCTIONS_BODY)}`)
     expect(cli(project, ["check"]).status).toBe(0)
 
     expect(cli(project, ["remove"]).status).toBe(0)
@@ -634,23 +658,23 @@ describe("opencode-rig setup global instructions", () => {
     const project = new Project()
     expect(cli(project, ["setup"]).status).toBe(0)
     const user = "# My OpenCode rules\n\nKeep the house style.\n\n"
-    const staleBody = `${PRINCIPLES_BODY}\n- **Stale.** shipped by an older release.\n`
+    const staleBody = `${INSTRUCTIONS_BODY}\n- **Stale.** shipped by an older release.\n`
     project.write("home/.config/opencode/AGENTS.md", `${user}${managedBlock(staleBody)}`)
 
     const check = cli(project, ["check"])
     expect(check.status).toBe(1)
-    expect(check.stdout).toMatch(/stale delivery-principles block/)
+    expect(check.stdout).toMatch(/stale global instructions block/)
 
     expect(cli(project, ["setup"]).status).toBe(0)
     const repaired = readFileSync(globalInstructionsFile(project), "utf8")
-    expect(repaired).toBe(`${user}${managedBlock(PRINCIPLES_BODY)}`)
+    expect(repaired).toBe(`${user}${managedBlock(INSTRUCTIONS_BODY)}`)
   })
 
   it("refuses a hand-edited block and leaves every byte in place", () => {
     const project = new Project()
     expect(cli(project, ["setup"]).status).toBe(0)
     const path = globalInstructionsFile(project)
-    const edited = readFileSync(path, "utf8").replace(PRINCIPLES_BODY, `${PRINCIPLES_BODY}hand edit\n`)
+    const edited = readFileSync(path, "utf8").replace(INSTRUCTIONS_BODY, `${INSTRUCTIONS_BODY}hand edit\n`)
     writeFileSync(path, edited, "utf8")
 
     const setup = cli(project, ["setup"])
@@ -738,11 +762,11 @@ describe("opencode-rig setup global instructions", () => {
     const setup = cli(project, ["setup", "--adopt-claude-instructions"])
     expect(setup.status).toBe(0)
     const text = readFileSync(globalInstructionsFile(project), "utf8")
-    expect(text.startsWith(managedBlock(PRINCIPLES_BODY))).toBe(true)
+    expect(text.startsWith(managedBlock(INSTRUCTIONS_BODY))).toBe(true)
     expect(text.endsWith(claude)).toBe(true)
 
     // A second opt-in run must not append the same copy again.
-    expect(cli(project, ["setup", "--adopt-claude-instructions"]).stdout).toContain("delivery-principles block current")
+    expect(cli(project, ["setup", "--adopt-claude-instructions"]).stdout).toContain("global instructions block current")
     expect(readFileSync(globalInstructionsFile(project), "utf8")).toBe(text)
   })
 

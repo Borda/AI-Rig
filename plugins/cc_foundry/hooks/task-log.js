@@ -131,9 +131,10 @@
 //     • Scans /tmp and removes claude-state-* dirs from OTHER sessions older than 24h
 //       (orphaned by crashed sessions that never fired their own SessionEnd).
 //     • Runs `git worktree prune` to remove stale worktree refs.
-//     • Removes registered agent-*/oss-* worktrees under .claude/worktrees/ idle for
+//     • Removes registered agent-*/oss-* worktrees under .worktrees/ and .claude/worktrees/ idle for
 //       2 hours (last git activity); keeps dirty trees, trees with ignored run output
-//       (.temp/.reports/.plans/.env*), other names such as dev-*, and orphan dirs.
+//       (.temp/.reports/.plans/.env*), other names such as dev-*, and orphan dirs. Under the shared
+//       .worktrees/ only trees whose git admin dir holds the ai-rig-managed marker qualify.
 //
 // STATE FILES
 //   ~/.claude/logs/invocations.jsonl    — append-only audit log (agents + skills); global across all projects; includes project field
@@ -478,11 +479,39 @@ function pruneLooseFiles(root, tree, cutoff) {
 }
 
 // SessionEnd stale-worktree sweep. Retention mirrors heal_git_artifacts.py: only managed
-// agent-*/oss-* names that git still registers. `--force` discards uncommitted and gitignored
-// run output, so a dirty tree, ignored output under KEEP_IGNORED, or any failed check keeps it.
-// Every git call shares one deadline so the sweep fits the SessionEnd timeout in hooks.json.
+// agent-*/oss-* names that git still registers, and only when removal destroys no work —
+// no uncommitted or untracked file, no ignored entry outside REBUILDABLE_IGNORED, no registered
+// worktree nested inside, no commit made there that no branch, remote or tag reaches. Any failed
+// check keeps the tree. Every git call shares one deadline so the sweep fits the SessionEnd timeout
+// in hooks.json. Skills create under .worktrees/; the host's own subagent isolation still uses
+// .claude/worktrees/. Policy follows where a root resolves: a root resolving outside the repository
+// is never followed, and one resolving to a .worktrees directory is shared with the user and other
+// tools, so a name proves nothing there and only trees whose git admin dir holds
+// WORKTREE_OWNER_MARKER (written by the skill create blocks) qualify.
+const WORKTREE_ROOTS = [[".worktrees"], [".claude", "worktrees"]];
+const SHARED_WORKTREE_ROOT = ".worktrees";
+const WORKTREE_OWNER_MARKER = "ai-rig-managed";
 const MANAGED_WORKTREE = /^(agent|oss)-/;
-const KEEP_IGNORED = /^(\.temp|\.reports|\.plans|\.env)(\/|\.|$)/;
+// Ignored names a sweep may delete with their tree, matched against the entry's own name: caches and
+// environments tools rebuild on demand. Must equal REBUILDABLE_IGNORED in bin/heal_git_artifacts.py (test-pinned).
+const REBUILDABLE_IGNORED = new Set([
+  "__pycache__",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".ruff_cache",
+  ".hypothesis",
+  ".ipynb_checkpoints",
+  ".cache",
+  ".tox",
+  ".nox",
+  ".venv",
+  "venv",
+  "node_modules",
+  ".DS_Store",
+]);
+// Explicit --untracked-files: a user's status.showUntrackedFiles=no would otherwise hide new files.
+const WORKTREE_STATUS_ARGS = ["status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=matching"];
+const REFLOG_LINE = /^([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) /;
 const WORKTREE_IDLE_MS = 2 * 60 * 60 * 1000;
 const WORKTREE_SWEEP_BUDGET_MS = 5000;
 
@@ -494,36 +523,88 @@ function canonicalPath(p) {
   }
 }
 
-function gitOut(args, cwd, deadline) {
+function gitOut(args, cwd, deadline, input) {
   const timeout = deadline - Date.now();
   if (timeout < 200) throw new Error("worktree sweep budget spent");
-  return execFileSync("git", args, { cwd, timeout, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const stdin = input === undefined ? "ignore" : "pipe";
+  return execFileSync("git", args, { cwd, timeout, input, encoding: "utf8", stdio: [stdin, "pipe", "ignore"] });
+}
+
+// Private admin dir named by a linked worktree's .git file, read without spawning git; null if none.
+function worktreeGitDir(p) {
+  try {
+    const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(path.join(p, ".git"), "utf8"));
+    return m ? path.resolve(p, m[1].trim()) : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 function worktreeLastActivityMs(p) {
   let latest = fs.statSync(p).mtimeMs;
-  try {
-    const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(path.join(p, ".git"), "utf8"));
-    if (m) {
-      const gitdir = path.resolve(p, m[1].trim());
-      for (const f of ["index", "HEAD", path.join("logs", "HEAD")]) {
-        try {
-          latest = Math.max(latest, fs.statSync(path.join(gitdir, f)).mtimeMs);
-        } catch (_) {}
-      }
+  const gitdir = worktreeGitDir(p);
+  if (gitdir) {
+    for (const f of ["index", "HEAD", path.join("logs", "HEAD")]) {
+      try {
+        latest = Math.max(latest, fs.statSync(path.join(gitdir, f)).mtimeMs);
+      } catch (_) {}
     }
-  } catch (_) {}
+  }
   return latest;
 }
 
-function worktreeHoldsWork(p, deadline) {
+function worktreeOwnerMarked(p) {
+  const gitdir = worktreeGitDir(p);
+  return gitdir !== null && fs.existsSync(path.join(gitdir, WORKTREE_OWNER_MARKER));
+}
+
+function isStrictlyInside(child, parent) {
+  const rel = path.relative(parent, child);
+  return rel !== "" && rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
+}
+
+// Only the entry's own name counts: an ignored file inside a tracked dir named like a cache is still work.
+function rebuildableIgnored(entry) {
+  return REBUILDABLE_IGNORED.has(entry.replace(/\/+$/, "").split("/").pop());
+}
+
+// Commits made in the tree that no branch, remote or tag reaches: every commit its HEAD reflog records,
+// minus the commit it was created at. A review snapshot of a fetched PR head that never gained a commit
+// stays reclaimable; a commit left behind by moving HEAD still counts, since removal deletes that reflog.
+// The creation commit is trusted only from a first entry whose old id is all zeros: after reflog expiry
+// the oldest surviving entry can be the tree's own commit. An unreadable reflog throws, which keeps the tree.
+function worktreeUnreachedCommits(p, deadline) {
+  const gitdir = worktreeGitDir(p);
+  if (!gitdir) throw new Error("worktree admin dir unreadable");
+  let lines = [];
   try {
-    const out = gitOut(["status", "--porcelain", "--ignored=matching"], p, deadline);
-    return out.split(/\r?\n/).some((line) => {
-      if (!line.trim()) return false;
-      if (!line.startsWith("!! ")) return true;
-      return KEEP_IGNORED.test(line.slice(3).replace(/^"|"$/g, ""));
-    });
+    lines = fs.readFileSync(path.join(gitdir, "logs", "HEAD"), "utf8").split(/\r?\n/);
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+  }
+  const entries = lines.map((line) => REFLOG_LINE.exec(line)).filter(Boolean);
+  const revisions = new Set(["HEAD", ...entries.map((m) => m[2])]);
+  if (entries.length && /^0+$/.test(entries[0][1])) revisions.add("^" + entries[0][2]);
+  // Stdin, not argv: a long reflog would overflow the Windows command-line limit.
+  const input = [...revisions].join("\n") + "\n";
+  const out = gitOut(
+    ["rev-list", "--count", "--stdin", "--not", "--branches", "--remotes", "--tags"],
+    p,
+    deadline,
+    input,
+  );
+  if (!/^\d+$/.test(out.trim())) throw new Error("unreached commit count unreadable");
+  return Number(out.trim());
+}
+
+function worktreeHoldsWork(p, registered, deadline) {
+  try {
+    const self = canonicalPath(p);
+    for (const other of registered) if (isStrictlyInside(other, self)) return true;
+    const out = gitOut(WORKTREE_STATUS_ARGS, p, deadline);
+    const entries = out.split("\0").filter(Boolean);
+    if (entries.some((entry) => !(entry.startsWith("!! ") && rebuildableIgnored(entry.slice(3))))) return true;
+    return worktreeUnreachedCommits(p, deadline) > 0;
   } catch (_) {
     return true;
   }
@@ -531,12 +612,29 @@ function worktreeHoldsWork(p, deadline) {
 
 function sweepStaleWorktrees(root) {
   const deadline = Date.now() + WORKTREE_SWEEP_BUDGET_MS;
-  const worktreesDir = path.join(root, ".claude", "worktrees");
-  let entries;
+  const repo = canonicalPath(root);
+  const shared = canonicalPath(path.join(root, SHARED_WORKTREE_ROOT));
+  const candidates = new Map();
+  for (const parts of WORKTREE_ROOTS) {
+    const dir = path.join(root, ...parts);
+    const resolved = canonicalPath(dir);
+    if (!isStrictlyInside(resolved, repo)) continue;
+    const isShared =
+      parts[parts.length - 1] === SHARED_WORKTREE_ROOT ||
+      path.basename(resolved) === SHARED_WORKTREE_ROOT ||
+      resolved === shared;
+    try {
+      for (const entry of fs.readdirSync(dir)) {
+        const p = path.join(dir, entry);
+        const key = canonicalPath(p);
+        if (candidates.has(key) || !MANAGED_WORKTREE.test(entry)) continue;
+        if (!isShared || worktreeOwnerMarked(p)) candidates.set(key, p);
+      }
+    } catch (_) {}
+  }
+  if (!candidates.size) return;
   let registered;
   try {
-    entries = fs.readdirSync(worktreesDir).filter((e) => MANAGED_WORKTREE.test(e));
-    if (!entries.length) return;
     registered = new Set(
       gitOut(["worktree", "list", "--porcelain"], root, deadline)
         .split(/\r?\n/)
@@ -547,13 +645,13 @@ function sweepStaleWorktrees(root) {
     return;
   }
   const cutoff = Date.now() - WORKTREE_IDLE_MS;
-  for (const entry of entries) {
+  for (const p of candidates.values()) {
     if (Date.now() >= deadline) return;
     try {
-      const p = path.join(worktreesDir, entry);
       if (!fs.statSync(p).isDirectory() || !registered.has(canonicalPath(p))) continue;
-      if (worktreeLastActivityMs(p) >= cutoff || worktreeHoldsWork(p, deadline)) continue;
-      gitOut(["worktree", "remove", "--force", p], root, deadline);
+      if (worktreeLastActivityMs(p) >= cutoff || worktreeHoldsWork(p, registered, deadline)) continue;
+      // No --force: git re-checks for changes at removal time, so a file written after the check stays.
+      gitOut(["worktree", "remove", p], root, deadline);
     } catch (_) {}
   }
 }

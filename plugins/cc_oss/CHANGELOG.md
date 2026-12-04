@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.73.0
+
+- `/oss:release audit` and `prepare` overlap their slow steps: the Codex adversarial audit, run wave by wave in its own subagent, and the readiness checks now start beside the change gathering instead of after it, and the verdict waits for all of them (unmeasured).
+  - `prepare` reuses the audit's gathered evidence instead of gathering the same range a second time.
+  - The release range is pinned to commit ids: the range, the deprecation scan and the Codex pass stay on the audited end commit. A moved `HEAD` is warned about, in the final reply too, without stopping: gather's classification and truth check and every `prepare` write (changelog edit and version stamp, migration snippets, highlights, demo, summary, draft) read the current checkout and can include newer commits. A missing `gh` login stops the run before any Codex call, and SHA-256 commit ids are accepted.
+  - Each run keeps its gather, changelog-audit, contributors and Codex files in its own directory, so another session releasing the same branch the same day cannot hand `prepare` its evidence. An early stop, a data-block failure or a missed deadline tells the Codex runner to stop, and a data-block failure waits for gather before the `BLOCKED` verdict. After a Codex quota stop the run makes no further Codex call, and a pass that is unfinished or skipped files reads `⚠ not completed` without changing the verdict.
+- The readiness audit no longer edits the changelog: missing, unsourced and off-scope entries are reported, and `prepare` writes them only after the verdict allows it.
+- `--worktree` runs and review snapshots now create their tree under the self-ignoring `.worktrees/` of the primary checkout, also from a linked worktree, warn when it is not ignored, and mark oss trees so cleanup never removes other owners' trees. `/oss:resolve --worktree` started from a subdirectory now isolates the run, and its creation block stops on unsubstituted placeholders. The unreleased-leftovers scan skips `.worktrees/` and `.claude/worktrees/`, also without git.
+- Worktree healing keeps trees holding uncommitted or new files, ignored files other than rebuildable caches, nested worktrees or commits on no branch, remote or tag.
+
 ## 0.72.0
 
 - `/oss:resolve` uses one QA policy for scope, fixes, suite launch, push and reporting.

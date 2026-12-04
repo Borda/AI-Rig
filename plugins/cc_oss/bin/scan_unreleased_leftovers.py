@@ -48,6 +48,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 
 #: Directory names never descended into, at any depth.
@@ -58,6 +59,7 @@ _SKIP_DIRS: frozenset[str] = frozenset(
         "venv",
         "vendor",
         ".git",
+        ".worktrees",
         ".tox",
         ".nox",
         "__pycache__",
@@ -73,6 +75,10 @@ _SKIP_DIRS: frozenset[str] = frozenset(
 
 #: Top-level directories skipped only at the repository root (release-flow output).
 _SKIP_ROOT_DIRS: frozenset[str] = frozenset({"releases"})
+
+#: Parent/child directory pairs skipped at any depth: ``.claude/worktrees`` holds the host's agent worktrees (whole
+#: checkout copies), while the rest of ``.claude`` is project documentation worth scanning.
+_SKIP_DIR_PAIRS: frozenset[tuple[str, str]] = frozenset({(".claude", "worktrees")})
 
 _DOC_SUFFIXES: frozenset[str] = frozenset({".md", ".rst", ".txt"})
 #: Changelog basenames besides any ``CHANGELOG*`` file (compared without extension, case-insensitive).
@@ -272,15 +278,27 @@ def _walked(root: Path) -> Iterator[Path]:
     """Yield every file below ``root`` as a relative path, pruning excluded trees and symlinked directories."""
     for directory, dirnames, filenames in os.walk(root):
         current = Path(directory)
-        dirnames[:] = sorted(name for name in dirnames if not (current / name).is_symlink())
+        dirnames[:] = sorted(
+            name
+            for name in dirnames
+            if not (current / name).is_symlink() and not _excluded_directory((current / name).relative_to(root).parts)
+        )
         for name in filenames:
             yield (current / name).relative_to(root)
 
 
+def _excluded_directory(directories: tuple[str, ...]) -> bool:
+    """Return whether a repository-relative directory lies in a dependency, tooling, artifact or release-output tree."""
+    return (
+        any(part in _SKIP_DIRS for part in directories)
+        or any(pair in _SKIP_DIR_PAIRS for pair in pairwise(directories))
+        or bool(directories and directories[0] in _SKIP_ROOT_DIRS)
+    )
+
+
 def _excluded(relative: Path) -> bool:
-    """Return whether a relative path sits in a dependency, tooling, artifact or release-output tree."""
-    directories = relative.parts[:-1]
-    return any(part in _SKIP_DIRS for part in directories) or bool(directories and directories[0] in _SKIP_ROOT_DIRS)
+    """Return whether a relative file path sits in a dependency, tooling, artifact or release-output tree."""
+    return _excluded_directory(relative.parts[:-1])
 
 
 def iter_doc_files(root: Path) -> Iterator[Path]:

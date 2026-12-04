@@ -78,6 +78,7 @@ MAX_FILE_SIZE = 5_000_000
 _SKIP_DIRS = frozenset(
     {
         ".git",
+        ".worktrees",
         ".venv",
         "venv",
         "node_modules",

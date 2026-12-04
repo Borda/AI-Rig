@@ -265,6 +265,7 @@ Parent-owned, non-destructive handovers between agents.
 ### Default rules
 
 - Parent agent owns working tree
+- Named worktrees: `<repo>/.worktrees/<name>`, `<repo>` = primary checkout, also from a linked tree; never beside it unless user/project says so; tool-owned run trees stay. No `.worktrees/.gitignore` → write one holding `*`. Remove own once merged/dropped; list ignored files first, keep wanted; never `--force` over uncommitted work; other owner's tree → ask. Read packaged `shared/global-baseline-details.md` §"Named worktrees" first.
 - Subagents must receive explicit file/responsibility ownership before editing
 - Never `git stash`, branches, or commits for mid-task handovers
 - Never `git restore .`, `git clean -fd`, or equiv cleanup as handover part

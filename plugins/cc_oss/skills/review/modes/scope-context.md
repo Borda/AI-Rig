@@ -24,9 +24,14 @@ _ORIG_ROOT=$(git rev-parse --show-toplevel) || exit 1
 printf '%s\n' "$_ORIG_ROOT" > "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}"
 if [ "${WT_ENABLED:-false}" = "true" ]; then
     IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" || exit 1
-    mkdir -p "$_ORIG_ROOT/.claude/worktrees" || exit 1
-    WT=$(mktemp -d "$_ORIG_ROOT/.claude/worktrees/oss-review-${CLEAN_ARGS}-${PR_HEAD_SHA:0:8}-XXXXXX") || exit 1
+    _PRIMARY_ROOT=$_ORIG_ROOT   # snapshot under primary checkout, even from a linked one; report path keeps _ORIG_ROOT
+    _COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) && [ "$(git -C "${_COMMON_DIR%/*}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$_COMMON_DIR" ] && _PRIMARY_ROOT=${_COMMON_DIR%/*}
+    mkdir -p "$_PRIMARY_ROOT/.worktrees" || exit 1
+    [ -f "$_PRIMARY_ROOT/.worktrees/.gitignore" ] || printf '*\n' > "$_PRIMARY_ROOT/.worktrees/.gitignore" || exit 1
+    WT=$(mktemp -d "$_PRIMARY_ROOT/.worktrees/oss-review-${CLEAN_ARGS}-${PR_HEAD_SHA:0:8}-XXXXXX") || exit 1
     git worktree add --detach "$WT" "$PR_HEAD_SHA" || { echo "! BLOCKED — detached PR worktree creation failed"; exit 1; }  # timeout: 15000
+    git -C "$_PRIMARY_ROOT" check-ignore -q "$WT" || echo "⚠ $_PRIMARY_ROOT/.worktrees/.gitignore does not ignore new trees — add a '*' line, else git add -A stages them"
+    _WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$_WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written — automatic sweeps will keep this tree"  # .worktrees is shared: sweeps reclaim only marked trees
     printf '%s\n' "$WT" > "${TMPDIR:-/tmp}/oss-review-wt-${CSID}"
 fi
 ```

@@ -30,7 +30,9 @@ Use `foundry:curator`, not `foundry:sw-engineer`, for `.claude/` edits (agents, 
 
 ## Worktrees
 
-- Worktrees land under `.claude/worktrees/<id>/`
+<!-- policy-sibling: plugins/cc_foundry/rules/claude-config.md (§Worktree Placement) -->
+
+- Worktrees you or a skill create by name land under `.worktrees/<name>/` (`claude-config.md` §Worktree Placement); host-made ones land under `.claude/worktrees/<id>/`
 - Permissions in `settings.local.json` snapshotted at worktree-creation — not updated retroactively
 - Alternative: spawn agent with `isolation: "worktree"` — CWD auto-set to worktree root
 

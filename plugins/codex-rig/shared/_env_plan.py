@@ -620,8 +620,9 @@ def pip_config_paths(output: str) -> list[Path]:
     return [Path(path) for path in paths]
 
 
-#: The uv ``--show-settings`` block that holds the resolved index locations, and its closing ``no_index`` field.
-_UV_INDEX_LOCATIONS = re.compile(r"( *)index_locations: IndexLocations \{")
+#: The uv ``--show-settings`` block that holds the resolved index locations, and its closing ``no_index`` field. uv
+#: names the field ``index_locations`` up to 0.13.12 and ``index_options`` from 0.13.13; only these two are read.
+_UV_INDEX_LOCATIONS = re.compile(r"( *)(?:index_locations|index_options): IndexLocations \{")
 _UV_GIVEN_URL = re.compile(r'( *)"([A-Za-z][A-Za-z0-9+.-]*://[^"\s]+)",')
 
 
@@ -680,6 +681,8 @@ def uv_index_routing(settings: str, default_index: str) -> list[str] | None:
         []
         >>> uv_index_routing(block.replace("pypi.org", "mirror.invalid"), "https://pypi.org/simple")
         ['indexes']
+        >>> uv_index_routing(block.replace("index_locations:", "index_options:"), "https://pypi.org/simple")
+        []
         >>> uv_index_routing("no settings here", "https://pypi.org/simple") is None
         True
     """

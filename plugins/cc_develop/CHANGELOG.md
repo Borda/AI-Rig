@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.56.0
+
+- `--worktree` runs now create their tree under `.worktrees/` of the primary checkout, also when started from a subdirectory, where the flag previously did nothing; it turns itself off only inside a linked worktree. The directory ignores itself, so the tree no longer sits under `.claude/` or shows up as untracked in projects without an ignore entry; an existing ignore file that does not cover it is reported. Cleanup there removes only trees a skill marked as its own. Tree and branch names no longer end with a stray `-`, and a run with an empty goal gets the documented `dev-<skill>` fallback name.
+- Worktree healing keeps trees holding uncommitted or new files, ignored files other than rebuildable caches, nested worktrees or commits on no branch, remote or tag.
+
 ## 0.55.0
 
 - `/develop:review` resumes after compaction, restart or dispatch failure from a durable version 1 run record. Develop ships a byte-identical copy of the OSS run-record helper.

@@ -11,6 +11,8 @@ import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+// The CLI's own list of global-block references, so the tarball check cannot drift from what setup reads.
+import { GLOBAL_INSTRUCTION_FILES } from "../bin/opencode-rig.mjs"
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const rig = JSON.parse(readFileSync(resolve(ROOT, "rig.json"), "utf8"))
@@ -35,6 +37,7 @@ const REQUIRED = [
   "src/resources/references/convergence.md",
   "src/resources/references/evidence.md",
   "src/resources/references/handoff.md",
+  ...GLOBAL_INSTRUCTION_FILES,
   ...rig.skills.map((skill) => `src/resources/skills/${skill}/SKILL.md`),
   ...rig.agents.map((role) => `src/resources/roles/${role}.md`),
 ]

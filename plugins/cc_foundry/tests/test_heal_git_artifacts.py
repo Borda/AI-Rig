@@ -17,6 +17,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shlex
 import struct
 import subprocess
@@ -147,6 +148,249 @@ def test_foreign_orphan_filter_never_runs(
     assert _mod.main(["worktrees", *flags]) == 0
     assert not marker.exists()
     assert (child / "payload").read_text(encoding="utf-8") == "modified\n"
+
+
+_ISOLATED_GIT = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+
+
+def _real_git(cwd: Path, *args: str) -> str:
+    """Run one fixture git command isolated from user configuration, failing the test on error."""
+    return subprocess.run(
+        ["git", *_ISOLATED_GIT, *args], cwd=cwd, capture_output=True, text=True, check=True, timeout=30
+    ).stdout
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("explicit_root", [pytest.param(False, id="default-roots"), pytest.param(True, id="root-flag")])
+def test_shared_root_reclaims_only_marked_trees(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], explicit_root: bool
+) -> None:
+    """Under ``.worktrees`` only a tree whose git admin dir holds the skill ownership marker is removed.
+
+    ``.worktrees`` is shared with the user and other agents, so a managed name alone proves nothing: an unmarked
+    ``agent-*`` or ``oss-*`` tree there belongs to someone else and must survive ``--apply``.
+    """
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _real_git(repo, "init", "-q")
+    (repo / "a.txt").write_text("a\n", encoding="utf-8")
+    _real_git(repo, "add", "a.txt")
+    _real_git(repo, "commit", "-q", "-m", "init")
+    shared = repo / ".worktrees"
+    for name in ("oss-marked", "oss-foreign", "agent-foreign"):
+        _real_git(repo, "worktree", "add", "-q", "-b", name, str(shared / name), "HEAD")
+        _backdate(shared / name)
+    (Path(_real_git(shared / "oss-marked", "rev-parse", "--absolute-git-dir").strip()) / "ai-rig-managed").touch()
+    monkeypatch.chdir(repo)
+
+    root_args = ["--root", str(shared)] if explicit_root else []
+    assert _mod.main(["worktrees", *root_args, "--apply"]) == 0
+
+    assert [(shared / name).is_dir() for name in ("oss-marked", "oss-foreign", "agent-foreign")] == [False, True, True]
+    assert "unmarked — agent-foreign" in capsys.readouterr().out
+
+
+def _held_work_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Build a repository whose ``.gitignore`` covers caches and local files, isolated from user git config."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _real_git(repo, "init", "-q")
+    (repo / "a.txt").write_text("a\n", encoding="utf-8")
+    ignores = "__pycache__/\n.pytest_cache/\n.cache/\nlocal.env\nbuild/\n"
+    (repo / ".gitignore").write_text(ignores, encoding="utf-8", newline="\n")
+    _real_git(repo, "add", "a.txt", ".gitignore")
+    _real_git(repo, "commit", "-q", "-m", "init")
+    return repo
+
+
+def _commit_in(tree: Path, name: str) -> str:
+    """Commit one new file inside ``tree`` and return the new HEAD."""
+    (tree / name).write_text(name, encoding="utf-8")
+    _real_git(tree, "add", name)
+    _real_git(tree, "commit", "-q", "-m", name)
+    return _real_git(tree, "rev-parse", "HEAD").strip()
+
+
+def _hold_caches(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave only rebuildable ignored caches in the tree."""
+    (tree / "src" / "__pycache__").mkdir(parents=True)
+    (tree / "src" / "__pycache__" / "m.pyc").write_bytes(b"\0")
+    (tree / ".pytest_cache").mkdir()
+    (tree / ".cache" / "codemap").mkdir(parents=True)
+    (tree / ".cache" / "codemap" / "repo.json").write_text("{}", encoding="utf-8")
+
+
+def _hold_local_env(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave an ignored local settings file, which no tool can rebuild."""
+    (tree / "local.env").write_text("TOKEN=x\n", encoding="utf-8")
+
+
+def _hold_build_output(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave ignored build output outside the rebuildable cache list."""
+    (tree / "build").mkdir()
+    (tree / "build" / "out.bin").write_bytes(b"\1")
+
+
+def _hold_nested_dirty_tree(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Register a nested tree under the tree's own self-ignoring ``.worktrees`` and leave edits in it."""
+    (tree / ".worktrees").mkdir()
+    (tree / ".worktrees" / ".gitignore").write_text("*\n", encoding="utf-8", newline="\n")
+    inner = tree / ".worktrees" / "inner"
+    _real_git(tree, "worktree", "add", "-q", "-b", "inner", str(inner), "HEAD")
+    (inner / "a.txt").write_text("edited\n", encoding="utf-8")
+    (inner / "new.txt").write_text("new\n", encoding="utf-8")
+
+
+def _hold_untracked_hidden_by_config(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave an untracked file while the user's git config hides untracked files from plain status."""
+    config = tmp_path / "gitconfig"
+    config.write_text("[status]\n\tshowUntrackedFiles = no\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    (tree / "new.txt").write_text("new\n", encoding="utf-8")
+
+
+def _hold_detached_commit(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Commit on the tree's detached HEAD, which no branch, remote or tag reaches."""
+    _commit_in(tree, "own.txt")
+
+
+def _hold_left_behind_commit(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Commit on the detached HEAD, then move HEAD back, so only the tree's reflog still names the commit."""
+    base = _real_git(tree, "rev-parse", "HEAD").strip()
+    _commit_in(tree, "own.txt")
+    _real_git(tree, "checkout", "-q", "--detach", base)
+
+
+def _hold_commit_with_truncated_reflog(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Commit on the detached HEAD and drop the reflog's creation entry, as reflog expiry would."""
+    _commit_in(tree, "own.txt")
+    log = Path(_real_git(tree, "rev-parse", "--absolute-git-dir").strip()) / "logs" / "HEAD"
+    log.write_bytes(b"".join(log.read_bytes().splitlines(keepends=True)[1:]))
+
+
+def _hold_ignored_file_in_tracked_cache_named_dir(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave ignored local settings inside a tracked directory that merely shares a cache folder's name."""
+    (tree / "tools" / "venv").mkdir(parents=True)
+    (tree / "tools" / "venv" / "local.env").write_text("TOKEN=x\n", encoding="utf-8")
+
+
+def _hold_non_ascii_untracked(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave an untracked file whose UTF-8 name holds bytes the Windows ANSI code page cannot decode."""
+    (tree / "dŝ-Ő.txt").write_text("new\n", encoding="utf-8")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("setup", "detached", "kept"),
+    [
+        pytest.param(_hold_caches, False, False, id="rebuildable-caches-reclaimed"),
+        pytest.param(_hold_local_env, False, True, id="ignored-local-settings-kept"),
+        pytest.param(_hold_build_output, False, True, id="ignored-build-output-kept"),
+        pytest.param(
+            _hold_ignored_file_in_tracked_cache_named_dir, False, True, id="ignored-file-under-cache-named-dir-kept"
+        ),
+        pytest.param(_hold_nested_dirty_tree, False, True, id="nested-dirty-worktree-kept"),
+        pytest.param(_hold_untracked_hidden_by_config, False, True, id="untracked-hidden-by-config-kept"),
+        pytest.param(_hold_non_ascii_untracked, False, True, id="non-ascii-untracked-kept"),
+        pytest.param(_hold_detached_commit, True, True, id="detached-own-commit-kept"),
+        pytest.param(_hold_left_behind_commit, True, True, id="left-behind-own-commit-kept"),
+        pytest.param(_hold_commit_with_truncated_reflog, True, True, id="own-commit-truncated-reflog-kept"),
+    ],
+)
+def test_apply_keeps_every_tree_holding_work(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    setup,
+    detached: bool,
+    kept: bool,
+) -> None:
+    """``--apply`` removes an idle managed tree only when removing it destroys nothing anyone made.
+
+    Ignored files outside the rebuildable cache list, nested worktrees, untracked files hidden by user config, and
+    commits made in the tree that no branch, remote or tag reaches are all work; ignored caches alone are not.
+    """
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = repo / ".claude" / "worktrees" / "agent-x"
+    _real_git(repo, "worktree", "add", "-q", *(["--detach"] if detached else ["-b", "agent-x"]), str(tree), "HEAD")
+    setup(tree, tmp_path, monkeypatch)
+    _backdate(tree)
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply"]) == 0
+
+    out = capsys.readouterr().out
+    assert tree.is_dir() is kept, out
+    if kept:
+        assert "dirty — agent-x" in out
+    if setup is _hold_nested_dirty_tree:
+        assert (tree / ".worktrees" / "inner" / "new.txt").is_file()
+        assert (tree / ".worktrees" / "inner" / "a.txt").read_text(encoding="utf-8") == "edited\n"
+
+
+@pytest.mark.integration
+def test_apply_reclaims_a_review_snapshot_that_gained_no_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A marked detached snapshot of a commit no ref reaches (a fetched PR head) stays reclaimable.
+
+    Its HEAD is unreachable from every branch, remote and tag, but the tree was created there and never committed, so
+    removing it loses nothing the tree made.
+    """
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree_id = _real_git(repo, "rev-parse", "HEAD^{tree}").strip()
+    fetched = _real_git(repo, "commit-tree", tree_id, "-p", "HEAD", "-m", "pr head").strip()
+    snapshot = repo / ".worktrees" / "oss-review-7-abc"
+    _real_git(repo, "worktree", "add", "-q", "--detach", str(snapshot), fetched)
+    (Path(_real_git(snapshot, "rev-parse", "--absolute-git-dir").strip()) / "ai-rig-managed").touch()
+    _backdate(snapshot)
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply"]) == 0
+
+    assert not snapshot.exists()
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+def test_host_root_aliased_to_shared_root_requires_the_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A ``.claude/worktrees`` resolving to ``.worktrees`` gets the shared root's marker rule, as in the hook.
+
+    Policy follows where a root resolves, not how it is spelled: an unmarked user tree reached through the alias
+    survives ``--apply``, while a skill-marked one is reclaimed.
+    """
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    shared = repo / ".worktrees"
+    shared.mkdir()
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / "worktrees").symlink_to(Path("..") / ".worktrees", target_is_directory=True)
+    for name in ("agent-unmarked", "oss-marked"):
+        _real_git(repo, "worktree", "add", "-q", "-b", name, str(shared / name), "HEAD")
+        _backdate(shared / name)
+    (Path(_real_git(shared / "oss-marked", "rev-parse", "--absolute-git-dir").strip()) / "ai-rig-managed").touch()
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply"]) == 0
+
+    assert (shared / "agent-unmarked" / "a.txt").is_file()
+    assert not (shared / "oss-marked").exists()
+
+
+def test_rebuildable_ignored_names_match_the_session_hook() -> None:
+    """The heal script and foundry's SessionEnd hook treat the same ignored names as rebuildable.
+
+    Two sweeps with different lists would disagree about which trees hold work, so one could delete what the other
+    keeps.
+    """
+    lines = (_SCRIPT.parent.parent / "hooks" / "task-log.js").read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("const REBUILDABLE_IGNORED = new Set(["))
+    end = next(i for i in range(start, len(lines)) if "]);" in lines[i])
+    names = {name for line in lines[start : end + 1] for name in re.findall(r'"([^"]+)"', line)}
+    assert names == set(_mod.REBUILDABLE_IGNORED)
 
 
 def test_lock_recheck_treats_brackets_literally(tmp_path: Path) -> None:
@@ -500,7 +744,7 @@ class TestSweepWorktrees:
     ) -> None:
         """A registered worktree with uncommitted files is tiered DIRTY and its changed files are counted."""
         root, wt = aged_registered_worktree
-        answers = {"worktree": f"worktree {tmp_path}\nworktree {wt.resolve()}", "status": " M a.py\n M b.py"}
+        answers = {"worktree": f"worktree {tmp_path}\nworktree {wt.resolve()}", "status": " M a.py\0 M b.py\0"}
         monkeypatch.setattr(_mod, "_git", _git_answers(answers))
         states = _mod.sweep_worktrees(tmp_path, root, 14, ("agent-",), time.time())
         assert (states[0].tier, states[0].dirty_files) == (WorktreeTier.DIRTY, 2)
@@ -602,6 +846,44 @@ class TestCli:
         assert _mod.main(["worktrees", "--apply", *extra_args]) == 0
         assert orphan.is_dir() is kept
         assert output in capsys.readouterr().out
+
+    def test_default_sweep_keeps_unmarked_shared_orphans(self, tmp_path, monkeypatch, capsys):
+        """Without ``--root`` one run sweeps ``.worktrees`` and ``.claude/worktrees``, but an unmarked shared dir stays.
+
+        The host's subagent isolation owns ``.claude/worktrees``, so a managed orphan there is reclaimed. ``.worktrees``
+        is shared with the user and other tools; an orphan has no git admin dir left to carry the skill ownership
+        marker.
+        """
+        skill_orphan = _aged_dir(tmp_path / ".worktrees" / "oss-orphan")
+        host_orphan = _aged_dir(tmp_path / ".claude" / "worktrees" / "agent-orphan")
+        ignore = tmp_path / ".worktrees" / ".gitignore"
+        ignore.write_text("*\n", encoding="utf-8", newline="\n")
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
+
+        assert _mod.main(["worktrees", "--apply", "--include-orphans"]) == 0
+
+        assert (skill_orphan.is_dir(), host_orphan.exists(), ignore.is_file()) == (True, False, True)
+        assert "unmarked — oss-orphan" in capsys.readouterr().out
+
+    @_skip_no_symlinks
+    def test_default_root_outside_repo_is_skipped_and_others_swept(
+        self, tmp_path, tmp_path_factory, monkeypatch, capsys
+    ):
+        """A default ``.worktrees`` symlinked out of the repository is skipped; ``.claude/worktrees`` is still swept.
+
+        Refusing the whole run there once hid every host leftover and read as an environment error to the skills.
+        """
+        outside = tmp_path_factory.mktemp("outside")
+        (tmp_path / ".worktrees").symlink_to(outside, target_is_directory=True)
+        _aged_dir(outside / "oss-far")
+        _aged_dir(tmp_path / ".claude" / "worktrees" / "agent-orphan")
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
+
+        rc = _mod.main(["worktrees", "--include-orphans"])
+
+        out = capsys.readouterr().out
+        assert (rc, "skipped — .worktrees" in out, "removable — agent-orphan" in out) == (1, True, True)
+        assert "oss-far" not in out
 
     def test_outside_git_repo_exits_2(self, monkeypatch):
         """Running where git cannot name a repository exits 2 instead of sweeping the current directory.

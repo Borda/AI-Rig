@@ -654,7 +654,7 @@ def _authored_pr_outcome(opening: str, authored: str) -> str:
     return outcome
 
 
-def _committed_linked_delivery(run: Path, handoff: dict[str, Any]) -> bool:
+def _committed_linked_delivery(run: Path, handoff: dict[str, Any], *, initial: bool) -> bool:
     """Locate a new PR commit at the recorded linked checkout before routing to the full publication gate."""
     disposition = handoff.get("commit_disposition")
     if not isinstance(disposition, dict) or disposition.get("status") != "committed":
@@ -666,15 +666,19 @@ def _committed_linked_delivery(run: Path, handoff: dict[str, Any]) -> bool:
         for name in (*PUBLICATION_CHECKPOINT_FILES, "publication-answer.json", worktree_publication.REQUEST_DIRECTORY)
     ):
         return False
+    explicit_initial = initial and os.path.lexists(run / "remediation-worktree.json")
+    if explicit_initial:
+        # Explicit worktree delivery requires a machine receipt. Report a missing or invalid receipt before asking.
+        _publication_delivery(run)
     try:
         delivery = worktree_publication.handoff_destination(run, handoff["artifacts"])
         checkout = Path(delivery["checkout"])
         if not checkout.is_absolute():
-            return False
+            raise ValueError("publication-delivery-mismatch")
         routing = _load(run / "pr" / "pr-routing.json")
         expected = routing["head_oid"]
         if not _full_oid(expected) or not _full_oid(delivery["head"]) or expected == delivery["head"]:
-            return False
+            raise ValueError("publication-delivery-mismatch")
         worktree_publication._verify_requested_pr(
             run,
             {
@@ -707,15 +711,20 @@ def _committed_linked_delivery(run: Path, handoff: dict[str, Any]) -> bool:
             or head != delivery["head"]
             or ref != f"refs/heads/{delivery['branch']}"
         ):
-            return False
+            raise ValueError("publication-delivery-mismatch")
         worktree_publication._git("git", checkout, env, "merge-base", "--is-ancestor", expected, head)
-    except (DeriveError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
-        # Missing or stale local evidence grants no automatic offer. Successful local report delivery remains valid.
+    except (DeriveError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        if explicit_initial:
+            code = str(error)
+            if not isinstance(error, (DeriveError, ValueError)) or not code.startswith("publication-"):
+                code = "publication-delivery-mismatch"
+            raise DeriveError(code) from error
+        # A historical delivery can still be reported when its checkout no longer qualifies for an automatic offer.
         return False
     return True
 
 
-def _publication_next_step(run: Path, handoff: dict[str, Any], *, offer_eligible: bool) -> str | None:
+def _publication_next_step(run: Path, handoff: dict[str, Any], *, offer_eligible: bool, initial: bool) -> str | None:
     """Derive the workflow's next action while preserving an exact caller contract and authored follow-ups."""
     standard = handoff.get("branch") == "standard"
     row_ids = {row["id"] for table in handoff["tables"] for row in table["rows"]} if standard else set()
@@ -728,7 +737,7 @@ def _publication_next_step(run: Path, handoff: dict[str, Any], *, offer_eligible
         if len(remaining) != len(handoff["remaining"]):
             handoff["remaining"] = remaining
             handoff["next_steps"] = [row_id for row_id in handoff["next_steps"] if row_id != action["row_id"]]
-    if not offer_eligible or not _committed_linked_delivery(run, handoff):
+    if not offer_eligible or not _committed_linked_delivery(run, handoff, initial=initial):
         return None
     if standard:
         handoff["remaining"].append(action)
@@ -2210,6 +2219,7 @@ def _finalize(arguments: argparse.Namespace, notes_rollback: ExitStack) -> dict[
                 run,
                 handoff,
                 offer_eligible=eligible and draft.get("mode") == "pr" and not arguments.no_publication_offer,
+                initial=not arguments.promote,
             )
         if publication is not None:
             draft["worktree_publication_contract_version"] = PUBLICATION_CONTRACT_VERSION
@@ -2290,10 +2300,9 @@ def _finalize(arguments: argparse.Namespace, notes_rollback: ExitStack) -> dict[
     )
     if report["status"] == "pass" and "publication_candidate_validation" in state:
         # Exclusive creation prevents a concurrent writer or symlink from redirecting the attestation.
+        receipt = run / worktree_publication.CANDIDATE_VALIDATION_FILE
         try:
-            with (run / worktree_publication.CANDIDATE_VALIDATION_FILE).open(
-                "x", encoding="utf-8", newline="\n"
-            ) as stream:
+            with receipt.open("x", encoding="utf-8", newline="\n") as stream:
                 json.dump(state["publication_candidate_validation"], stream, indent=2)
                 stream.write("\n")
         except OSError:
@@ -2309,6 +2318,9 @@ def _finalize(arguments: argparse.Namespace, notes_rollback: ExitStack) -> dict[
                 "Inspect the candidate-validation receipt and checkout slot before retrying validation."
             )
             return summary
+        summary["steps"].append(
+            {"step": "attest-publication-candidate", "status": "pass", "detail": {"receipt": str(receipt)}}
+        )
     if report["status"] == "pass" and state.get("publication_action"):
         prefix = (
             "Deliver the validated final.md, then enter the post-delivery PR worktree publication gate."

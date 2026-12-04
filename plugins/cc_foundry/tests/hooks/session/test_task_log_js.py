@@ -40,7 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from _hook_env import _contract_path_capability
+from _hook_env import _contract_path_capability, _symlinks_supported
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -1721,7 +1721,21 @@ def managed_worktrees(tmp_path: Path) -> Path:
         _age_worktree(wt_root / name, 3 * 60 * 60)
     stamp = time.time() - 3 * 60 * 60
     os.utime(wt_root / "agent-orphan", (stamp, stamp))
+    skill_root = proj / ".worktrees"
+    skill_root.mkdir()
+    (skill_root / ".gitignore").write_text("*\n", encoding="utf-8", newline="\n")
+    for name in ("oss-old", "dev-old", "oss-unmarked", "agent-unmarked"):
+        _git(proj, "worktree", "add", "-q", "-b", f"skill-{name}", str(skill_root / name), "HEAD")
+        if name in ("oss-old", "dev-old"):
+            _mark_owned(skill_root / name)
+        _age_worktree(skill_root / name, 3 * 60 * 60)
     return proj
+
+
+def _mark_owned(tree: Path) -> None:
+    """Write the ownership marker a skill create block leaves in the tree's private git admin dir."""
+    gitdir = Path(_git(tree, "rev-parse", "--absolute-git-dir").strip())
+    (gitdir / "ai-rig-managed").touch()
 
 
 @pytest.mark.integration
@@ -1744,6 +1758,10 @@ class TestSessionEndWorktreeCleanup:
         )
 
         assert result.returncode == 0, result.stderr
+        assert not (managed_worktrees / ".worktrees" / "oss-old").exists()
+        assert (managed_worktrees / ".worktrees" / "dev-old").is_dir()
+        assert (managed_worktrees / ".worktrees" / "oss-unmarked").is_dir()
+        assert (managed_worktrees / ".worktrees" / "agent-unmarked").is_dir()
         assert not (wt_root / "agent-old").exists()
         assert not (wt_root / "oss-old").exists()
         assert (wt_root / "dev-old").is_dir()
@@ -1752,6 +1770,244 @@ class TestSessionEndWorktreeCleanup:
         assert (wt_root / "agent-output" / ".temp" / "extract.md").is_file()
         assert (wt_root / "agent-fresh").is_dir()
         assert (wt_root / "agent-orphan").is_dir()
+
+    @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+    def test_shared_root_resolving_outside_repository_is_skipped(
+        self, sid: str, tmp_home: Path, tmp_path: Path, run_hook
+    ) -> None:
+        """A ``.worktrees`` symlinked outside the repository is never swept, even for a marked, idle, clean tree.
+
+        ``.worktrees`` is shared with the user and other tools; following it out of the repository would let the hook
+        force-remove registered trees that live elsewhere on disk.
+        """
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        _git(proj, "init", "-q")
+        (proj / "a.txt").write_text("a\n", encoding="utf-8")
+        _git(proj, "add", "a.txt")
+        _git(proj, "commit", "-q", "-m", "init")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (proj / ".worktrees").symlink_to(outside, target_is_directory=True)
+        _git(proj, "worktree", "add", "-q", "-b", "far", str(outside / "oss-far"), "HEAD")
+        _mark_owned(outside / "oss-far")
+        _age_worktree(outside / "oss-far", 3 * 60 * 60)
+
+        result = run_hook("task-log.js", {"hook_event_name": "SessionEnd", "session_id": sid}, home=tmp_home, cwd=proj)
+
+        assert result.returncode == 0, result.stderr
+        assert (outside / "oss-far" / "a.txt").is_file()
+
+    @pytest.mark.parametrize(
+        ("setup", "detached", "kept"),
+        [
+            pytest.param("caches", False, False, id="rebuildable-caches-reclaimed"),
+            pytest.param("local-env", False, True, id="ignored-local-settings-kept"),
+            pytest.param("build-output", False, True, id="ignored-build-output-kept"),
+            pytest.param("cache-named-dir", False, True, id="ignored-file-under-cache-named-dir-kept"),
+            pytest.param("nested-dirty-tree", False, True, id="nested-dirty-worktree-kept"),
+            pytest.param("untracked-hidden", False, True, id="untracked-hidden-by-config-kept"),
+            pytest.param("detached-commit", True, True, id="detached-own-commit-kept"),
+            pytest.param("left-behind-commit", True, True, id="left-behind-own-commit-kept"),
+            pytest.param("truncated-reflog", True, True, id="own-commit-truncated-reflog-kept"),
+        ],
+    )
+    def test_sweep_keeps_every_tree_holding_work(
+        self, sid: str, tmp_home: Path, tmp_path: Path, run_hook, setup: str, detached: bool, kept: bool
+    ) -> None:
+        """An idle managed tree is removed only when removing it destroys nothing anyone made.
+
+        Ignored files outside the rebuildable cache list, nested worktrees, untracked files hidden by user config, and
+        commits made in the tree that no branch, remote or tag reaches are all work; ignored caches alone are not.
+        """
+        proj = _held_work_project(tmp_path)
+        tree = proj / ".claude" / "worktrees" / "agent-x"
+        _git(proj, "worktree", "add", "-q", *(["--detach"] if detached else ["-b", "agent-x"]), str(tree), "HEAD")
+        env_extra = _HELD_WORK_SETUPS[setup](tree, tmp_path)
+        _age_worktree(tree, 3 * 60 * 60)
+
+        result = run_hook(
+            "task-log.js",
+            {"hook_event_name": "SessionEnd", "session_id": sid},
+            home=tmp_home,
+            cwd=proj,
+            env_extra=env_extra,
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert tree.is_dir() is kept
+        if setup == "nested-dirty-tree":
+            assert (tree / ".worktrees" / "inner" / "new.txt").is_file()
+            assert (tree / ".worktrees" / "inner" / "a.txt").read_text(encoding="utf-8") == "edited\n"
+
+    def test_sweep_reclaims_a_review_snapshot_that_gained_no_commit(
+        self, sid: str, tmp_home: Path, tmp_path: Path, run_hook
+    ) -> None:
+        """A marked detached snapshot of a commit no ref reaches (a fetched PR head) stays reclaimable.
+
+        Its HEAD is unreachable from every branch, remote and tag, but the tree was created there and never committed,
+        so removing it loses nothing the tree made.
+        """
+        proj = _held_work_project(tmp_path)
+        fetched = _git(proj, "commit-tree", _git(proj, "rev-parse", "HEAD^{tree}").strip(), "-p", "HEAD", "-m", "pr")
+        snapshot = proj / ".worktrees" / "oss-review-7-abc"
+        _git(proj, "worktree", "add", "-q", "--detach", str(snapshot), fetched.strip())
+        _mark_owned(snapshot)
+        _age_worktree(snapshot, 3 * 60 * 60)
+
+        result = run_hook("task-log.js", {"hook_event_name": "SessionEnd", "session_id": sid}, home=tmp_home, cwd=proj)
+
+        assert result.returncode == 0, result.stderr
+        assert not snapshot.exists()
+
+    @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+    def test_host_root_aliased_to_shared_root_requires_the_marker(
+        self, sid: str, tmp_home: Path, tmp_path: Path, run_hook
+    ) -> None:
+        """A ``.claude/worktrees`` that resolves to ``.worktrees`` gets the shared root's marker rule.
+
+        Policy follows where a root resolves, not how it is spelled: an unmarked user tree reached through the alias
+        must survive, while a skill-marked one is still reclaimed.
+        """
+        proj = _held_work_project(tmp_path)
+        shared = proj / ".worktrees"
+        shared.mkdir()
+        (proj / ".claude").mkdir()
+        (proj / ".claude" / "worktrees").symlink_to(Path("..") / ".worktrees", target_is_directory=True)
+        for name in ("oss-unmarked", "agent-unmarked", "oss-marked"):
+            _git(proj, "worktree", "add", "-q", "-b", name, str(shared / name), "HEAD")
+        _mark_owned(shared / "oss-marked")
+        for name in ("oss-unmarked", "agent-unmarked", "oss-marked"):
+            _age_worktree(shared / name, 3 * 60 * 60)
+
+        result = run_hook("task-log.js", {"hook_event_name": "SessionEnd", "session_id": sid}, home=tmp_home, cwd=proj)
+
+        assert result.returncode == 0, result.stderr
+        assert (shared / "oss-unmarked" / "a.txt").is_file()
+        assert (shared / "agent-unmarked" / "a.txt").is_file()
+        assert not (shared / "oss-marked").exists()
+
+    @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+    def test_host_root_resolving_outside_repository_is_skipped(
+        self, sid: str, tmp_home: Path, tmp_path: Path, run_hook
+    ) -> None:
+        """A ``.claude/worktrees`` symlinked outside the repository is never swept, like the shared root."""
+        proj = _held_work_project(tmp_path)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (proj / ".claude").mkdir()
+        (proj / ".claude" / "worktrees").symlink_to(outside, target_is_directory=True)
+        _git(proj, "worktree", "add", "-q", "-b", "far", str(outside / "agent-far"), "HEAD")
+        _age_worktree(outside / "agent-far", 3 * 60 * 60)
+
+        result = run_hook("task-log.js", {"hook_event_name": "SessionEnd", "session_id": sid}, home=tmp_home, cwd=proj)
+
+        assert result.returncode == 0, result.stderr
+        assert (outside / "agent-far" / "a.txt").is_file()
+
+
+def _held_work_project(tmp_path: Path) -> Path:
+    """Build a git project whose ``.gitignore`` covers caches and local files; return its root."""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    _git(proj, "init", "-q")
+    (proj / "a.txt").write_text("a\n", encoding="utf-8")
+    ignores = "__pycache__/\n.pytest_cache/\n.cache/\nlocal.env\nbuild/\n"
+    (proj / ".gitignore").write_text(ignores, encoding="utf-8", newline="\n")
+    _git(proj, "add", "a.txt", ".gitignore")
+    _git(proj, "commit", "-q", "-m", "init")
+    return proj
+
+
+def _commit_in(tree: Path, name: str) -> None:
+    """Commit one new file inside ``tree``."""
+    (tree / name).write_text(name, encoding="utf-8")
+    _git(tree, "add", name)
+    _git(tree, "commit", "-q", "-m", name)
+
+
+def _hold_caches(tree: Path, tmp_path: Path) -> dict[str, str]:
+    """Leave only rebuildable ignored caches in the tree."""
+    (tree / "src" / "__pycache__").mkdir(parents=True)
+    (tree / "src" / "__pycache__" / "m.pyc").write_bytes(b"\0")
+    (tree / ".pytest_cache").mkdir()
+    (tree / ".cache" / "codemap").mkdir(parents=True)
+    (tree / ".cache" / "codemap" / "proj.json").write_text("{}", encoding="utf-8")
+    return {}
+
+
+def _hold_local_env(tree: Path, tmp_path: Path) -> dict[str, str]:
+    """Leave an ignored local settings file, which no tool can rebuild."""
+    (tree / "local.env").write_text("TOKEN=x\n", encoding="utf-8")
+    return {}
+
+
+def _hold_build_output(tree: Path, tmp_path: Path) -> dict[str, str]:
+    """Leave ignored build output outside the rebuildable cache list."""
+    (tree / "build").mkdir()
+    (tree / "build" / "out.bin").write_bytes(b"\1")
+    return {}
+
+
+def _hold_ignored_file_in_tracked_cache_named_dir(tree: Path, tmp_path: Path) -> dict[str, str]:
+    """Leave ignored local settings inside a tracked directory that merely shares a cache folder's name."""
+    (tree / "tools" / "venv").mkdir(parents=True)
+    (tree / "tools" / "venv" / "local.env").write_text("TOKEN=x\n", encoding="utf-8")
+    return {}
+
+
+def _hold_nested_dirty_tree(tree: Path, tmp_path: Path) -> dict[str, str]:
+    """Register a nested tree under the tree's own self-ignoring ``.worktrees`` and leave edits in it."""
+    (tree / ".worktrees").mkdir()
+    (tree / ".worktrees" / ".gitignore").write_text("*\n", encoding="utf-8", newline="\n")
+    inner = tree / ".worktrees" / "inner"
+    _git(tree, "worktree", "add", "-q", "-b", "inner", str(inner), "HEAD")
+    (inner / "a.txt").write_text("edited\n", encoding="utf-8")
+    (inner / "new.txt").write_text("new\n", encoding="utf-8")
+    return {}
+
+
+def _hold_untracked_hidden(tree: Path, tmp_path: Path) -> dict[str, str]:
+    """Leave an untracked file while the user's git config hides untracked files from plain status."""
+    config = tmp_path / "gitconfig"
+    config.write_text("[status]\n\tshowUntrackedFiles = no\n", encoding="utf-8")
+    (tree / "new.txt").write_text("new\n", encoding="utf-8")
+    return {"GIT_CONFIG_GLOBAL": str(config)}
+
+
+def _hold_detached_commit(tree: Path, tmp_path: Path) -> dict[str, str]:
+    """Commit on the tree's detached HEAD, which no branch, remote or tag reaches."""
+    _commit_in(tree, "own.txt")
+    return {}
+
+
+def _hold_left_behind_commit(tree: Path, tmp_path: Path) -> dict[str, str]:
+    """Commit on the detached HEAD, then move HEAD back, so only the tree's reflog still names the commit."""
+    base = _git(tree, "rev-parse", "HEAD").strip()
+    _commit_in(tree, "own.txt")
+    _git(tree, "checkout", "-q", "--detach", base)
+    return {}
+
+
+def _hold_truncated_reflog(tree: Path, tmp_path: Path) -> dict[str, str]:
+    """Commit on the detached HEAD and drop the reflog's creation entry, as reflog expiry would."""
+    _commit_in(tree, "own.txt")
+    log = Path(_git(tree, "rev-parse", "--absolute-git-dir").strip()) / "logs" / "HEAD"
+    log.write_bytes(b"".join(log.read_bytes().splitlines(keepends=True)[1:]))
+    return {}
+
+
+_HELD_WORK_SETUPS: dict[str, Callable[[Path, Path], dict[str, str]]] = {
+    "caches": _hold_caches,
+    "local-env": _hold_local_env,
+    "build-output": _hold_build_output,
+    "cache-named-dir": _hold_ignored_file_in_tracked_cache_named_dir,
+    "nested-dirty-tree": _hold_nested_dirty_tree,
+    "untracked-hidden": _hold_untracked_hidden,
+    "detached-commit": _hold_detached_commit,
+    "left-behind-commit": _hold_left_behind_commit,
+    "truncated-reflog": _hold_truncated_reflog,
+}
 
 
 def _plant_oversize(candidate: Path, content: bytes, cap: int) -> None:

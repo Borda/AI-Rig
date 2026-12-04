@@ -874,9 +874,11 @@ git() {
 """
     result = _run(tmp_path, stub + _block("SKILL.md", "git worktree add --detach"), PROJECT_ROOT=tmp_path.as_posix())
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (tmp_path / "git-calls").read_text().splitlines()[1].endswith(" " + _SHA)
+    calls = (tmp_path / "git-calls").read_text().splitlines()
+    assert next(call for call in calls if call.startswith("worktree add --detach ")).endswith(" " + _SHA)
     worktree = native_path((tmp_path / "oss-review-wt-safety").read_text().strip())
-    assert worktree.parent == tmp_path / ".claude/worktrees"
+    assert worktree.parent == tmp_path / ".worktrees"
+    assert (tmp_path / ".worktrees/.gitignore").read_bytes() == b"*\n"
     assert worktree.name.startswith(f"oss-review-7-{_SHA[:8]}-")
 
 
@@ -1155,11 +1157,44 @@ def test_real_worktree_is_clean_detached_and_discoverable(
     )
     assert result.returncode == 0, result.stdout + result.stderr
     worktree = native_path((tmp_path / "oss-review-wt-safety").read_text().strip())
-    assert worktree in list((checkout / ".claude/worktrees").glob("oss-*/"))
+    assert worktree in list((checkout / ".worktrees").glob("oss-*/"))
+    assert "⚠" not in result.stdout, "healthy run: ignored tree, ownership marker written"
+    assert (Path(_git(worktree, "rev-parse", "--absolute-git-dir").strip()) / "ai-rig-managed").is_file()
     assert _git(worktree, "rev-parse", "HEAD") == head
     assert _git(worktree, "status", "--porcelain") == ""
     assert f"HEAD {head}\ndetached\n" in _git(checkout, "worktree", "list", "--porcelain") + "\n"
     assert _git(checkout, "rev-parse", "HEAD") == base
+
+
+@_skip_no_bash
+def test_snapshot_from_a_linked_checkout_lands_under_the_primary_checkout(
+    local_pr: tuple[Path, Path, str, str], tmp_path: Path
+) -> None:
+    """A review launched inside a linked checkout snapshots under the primary checkout's ``.worktrees``.
+
+    A snapshot nested in the linked checkout would sit outside both sweep roots and inside a tree that can itself be
+    swept. The recorded report root stays the invoking checkout, so deliverables land where the user ran the review.
+    """
+    checkout, _, base, head = local_pr
+    linked = tmp_path / "linked"
+    _git(checkout, "worktree", "add", "-q", "--detach", str(linked), base)
+    (tmp_path / "oss-review-flags-safety").write_text(
+        "DIRECT_PATH_MODE=false\nWT_ENABLED=true\n", encoding="utf-8", newline="\n"
+    )
+
+    result = _run(
+        tmp_path,
+        'cd "$CHECKOUT" || exit 1\n' + _block("SKILL.md", "git worktree add --detach"),
+        CHECKOUT=bash_path(linked),
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    worktree = native_path((tmp_path / "oss-review-wt-safety").read_text().strip())
+    assert worktree.parent.resolve() == (checkout / ".worktrees").resolve()
+    assert not (linked / ".worktrees").exists()
+    assert native_path((tmp_path / "oss-review-orig-root-safety").read_text().strip()).resolve() == linked.resolve()
+    assert "⚠" not in result.stdout, "ignored tree under the primary checkout, ownership marker written"
+    assert _git(worktree, "rev-parse", "HEAD") == head
 
 
 @_skip_no_bash

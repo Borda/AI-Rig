@@ -4,14 +4,18 @@
 
 In `prepare` and `audit` modes, delegate gather/explore/validate to subagent via file-based handoff (CLAUDE.md §2) — these phases produce large output, bloat main context:
 
-1. Pre-compute gather file and waived-changes ledger paths, create dir:
+1. Create this invocation's gather directory and waived-changes ledger:
    ```bash
    export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
    # reload BRANCH/DATE written by SKILL.md Shared setup (Check 41)
    IFS= read -r BRANCH < "${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH" 2>/dev/null || BRANCH=""
    IFS= read -r DATE < "${TMPDIR:-/tmp}/release-setup-${CSID}/DATE" 2>/dev/null || DATE=""
-   GATHER_FILE=".temp/release-gather-$BRANCH-$DATE.md"
    mkdir -p .temp  # timeout: 5000
+   # per-invocation dir: gather, changelog-audit and contributors files never meet another run's; agents Write them new
+   GATHER_DIR=$(mktemp -d ".temp/release-gather-$BRANCH-$DATE-XXXXXXXX") || exit 1  # timeout: 5000
+   GATHER_FILE="$GATHER_DIR/gather.md"
+   printf '%s\n' "$GATHER_FILE" > "${TMPDIR:-/tmp}/release-gather-file-${CSID}"
+   : > "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}"  # set by this gather's envelope validation only
    WAIVED_FILE=$(mktemp ".temp/release-waived-$BRANCH-$DATE-XXXXXXXX") || exit 1  # one atomic, distinct ledger per invocation; preserve earlier runs
    echo "$WAIVED_FILE" > "${TMPDIR:-/tmp}/release-waived-${CSID}"  # persist for downstream reload (Check 41) — see modes/classify-truth-check.md "Waived changes ledger"
    ```
@@ -23,13 +27,11 @@ In `prepare` and `audit` modes, delegate gather/explore/validate to subagent via
    IFS= read -r SKILL_DIR < "${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR" 2>/dev/null || SKILL_DIR=""
    IFS= read -r BASELINE_REF 2>/dev/null < "${BASELINE_FILE:-}" || BASELINE_REF=""
    IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT=""
-   IFS= read -r BRANCH < "${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH" 2>/dev/null || BRANCH=""
-   IFS= read -r DATE < "${TMPDIR:-/tmp}/release-setup-${CSID}/DATE" 2>/dev/null || DATE=""
    IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
    IFS= read -r SHIPPED_TAGS < "${TMPDIR:-/tmp}/release-setup-${CSID}/SHIPPED_ELSEWHERE_TAGS" 2>/dev/null || SHIPPED_TAGS=""
    SHIPPED_FILE="${TMPDIR:-/tmp}/release-shipped-${CSID}"
    IFS= read -r WAIVED_FILE < "${TMPDIR:-/tmp}/release-waived-${CSID}" 2>/dev/null || WAIVED_FILE=""
-   GATHER_FILE=".temp/release-gather-$BRANCH-$DATE.md"
+   IFS= read -r GATHER_FILE < "${TMPDIR:-/tmp}/release-gather-file-${CSID}" 2>/dev/null || GATHER_FILE=""
    [ -n "$GATHER_FILE" ] && [ -n "$WAIVED_FILE" ] && [ -n "$REPO_ROOT" ] && [ -n "$RANGE" ] || { echo "Error: GATHER_FILE, WAIVED_FILE, REPO_ROOT, or RANGE is empty — verify Shared setup and Gather changes completed"; exit 1; }  # timeout: 5000
    OSS_BIN="$PLUGIN_ROOT/bin"  # resolved here, passed absolute: the gather subagent's shell has no CLAUDE_PLUGIN_ROOT
    echo "REPO_ROOT=$REPO_ROOT RANGE=$RANGE GATHER_FILE=$GATHER_FILE WAIVED_FILE=$WAIVED_FILE BASELINE_REF=$BASELINE_REF OSS_BIN=$OSS_BIN SHIPPED_TAGS=$SHIPPED_TAGS SHIPPED_FILE=$SHIPPED_FILE"  # literal values for the template substitution below
@@ -61,6 +63,7 @@ Include the **Same-release feature+fix dedup** and **Breaking vs Deprecated vs R
    fi
    printf '%s\n' "$UNCONFIRMED" > "${TMPDIR:-/tmp}/release-envelope-unconfirmed-${CSID}"  # raw envelope count — never release-unconfirmed (verified-count signal, asserted absent on mismatch)
    printf '%s\n' "$UNCONFIRMED_BREAKING" > "${TMPDIR:-/tmp}/release-envelope-unconfirmed-breaking-${CSID}"
+   printf '%s\n' "${BREAKING:-0}" > "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}"  # prepare's reuse check reads it, no jq
    ```
 
 Validate the gather result against this invocation's ledger before any artifact phase. Each `unconfirmed` item has exactly one `REMOVED:` or `NET-STATE-ADD:` line; cross-cycle and post-merge entries use other prefixes. Persist the verified count for `prepare` Phase 6, which runs in a fresh shell:
@@ -82,7 +85,7 @@ printf '%s\n' "$UNCONFIRMED_BREAKING" > "${TMPDIR:-/tmp}/release-unconfirmed-bre
 
 > After the ledger reconcile above, apply SKILL.md's Delegation strategy gate (breaking-waiver review + unconfirmed notification), then continue with Phases 5–6 below (they run after phases 1–4 complete).
 
-**Phases 5–6 parallel delegation** (`prepare`/`audit` modes, after phases 1–4 complete): Audit changelog and Extract contributors are independent — delegate concurrently to reclaim tokens.
+**Phases 5–6 parallel delegation** (`prepare`/`audit` modes, after phases 1–4 complete): Audit changelog and Extract contributors are independent — delegate concurrently to reclaim tokens. Both run inside the readiness audit: the changelog audit only reports, and `modes/audit.md` §Execution order keeps its other checks and the Codex runner running beside this step.
 
 Pre-compute output paths and persist for downstream reload (fresh shell, Check 41):
 
@@ -90,19 +93,19 @@ Pre-compute output paths and persist for downstream reload (fresh shell, Check 4
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # fresh shell loses vars between blocks (Check 41)
-IFS= read -r BRANCH < "${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH" 2>/dev/null || BRANCH=""
-IFS= read -r DATE < "${TMPDIR:-/tmp}/release-setup-${CSID}/DATE" 2>/dev/null || DATE=""
 IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
 IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT=""
 IFS= read -r RELEASE_MODE < "${TMPDIR:-/tmp}/release-mode-${CSID}" 2>/dev/null || RELEASE_MODE="notes"
 IFS= read -r VERSION < "${TMPDIR:-/tmp}/release-prepare-version-${CSID}" 2>/dev/null || VERSION=""
-GATHER_FILE=".temp/release-gather-$BRANCH-$DATE.md"
-[ -f "$GATHER_FILE" ] || { echo "Error: GATHER_FILE missing — phases 1–4 must complete first"; exit 1; }  # timeout: 5000
-CHANGELOG_AUDIT_FILE=".temp/release-changelog-audit-$BRANCH-$DATE.md"
-CONTRIBUTORS_FILE=".temp/release-contributors-$BRANCH-$DATE.md"
-mkdir -p .temp  # timeout: 5000
+IFS= read -r GATHER_FILE < "${TMPDIR:-/tmp}/release-gather-file-${CSID}" 2>/dev/null || GATHER_FILE=""
+[ -n "$GATHER_FILE" ] && [ -f "$GATHER_FILE" ] || { echo "Error: GATHER_FILE missing — phases 1–4 must complete first"; exit 1; }  # timeout: 5000
+# beside this run's gather: another run's audit never stands in
+GATHER_DIR="${GATHER_FILE%/*}"
+CHANGELOG_AUDIT_FILE="$GATHER_DIR/changelog-audit.md"
+CONTRIBUTORS_FILE="$GATHER_DIR/contributors.md"
 echo "${CHANGELOG_AUDIT_FILE:-}" > "${TMPDIR:-/tmp}/release-changelog-audit-${CSID}"
 echo "${CONTRIBUTORS_FILE:-}" > "${TMPDIR:-/tmp}/release-contributors-${CSID}"
+echo "GATHER_FILE=$GATHER_FILE CHANGELOG_AUDIT_FILE=$CHANGELOG_AUDIT_FILE CONTRIBUTORS_FILE=$CONTRIBUTORS_FILE"  # literal values for the prompt below
 # reload SKILL_DIR (Check 41)
 IFS= read -r SKILL_DIR < "${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR" 2>/dev/null || SKILL_DIR=""
 python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$SKILL_DIR/modes/changelog-audit-prompt.md"  # timeout: 5000

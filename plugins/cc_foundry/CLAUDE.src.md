@@ -109,6 +109,8 @@ No load = every `TaskCreate` below silently never happens.
 - Orphaned / irrelevant → `TaskUpdate` status `deleted`
 - Genuinely continuing → keep, mark `in_progress`
 
+**Read-only exception**: when the user asks where the session stands, what is pending or never landed, or whether it is safe to close (`/foundry:session` `status` or `sweep`), list tasks read-only and report each with its suggested action; never complete or delete one before that readout, which judges those same tasks. <!-- policy-sibling: plugins/cc_foundry/CLAUDE.src.md (§Session-start hygiene read-only exception), plugins/cc_foundry/skills/session/SKILL.md (Task hygiene) -->
+
 Expect an empty list. Store is per-session (`~/.claude/tasks/<session-key>/`); a `completed` task's file is deleted, so nothing carries across sessions and a finished list erases itself. Triage covers this session's own residue — never treat an empty `TaskList` as proof no work is in flight; check `.plans/active/` instead.
 
 ### In-session task tracking

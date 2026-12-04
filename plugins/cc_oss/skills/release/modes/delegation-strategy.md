@@ -53,15 +53,19 @@ fi
 
 Pass `$GATHER_FILE` path to artifact phase — do NOT read gather file into main context. The ledger is a separate, smaller file — grepping it is not a gather-file read.
 
-`notes` and `demo` modes: skip delegation — single-pass; run gather/explore/validate inline. **Size guard**: estimate commit count with `git rev-list --count --end-of-options ${RANGE:-${LAST_TAG:-HEAD~20}..HEAD} 2>/dev/null`. If >50, delegate to `foundry:sw-engineer` subagent same as prepare mode — inline gather with >50 commits causes context flood. Run the block below on every `notes`/`demo` run, inline or delegated, before Gather changes: it defines `GATHER_FILE` (which the envelope-validation block in `modes/delegation.md` resolves) and creates this invocation's `WAIVED_FILE` ledger, which inline Truth check reloads (`modes/classify-truth-check.md` "Waived changes ledger"):
+`notes` and `demo` modes: skip delegation — single-pass; run gather/explore/validate inline. **Size guard**: estimate commit count with `git rev-list --count --end-of-options ${RANGE:-${LAST_TAG:-HEAD~20}..HEAD} 2>/dev/null`. If >50, delegate to `foundry:sw-engineer` subagent same as prepare mode — inline gather with >50 commits causes context flood. Run the block below on every `notes`/`demo` run, inline or delegated, before Gather changes: it creates this invocation's gather directory and `GATHER_FILE` path (saved for every later reader, including the envelope-validation block in `modes/delegation.md`) and this invocation's `WAIVED_FILE` ledger, which inline Truth check reloads (`modes/classify-truth-check.md` "Waived changes ledger"):
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload BRANCH/DATE (Check 41)
 IFS= read -r BRANCH < "${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH" 2>/dev/null || BRANCH=""
 IFS= read -r DATE < "${TMPDIR:-/tmp}/release-setup-${CSID}/DATE" 2>/dev/null || DATE=""
-GATHER_FILE=".temp/release-gather-$BRANCH-$DATE.md"
 mkdir -p .temp  # timeout: 5000
+# per-invocation dir: never another run's gather; the gather agent Writes the file new
+GATHER_DIR=$(mktemp -d ".temp/release-gather-$BRANCH-$DATE-XXXXXXXX") || exit 1  # timeout: 5000
+GATHER_FILE="$GATHER_DIR/gather.md"
+printf '%s\n' "$GATHER_FILE" > "${TMPDIR:-/tmp}/release-gather-file-${CSID}"
+: > "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}"  # set by this gather's envelope validation only
 WAIVED_FILE=$(mktemp ".temp/release-waived-$BRANCH-$DATE-XXXXXXXX") || exit 1  # one atomic, distinct ledger per invocation; preserve earlier runs
 echo "$WAIVED_FILE" > "${TMPDIR:-/tmp}/release-waived-${CSID}"  # persist for Gather changes' cross-cycle detection + Truth check (Check 41)
 ```

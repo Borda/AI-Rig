@@ -13,11 +13,8 @@ Bind the `BASELINE_FILE` literal printed by this invocation's Shared setup befor
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -n "$RANGE" ] || IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
 [ -n "$RANGE" ] || { echo "Error: adversarial release range unresolved" >&2; exit 1; }
-IFS= read -r BRANCH < "${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH" 2>/dev/null || BRANCH=""
-IFS= read -r DATE < "${TMPDIR:-/tmp}/release-setup-${CSID}/DATE" 2>/dev/null || DATE=""
-if [ -z "$GATHER_FILE" ] && [ -n "$BRANCH" ] && [ -n "$DATE" ]; then
-    GATHER_FILE=".temp/release-gather-$BRANCH-$DATE.md"
-fi
+# this invocation's gather only (modes/delegation.md sentinel), never another run's branch-date file
+[ -n "$GATHER_FILE" ] || IFS= read -r GATHER_FILE < "${TMPDIR:-/tmp}/release-gather-file-${CSID}" 2>/dev/null || GATHER_FILE=""
 ADVERSARIAL_DIR=".temp/release-adversarial-$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')-$(date +%Y-%m-%d)"
 mkdir -p "$ADVERSARIAL_DIR"  # timeout: 5000
 if [ -n "$GATHER_FILE" ] && [ -f "$GATHER_FILE" ]; then

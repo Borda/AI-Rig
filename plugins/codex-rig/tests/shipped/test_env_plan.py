@@ -329,6 +329,34 @@ def _uv_settings(indexes: list[str], flat: str = "[]", no_index: str = "false") 
         ),
         pytest.param(_uv_settings([]) * 2, None, id="two-blocks"),
         pytest.param("error: unexpected argument '--show-settings'\n", None, id="unknown-uv-output"),
+        pytest.param(
+            _uv_settings(["https://pypi.org/simple"]).replace("index_locations:", "index_options:"),
+            [],
+            id="renamed-field-default-index",
+        ),
+        pytest.param(
+            _uv_settings(["https://mirror.invalid/simple"]).replace("index_locations:", "index_options:"),
+            ["indexes"],
+            id="renamed-field-private-index",
+        ),
+        pytest.param(
+            _uv_settings([], flat="[\n                FlatIndex,\n            ]").replace(
+                "index_locations:", "index_options:"
+            ),
+            ["flat_index"],
+            id="renamed-field-find-links",
+        ),
+        pytest.param(
+            _uv_settings([], no_index="true").replace("index_locations:", "index_options:"),
+            ["no_index"],
+            id="renamed-field-no-index",
+        ),
+        pytest.param(_uv_settings([]).replace("index_locations:", "index_settings:"), None, id="unknown-field-name"),
+        pytest.param(
+            _uv_settings([]) + _uv_settings([]).replace("index_locations:", "index_options:"),
+            None,
+            id="both-field-names",
+        ),
     ],
 )
 def test_uv_effective_configuration_reads_only_the_default_index(

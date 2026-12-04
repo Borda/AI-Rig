@@ -71,6 +71,7 @@ describe("collectScope", () => {
     project.write("src/a.ts", "a\n")
     project.write("src/node_modules/pkg/index.js", "x\n")
     project.write("src/.opencode-rig/run.json", "{}\n")
+    project.write("src/.worktrees/leaf/a.ts", "nested checkout\n")
     const scope = collectScope(project.root, ["src"])
     expect(scope.entries.map((entry) => entry.path)).toEqual(["src/a.ts"])
   })

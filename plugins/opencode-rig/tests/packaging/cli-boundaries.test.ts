@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { lstatSync, mkdirSync, readFileSync, symlinkSync } from "node:fs"
+import { lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
 import { PACKAGE_ROOT, Project } from "../helpers/harness.ts"
 
@@ -65,6 +66,54 @@ describe("CLI argument boundaries", () => {
     const result = cli(new Project(), ["doctor", "--assets"])
     expect(result.stdout).toContain("install checks only; use rig_doctor")
     expect(result.stdout).toContain("rig_doctor also checks the runtime skill manifest")
+  })
+
+  // npm installs the command as a symlink to the script, so the CLI must still run when launched through one.
+  it.runIf(process.platform !== "win32")("runs a command when launched through a symlinked bin link", () => {
+    const project = new Project()
+    mkdirSync(project.path("node_modules/.bin"), { recursive: true })
+    const link = project.path("node_modules/.bin/opencode-rig")
+    symlinkSync(CLI, link)
+
+    const result = spawnSync(process.execPath, [link, "version"], { encoding: "utf8" })
+    expect(result.status).toBe(0)
+    expect(result.stdout.trim()).toBe(VERSION)
+  })
+
+  // The pre-commit package check imports the list where no dependency is installed.
+  it("exports its reference list to an importer without installed dependencies", () => {
+    const project = new Project()
+    project.write("package.json", readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8"))
+    const copy = project.write("bin/opencode-rig.mjs", readFileSync(CLI, "utf8"))
+    const script = `const cli = await import(${JSON.stringify(pathToFileURL(copy).href)}); console.log(JSON.stringify(cli.GLOBAL_INSTRUCTION_FILES))`
+
+    const result = spawnSync(process.execPath, ["--input-type=module", "--eval", script], {
+      cwd: project.root,
+      encoding: "utf8",
+    })
+    expect(result.stderr).toBe("")
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout.trim())).toContain("src/resources/references/worktree-rules.md")
+  })
+
+  it("runs no command when another module imports its exports", () => {
+    const project = new Project()
+    const script = `const cli = await import(${JSON.stringify(pathToFileURL(CLI).href)}); console.log(JSON.stringify(cli.GLOBAL_INSTRUCTION_FILES))`
+    const result = spawnSync(process.execPath, ["--input-type=module", "--eval", script], {
+      cwd: project.root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: project.root,
+        OPENCODE_CONFIG_DIR: project.path("config"),
+        OPENCODE_RIG_HOME: project.root,
+      },
+    })
+    expect(result.status).toBe(0)
+    expect(result.stderr).toBe("")
+    expect(JSON.parse(result.stdout.trim())).toEqual(
+      expect.arrayContaining(["src/resources/references/commit-rules.md"]),
+    )
   })
 })
 
@@ -130,10 +179,72 @@ describe("instruction boundaries", () => {
 
     const check = cli(project, ["check"])
     expect(check.status).toBe(1)
-    expect(check.stdout).toContain("stale delivery-principles block")
+    expect(check.stdout).toContain("stale global instructions block")
     expect(cli(project, ["setup"]).status).toBe(0)
     expect(project.read("home/.config/opencode/AGENTS.md")).toBe(`${prefix}${current}${suffix}`)
     expect(cli(project, ["check"]).status).toBe(0)
+  })
+})
+
+describe("instruction byte round trip", () => {
+  const AGENTS = "home/.config/opencode/AGENTS.md"
+
+  // Each user ending meets the block as setup wrote it and after an editor turned the whole file into CRLF.
+  it.each([
+    ["no final line break", "# User rules\nKeep it."],
+    ["a final LF", "# User rules\nKeep it.\n"],
+    ["a final CRLF", "# User rules\r\nKeep it.\r\n"],
+    ["a final lone CR", "# User rules\rKeep it.\r"],
+    ["a UTF-8 byte order mark", "﻿# User rules\nKeep it.\n"],
+  ])("restores the exact bytes of a file ending with %s", (_label, user) => {
+    for (const convert of [false, true]) {
+      const project = new Project()
+      project.write(AGENTS, user)
+      expect(cli(project, ["setup"]).status).toBe(0)
+      const expected = convert ? user.replace(/\r?\n/g, "\r\n") : user
+      if (convert) project.write(AGENTS, project.read(AGENTS).replace(/\r?\n/g, "\r\n"))
+      expect(cli(project, ["check"]).status, `check, CRLF-converted: ${convert}`).toBe(0)
+
+      expect(cli(project, ["remove"]).status).toBe(0)
+      expect(readFileSync(project.path(AGENTS)), `CRLF-converted: ${convert}`).toEqual(Buffer.from(expected, "utf8"))
+    }
+  })
+
+  it.each([
+    [
+      "UTF-16 with a byte order mark",
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("# Rules\r\n", "utf16le")]),
+    ],
+    ["Latin-1", Buffer.from("# Règles\n", "latin1")],
+  ])("refuses to rewrite a %s file and leaves its bytes in place", (_label, bytes) => {
+    const project = new Project()
+    mkdirSync(project.path("home/.config/opencode"), { recursive: true })
+    writeFileSync(project.path(AGENTS), bytes)
+
+    const setup = cli(project, ["setup"])
+    expect(setup.status).toBe(1)
+    expect(setup.stdout).toMatch(/GLOBAL .*not valid UTF-8; refusing to write/)
+    expect(readFileSync(project.path(AGENTS))).toEqual(bytes)
+
+    const check = cli(project, ["check"])
+    expect(check.status).toBe(1)
+    expect(check.stdout).toMatch(/not valid UTF-8/)
+
+    expect(cli(project, ["remove"]).status).toBe(0)
+    expect(readFileSync(project.path(AGENTS))).toEqual(bytes)
+  })
+
+  it("leaves a block in place rather than rewrite bytes that are not UTF-8", () => {
+    const project = new Project()
+    project.write(AGENTS, "# User rules\n")
+    expect(cli(project, ["setup"]).status).toBe(0)
+    const bytes = Buffer.concat([readFileSync(project.path(AGENTS)), Buffer.from([0xe9, 0x0a])])
+    writeFileSync(project.path(AGENTS), bytes)
+
+    const remove = cli(project, ["remove"])
+    expect(remove.status).toBe(0)
+    expect(remove.stdout).toMatch(/GLOBAL .*left untouched \(not valid UTF-8/)
+    expect(readFileSync(project.path(AGENTS))).toEqual(bytes)
   })
 })
 

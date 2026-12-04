@@ -20,15 +20,38 @@ IFS= read -r WT_ENABLED < "${TMPDIR:-/tmp}/oss-<skill>-worktree-${CSID}" 2>/dev/
 
 `WT_ENABLED` != `true` → skip this file.
 
-2. Guard already-in-worktree (`git rev-parse --git-common-dir` ≠ `.git`) → warn `⚠ already in worktree — --worktree no-op`, continue.
+2. Guard already-in-a-linked-worktree — the block compares absolute `--git-dir` with `--git-common-dir`: equal in the primary checkout, subdirectories included; different only in a linked worktree. Prints `⚠ already in worktree — --worktree no-op` → it set the gate to `false`; skip rest of §Enter, continue.
+
+```bash
+# timeout: 5000
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+WT_PREFIX="oss-<skill>"
+case "$WT_PREFIX" in *'<'*'>'*) echo "! BLOCKED — unsubstituted placeholder in $WT_PREFIX"; exit 1;; esac
+_GIT_DIR=$(git rev-parse --path-format=absolute --git-dir) && _COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
+if [ "$_GIT_DIR" = "$_COMMON_DIR" ]; then
+    echo "primary checkout — create the worktree"
+else
+    printf '%s\n' false > "${TMPDIR:-/tmp}/${WT_PREFIX}-worktree-${CSID}" || exit 1   # later steps read gate: no worktree entered
+    echo "⚠ already in worktree — --worktree no-op"
+fi
+```
+
 3. Create off HEAD + persist main-tree root (for §Deliverable / restore), then enter:
 
 ```bash
 # timeout: 15000
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+WT_NAME="oss-<skill>-<slug>"      # slug: PR number, or report basename
+case "$WT_NAME" in *'<'*'>'*) echo "! BLOCKED — unsubstituted placeholder in $WT_NAME"; exit 1;; esac   # before any write
 git rev-parse --show-toplevel > "${TMPDIR:-/tmp}/oss-<skill>-orig-root-${CSID}"
-WT=".claude/worktrees/oss-<skill>-<slug>"      # slug: PR number, or report basename
-git worktree add -b "oss-<skill>-<slug>" "$WT" HEAD   # branch off HEAD, not origin/default
+_PRIMARY_ROOT=$(git rev-parse --show-toplevel) || exit 1   # kept when common dir has no checkout parent (submodule, separate git dir)
+_COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) && [ "$(git -C "${_COMMON_DIR%/*}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$_COMMON_DIR" ] && _PRIMARY_ROOT=${_COMMON_DIR%/*}
+WT_ROOT="$_PRIMARY_ROOT/.worktrees"   # primary checkout, not cwd or a linked checkout: never nests
+mkdir -p "$WT_ROOT" && { [ -f "$WT_ROOT/.gitignore" ] || printf '*\n' > "$WT_ROOT/.gitignore"; } || exit 1   # self-ignoring: no project .gitignore entry needed
+WT="$WT_ROOT/$WT_NAME"
+git -C "$_PRIMARY_ROOT" check-ignore -q "$WT" || echo "⚠ $WT_ROOT/.gitignore does not ignore new trees — add a '*' line, else git add -A stages them"
+git worktree add -b "$WT_NAME" "$WT" HEAD || exit $?   # branch off HEAD, not origin/default; failed add → no marker on a foreign path
+WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written — automatic sweeps will keep this tree"   # .worktrees is shared: sweeps reclaim only marked trees
 echo "$WT" > "${TMPDIR:-/tmp}/oss-<skill>-wt-${CSID}"   # final path, read by EnterWorktree below
 ```
 
@@ -48,7 +71,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --include-orphans --apply
 ```
 
-> Candidates are only clean, registered-or-orphaned, ≥14-day-old `agent-*`/`oss-*` trees. Both calls pass `--include-orphans`, so the approved list and the removal cover the same unregistered dirs; symlinks are never followed or removed. Uncommitted work is reported and kept at any age; `dev-*` and hand-made names are never candidates. Lock healing (`oss:resolve` Step 8) is unconditional and unaffected.
+> Candidates are only clean, registered-or-orphaned, ≥14-day-old `agent-*`/`oss-*` trees; under the shared `.worktrees/` only trees carrying the `ai-rig-managed` marker the create block writes, so unmarked ones, orphans included, are listed `unmarked` and kept. Both calls pass `--include-orphans`, so the approved list and the removal cover the same unregistered dirs; symlinks are never followed or removed. Work is reported and kept at any age: uncommitted or untracked files, ignored files other than rebuildable caches, nested worktrees, commits made there on no branch, remote or tag; `dev-*` and hand-made names are never candidates. Lock healing (`oss:resolve` Step 8) is unconditional and unaffected.
 
 4. `EnterWorktree(path=<final $WT from `${TMPDIR:-/tmp}/oss-<skill>-wt-${CSID}`>)` — the possibly disambiguated path, never the original slug — session CWD now the worktree.
 

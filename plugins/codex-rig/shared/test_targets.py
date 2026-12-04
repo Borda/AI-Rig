@@ -60,7 +60,19 @@ import codemap_adapter  # noqa: E402
 CONFIG_NAMES = {"conftest.py", "pyproject.toml", "setup.cfg", "pytest.ini", "tox.ini", "noxfile.py", "setup.py"}
 PARALLEL_OPTION = re.compile(r"(?:^|[\s\"'\[,])(?:-n|--numprocesses|--dist|-p\s*xdist)(?:[=\s\"',\]]|$)")
 XDIST_FIXTURES = re.compile(r"\b(?:worker_id|testrun_uid)\b")
-SKIPPED_DIRECTORIES = {".git", ".venv", "venv", "node_modules", ".tox", "__pycache__", ".reports"}
+# `.worktrees` and `.claude/worktrees` hold nested worktree checkouts: stale test copies, and untrusted PR review
+# snapshots. The rest of `.claude` (hook tests, for example) is project code and stays selectable.
+SKIPPED_DIRECTORIES = {
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    ".tox",
+    "__pycache__",
+    ".reports",
+    ".worktrees",
+}
+SKIPPED_DIRECTORY_PAIRS = {(".claude", "worktrees")}
 
 
 class TargetError(Exception):
@@ -121,7 +133,12 @@ def _python_test_layout(root: Path) -> tuple[list[str], list[str]]:
     """List test modules and conftest files under the root, skipping environments and generated trees."""
     tests, conftests = [], []
     for directory, subdirectories, files in os.walk(root):
-        subdirectories[:] = [name for name in subdirectories if name not in SKIPPED_DIRECTORIES]
+        parent = Path(directory).relative_to(root).name  # pairs are repository-relative: "" at the root
+        subdirectories[:] = [
+            name
+            for name in subdirectories
+            if name not in SKIPPED_DIRECTORIES and (parent, name) not in SKIPPED_DIRECTORY_PAIRS
+        ]
         for name in files:
             relative = Path(directory, name).relative_to(root).as_posix()
             if is_test_file(relative):

@@ -8,23 +8,61 @@
  * the user edited.
  */
 
+import { Buffer } from "node:buffer"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
-import { applyEdits, modify, parse } from "jsonc-parser"
+
+const requireFromPackage = createRequire(import.meta.url)
+let jsoncParser
+
+/**
+ * The JSONC parser, loaded on first use.
+ *
+ * The package check imports this module for its reference list where no dependency is installed,
+ * so only the commands that read a configuration load the parser.
+ */
+function jsonc() {
+  jsoncParser ??= requireFromPackage("jsonc-parser")
+  return jsoncParser
+}
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PACKAGE_ROOT = resolve(HERE, "..")
 const RESOURCES = join(PACKAGE_ROOT, "src", "resources")
 const STAMP = /^<!-- opencode-rig: v(\S+) sha256:([a-f0-9]{64}) -->$/
+// The marker keeps its historical `delivery-principles` name so an existing install is migrated in
+// place. The body also carries OpenCode's commit and worktree rules.
 const BLOCK_BEGIN_PREFIX = "<!-- opencode-rig:delivery-principles begin sha256="
 const BLOCK_BEGIN_PATTERN = /<!-- opencode-rig:delivery-principles begin sha256=([a-f0-9]{64}) -->\r?\n/
 const BLOCK_END = "<!-- opencode-rig:delivery-principles end -->"
 const MAX_CLAUDE_INSTRUCTIONS_BYTES = 1024 * 1024
 const INSTRUCTIONS_MODE = 0o600
+
+/**
+ * The references the global instructions block carries, package-relative and in block order.
+ *
+ * One list drives setup, the package check, and the test that every entry is committed with
+ * content, so a reference cannot ship in the block while missing from Git or the tarball.
+ */
+export const GLOBAL_INSTRUCTION_FILES = Object.freeze([
+  "src/resources/references/delivery-principles.md",
+  "src/resources/references/commit-rules.md",
+  "src/resources/references/worktree-rules.md",
+])
 
 const packageJson = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8"))
 const VERSION = packageJson.version
@@ -34,7 +72,7 @@ const HELP = `Usage: opencode-rig <command> [options]
 
 Commands:
   setup           Install the rig-* role agents, merge the shipped permission rules,
-                  and write the global delivery-principles instructions block (recommended)
+                  and write the global instructions block: delivery principles, commit and worktree rules (recommended)
   init            Alias for setup
   check           Verify the installed agents and report the permission and instructions state
   upgrade         Alias for setup --upgrade
@@ -53,7 +91,7 @@ Options:
                   Setup: copy ~/.claude/CLAUDE.md into the global OpenCode instructions file
                   so the existing global Claude instructions keep applying
   --agents-only   Install or verify the role agents only; skip the permission merge and the
-                  global delivery-principles instructions block
+                  global instructions block
   --prune-extra   Setup: remove stamped role cards this package no longer ships when their body
                   still matches the stamp; a card edited after install is kept and reported
   --assets        Doctor: also curate shipped skill and role cards
@@ -216,20 +254,43 @@ function findManagedBlock(text) {
 }
 
 /**
- * The shipped delivery-principles text as the managed block body.
+ * A shipped reference file as a managed-block body.
  *
  * The body carries no plugin version and no install path, so a release bump never rewrites the
  * user's file and running setup twice is byte-identical.
  */
-function principlesBody() {
-  const path = join(RESOURCES, "references", "delivery-principles.md")
+function shippedBody(file) {
+  const path = join(PACKAGE_ROOT, ...file.split("/"))
   const text = readFileSync(path, "utf8").replace(/\r\n/g, "\n")
   const body = text.endsWith("\n") ? text : `${text}\n`
-  if (body.trim() === "") throw new Error(`delivery principles are empty: ${path}`)
+  if (body.trim() === "") throw new Error(`${file} is empty: ${path}`)
   if (body.includes(BLOCK_BEGIN_PREFIX) || body.includes(BLOCK_END)) {
-    throw new Error(`delivery principles contain the managed-block markers: ${path}`)
+    throw new Error(`${file} contains the managed-block markers: ${path}`)
   }
   return body
+}
+
+/**
+ * The shipped global instructions: the shared delivery principles plus OpenCode's own rules.
+ *
+ * The delivery principles stay byte-identical across hosts; the commit and worktree rules are
+ * appended only in this host's block, so an OpenCode session follows them outside a rig workflow.
+ */
+function instructionsBody() {
+  return GLOBAL_INSTRUCTION_FILES.map((file) => shippedBody(file)).join("\n")
+}
+
+/**
+ * Read a user-owned text file, or return undefined when writing its text back would change its bytes.
+ *
+ * Setup and remove rewrite the whole file, so a decode that replaced an invalid sequence (a UTF-16
+ * or Latin-1 file) would silently change the user's bytes. A UTF-8 byte order mark survives the
+ * round trip and is kept.
+ */
+function readExactText(path) {
+  const bytes = readFileSync(path)
+  const text = bytes.toString("utf8")
+  return Buffer.from(text, "utf8").equals(bytes) ? text : undefined
 }
 
 function managedBlock(body) {
@@ -314,6 +375,9 @@ function installGlobalInstructions(flags) {
       console.log(
         "         creating it would stop your global Claude instructions from applying; run `opencode-rig setup --adopt-claude-instructions` to copy them in",
       )
+      console.log(
+        "         the block's commit attribution rule is skipped too, with its worktree rule: ad-hoc commits get no OpenCode trailer until the block is installed",
+      )
       return 0
     }
     if (checkOnly) {
@@ -321,7 +385,7 @@ function installGlobalInstructions(flags) {
       return 1
     }
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, `${managedBlock(principlesBody())}${adoptedText}`, {
+    writeFileSync(path, `${managedBlock(instructionsBody())}${adoptedText}`, {
       encoding: "utf8",
       mode: INSTRUCTIONS_MODE,
     })
@@ -329,7 +393,12 @@ function installGlobalInstructions(flags) {
     return 0
   }
 
-  const existing = readFileSync(path, "utf8")
+  const existing = readExactText(path)
+  if (existing === undefined) {
+    console.log(`GLOBAL   ${path}: conflict: the file is not valid UTF-8; refusing to write`)
+    console.log("         setup rewrites the whole file and would change those bytes; convert it to UTF-8 first")
+    return 1
+  }
   const found = findManagedBlock(existing)
   if (found.state === "malformed" || found.state === "modified") {
     const reason =
@@ -340,36 +409,37 @@ function installGlobalInstructions(flags) {
 
   if (found.state === "absent") {
     if (checkOnly) {
-      console.log(`GLOBAL   ${path}: absent (run setup to append the delivery-principles block)`)
+      console.log(`GLOBAL   ${path}: absent (run setup to append the global instructions block)`)
       return 1
     }
-    // Setup inserts exactly one newline before an appended block, and remove strips exactly that
-    // one, so a file without a final newline gets its exact bytes back.
-    const separator = existing === "" ? "" : "\n"
-    const updated = withAdopted(`${existing}${separator}${managedBlock(principlesBody())}`, adopt ? adoptedText : "")
+    // Setup inserts exactly one line break before an appended block, and remove strips exactly that
+    // one, so a file without a final newline gets its exact bytes back. After a lone CR the break is
+    // CRLF: remove strips a trailing CRLF whole, so that CR must be setup's own, never the user's.
+    const separator = existing === "" ? "" : existing.endsWith("\r") ? "\r\n" : "\n"
+    const updated = withAdopted(`${existing}${separator}${managedBlock(instructionsBody())}`, adopt ? adoptedText : "")
     writeFileSync(path, updated, "utf8")
     console.log(
-      `GLOBAL   ${path}: appended the delivery-principles block${adopt ? " and the global Claude instructions" : ""}`,
+      `GLOBAL   ${path}: appended the global instructions block${adopt ? " and the global Claude instructions" : ""}`,
     )
     return 0
   }
 
   const newline = existing.slice(found.start, found.end).includes("\r\n") ? "\r\n" : "\n"
-  const replacement = managedBlock(principlesBody()).replace(/\n/g, newline)
+  const replacement = managedBlock(instructionsBody()).replace(/\n/g, newline)
   const base = `${existing.slice(0, found.start)}${replacement}${existing.slice(found.end)}`
   // An existing block must not make the opt-in a no-op: a missing or changed Claude copy is
   // appended after the user's content instead of being silently ignored.
   const updated = withAdopted(base, adopt ? adoptedText : "")
   if (updated === existing) {
-    console.log(`GLOBAL   ${path}: delivery-principles block current`)
+    console.log(`GLOBAL   ${path}: global instructions block current`)
     return 0
   }
   if (checkOnly) {
-    console.log(`GLOBAL   ${path}: stale delivery-principles block (run setup)`)
+    console.log(`GLOBAL   ${path}: stale global instructions block (run setup)`)
     return 1
   }
   writeFileSync(path, updated, "utf8")
-  console.log(`GLOBAL   ${path}: updated the delivery-principles block`)
+  console.log(`GLOBAL   ${path}: updated the global instructions block`)
   return 0
 }
 
@@ -391,7 +461,11 @@ function removeGlobalInstructions() {
     console.log(`GLOBAL   ${path}: left untouched (${kind === "symlink" ? "symlink" : "not a regular file"})`)
     return
   }
-  const existing = readFileSync(path, "utf8")
+  const existing = readExactText(path)
+  if (existing === undefined) {
+    console.log(`GLOBAL   ${path}: left untouched (not valid UTF-8; rewriting it would change its bytes)`)
+    return
+  }
   const found = findManagedBlock(existing)
   if (found.state === "absent") {
     console.log(`GLOBAL   ${path}: no managed block`)
@@ -403,7 +477,8 @@ function removeGlobalInstructions() {
   }
   let prefix = existing.slice(0, found.start)
   let suffix = existing.slice(found.end)
-  // Setup inserts exactly one newline before an appended block; strip only that byte.
+  // Setup inserts exactly one line break before an appended block: CRLF after a lone CR, otherwise
+  // LF, which an editor may have turned into CRLF. Strip only that break.
   if (prefix.endsWith("\r\n")) prefix = prefix.slice(0, -2)
   else if (prefix.endsWith("\n")) prefix = prefix.slice(0, -1)
   const claude = readClaudeInstructions()
@@ -416,7 +491,7 @@ function removeGlobalInstructions() {
     return
   }
   writeFileSync(path, updated, "utf8")
-  console.log(`GLOBAL   ${path}: removed the delivery-principles block`)
+  console.log(`GLOBAL   ${path}: removed the global instructions block`)
 }
 
 /** True when an executable with this name resolves on PATH. */
@@ -932,7 +1007,10 @@ function configuredArtifacts(root) {
     const path = ["opencode.jsonc", "opencode.json"].map((name) => join(directory, name)).find(existsSync)
     if (!path) continue
     const errors = []
-    const config = parse(readFileSync(path, "utf8"), errors, { allowTrailingComma: true, disallowComments: false })
+    const config = jsonc().parse(readFileSync(path, "utf8"), errors, {
+      allowTrailingComma: true,
+      disallowComments: false,
+    })
     if (errors.length) throw new Error(`invalid OpenCode configuration: ${path}`)
     for (const plugin of config?.plugins ?? []) {
       if (
@@ -997,7 +1075,7 @@ function governsRebaseFamily(rule) {
  */
 function mergePermissions(text, shipped) {
   const errors = []
-  const parsed = parse(text, errors, { allowTrailingComma: true, disallowComments: false })
+  const parsed = jsonc().parse(text, errors, { allowTrailingComma: true, disallowComments: false })
   if (errors.length > 0) throw new Error(`configuration has ${errors.length} JSONC error(s); fix them before merging`)
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("configuration must be a JSON object")
@@ -1020,11 +1098,11 @@ function mergePermissions(text, shipped) {
   })
   if (missing.length === 0) return { text, state: "present", added: 0, rules: [] }
   const merged = [...missing, ...(existing ?? [])]
-  const edits = modify(text, ["permissions"], merged, {
+  const edits = jsonc().modify(text, ["permissions"], merged, {
     allowTrailingComma: true,
     formattingOptions: { insertSpaces: true, tabSize: 2 },
   })
-  return { text: applyEdits(text, edits), state: "merged", added: missing.length, rules: missing }
+  return { text: jsonc().applyEdits(text, edits), state: "merged", added: missing.length, rules: missing }
 }
 
 /**
@@ -1105,4 +1183,20 @@ function main(argv) {
   }
 }
 
-process.exitCode = main(process.argv.slice(2))
+/**
+ * True when Node runs this file as the program, false when another module imports its exports.
+ *
+ * Both sides resolve through realpath: npm installs the command as a symlink to this file, and a
+ * spelling difference must never turn a real launch into a silent no-op.
+ */
+function isProgramEntry() {
+  const entry = process.argv[1]
+  if (!entry) return false
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+}
+
+if (isProgramEntry()) process.exitCode = main(process.argv.slice(2))

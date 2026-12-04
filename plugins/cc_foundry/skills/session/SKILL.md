@@ -1,14 +1,14 @@
 ---
 name: session
-description: 'Session state that outlives a context reset — `dump` sweeps the live conversation and writes a compact handover doc (goal, decisions + why, lessons, standing instructions, files-touched table, outstanding items, next step), then prints `/clear`; the `session-restore.js` SessionStart hook re-injects it automatically. `park` stashes a diverging idea mid-session without derailing; `sweep` audits the conversation for unlanded work. TRIGGER when: user says "dump the session", "handover before clear", "save state before clearing", "carry this over", "I want to clear but keep the plan", "park this for later", "what did we defer", "anything unfinished before I close". SKIP: surviving auto-compact (that is the skill contract in `.temp/state/skill-contract.md` per `compaction.md`, written by the running skill); reviving a *finished* conversation (Claude Code native `/resume`).'
-argument-hint: dump [name] | recall [name] | list | park <idea> | sweep | drop <item>
+description: 'Session state that outlives a context reset — `dump` sweeps the live conversation and writes a compact handover doc (goal, decisions + why, lessons, standing instructions, files-touched table, outstanding items, next step), then prints `/clear`; the `session-restore.js` SessionStart hook re-injects it automatically. `status`, the default when no mode is given, prints a plain-English readout (purpose, accomplished, discovered, pending, safe to close) and writes no file; `park` stashes a diverging idea mid-session without derailing; `sweep` audits the conversation for unlanded work. TRIGGER when, by mode: `status` (no args) for "what is this session about", "what did we accomplish", "what is still pending", "anything unfinished before I close", "safe to close this session"; `dump` for "dump the session", "handover before clear", "save state before clearing", "carry this over", "I want to clear but keep the plan"; `park` for "park this for later"; `sweep` for "what did we defer", "audit what never landed"; `list` for "what is parked", "show parked items". Run `sweep` only when the user asks to audit or park unlanded ideas. SKIP: surviving auto-compact (that is the skill contract in `.temp/state/skill-contract.md` per `compaction.md`, written by the running skill); reviving a *finished* conversation (Claude Code native `/resume`).'
+argument-hint: '[status] | dump [name] | recall [name] | list | park <idea> | sweep | drop <item>'
 allowed-tools: Read, Write, Edit, Glob, Bash, TaskList, TaskUpdate, AskUserQuestion
 effort: low
 ---
 
 <objective>
 
-Carry the *durable* part of a session across `/clear`, hold open loops until they land. `dump` composes a small handover doc from the live conversation, writes it to `.claude/state/session/<slug>.md`, ends by printing `/clear`. The `session-restore.js` hook (SessionStart, matcher `clear`) injects that doc into the fresh session, so restore is free. Implementation detail — diffs, tool output, exploration transcript, abandoned approaches — dropped on purpose; only the decision that settled an approach survives.
+Carry the *durable* part of a session across `/clear`, hold open loops until they land, answer where the session stands (`status`). `dump` composes a small handover doc from the live conversation, writes it to `.claude/state/session/<slug>.md`, ends by printing `/clear`. The `session-restore.js` hook (SessionStart, matcher `clear`) injects that doc into the fresh session, so restore is free. Implementation detail — diffs, tool output, exploration transcript, abandoned approaches — dropped on purpose; only the decision that settled an approach survives.
 
 Runs **inline, never `context: fork`**. Conversation history *is* the authoritative source for what changed, what was decided, what never landed; a forked run would see none of it.
 
@@ -18,7 +18,8 @@ NOT for: auto-compact survival (`compaction.md` skill contract); reviving a fini
 
 <inputs>
 
-- **$ARGUMENTS**: required. Six modes:
+- **$ARGUMENTS**: optional; empty runs `status`. Seven modes:
+  - `status` — plain-English readout for the user: purpose, accomplished, discovered, still pending, safe to close. Writes no file.
   - `dump [name]` — sweep, compose and write handover doc, set `LATEST` pointer, print `/clear` next step. `name` optional; unnamed dumps derive a slug from branch + UTC timestamp.
   - `recall [name]` — print a stored handover into context, mark it consumed. Named, or `LATEST` when omitted. Manual path for dumps the hook skips.
   - `list` — table of stored handovers (slug, age, consumed) plus open parked items.
@@ -45,14 +46,15 @@ NOT for: auto-compact survival (`compaction.md` skill contract); reviving a fini
 
 <workflow>
 
-**Task hygiene** — task tools may be deferred; load before first use: `ToolSearch(query="select:TaskList,TaskCreate,TaskUpdate,TaskGet", max_results=4)`. Call `TaskList` first and triage each task it returns: `completed` if work clearly done, `deleted` if orphaned, keep `in_progress` only if genuinely continuing. Never spend a turn on bookkeeping alone — every `TaskCreate`/`TaskUpdate` ships in the same response as the next substantive tool call; one exception, `TaskUpdate(completed)` immediately before a long output block (`rules/task-lifecycle.md`).
+**Task hygiene** — task tools may be deferred; load before first use: `ToolSearch(query="select:TaskList,TaskCreate,TaskUpdate,TaskGet", max_results=4)`. Resolve `MODE` (Step 0) first, then call `TaskList`. In `status` and `sweep`, including `park` with an empty payload (it runs sweep), `TaskList` is read-only: never call `TaskUpdate`, because their readout judges those same tasks; report a task that looks done or orphaned as an item with its suggested action (mark completed, delete). Every other mode triages each task `TaskList` returns: `completed` if work clearly done, `deleted` if orphaned, keep `in_progress` only if genuinely continuing. Never spend a turn on bookkeeping alone — every `TaskCreate`/`TaskUpdate` ships in the same response as the next substantive tool call; one exception, `TaskUpdate(completed)` immediately before a long output block (`rules/task-lifecycle.md`). <!-- policy-sibling: plugins/cc_foundry/CLAUDE.src.md (§Session-start hygiene read-only exception), plugins/cc_foundry/skills/session/SKILL.md (Task hygiene) -->
 
 ## Step 0: Validate and dispatch mode
 
 Extract first word of `$ARGUMENTS` as `MODE`.
 
-If `MODE` matches:
+If `MODE` is empty or matches:
 
+- empty, `status` (aliases: `summary`, `recap`) → **Mode: status**
 - `dump` (alias: `save`) → **Mode: dump**
 - `recall` (aliases: `restore`, `load`) → **Mode: recall**
 - `list` → **Mode: list**
@@ -60,13 +62,16 @@ If `MODE` matches:
 - `sweep` → **Mode: sweep**
 - `drop` (alias: `archive`) → **Mode: drop**
 
-**Unsupported flag check** — after extracting mode token, scan the tokens after it for `--<token>` patterns — except in `park` and `drop`, whose whole remainder is free-text payload (an idea or item may itself contain `--`), never flags. Found: invoke `AskUserQuestion` with question text `` ! Unknown flag(s): `--<token>`. Supported modes: dump, recall, list, park, sweep, drop. `` — (a) **Abort** (stop, re-invoke correctly) · (b) **Continue ignoring** (skip unknown flags, proceed with recognized mode).
+**Unsupported flag check** — after extracting mode token, scan the tokens after it for `--<token>` patterns — except in `park` and `drop`, whose whole remainder is free-text payload (an idea or item may itself contain `--`), never flags. Found: invoke `AskUserQuestion` with question text `` ! Unknown flag(s): `--<token>`. Supported modes: status, dump, recall, list, park, sweep, drop. `` — (a) **Abort** (stop, re-invoke correctly) · (b) **Continue ignoring** (skip unknown flags, proceed with recognized mode).
 
-Otherwise (empty, unrecognized, misspelled): use `AskUserQuestion`:
+Otherwise (unrecognized, misspelled): rank the seven modes, aliases counting as spellings of their mode, by spelling closeness to `MODE`: shared leading letters first, then fewest letters added, dropped, swapped or changed (`lst` → `list`, `recll` → `recall`, `sttus` → `status`, `prak` → `park`). Invoke `AskUserQuestion` with the question "Which session mode did you want?" and exactly four options:
 
-> "Which session mode did you want?"
->
-> Options: (a) `dump [name]` — write the handover doc now, (b) `park <idea>` — stash one open loop without derailing, (c) `sweep` — audit the conversation for unlanded work, (d) `list` — stored handovers and open items
+- (a) the second-closest mode
+- (b) the closest mode — recommended; `status` when no mode is close
+- (c) the third-closest mode
+- (d) **Abort** — stop and re-invoke correctly
+
+Each mode option's label is the mode name and its description is that mode's one-line effect from the inputs list. The chosen mode takes the rest of `$ARGUMENTS` as its argument.
 
 ## Step 1 / Mode: dump
 
@@ -277,7 +282,7 @@ Read the **conversation**, not the filesystem. Nothing to run — history alread
 | Unfinished task | `TaskList` entry still `pending` / `in_progress` |
 | Stated-but-unlanded | a change discussed and agreed, with no Edit/Write backing it in this session |
 
-Call `TaskList` for fourth row. Detection stays **behavioural** — a new top-level request without an answer to prior question — never semantic-similarity scoring.
+Call `TaskList` read-only for the fourth row, never `TaskUpdate`; a task that looks done or orphaned stays a row, with its suggested action. Detection stays **behavioural** — a new top-level request without an answer to prior question — never semantic-similarity scoring.
 
 Build the Unlanded table and Write it to `.temp/session/unlanded.md` first:
 
@@ -320,6 +325,129 @@ jq -n --arg ts "$TS" --arg item "$ITEM" '{"ts":$ts,"item":$item,"action":"droppe
 Print `Dropped: [slug]` plus remaining open count. Terminal only.
 
 End with a `## Confidence` block per `quality-gates.md` — score on: match unambiguous, only the matched bullet removed, audit line appended.
+
+## Step 7 / Mode: status
+
+Answer the user's "where are we?" in one readout. Terminal only: no file Write, no `TaskUpdate`, no `AskUserQuestion`, no parking, no `/clear`.
+
+### Substep 7a: Gather evidence
+
+Conversation gives purpose, work done and findings. Disk gives what is still open — one call:
+
+```bash
+LIMIT=40
+TOP=$(git rev-parse --show-toplevel 2>/dev/null) || TOP=$PWD
+REMOTES=$(git remote 2>/dev/null) || REMOTES=unknown
+for SECTION in "uncommitted files, this checkout" "stash entries, whole repository" "local branches with commits on no remote: branch | commits" "active plans"; do
+    # case exits with its read's status: a failed read prints unknown, never 0
+    case $SECTION in
+        uncommitted*) OUT=$(git --no-optional-locks status --porcelain --untracked-files=all 2>/dev/null) ;;
+        stash*) OUT=$(git stash list 2>/dev/null) ;;
+        local*) [ -n "$REMOTES" ] || { echo "--- $SECTION: none pending, no remote configured ---"; continue; }
+            REFS=$(git for-each-ref --format='%(refname)' refs/heads 2>/dev/null) && OUT=$(printf '%s\n' "$REFS" | while IFS= read -r REF; do [ -n "$REF" ] || continue; N=$(git rev-list --count "$REF" --not --remotes 2>/dev/null) || N=unknown; [ "$N" = 0 ] || echo "${REF#refs/heads/} | $N"; done) ;;
+        # .plans absent counts as 0 only once a listing of it succeeds; an unlistable .plans is unknown
+        active*) OUT=; if [ -e "$TOP/.plans" ]; then HAS_ACTIVE=$(find "$TOP/.plans" -mindepth 1 -maxdepth 1 -name active 2>/dev/null) && { [ -z "$HAS_ACTIVE" ] || OUT=$(find "$TOP/.plans/active" -maxdepth 1 -type f 2>/dev/null); }; fi ;;
+    esac || { echo "--- $SECTION: unknown, read failed ---"; continue; }
+    COUNT=$(printf '%s' "$OUT" | grep -c ''); echo "--- $SECTION: $COUNT ---"
+    printf '%s\n' "$OUT" | head -n "$LIMIT" | grep .
+    [ "$COUNT" -le "$LIMIT" ] || echo "... $((COUNT - LIMIT)) more not shown"
+done
+detached_ahead() {
+    local ADMIN LOG_DIR LOG POSITIONS=
+    ADMIN=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+    LOG_DIR="$ADMIN/logs"
+    LOG="$LOG_DIR/HEAD"
+    if [ -e "$LOG" ]; then
+        [ -f "$LOG" ] || return 1
+        # An expired reflog can start with one of the tree's own commits.
+        POSITIONS=$(awk '/^[0-9a-f]+ [0-9a-f]+ / && (length($1) == 40 || length($1) == 64) && (length($2) == 40 || length($2) == 64) { if (!found++ && $1 ~ /^0+$/) print "^" $2; if (!seen[$2]++) print $2 }' \
+            "$LOG" 2>/dev/null) || return 1
+    elif [ ! -x "$ADMIN" ] || { [ -e "$LOG_DIR" ] && { [ ! -d "$LOG_DIR" ] || [ ! -x "$LOG_DIR" ]; }; }; then
+        return 1
+    fi
+    # Stdin avoids the command-line size limit on long reflogs.
+    { printf '%s\n' HEAD; [ -z "$POSITIONS" ] || printf '%s\n' "$POSITIONS"; } |
+        git -C "$1" rev-list --count --stdin --not --branches --remotes --tags 2>/dev/null
+}
+if WTS=$(git worktree list --porcelain 2>/dev/null); then
+    WT_COUNT=$(printf '%s\n' "$WTS" | grep -c '^worktree ')
+    # read every tree; cap only the printed rows, so a tree past the cap is still counted
+    # if, not case: bash 3.2 cannot parse case inside $( ), and (pattern) form trips the blueprint danger filter
+    ROWS=$(printf '%s\n' "$WTS" | sed -n 's/^worktree //p' | while IFS= read -r WT; do
+        if CHANGES=$(git --no-optional-locks -C "$WT" status --porcelain --untracked-files=all 2>/dev/null); then DIRTY=$(printf '%s' "$CHANGES" | grep -c ''); else DIRTY=unknown; fi
+        BRANCH=$(git -C "$WT" symbolic-ref -q --short HEAD 2>/dev/null); RC=$?
+        if [ "$RC" = 1 ]; then BRANCH="detached HEAD"; AHEAD=$(detached_ahead "$WT") || AHEAD=unknown
+        elif [ "$RC" != 0 ]; then BRANCH=unknown; AHEAD=unknown
+        elif [ -z "$REMOTES" ]; then AHEAD=-
+        else AHEAD=$(git -C "$WT" rev-list --count HEAD --not --remotes 2>/dev/null) || AHEAD=unknown; fi
+        [ "$DIRTY" = 0 ] && [ "$RC" -le 1 ] && { [ "$AHEAD" = 0 ] || [ "$AHEAD" = - ]; } && continue
+        echo "$WT | $BRANCH | $DIRTY | $AHEAD"
+    done)
+    NOT_CLEAN=$(printf '%s' "$ROWS" | grep -c '')
+    echo "--- worktrees: $WT_COUNT, $((WT_COUNT - NOT_CLEAN)) clean and not listed; path | branch | uncommitted files | commits on no remote ---"
+    printf '%s\n' "$ROWS" | head -n "$LIMIT" | grep .
+    [ "$NOT_CLEAN" -le "$LIMIT" ] || echo "... $((NOT_CLEAN - LIMIT)) more not clean, not shown: state unknown"
+else echo "--- worktrees: unknown, git worktree list failed ---"; fi  # timeout: 30000
+```
+
+> Every `git status` passes `--no-optional-locks`: another session may own a listed tree; reading it must not take its index lock. It also passes `--porcelain --untracked-files=all`, so display settings such as `status.showUntrackedFiles` or `status.branch` can neither hide a file nor add a line. A failed read prints `unknown`, never `0` or an empty list. A branch counts commits on no remote. A detached tree counts commits reachable from HEAD or its own HEAD reflog, excluding branches, remotes, tags, and the creation commit and its history. The first valid reflog entry identifies the creation commit only if its old ID is all zeros. A missing reflog counts from HEAD alone. With no remote configured, branch commits are not pending: the branch list says so and a worktree row shows `-`. Every worktree is read, but only one with uncommitted files, commits or an unknown is listed; a tree missing from the list is clean, unless a `... N more not clean, not shown` line follows. Each list prints its total and at most 40 lines; `... N more not shown` marks the rest.
+
+Same turn: call `TaskList`; Read `.claude/state/session/PARKED.md` (skip silently if absent).
+
+Pending items: run **Step 5 / Mode: sweep** detection only — collect its rows; skip its `unlanded.md` Write, its `AskUserQuestion` and any parking. Add:
+
+- background shells, agents, monitors or scheduled wake-ups this session started with no completion seen — never poll them;
+- this session's uncommitted files, stash entries and commits on no remote (any local branch, checked out or not, and any detached HEAD), in the current checkout and in every worktree it created or worked in; count other dirty or unpushed worktrees and branches in one line;
+- active plans and parked items this session touched or raised; count the rest in one line.
+
+Shared tree: attribute every change by conversation evidence. Changes this session did not make are never its pending work — one line with their count, "not from this session". Owner unprovable → say unknown.
+
+### Substep 7b: Decide the close verdict
+
+First match wins:
+
+| Verdict | When |
+| -- | -- |
+| **No** | Closing would lose or interrupt something: background work still running or its result unread; a question or approval waiting on an answer; a decision or finding that pending work needs and no file holds. |
+| **Yes, with loose ends** | Nothing lost, but work is unfinished and safe on disk: uncommitted edits, unpushed commits, open plan or task with its detail written down. |
+| **Yes** | Nothing pending from this session, nothing running, its changes committed. |
+
+- Unknown tree, stash, branch or push state in a checkout this session touched never yields plain **Yes**.
+- Changes of unknown owner in a checkout this session touched never yield plain **Yes**.
+- Earlier history compacted away in this session never yields plain **Yes**; the reason names what the summary could not confirm, such as background work started or questions asked before it.
+- A `... N more not clean, not shown` worktree line makes the state of every unlisted tree unknown: a tree this session worked in may be among them.
+- An unknown picks one row: an unknown in a tree or stash holding this session's work → **No**, with checking it by hand as the action; any other unknown, with nothing else pending → **Yes, with loose ends**, naming each unknown.
+- No remote configured: commits on a local branch are not pending, so a committed local-only repository can reach plain **Yes**.
+- Detached commits flagged by the worktree readout that no branch, remote or tag reaches are loose ends. Worktree sweeps keep the tree. Name putting the commits on a new branch as the next action. Removing the tree by hand can orphan them.
+- `TaskList` entries die with the session: an open task recorded nowhere else counts as the third **No** case.
+- For **No**, name the action for each cause that makes closing safe (wait for a result, answer a question, `/foundry:session dump`).
+
+### Substep 7c: Print the readout
+
+Plain English for a reader who did not follow the session, even when a terse output style is active: whole sentences, no unexplained shorthand, labels or internal IDs. The closing `## Confidence` block keeps its `quality-gates.md` format; this plain-English rule does not apply to it. All headings, in this order; an empty one says `Nothing.`
+
+```markdown
+## Session status
+
+### Purpose
+[main theme in one or two sentences; side threads as bullets]
+
+### Accomplished
+- [what changed or got done] — [verified by what, or "not verified"]
+
+### Discovered
+- [finding and why it matters]
+
+### Still pending
+- [open item] — next: [action]; [who it waits on, when not this session]
+
+### Safe to close?
+**[No / Yes, with loose ends / Yes]** — [reason]. [what survives on disk, what does not]
+```
+
+Group related work into one bullet; never drop a pending item to shorten. Earlier history compacted away → say the readout rests on the summary for that part.
+
+End with a `## Confidence` block per `quality-gates.md` — score on: every accomplished row backed by a conversation turn or disk evidence, unverified work labelled, `TaskList` and git consulted, verdict follows the table.
 
 </workflow>
 

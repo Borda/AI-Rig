@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.37.0
+
+- Worktree cleanup now covers `.worktrees/` as well as `.claude/worktrees/`; under `.worktrees/` it removes only trees a skill marked as its own, and a `.worktrees` that resolves outside the repository is skipped. It keeps trees holding uncommitted or new files, ignored files other than rebuildable caches, nested worktrees or commits on no branch, remote or tag.
+
 ## 0.36.0
 
 - The shared adversarial-loop ledger uses schema 3 for new loops and requires nonblank `found:`, `evidence:` and `why:` entries for findings, treating Unicode whitespace and U+FEFF as blank. A continuation can omit these entries only when the latest occurrence matches the finding's tier, structural flag, disposition and evidence, so closing or reopening a finding requires all three. Every prior-ledger link must match its own continuation origin and the digest of the validated contents. Validation rejects cyclic or overlong chains, symlinks in linked paths, non-regular or oversized linked files, and Windows drive or stream syntax. Schema 1 and 2 ledgers remain readable, and existing schema 2 loops with entry-free history can still append. Appends that would exceed the 64 MiB round-log limit are rejected.

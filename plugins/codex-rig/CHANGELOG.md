@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.56.0
+
+- `release` may start its required gates, on a clean detached snapshot of the pinned head, and scope-only specialist passes while it checks readiness and writes the communication, so long checks no longer wait for the drafts. The verdict still waits for every result (unmeasured).
+- Global instructions place worktrees created by name under the primary checkout's `.worktrees/` (the current toplevel for a submodule or separate git dir), and removal lists ignored and untracked files first, even when Git is set to hide untracked ones, keeps wanted ones, never forces over uncommitted work and asks before removing another owner's tree. Test-target selection no longer picks test copies inside `.worktrees` or `.claude/worktrees`, untrusted PR review snapshots included, while project tests elsewhere under `.claude` are still selected.
+- Code Remediate reports missing delivery evidence before asking to publish from an explicit worktree. The finalizer confirms when it has written the validation receipt required for the push. When only the PR base advances, an active publication request continues through integration, conflict resolution and verification before seeking approval for the new commit. When incomplete verification alone blocks an ordinary commit, Code Remediate offers a local snapshot and retains the failed checks in the result.
+- Gate environment provisioning reads the index settings that `uv` 0.13.13 reports under `index_options`, as well as the earlier `index_locations`. Under that release it had refused every install as `uv effective configuration undetermined`, default-index installs included; any other report shape is still refused.
+- Python testing details: new and renamed test names drop articles and similar words (`a`, `an`, `the`, `this`, `that`, `these`, `those`, `which`, `its`) while keeping words that change meaning such as `not`, `only` or `without`. Existing tests are not renamed.
+- Python testing details and the QA specialist role place mocks by kind: one fully written when the test is defined goes on a decorator, and one that needs a fixture, a parametrized or test-built value, or covers only part of a test is patched inside the test body. `monkeypatch` stays the tool for environment variables and the working directory. New and changed tests only.
+
 ## 0.55.0
 
 - Code Review continues through eligible parent inspection when reviewer recovery is exhausted. Static PR fallback verifies the original detached checkout and retains the complete collector evidence before promotion. The Stop hook resumes the first unfinished step and carries confirmed findings and failed checks into validated delivery, including hosted CI failures. Review status validation now reports stable errors for malformed axes and requires evidence for named readiness or coverage failures even when the review is unassessed.
