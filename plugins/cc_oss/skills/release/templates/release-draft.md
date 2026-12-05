@@ -19,13 +19,13 @@
 
 ## ✨ Spotlights / highlights
 
-> Present the top three to five features or fixes, each with a short code example.
+> Present the top three to five features or fixes. Each gets the form that fits: a short code example that demos a new capability or illustrates a change (before/after for a changed behaviour), or, when the API holds and a measured performance gain is significant, a compact before/after table with its conditions instead of code. Never invent figures.
 
 [Release highlights]
 
 ## 🔄 Migration guide
 
-> A breaking change worked before and now fails or behaves differently, without prior warning or a deprecation shim. Classify an API removed after a prior release deprecated it with a warning and forwarding as ❌ Removed, not ⚠️ Breaking Changes. Every Breaking, Deprecated or Removed symbol carries one before/after snippet, its affected call sites listed under it, in the shape defined in `SKILL.md` “Draft migration guide” (Snippet shape). If none, say “No breaking changes, deprecations or removals in this release.”
+> Split the guide under `### ⚠️ Breaking changes` (worked before, now fails or behaves differently, without prior warning or a deprecation shim), `### 📅 Scheduled changes` (removals or changes of something an earlier release deprecated with a warning: a clarification and final reminder, calm wording) and `### 🗑️ New deprecations`, omitting empty ones. Classify an API removed after a prior release deprecated it with a warning and forwarding as ❌ Removed and list it under Scheduled changes, not Breaking changes. Every Breaking, Scheduled or Deprecated symbol carries one before/after snippet, its affected call sites listed under it, in the shape defined in `SKILL.md` “Draft migration guide” (Snippet shape). If none, say “No breaking changes, deprecations or removals in this release.”
 
 [Migration guidance]
 

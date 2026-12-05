@@ -163,9 +163,20 @@ Return ONLY: {\"status\":\"done\",\"changed\":[\"<every path you created or modi
 **Transplant — after the last E4 envelope, before E5; one cluster at a time, selection order.** Per `done` cluster, take `<wt>` and `<branch>` from its agent result:
 
 1. `git -C <wt> rev-parse HEAD` must print `<BASE_SHA>`; otherwise stale base → keep `<wt>`, surface `⚠ <cluster-id> stale base — not transplanted`, next cluster.
+
 2. `git -C <wt> add -- <changed paths from envelope>`, then `git -C <wt> diff --cached --binary <BASE_SHA> > "$RUN_DIR/extract-<cluster-id>.patch"`.
+
 3. `git apply "$RUN_DIR/extract-<cluster-id>.patch"` in the main tree. Fails (sibling cluster or uncommitted edit touched the same lines) → change nothing more, keep `<wt>`, surface `⚠ <cluster-id> not transplanted — merge by hand from <wt>`.
-4. Applied → assert `<wt>` lies under `<main-tree root>/.claude/worktrees/`, then `git worktree remove --force <wt>` and `git branch -D <branch>`. Assertion or removal fails → change nothing, list `<wt>` as leftover (`git worktree remove`, then `git worktree prune`). Never remove a path outside `.claude/worktrees/`.
+
+4. Applied → remove `<wt>` only when it holds nothing but that saved patch. All must hold:
+
+   - `<wt>` lies under `<main-tree root>/.claude/worktrees/` and `git -C <wt> rev-parse HEAD` still prints `<BASE_SHA>`
+   - `git -C <wt> diff --quiet` exits 0, so no edit is left unstaged
+   - `git -C <wt> status --porcelain --ignored --untracked-files=normal` lists only staged rows and ignored rebuildable caches (such as `__pycache__/` or `.pytest_cache/`)
+   - `git -C <wt> ls-files -v` prints only `H` rows, so no `assume-unchanged` or `skip-worktree` edit hides
+   - `git -C <wt> diff --cached --binary <BASE_SHA>` equals `$RUN_DIR/extract-<cluster-id>.patch`
+
+   All hold → `git worktree remove --force <wt>` and `git branch -D <branch>`. Any check or the removal fails → keep `<wt>` and `<branch>`, list both with the reason as a kept extraction worktree. Never remove a path outside `.claude/worktrees/`; never `git worktree prune`.
 
 E5 then sees every transplanted change in the main tree; an untransplanted cluster's files are absent from the E5 list.
 
@@ -213,6 +224,7 @@ Extraction complete — <date>
     <script-path>: <purpose> (<N> call sites updated)
   Compressed: N PROSE candidates; scripts deleted: N / retained: N
   Source files updated: N
+  Kept extraction worktrees: <path, branch and reason for each; none when all were removed>
   Tokens: <before> → <after> (Δ −N, −N%)   blocks >25 lines: <before> → <after>
   Re-audit: clean / N issues (see $RUN_DIR/)
   Convergence: W_0 → W_1 → W_2 (<verdict>)

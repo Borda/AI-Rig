@@ -567,7 +567,8 @@ def write_skill_files(skill: str, arguments: str, tmp_dir: Path | None = None) -
       downstream Bash() blocks that read shared paths like ``dev-team-mode-<CSID>``.
 
     Also writes the flag-stripped arguments to ``dev-<skill>-clean-args-<CSID>`` and every
-    ``_DERIVED_SENTINELS`` value registered for the skill.
+    ``_DERIVED_SENTINELS`` value registered for the skill. Worktree-capable callers receive a
+    session-scoped goal slug, empty if isolation is disabled or no goal is available.
 
     Args:
         skill: registered skill name (key of ``SKILL_SPECS``).
@@ -617,6 +618,22 @@ def write_skill_files(skill: str, arguments: str, tmp_dir: Path | None = None) -
             _write_sentinel(target_dir / f"{legacy}-{_csid()}", value)
     # Write CLEAN_ARGS (flags stripped) to a per-skill file so callers avoid eval
     _write_sentinel(target_dir / f"dev-{skill}-clean-args-{_csid()}", _clean)
+    if "WORKTREE_ENABLED" in values:
+        slug = ""
+        if values["WORKTREE_ENABLED"] == "true":
+            # Flag-only targets still identify a goal. Review without a target inspects committed HEAD.
+            goal = (
+                _clean
+                or values.get("ISSUE_REF")
+                or values.get("DIAG_FILE")
+                or values.get("CI_RUN_ID")
+                or values.get("PLAN_FILE")
+            )
+            if not goal and skill == "review":
+                goal = "HEAD"
+            if goal:
+                slug = re.sub(r"[^a-z0-9]+", "-", goal.lower()).strip("-")[:48].rstrip("-") or "goal"
+        _write_sentinel(target_dir / f"dev-{skill}-worktree-slug-{_csid()}", slug)
     for key, derive in _DERIVED_SENTINELS.get(skill, {}).items():
         _write_sentinel(target_dir / f"dev-{skill}-{key}-{_csid()}", derive(_clean))
     return values

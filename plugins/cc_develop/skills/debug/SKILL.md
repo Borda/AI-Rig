@@ -105,6 +105,8 @@ python -I "$PLUGIN_ROOT/bin/dev_parse_args.py" \
 
 > loads: worktree-isolation.md
 
+The flag parser writes the goal slug to `dev-debug-worktree-slug-${CSID}` for §Enter.
+
 When `--worktree` set, run the investigation in an isolated git worktree so reproduction attempts (repro scripts, temp edits) can never mutate the main sources — **before** codemap detection or Step 1.
 
 ```bash

@@ -36,7 +36,7 @@ def _envelopes(tmp_path: Path, **overrides: object) -> tuple[str, str]:
 
 def _main(envelope_a: str, envelope_b: str, *flags: str) -> int:
     """Run the script on two envelope strings."""
-    return pre.main(["--envelope-a", envelope_a, "--envelope-b", envelope_b, *flags])
+    return pre.main(["--gather-file", "gather.md", "--envelope-a", envelope_a, "--envelope-b", envelope_b, *flags])
 
 
 class TestEnvelopeParsing:
@@ -85,6 +85,25 @@ class TestMain:
             "2 unsourced" in out,
             "7 contributors extracted" in out,
         ) == (True, True, True, True, True)
+
+    @pytest.mark.parametrize(
+        ("name", "selected"),
+        [pytest.param("changelog-audit", 0, id="audit"), pytest.param("contributors", 1, id="contributors")],
+    )
+    def test_rejects_envelope_from_previous_invocation(self, tmp_sentinels: Path, name: str, selected: int) -> None:
+        """An existing report with the right basename in an earlier run cannot publish either handoff."""
+        old_run = tmp_sentinels / "old-run"
+        old_run.mkdir()
+        (old_run / f"{name}.md").write_text("old report", encoding="utf-8")
+        envelopes = list(_envelopes(tmp_sentinels))
+        envelopes[selected] = json.dumps({"status": "done", "file": f"old-run/{name}.md"})
+
+        with pytest.raises(SystemExit) as excinfo:
+            _main(*envelopes)
+
+        assert excinfo.value.code == 1
+        assert not (tmp_sentinels / "release-changelog-audit-shared").exists()
+        assert not (tmp_sentinels / "release-contributors-shared").exists()
 
     def test_persists_optional_changelog_file(self, tmp_sentinels: Path) -> None:
         """``changelog_file`` is persisted when the agent returned one.

@@ -250,6 +250,7 @@ def test_worktree_entry_precedes_codemap_preparation(tmp_path: Path) -> None:
 git() {
   case "$*" in
     'rev-parse --show-toplevel') echo "$TMPDIR" ;;
+    'rev-parse --path-format=absolute --git-'*) echo "$TMPDIR/.git" ;;
     'rev-parse HEAD') [ ! -f reviewed-head ] || { echo "$HEAD_SHA"; return 0; }; echo base ;;
     'status --porcelain') return 0 ;;
     'worktree add --detach '*) touch "$4/reviewed-head" ;;

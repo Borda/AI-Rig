@@ -768,7 +768,7 @@ Default `[blocking]` tag per finding category — judgment still required, not a
 - `--worktree`: opt-in. Run the review in an isolated git worktree (base: HEAD) so no dimension agent can mutate main sources.
   - The report is written to the **main tree**; you review and merge. PR-review mode only (not `--reply`/direct-report).
   - It never asks about other worktrees up front.
-  - Only if creating its own worktree still fails after one retry does it report leaked worktrees it could reclaim (clean, 14 days or older, `agent-*`/`oss-*`, including ones git no longer has registered) and ask before deleting any.
+  - Only if creating its own worktree still fails after one retry does it report leaked worktrees it could reclaim (clean, 14 days or older, `agent-*`/`oss-*`/`dev-*`, including ones git no longer has registered) and ask before deleting any.
   - Trees with uncommitted work are kept at any age.
 
 ### Resolve `--worktree` (full wording)

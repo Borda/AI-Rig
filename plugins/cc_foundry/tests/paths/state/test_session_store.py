@@ -1,0 +1,236 @@
+"""Exercise the shipped store with an isolated home and checkout."""
+
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from _hook_env import _symlinks_supported
+from project_state_dir import project_state_dir
+
+SCRIPT = Path(__file__).resolve().parents[3] / "bin" / "session_store.py"
+SYMLINKS = pytest.mark.skipif(not _symlinks_supported(), reason="requires permission to create symlinks")
+
+
+@pytest.fixture
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Set up project-local staging and a separate Claude config home."""
+    root = tmp_path.resolve()
+    project = root / "checkout"
+    (project / ".temp" / "state").mkdir(parents=True)
+    (project / ".git").write_bytes(b"not a gitdir: \xff")
+    monkeypatch.setenv("HOME", str(root))
+    monkeypatch.setenv("USERPROFILE", str(root))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(root / "config"))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
+    return project
+
+
+def _run(project: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    """Invoke the script with the same isolated interpreter option as the skills."""
+    return subprocess.run([sys.executable, "-I", str(SCRIPT), *args], cwd=project, capture_output=True, timeout=30)
+
+
+def test_path_and_missing_reads_leave_home_unchanged(checkout: Path) -> None:
+    """Resolve the same path as the hooks without creating it or using legacy state."""
+    legacy = checkout / ".claude" / "state" / "session"
+    legacy.mkdir(parents=True)
+    (legacy / "LATEST").write_bytes(b"legacy")
+    path = _run(checkout, "path")
+    assert path.returncode == 0, path.stderr
+    assert Path(path.stdout.decode().strip()) == project_state_dir(checkout)
+    missing = _run(checkout, "get", "session/LATEST")
+    assert (missing.returncode, missing.stdout, missing.stderr) == (1, b"", b"")
+    listing = _run(checkout, "list", "session/")
+    assert (listing.returncode, listing.stdout, listing.stderr) == (0, b"", b"")
+    assert not project_state_dir(checkout).exists()
+    assert (legacy / "LATEST").read_bytes() == b"legacy"
+
+
+def test_put_get_list_remove(checkout: Path) -> None:
+    """Keep exact bytes, scope listings, and remove only the chosen handover."""
+    staged = checkout / ".temp" / "state" / "handover"
+    content = b"---\r\nslug: demo\r\n---\r\n\xff"
+    staged.write_bytes(content)
+    put = _run(checkout, "put", "session/demo.md", "--from", str(staged.relative_to(checkout)))
+    assert put.returncode == 0, put.stderr
+    assert not staged.exists()
+    store = project_state_dir(checkout)
+    (store / "session" / "nested").mkdir()
+    (store / "session" / "nested" / "ignore.md").touch()
+    (store / "session" / "untargeted.txt").touch()
+    (store / "session" / "LATEST").write_bytes(b"pending")
+    (store / "session-context.md").touch()
+    (store / "develop-review-state.md").touch()
+    assert _run(checkout, "get", "session/demo.md").stdout == content
+    assert _run(checkout, "list", "session/").stdout == b"session/LATEST\nsession/demo.md\n"
+    assert _run(checkout, "list", "session/d").stdout == b"session/demo.md\n"
+    assert _run(checkout, "list", "").stdout == b"develop-review-state.md\n"
+    assert _run(checkout, "remove", "session/LATEST").returncode != 0
+    assert _run(checkout, "remove", "session/demo.md").returncode == 0
+    assert _run(checkout, "remove", "develop-review-state.md").returncode == 0
+    assert not (store / "session" / "demo.md").exists()
+    assert not (store / "develop-review-state.md").exists()
+    assert (store / "session" / "LATEST").read_bytes() == b"pending"
+
+
+def test_append_consumes_stage_and_terminates_each_record(checkout: Path) -> None:
+    """Append one LF-terminated record without replacing the existing log."""
+    staged = checkout / ".temp" / "state" / "drop"
+    staged.write_bytes(b'{"item":"first"}')
+    first = _run(checkout, "append", "session/dropped.jsonl", "--from", str(staged))
+    assert first.returncode == 0, first.stderr
+    assert not staged.exists()
+    staged.write_bytes(b'{"item":"second"}\r\n')
+    second = _run(checkout, "append", "session/dropped.jsonl", "--from", str(staged))
+    assert second.returncode == 0, second.stderr
+    assert not staged.exists()
+    log = project_state_dir(checkout) / "session" / "dropped.jsonl"
+    assert log.read_bytes() == b'{"item":"first"}\n{"item":"second"}\n'
+
+
+def test_put_resolves_relative_stage_from_checkout(checkout: Path) -> None:
+    """The skill's project-relative staged path keeps working from a subdirectory."""
+    nested = checkout / "nested"
+    nested.mkdir()
+    staged = checkout / ".temp" / "state" / "handover"
+    staged.write_bytes(b"staged")
+    result = _run(nested, "put", "session/demo.md", "--from", ".temp/state/handover")
+    assert result.returncode == 0, result.stderr
+    assert (project_state_dir(checkout) / "session" / "demo.md").read_bytes() == b"staged"
+
+
+def test_remove_refuses_parked_case_alias(checkout: Path) -> None:
+    """The handover removal path cannot remove the reserved parked-items file."""
+    parked = project_state_dir(checkout) / "session" / "PARKED.md"
+    parked.parent.mkdir(parents=True)
+    parked.write_bytes(b"open item")
+    assert _run(checkout, "remove", "session/parked.md").returncode != 0
+    assert parked.read_bytes() == b"open item"
+
+
+@pytest.mark.parametrize("data", [pytest.param(b"", id="empty"), pytest.param(b"one\ntwo\n", id="multiple-lines")])
+def test_append_refuses_stage_without_one_record(checkout: Path, data: bytes) -> None:
+    """Reject an empty or multi-line stage before opening the destination."""
+    staged = checkout / ".temp" / "state" / "drop"
+    staged.write_bytes(data)
+    assert _run(checkout, "append", "session/dropped.jsonl", "--from", str(staged)).returncode != 0
+    assert staged.read_bytes() == data
+    assert not project_state_dir(checkout).exists()
+
+
+@pytest.mark.parametrize(
+    "name", ["../escape", "session/../escape", "session/A.md", "session/a.md:stream", "session/a/b.md"]
+)
+def test_put_refuses_names_outside_allowlist(checkout: Path, name: str) -> None:
+    """Reject noncanonical or unrecognized names before consuming the stage."""
+    staged = checkout / ".temp" / "state" / "handover"
+    staged.write_bytes(b"saved")
+    result = _run(checkout, "put", name, "--from", str(staged))
+    assert result.returncode != 0
+    assert staged.read_bytes() == b"saved"
+    assert not project_state_dir(checkout).exists()
+
+
+def test_put_refuses_outside_stage_and_directory_destination(checkout: Path) -> None:
+    """Keep an out-of-scope source and refuse a directory in place of a state file."""
+    outside = checkout / "original"
+    outside.write_bytes(b"original")
+    assert _run(checkout, "put", "session/demo.md", "--from", str(outside)).returncode != 0
+    assert outside.read_bytes() == b"original"
+    assert not project_state_dir(checkout).exists()
+    destination = project_state_dir(checkout) / "session" / "demo.md"
+    destination.mkdir(parents=True)
+    staged = checkout / ".temp" / "state" / "handover"
+    staged.write_bytes(b"staged")
+    assert _run(checkout, "put", "session/demo.md", "--from", str(staged)).returncode != 0
+    assert destination.is_dir()
+    assert staged.read_bytes() == b"staged"
+
+
+def test_put_refuses_config_under_checkout_state(checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A config home inside the checkout's legacy state folder is refused, exactly as the hooks refuse it."""
+    config = checkout / ".claude" / "state" / "alternate-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    staged = checkout / ".temp" / "state" / "handover"
+    staged.write_bytes(b"staged")
+    assert _run(checkout, "put", "session/demo.md", "--from", str(staged)).returncode != 0
+    assert staged.read_bytes() == b"staged"
+    assert not config.exists()
+
+
+@pytest.mark.parametrize("home", ["config-in-checkout", "checkout-claude"])
+def test_store_accepts_the_config_homes_the_hooks_accept(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch, home: str
+) -> None:
+    """A config home beside or equal to the checkout's own .claude folder holds the store like any other."""
+    config = checkout / "alternate-config" if home == "config-in-checkout" else checkout / ".claude"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    staged = checkout / ".temp" / "state" / "handover"
+    staged.write_bytes(b"staged")
+    assert _run(checkout, "put", "session/demo.md", "--from", str(staged)).returncode == 0
+    assert _run(checkout, "get", "session/demo.md").stdout == b"staged"
+    assert not staged.exists()
+
+
+@SYMLINKS
+def test_store_accepts_a_symlinked_config_home(checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Links above the store are the user's own layout; only links below the config home are refused."""
+    real = checkout.parent / "real-config"
+    real.mkdir()
+    link = checkout.parent / "linked-config"
+    link.symlink_to(real, target_is_directory=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(link))
+    staged = checkout / ".temp" / "state" / "handover"
+    staged.write_bytes(b"staged")
+    assert _run(checkout, "put", "session/demo.md", "--from", str(staged)).returncode == 0
+    assert _run(checkout, "list", "session/").stdout == b"session/demo.md\n"
+
+
+def _link_surface(checkout: Path, surface: str) -> tuple[Path, Path]:
+    """Build a linked state or staging component alongside an external target."""
+    state = project_state_dir(checkout) / "session"
+    stage = checkout / ".temp" / "state"
+    outside = checkout.parent / "outside"
+    outside.mkdir()
+    (outside / "demo.md").write_bytes(b"outside")
+    (stage / "handover").write_bytes(b"original stage")
+    state.parent.mkdir(parents=True)
+    if surface == "state-directory":
+        state.symlink_to(outside, target_is_directory=True)
+    elif surface == "state-file":
+        state.mkdir()
+        (state / "demo.md").symlink_to(outside / "demo.md")
+    elif surface == "stage-directory":
+        stage.rename(stage.with_name("stage-backup"))
+        stage.symlink_to(outside, target_is_directory=True)
+        (outside / "handover").write_bytes(b"external stage")
+    else:
+        (stage / "handover").unlink()
+        (stage / "handover").symlink_to(outside / "demo.md")
+    return stage / "handover", outside / "demo.md"
+
+
+@SYMLINKS
+@pytest.mark.parametrize("surface", ["state-directory", "state-file", "stage-directory", "stage-file"])
+def test_put_refuses_linked_source_or_destination(checkout: Path, surface: str) -> None:
+    """A linked source or state component cannot redirect a write or consume its input."""
+    staged, target = _link_surface(checkout, surface)
+    before = staged.read_bytes()
+    assert _run(checkout, "put", "session/demo.md", "--from", str(staged)).returncode != 0
+    assert staged.read_bytes() == before
+    assert target.read_bytes() == b"outside"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not expose POSIX permission bits")
+def test_put_creates_private_state(checkout: Path) -> None:
+    """Use owner-only POSIX access bits when creating state."""
+    staged = checkout / ".temp" / "state" / "handover"
+    staged.write_bytes(b"staged")
+    result = _run(checkout, "put", "session/demo.md", "--from", str(staged))
+    assert result.returncode == 0, result.stderr
+    directory = project_state_dir(checkout) / "session"
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert stat.S_IMODE((directory / "demo.md").stat().st_mode) == 0o600

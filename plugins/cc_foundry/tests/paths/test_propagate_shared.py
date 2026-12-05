@@ -220,6 +220,12 @@ def test_real_manifest_prefixes_migrated_copies(copy: str) -> None:
     assert Path(copy).name.startswith("foundry--")
 
 
+def test_real_manifest_ships_project_state_resolver_to_develop() -> None:
+    """Standalone Develop has a local resolver for the shared review workflow."""
+    copies = {entry["canonical"]: entry["copies"] for entry in ps.MANIFEST}
+    assert "plugins/cc_develop/bin/project_state_dir.py" in copies["plugins/cc_foundry/bin/project_state_dir.py"]
+
+
 _CODEMAP_WRAPPERS = [
     "plugins/cc_foundry/skills/_shared/codemap-context.md",
     "plugins/cc_develop/skills/_shared/codemap-context.md",

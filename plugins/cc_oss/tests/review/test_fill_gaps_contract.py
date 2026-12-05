@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -23,6 +24,7 @@ import pytest
 from _oss_shell_plugin import render_shell
 from _review_fixtures import assessment, concern, without
 from _skill_source import read_skill_source
+from _text_io import bash_path
 
 _concern = functools.partial(concern, closure="assert")
 _BASH = shutil.which("bash")
@@ -51,7 +53,11 @@ def _block(path: Path, anchor: str) -> str:
 
 
 def _run(block: str, cwd: Path, sentinels: dict[str, str], arguments: str = "") -> subprocess.CompletedProcess:
-    """Seed session sentinels under ``cwd`` (also the TMPDIR) and run one recipe in a fresh shell."""
+    """Seed session sentinels under ``cwd`` (also the TMPDIR) and run one recipe in a fresh shell.
+
+    The recipe runs from a script file kept outside ``cwd``: Git Bash on Windows cuts a long ``-c`` argument, which
+    truncates the largest recipes mid-statement.
+    """
     for name, value in sentinels.items():
         (cwd / f"{name}-{_SESSION}").write_text(value + "\n", encoding="utf-8", newline="\n")
     env = {
@@ -61,15 +67,19 @@ def _run(block: str, cwd: Path, sentinels: dict[str, str], arguments: str = "") 
         "TMPDIR": cwd.as_posix(),
         "ARGUMENTS": arguments,
     }
-    return subprocess.run(
-        [_BASH, "-c", render_shell(block, Path(env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN))), "oss")],
-        cwd=cwd,
-        env=env,
-        encoding="utf-8",
-        capture_output=True,
-        check=False,
-        timeout=30,
-    )
+    with tempfile.TemporaryDirectory() as scripts:
+        recipe = Path(scripts) / "recipe.sh"
+        script = render_shell(block, Path(env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN))), "oss")
+        recipe.write_text(script, encoding="utf-8", newline="\n")
+        return subprocess.run(
+            [_BASH, bash_path(recipe)],
+            cwd=cwd,
+            env=env,
+            encoding="utf-8",
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
 
 
 def _sentinel(cwd: Path, name: str) -> str:

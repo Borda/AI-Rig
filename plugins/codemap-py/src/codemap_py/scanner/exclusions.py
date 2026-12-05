@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-# Built-in directory names pruned from every scan. Never project source, but can hold
-# worktree copies of the whole repo (.worktrees/, .claude/, .codex/) that would otherwise inflate the
-# index and create qualname collisions, plus the usual build/cache/venv dirs.
 #: Directory names always pruned from a scan, such as VCS, virtualenv, build and cache directories.
 SKIP_DIRS = {
     ".git",
@@ -27,7 +25,6 @@ SKIP_DIRS = {
     "htmlcov",
     ".claude",
     ".codex",
-    ".worktrees",
     ".experiments",
     ".temp",
     ".developments",
@@ -39,6 +36,37 @@ SKIP_DIRS = {
     "site",
     "_site",
 }
+
+
+def _registration_line(path: Path) -> str:
+    """Read a bounded line from a regular Git registration file."""
+    if not stat.S_ISREG(path.lstat().st_mode):
+        return ""
+    with path.open(encoding="utf-8") as handle:
+        # Text mode normalizes physical newlines while preserving Unicode characters in Git paths.
+        line = handle.read(4098).removesuffix("\n")
+    return line if len(line) <= 4096 and "\n" not in line else ""
+
+
+def _is_linked_checkout(directory: Path) -> bool:
+    """Recognize a linked checkout only when its Git registration points back to it."""
+    pointer = directory / ".git"
+    try:
+        prefix, _, target = _registration_line(pointer).partition(": ")
+        if prefix != "gitdir" or not target:
+            return False
+        admin = (directory / target).resolve(strict=True)
+        common = (admin / _registration_line(admin / "commondir")).resolve(strict=True)
+        backlink = (admin / _registration_line(admin / "gitdir")).resolve(strict=True)
+        worktrees = (common / "worktrees").resolve(strict=True)
+        return admin.parent == worktrees and backlink == pointer.resolve(strict=True)
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def _skip_python_directory(name: str, skip_dirs: set[str]) -> bool:
+    """Apply built-in and caller-supplied exclusions, allowing ordinary .worktrees folders."""
+    return name in skip_dirs or (name.startswith(".") and name != ".worktrees")
 
 
 # Glob metacharacters — an exclusion entry containing any of these (or a "/") is
@@ -269,18 +297,13 @@ def is_excluded(rel_posix: str, exclusions: Exclusions) -> bool:
         True
         >>> is_excluded(".sandbox/proj/src/app.py", ex)
         True
+        >>> is_excluded(".worktrees/pkg/a.py", ex)
+        False
         >>> is_excluded("src/app.py", ex)
         False
     """
     parts = rel_posix.split("/")[:-1]
-    # Any dot-directory component prunes: dot-dirs are never part of a project's
-    # import space, but they can hold whole vendored checkouts — the 2026-07 usage
-    # audit found a `.sandbox/` tree contributing 646 of 928 indexed modules and
-    # dominating centrality. Must mirror the scan-index walk prune exactly, or
-    # excluded files reappear in the staleness diff as permanently "added".
-    if any(part.startswith(".") for part in parts):
-        return True
-    if SKIP_DIRS.intersection(parts):
+    if any(_skip_python_directory(part, SKIP_DIRS) for part in parts):
         return True
     return _match_exclusion(rel_posix, exclusions) is not None
 

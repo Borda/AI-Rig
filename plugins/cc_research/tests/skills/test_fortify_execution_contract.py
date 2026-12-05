@@ -120,6 +120,9 @@ def campaign(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
         newline="\n",
     )
     _git(origin, env, "worktree", "add", "--detach", str(variant), best)
+    # The shipped worktree-creation block records ownership; the revert block refuses a tree without it.
+    admin = Path(_git(variant, env, "rev-parse", "--absolute-git-dir"))
+    (admin / "fortify-owned-head").write_text(best + "\n", encoding="utf-8", newline="\n")
     return origin, run, env
 
 

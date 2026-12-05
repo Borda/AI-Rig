@@ -21,22 +21,38 @@ IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/nul
 [ "${DIRECT_PATH_MODE:-false}" = "true" ] && exit 0
 PR_HEAD_SHA=$(jq -ber '.headRefOid' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — frozen PR head unavailable"; exit 1; }
 _ORIG_ROOT=$(git rev-parse --show-toplevel) || exit 1
-printf '%s\n' "$_ORIG_ROOT" > "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}"
+printf '%s\n' "$_ORIG_ROOT" > "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" || exit 1
 if [ "${WT_ENABLED:-false}" = "true" ]; then
     IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" || exit 1
-    _PRIMARY_ROOT=$_ORIG_ROOT   # snapshot under primary checkout, even from a linked one; report path keeps _ORIG_ROOT
-    _COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) && [ "$(git -C "${_COMMON_DIR%/*}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$_COMMON_DIR" ] && _PRIMARY_ROOT=${_COMMON_DIR%/*}
+    pwd -P > "${TMPDIR:-/tmp}/oss-review-invoking-cwd-${CSID}" || echo "Delivery checkpoint will be written after worktree exit"
+    # primary checkout: this one when its git dir is the common dir; from a linked one the first listed entry, only when it
+    # is a work tree on that common dir. bare repo, separate git dir, core.worktree → block, never nest or write into git data
+    _GIT_DIR=$(git rev-parse --path-format=absolute --git-dir) && _COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
+    if [ "$_GIT_DIR" = "$_COMMON_DIR" ]; then
+        _PRIMARY_ROOT=$_ORIG_ROOT
+    else
+        # drain the listing so pipefail sees git's status; appended slash keeps trailing newlines of the path
+        _PRIMARY_ENTRY=$(set -o pipefail; git worktree list --porcelain -z | {
+            IFS= read -r -d '' _ENTRY && cat >/dev/null && printf '%s/' "$_ENTRY"
+        }) || { echo "! BLOCKED — cannot list Git worktrees"; exit 1; }
+        case "$_PRIMARY_ENTRY" in 'worktree '?*/) ;; *) echo "! BLOCKED — primary checkout unavailable"; exit 1;; esac
+        _PRIMARY_ROOT=${_PRIMARY_ENTRY#worktree }
+        _PRIMARY_ROOT=${_PRIMARY_ROOT%/}
+        [ "$(git -C "$_PRIMARY_ROOT" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] \
+            && [ "$(git -C "$_PRIMARY_ROOT" rev-parse --path-format=absolute --git-dir)" = "$_COMMON_DIR" ] \
+            || { echo "! BLOCKED — primary checkout unavailable (bare repository, separate git dir or core.worktree)"; exit 1; }
+    fi
     mkdir -p "$_PRIMARY_ROOT/.worktrees" || exit 1
     [ -f "$_PRIMARY_ROOT/.worktrees/.gitignore" ] || printf '*\n' > "$_PRIMARY_ROOT/.worktrees/.gitignore" || exit 1
     WT=$(mktemp -d "$_PRIMARY_ROOT/.worktrees/oss-review-${CLEAN_ARGS}-${PR_HEAD_SHA:0:8}-XXXXXX") || exit 1
     git worktree add --detach "$WT" "$PR_HEAD_SHA" || { echo "! BLOCKED — detached PR worktree creation failed"; exit 1; }  # timeout: 15000
     git -C "$_PRIMARY_ROOT" check-ignore -q "$WT" || echo "⚠ $_PRIMARY_ROOT/.worktrees/.gitignore does not ignore new trees — add a '*' line, else git add -A stages them"
-    _WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$_WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written — automatic sweeps will keep this tree"  # .worktrees is shared: sweeps reclaim only marked trees
+    _WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$_WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written — cleanup will keep this tree"  # .worktrees is shared: cleanup removes only marked trees
     printf '%s\n' "$WT" > "${TMPDIR:-/tmp}/oss-review-wt-${CSID}"
 fi
 ```
 
-`WT_ENABLED=true` → `EnterWorktree(path=<exact oss-review-wt sentinel path>)`, then verify `git rev-parse HEAD` equals `PR_HEAD_SHA`. Keep deliverables in the original root recorded above; at the follow-up gate use `ExitWorktree(action="keep")` and report the path and detached SHA. Never remove the worktree automatically. Without `--worktree`, use the frozen Git reads above. If HEAD differs or tracked/untracked source changes exist, disable codemap for this run (strict `--codemap` → `! BLOCKED`); never build or query an index for the invoking base tree and attribute it to the PR.
+`WT_ENABLED=true` → `EnterWorktree(path=<exact oss-review-wt sentinel path>)`, then verify `git rev-parse HEAD` equals `PR_HEAD_SHA`. Follow `$_OSS_SHARED/worktree-isolation.md` §review for run output in the original checkout. At the follow-up gate use `ExitWorktree(action="keep")` and report the path and detached SHA. Never remove the worktree automatically. Without `--worktree`, use the frozen Git reads above. If HEAD differs or tracked/untracked source changes exist, disable codemap for this run (strict `--codemap` → `! BLOCKED`); never build or query an index for the invoking base tree and attribute it to the PR.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT

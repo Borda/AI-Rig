@@ -2,6 +2,8 @@
 
 ## Step 8: Draft contributor reply (only when --reply)
 
+After a detached review, enter this step from the invoking checkout after writing the delivery contract in Step 7. A direct reply from a saved report enters here without the worktree exit checkpoint.
+
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/review-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""  # reload (Check 41)
@@ -45,9 +47,13 @@ PR_NUM=${PR_NUM%$'\r'}
 # Direct-report mode stores a report path in the PR tag; derive its PR number from the report instead.
 [[ "$PR_NUM" =~ ^[0-9]+$ ]] || PR_NUM=$(python -I "$PLUGIN_ROOT/bin/extract_review_pr.py" "$REVIEW_FILE")  # timeout: 5000
 [[ "$PR_NUM" =~ ^[0-9]+$ ]] || { echo "! BLOCKED — reply PR number unavailable"; exit 1; }
-mkdir -p .temp || exit $?
+_REPLY_ROOT=$PWD
+if [ -s "${TMPDIR:-/tmp}/oss-review-wt-${CSID}" ]; then
+    IFS= read -r _REPLY_ROOT < "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" && [ -n "$_REPLY_ROOT" ] || exit 1
+fi
+mkdir -p "$_REPLY_ROOT/.temp" || exit $?
 REPLY_DATE=$(date -u +%Y-%m-%d) || exit $?
-REPLY_DIR=$(mktemp -d "$PWD/.temp/reply-run-XXXXXX") || exit $?
+REPLY_DIR=$(mktemp -d "$_REPLY_ROOT/.temp/reply-run-XXXXXX") || exit $?
 REPLY_OUT="$REPLY_DIR/output-reply-${PR_NUM}-${REPLY_DATE}.md"
 printf '%s\n' "$REPLY_OUT" > "${TMPDIR:-/tmp}/oss-review-reply-out-${CSID}"
 ```

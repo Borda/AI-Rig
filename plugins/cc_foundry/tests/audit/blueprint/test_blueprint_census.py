@@ -55,6 +55,9 @@ _SCAN_FALSE_POSITIVES = {
     "gh_batch_query.py": '"commit" is a JSON record key',
     "resolve_item_drift.py": '"commit" is the object type `git cat-file` reports; the script runs only git reads',
     "resolve_leftovers.py": '"stash" is an enum value and a `stash list` read; the script runs only git reads',
+    "session_status_evidence.py": (
+        '"stash" is a `stash list` read; the script runs git reads and calls only the readers of heal_git_artifacts'
+    ),
     "vitality_extract.py": '"push" is a CI event name',
 }
 #: A single- or double-quoted string, removed before counting heredoc openers the shell would see.

@@ -47,8 +47,8 @@ dots turned into ``/``, relative to the working directory (``.`` when that is em
 therefore needs an explicit ``--scope``. A missing scope directory yields no hits, as before. ``--scope``
 may also name a single file, which is searched regardless of the kind's file filter.
 
-Directories named in ``_SKIP_DIRS`` (VCS metadata, virtualenvs, tool caches) are not entered and symlinks
-are not followed. ``grep -rn .`` descended into them; a virtualenv's ``site-packages`` is third-party
+The walk prunes ``_SKIP_DIRS`` (VCS metadata, virtualenvs, tool caches) and registered worktree copies, and skips
+symlinks. ``grep -rn .`` descended into them; a virtualenv's ``site-packages`` is third-party
 code that is never a rename target and made the walk slow enough to exceed the skill's block timeouts.
 
 Exit codes:
@@ -64,6 +64,7 @@ import fnmatch
 import json
 import os
 import re
+import stat
 import sys
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -78,7 +79,6 @@ MAX_FILE_SIZE = 5_000_000
 _SKIP_DIRS = frozenset(
     {
         ".git",
-        ".worktrees",
         ".venv",
         "venv",
         "node_modules",
@@ -210,12 +210,51 @@ _KINDS: dict[str, _Kind] = {
 }
 
 
+def _registration_line(path: Path) -> str:
+    """Read a bounded line from a regular Git registration file."""
+    if not stat.S_ISREG(path.lstat().st_mode):
+        return ""
+    with path.open(encoding="utf-8") as handle:
+        # Text mode normalizes physical newlines while preserving Unicode characters in Git paths.
+        line = handle.read(4098).removesuffix("\n")
+    return line if len(line) <= 4096 and "\n" not in line else ""
+
+
+def _is_linked_checkout(directory: Path) -> bool:
+    """Recognize a linked checkout only when its Git registration points back to it."""
+    pointer = directory / ".git"
+    try:
+        prefix, _, target = _registration_line(pointer).partition(": ")
+        if prefix != "gitdir" or not target:
+            return False
+        admin = (directory / target).resolve(strict=True)
+        common = (admin / _registration_line(admin / "commondir")).resolve(strict=True)
+        backlink = (admin / _registration_line(admin / "gitdir")).resolve(strict=True)
+        worktrees = (common / "worktrees").resolve(strict=True)
+        return admin.parent == worktrees and backlink == pointer.resolve(strict=True)
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def _in_other_worktree(path: str) -> bool:
+    """Check scopes and explicit files against registrations above them, keeping the invoking checkout."""
+    cwd = Path.cwd().resolve()
+    scope = Path(path)
+    # A file symlink belongs to its containing directory. A directory alias leads to the checkout it opens.
+    directory = scope if scope.is_dir() else scope.parent
+    return any(
+        _is_linked_checkout(parent) and not cwd.is_relative_to(parent.resolve())
+        for location in {Path(os.path.abspath(directory)), directory.resolve()}
+        for parent in (location, *location.parents)
+    )
+
+
 def iter_files(scope: str, includes: tuple[str, ...]) -> Iterator[str]:
     """Yield searchable files under ``scope`` in sorted order, ``grep -r`` style paths.
 
-    A file ``scope`` is yielded as-is. A directory is walked without following symlinks, pruning
-    ``_SKIP_DIRS``; files are filtered by ``includes`` (basename globs, empty = all). A missing scope
-    yields nothing. Like ``grep -r``, a walked path keeps ``scope`` exactly as given and joins what the
+    A file ``scope`` outside other worktrees is yielded as-is. A directory is walked without following symlinks,
+    pruning ``_SKIP_DIRS`` and registered worktree copies. ``includes`` filters by basename globs, or is empty for all.
+    A missing scope yields nothing. Like ``grep -r``, a walked path keeps ``scope`` exactly as given and joins what the
     walk adds with ``/`` on every OS, so Windows yields ``./pkg/x.py`` rather than ``.\\pkg\\x.py``.
 
     Examples:
@@ -225,11 +264,13 @@ def iter_files(scope: str, includes: tuple[str, ...]) -> Iterator[str]:
         ...     [os.path.basename(p) for p in iter_files(d, ("*.py",))]
         ['a.py']
     """
+    if _in_other_worktree(scope):
+        return
     if os.path.isfile(scope):
         yield scope
         return
     for root, dirs, files in os.walk(scope):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not _is_linked_checkout(Path(root, d)))
         for filename in sorted(files):
             if includes and not any(fnmatch.fnmatchcase(filename, glob) for glob in includes):
                 continue
@@ -270,8 +311,14 @@ def _candidate_files(kind: str, scope: str, includes: tuple[str, ...]) -> list[s
     """Files to search: the two packaging files (not recursive) for ``config``, else a walk of ``scope``."""
     if kind != "config":
         return list(iter_files(scope, includes))
+    if _in_other_worktree(scope):
+        return []
     prefix = "" if scope in ("", ".") else scope.rstrip("/") + "/"
-    return [path for path in (prefix + name for name in _CONFIG_FILES) if os.path.isfile(path)]
+    return [
+        path
+        for path in (prefix + name for name in _CONFIG_FILES)
+        if os.path.isfile(path) and not _in_other_worktree(path)
+    ]
 
 
 def _entry_paths(entries: object) -> set[str]:
@@ -394,7 +441,11 @@ def find_refs(
         produced them (1 means ``sphinx-mod`` fell back to the basename).
     """
     spec = _KINDS[kind]
-    candidates = files if files is not None else _candidate_files(kind, scope, spec.includes)
+    candidates = (
+        _candidate_files(kind, scope, spec.includes)
+        if files is None
+        else [path for path in files if not _in_other_worktree(path)]
+    )
     stub = _alias_stub(name) if alias_in else None
     alias_path = os.path.normpath(alias_in) if alias_in else None
     for tier, pattern in enumerate(spec.patterns(module, name)):

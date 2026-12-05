@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.57.0
+
+- The bundled project state helper refuses a Claude config home under a `.git` folder, like Foundry's.
+- Worktree cleanup:
+  - Worktree cleanup no longer deletes or moves a registered tree: an approved tree is retired where it is, locked with the reason `retired by heal_git_artifacts.py` and detached from its branch, so its files and path stay and freeing the disk is your step (`git worktree unlock <path>`, then `git worktree remove <path>`). A detach that fails exits 2 and a fresh preview offers to finish it, and a lock another caller holds is never replaced. Earlier `retired-*` folders stay recognized. An unregistered folder is removed only while it is empty, without a repository-wide `git worktree prune`; an empty folder swapped in at that last step can still be removed.
+  - Worktree cleanup and the idle-tree notice treat `dev-*` worktrees like `agent-*` and `oss-*`: a clean one idle for 14 days (marked as created by a skill when it sits under `.worktrees/`) is offered for retirement in place.
+  - Worktree cleanup keeps a tree whenever Git cannot be read: a failed, timed-out or warning-bearing `git status`, worktree listing or history read had been taken as an answer, so a tree holding ignored files could be removed. It also keeps edits Git is told not to check (`assume-unchanged`, `skip-worktree`), commits held only by a tree's own private refs, and a tree with a nested checkout anywhere below it or a part that cannot be read. Marker and containment rules follow where a sweep root resolves.
+  - The `--worktree` leftover cleanup acts only on the trees you approve from its preview, each by the ID the preview prints, and on nothing when none is named; a folder replaced since the preview is kept and reported.
+  - Worktree cleanup needs Git 2.36 or newer; on older Git it reports trees as unknown and keeps them.
+- `--worktree` creation runs exactly as shipped: it takes its name from a value the skill records, adds a number when that name already exists, finds the primary checkout without writing into Git's own directory, stops when Git names no primary checkout, and reports a symlinked `.worktrees/` before following it. New trees carry the cleanup ownership marker; cleanup still leaves `dev-*` trees alone.
+- The shared review workflow keeps its checkpoint in the Claude config home through the plugin's own `session_store.py` and `project_state_dir.py`, and review snapshots follow the same alias and checkpoint rules as Foundry's.
+
 ## 0.56.0
 
 - `--worktree` runs now create their tree under `.worktrees/` of the primary checkout, also when started from a subdirectory, where the flag previously did nothing; it turns itself off only inside a linked worktree. The directory ignores itself, so the tree no longer sits under `.claude/` or shows up as untracked in projects without an ignore entry; an existing ignore file that does not cover it is reported. Cleanup there removes only trees a skill marked as its own. Tree and branch names no longer end with a stray `-`, and a run with an empty goal gets the documented `dev-<skill>` fallback name.

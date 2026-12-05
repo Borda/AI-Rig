@@ -1,11 +1,11 @@
 #!/usr/bin/env python
 """run_audit_checks.py — pre-release readiness data gathering for /oss:release audit.
 
-Prints data sections separated by ``--- check: <name> ---`` banners so
-the release agent can extract per-check output for the readiness table.
-Interpretive steps (README alignment, CHANGELOG coverage judgement,
-severity assignment) remain in templates/audit-checks.md — this script
-emits raw evidence only.
+Purpose:
+    Gather sectioned evidence for the release readiness table.
+
+Scope:
+    Read repository state, CI, issues, PRs and files. Scan only shipped dependencies for CVEs.
 
 Usage:
     run_audit_checks.py --repo <owner/repo> [--tag <version>] [--range <git-range>]
@@ -20,35 +20,46 @@ Dependency CVE scope:
     The CVE line splits vulnerable packages into ``new`` (added or changed in a manifest/lock diff over the
     range) and ``pre-existing``; templates/audit-checks.md maps new to a critical finding, pre-existing to a warning.
 
-Missing pip-audit:
+Outputs:
+    Print evidence under ``--- check: <name> ---`` banners, followed by ``--- check: end ---``.
+    GitHub-only sections emit ``check-not-applicable:`` when Git confirms there are no remotes.
     Stays non-interactive — emits ``PIP_AUDIT_MISSING_SIGNAL`` as its own
     output line instead of prompting. Caller (templates/audit-checks.md
     "Check 6 interpretation") greps for it and offers an install-and-rerun
     path via AskUserQuestion.
 
-Exit codes:
-    0 — all data-gathering checks ran (warnings on optional/missing tools)
-    1 — bad args
+Failure:
+    Failed reads emit ``check-incomplete:`` in their section and a file scan that covered only part of its input
+    emits ``scan-partial:``. A dependency scan that could not run stays ``scan-skipped:``. Checks continue.
+    0 — reached the end banner (sections may be incomplete)
+    1 — bad args or missing git prerequisite
     2 — gh CLI not authenticated (stdout ``gh not authenticated``), or an invalid tag or ``--range``
         (option-injection guard; stderr ``run_audit_checks: invalid ...``) — the printed line names the cause
+
+Used by:
+    templates/audit-checks.md interprets evidence for the audit and release-draft workflows.
 """
 
 from __future__ import annotations
 
 import argparse
 import itertools
+import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable, Iterator
+from fnmatch import fnmatch
 from pathlib import Path
 from shutil import which
+from time import monotonic
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fetch_alert_context
-import parse_audit_json
 
 #: Matches lines that declare a package version (``__version__`` or ``version =``).
 _VERSION_RE: re.Pattern[str] = re.compile(r"__version__|^version\s*=", re.MULTILINE)
@@ -74,7 +85,7 @@ _MAX_VERSION_LINES = 15
 #: Maximum number of release-blocking marker lines reported by the signal scan.
 _MAX_SIGNAL_LINES = 10
 _MAX_SCAN_FILE_SIZE = 10 * 1024 * 1024  # 10 MB guard against runaway reads — matches sibling scripts
-_MAX_SCAN_FILES = 20_000  # hard cap on rglob() traversal — matches sibling scripts' file-count discipline
+_MAX_SCAN_FILES = 20_000  # bound candidate reads per file pattern
 #: Machine-readable line the caller greps for to detect the missing-tool gap and
 #: offer an install-and-rerun path — this script stays non-interactive, so the
 #: banner is the only signal available to the skill-level AskUserQuestion gate
@@ -83,6 +94,11 @@ PIP_AUDIT_MISSING_SIGNAL = "pip-audit-status: not-installed"
 #: Module-level, grep-able like PIP_AUDIT_MISSING_SIGNAL — this is a release-readiness audit, so a
 #: scan that silently stops early must announce it rather than reporting a false "nothing found".
 SCAN_TRUNCATED_SIGNAL = "scan-truncated: file-count-cap-reached"
+# Keep the dependency scan from consuming the 300-second caller allowance, even after slow earlier checks.
+_DEPENDENCY_SCAN_SECONDS = 150
+# Reserve time for shell setup, process cleanup and printing captured evidence.
+_AUDIT_BUDGET_SECONDS = 280
+_PARSE_AUDIT_SCRIPT = Path(__file__).with_name("parse_audit_json.py")
 
 
 def _resolve(cmd: str) -> str:
@@ -108,22 +124,44 @@ def _resolve(cmd: str) -> str:
     return p
 
 
-def _run(cmd: list[str], *, timeout: int = 10, text: bool = True) -> str:
-    """Run a command; return stdout string (empty on failure).
+def _incomplete(reason: str) -> None:
+    """Mark the current section's evidence incomplete."""
+    print(f"check-incomplete: {reason}")
 
-    Args:
-        cmd: Command list to execute.
-        timeout: Subprocess timeout in seconds.
-        text: Whether to decode stdout as text.
 
-    Returns:
-        Stripped stdout on exit-0; empty string on failure.
+def _partial(reason: str) -> None:
+    """Mark the current section as covering only part of its input."""
+    print(f"scan-partial: {reason}")
 
-    Examples:
-        No doctest — subprocess-dependent; covered by pytest.
-    """
-    result = subprocess.run(cmd, capture_output=True, text=text, check=False, timeout=timeout)  # noqa: S603
-    return result.stdout.strip() if result.returncode == 0 else ""
+
+def _run(
+    cmd: list[str],
+    *,
+    timeout: int = 30,
+    require_output: bool = False,
+    deadline: float | None = None,
+    env: dict[str, str] | None = None,
+) -> str | None:
+    """Return stripped evidence, or mark the read incomplete and return None."""
+    result, why = _spawn(cmd, timeout, deadline=deadline, env=env)
+    if result is None:
+        _incomplete(f"{' '.join(cmd[1:3])}: {why}")
+        return None
+    name = " ".join([Path(cmd[0]).name, *cmd[1:3]])
+    if result.returncode != 0:
+        _incomplete(f"{name} failed (exit {result.returncode})")
+        return None
+    output = result.stdout.strip()
+    if require_output and not output:
+        _incomplete(f"{name} returned empty output")
+        return None
+    return output
+
+
+def _probe(cmd: list[str]) -> str:
+    """Return stripped output of a read whose failure has a safe fallback, else an empty string."""
+    result, _ = _spawn(cmd, 30)
+    return result.stdout.strip() if result is not None and result.returncode == 0 else ""
 
 
 def _print_untrusted(label: str, lines: list[str]) -> None:
@@ -154,106 +192,98 @@ def _is_repo_file(path: Path, root: Path) -> bool:
     """
     try:
         return not path.is_symlink() and path.resolve().is_relative_to(root)
-    except OSError:
+    except OSError as exc:
+        _partial(f"could not resolve {path}: {exc}")
         return False
 
 
-def _grep_version_files() -> list[str]:
-    """Scan source files for ``__version__`` / ``version =`` patterns.
+def _scan_paths(glob: str, excluded: set[str]) -> Iterator[Path]:
+    """Yield source candidates while surfacing directory reads the walk cannot complete."""
 
-    Replicates: ``grep -rn '__version__|^version\\s*=' *.py *.toml ... | grep -v .git | head -15``
+    def onerror(exc: OSError) -> None:
+        """Keep remaining candidates available after a traversal error."""
+        _partial(f"could not list directory: {str(exc)!r}")
 
-    The traversal itself is bounded by :data:`_MAX_SCAN_FILES` per glob — ``rglob`` walks and stats
-    every matching file before any line is read, so an unbounded tree (a large ``node_modules``/
-    ``.venv``/data directory) costs the same whether or not a match is ever found. Hitting the cap
-    prints :data:`SCAN_TRUNCATED_SIGNAL` on stderr rather than silently returning a partial result.
+    for directory, dirnames, filenames in os.walk(Path("."), onerror=onerror):
+        at_root = Path(directory) == Path(".")
+        if not at_root and any(name.casefold() == ".git" for name in itertools.chain(dirnames, filenames)):
+            # A linked checkout has a .git file, while an embedded repository can have a .git directory.
+            dirnames.clear()
+            continue
+        dirnames[:] = sorted(name for name in dirnames if name not in excluded and name.casefold() != ".git")
+        if at_root:
+            # The root container holds other checkouts that can exhaust the active checkout's scan budget.
+            dirnames[:] = [name for name in dirnames if name.casefold() != ".worktrees"]
+        for name in sorted(filenames):
+            if fnmatch(name, glob):
+                yield Path(directory) / name
 
-    Returns:
-        List of ``path:lineno:content`` match strings, capped at 15.
 
-    Examples:
-        >>> isinstance(_grep_version_files(), list)
-        True
-    """
+def _scan_source(globs: tuple[str, ...], excluded: set[str], matches: Callable[[str], object], cap: int) -> list[str]:
+    """Return bounded source matches and mark any unreadable or omitted evidence."""
     results: list[str] = []
-    root = Path(".").resolve()
-    for glob in ("*.py", "*.toml", "*.cfg", "*.json"):
-        paths = sorted(itertools.islice(Path(".").rglob(glob), _MAX_SCAN_FILES))
-        if len(paths) == _MAX_SCAN_FILES:
+    root = Path.cwd().resolve()
+    for glob in globs:
+        paths = sorted(itertools.islice(_scan_paths(glob, excluded), _MAX_SCAN_FILES + 1))
+        if len(paths) > _MAX_SCAN_FILES:
             print(SCAN_TRUNCATED_SIGNAL, file=sys.stderr)
-        for path in paths:
-            if ".git" in path.parts or not _is_repo_file(path, root):
+            _partial(f"{SCAN_TRUNCATED_SIGNAL} ({glob})" if len(globs) > 1 else SCAN_TRUNCATED_SIGNAL)
+        for path in paths[:_MAX_SCAN_FILES]:
+            if not _is_repo_file(path, root):
                 continue
             try:
-                if path.stat().st_size > _MAX_SCAN_FILE_SIZE:
+                info = path.stat()
+                if not stat.S_ISREG(info.st_mode):
+                    _partial(f"{path.as_posix()!r} is not a regular file")
                     continue
-                content = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
+                if info.st_size > _MAX_SCAN_FILE_SIZE:
+                    _partial(f"{path.as_posix()!r} exceeds {_MAX_SCAN_FILE_SIZE} bytes")
+                    continue
+                with path.open("rb") as source:
+                    data = source.read(_MAX_SCAN_FILE_SIZE + 1)
+                if len(data) > _MAX_SCAN_FILE_SIZE:
+                    _partial(f"{path.as_posix()!r} exceeds {_MAX_SCAN_FILE_SIZE} bytes")
+                    continue
+                content = data.decode("utf-8")
+            except (OSError, UnicodeError) as exc:
+                _partial(f"could not read {path.as_posix()!r}: {str(exc)!r}")
                 continue
             for lineno, line in enumerate(content.splitlines(), 1):
-                if _VERSION_RE.search(line):
-                    results.append(f"{path}:{lineno}:{line}")
-                    if len(results) >= _MAX_VERSION_LINES:
+                if matches(line):
+                    if len(results) == cap:
+                        _partial(f"match limit {cap} reached")
                         return results
+                    results.append(f"{path}:{lineno}:{line}")
     return results
+
+
+def _grep_version_files() -> list[str]:
+    """Find version declarations in Python files and manifests."""
+    return _scan_source(("*.py", "*.toml", "*.cfg", "*.json"), set(), _VERSION_RE.search, _MAX_VERSION_LINES)
 
 
 def _grep_code_signals() -> list[str]:
-    """Scan Python files (outside tests) for release-blocking code signals.
-
-    Replicates: ``grep -rn "TODO.*release|FIXME|HACK|XXX" *.py --exclude-dir=tests | head -10``
-
-    Same traversal cap as :func:`_grep_version_files` — see its docstring for why the bound is on
-    the iterator, not on the number of matches read.
-
-    Returns:
-        List of ``path:lineno:content`` match strings, capped at 10.
-
-    Examples:
-        >>> isinstance(_grep_code_signals(), list)
-        True
-    """
-    results: list[str] = []
-    root = Path(".").resolve()
-    paths = sorted(itertools.islice(Path(".").rglob("*.py"), _MAX_SCAN_FILES))
-    if len(paths) == _MAX_SCAN_FILES:
-        print(SCAN_TRUNCATED_SIGNAL, file=sys.stderr)
-    for path in paths:
-        if ".git" in path.parts or "tests" in path.parts or not _is_repo_file(path, root):
-            continue
-        try:
-            if path.stat().st_size > _MAX_SCAN_FILE_SIZE:
-                continue
-            content = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for lineno, line in enumerate(content.splitlines(), 1):
-            if _SIGNALS_RE.search(line) or ("TODO" in line and line.find("release", line.index("TODO") + 4) >= 0):
-                results.append(f"{path}:{lineno}:{line}")
-                if len(results) >= _MAX_SIGNAL_LINES:
-                    return results
-    return results
+    """Find release-blocking markers in Python files outside tests."""
+    return _scan_source(
+        ("*.py",),
+        {"tests"},
+        lambda line: _SIGNALS_RE.search(line) or ("TODO" in line and "release" in line.partition("TODO")[2]),
+        _MAX_SIGNAL_LINES,
+    )
 
 
-def _detect_trunk(git: str) -> str:
-    """Detect the default branch name from ``git remote show origin``.
-
-    Args:
-        git: Absolute path to the git binary.
-
-    Returns:
-        Default branch name; falls back to ``"main"``.
-
-    Examples:
-        No doctest — subprocess-dependent; covered by pytest.
-    """
-    out = _run([git, "remote", "show", "origin"], timeout=10)
-    for line in out.splitlines():
-        if "HEAD branch" in line:
-            parts = line.split()
-            if parts:
-                return parts[-1]
-    return "main"
+def _detect_trunk(gh: str, repo: str) -> str | None:
+    """Read the default branch in the same GitHub scope as the open PR query."""
+    cmd = [gh, "repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name // empty"]
+    if repo:
+        cmd.extend(["--", repo])
+    branch = _run(cmd)
+    if branch is None:
+        return None
+    if not branch or branch.startswith("-") or any(char.isspace() for char in branch):
+        _incomplete("default branch missing or invalid in gh repo view")
+        return None
+    return branch
 
 
 def _derive_range(git: str, range_arg: str) -> tuple[str, int]:
@@ -261,11 +291,11 @@ def _derive_range(git: str, range_arg: str) -> tuple[str, int]:
     if not range_arg:
         last_tag = os.environ.get("LAST_TAG", "")
         if not last_tag:
-            desc = _run([git, "describe", "--tags", "--abbrev=0", *_EXCLUDE_TAG_FLAGS])
+            desc = _probe([git, "describe", "--tags", "--abbrev=0", *_EXCLUDE_TAG_FLAGS])
             if desc:
                 last_tag = desc
             else:
-                rev = _run([git, "rev-list", "--max-parents=0", "HEAD"])
+                rev = _probe([git, "rev-list", "--max-parents=0", "HEAD"])
                 last_tag = rev.splitlines()[0] if rev else ""
         # Allowlist: only accept SemVer-style tags or 7-64 hex commit ids.
         # Anything else (option-style ``--foo``, ref expressions ``HEAD~``,
@@ -313,14 +343,24 @@ def _check_gh_auth(gh: str | None) -> int:
     if gh is None:
         print("gh not authenticated — run 'gh auth login' first")
         return 2
-    auth_proc = subprocess.run([gh, "auth", "status"], capture_output=True, text=True, check=False, timeout=10)  # noqa: S603
+    # Authentication status comes from the exit code, not the encoding of its diagnostic text.
+    auth_proc, why = _spawn([gh, "auth", "status"], 10, decode_errors="replace")
+    if auth_proc is None:
+        _incomplete(f"auth status: {why}")
+        return 0
     combined = auth_proc.stdout + auth_proc.stderr
     if combined:
-        print(combined, end="")
+        print(combined.rstrip())
     if auth_proc.returncode != 0:
         print("gh not authenticated — run 'gh auth login' first")
         return 2
     return 0
+
+
+def _github_check_not_applicable(section: str) -> None:
+    """Report a GitHub-only section for a repository with no remotes."""
+    print(f"--- check: {section} ---")
+    print("check-not-applicable: no git remotes")
 
 
 def _check_repo_state(git: str, range_arg: str) -> None:
@@ -336,28 +376,53 @@ def _check_repo_state(git: str, range_arg: str) -> None:
         print(log_out)
 
 
-def _check_ci_health(git: str, gh: str) -> None:
+def _check_ci_health(git: str, gh: str, repo: str) -> None:
     """Print the CI run list for the current branch."""
     print("--- check: ci-health ---")
-    branch_out = _run([git, "rev-parse", "--abbrev-ref", "HEAD"])
-    branch = branch_out or "HEAD"
-    ci_out = _run([gh, "run", "list", "--branch", branch, "--limit", "5", "--json", "status,conclusion,name"])
-    print(ci_out or "[]")
+    branch = _run([git, "rev-parse", "--abbrev-ref", "HEAD"], require_output=True)
+    if branch is None:
+        return
+    repo_flag = [f"--repo={repo}"] if repo else []
+    ci_out = _run(
+        [gh, "run", "list", *repo_flag, "--branch", branch, "--limit", "5", "--json", "status,conclusion,name"],
+        require_output=True,
+    )
+    if ci_out is not None:
+        print(ci_out)
 
 
-def _check_open_issues_prs(gh: str, git: str) -> None:
+def _print_open_issues(cmd: list[str]) -> None:
+    """Print the open-issue listing; a repository with issues switched off has none."""
+    result, why = _spawn(cmd, 30)
+    if result is None:
+        _incomplete(f"issue list: {why}")
+    elif result.returncode != 0 and "disabled issues" in result.stderr:
+        print("[] (issues disabled for this repository)")
+    elif result.returncode != 0 or not result.stdout.strip():
+        _incomplete(f"issue list failed (exit {result.returncode})")
+    else:
+        print(result.stdout.strip())
+
+
+def _check_open_issues_prs(gh: str, repo: str) -> None:
     """Print open issues and open PRs targeting the detected trunk branch."""
+    repo_flag = [f"--repo={repo}"] if repo else []
     print("--- check: open-issues-prs ---")
     print("## open issues with high-severity labels:")
-    issues_out = _run([gh, "issue", "list", "--state", "open", "--limit", "100", "--json", "number,title,labels"])
-    print(issues_out or "[]")
-    trunk = _detect_trunk(git)
+    _print_open_issues(
+        [gh, "issue", "list", *repo_flag, "--state", "open", "--limit", "100", "--json", "number,title,labels"]
+    )
+    print("## open PRs by default branch:")
+    trunk = _detect_trunk(gh, repo)
+    if trunk is None:
+        return
     print(f"## open PRs targeting {trunk}:")
     prs_out = _run(
         [
             gh,
             "pr",
             "list",
+            *repo_flag,
             "--state",
             "open",
             "--base",
@@ -366,9 +431,11 @@ def _check_open_issues_prs(gh: str, git: str) -> None:
             "20",
             "--json",
             "number,title,draft,reviewDecision",
-        ]
+        ],
+        require_output=True,
     )
-    print(prs_out or "[]")
+    if prs_out is not None:
+        print(prs_out)
 
 
 def _check_docs_alignment(git: str, range_arg: str) -> None:
@@ -376,6 +443,8 @@ def _check_docs_alignment(git: str, range_arg: str) -> None:
     print("--- check: docs-alignment ---")
     print(f"## files changed since {range_arg}:")
     diff_files = _run([git, "diff", "--name-only", range_arg, "--"])
+    if diff_files is None:
+        return
     if diff_files:
         print(diff_files)
     print("## docs/README touched:")
@@ -389,7 +458,10 @@ def _check_docs_alignment(git: str, range_arg: str) -> None:
 def _check_version_consistency(tag: str) -> None:
     """Print version-string matches across source files and the target version."""
     print("--- check: version-consistency ---")
-    _print_untrusted("repo source lines (version declarations)", _grep_version_files())
+    try:
+        _print_untrusted("repo source lines (version declarations)", _grep_version_files())
+    except OSError as exc:
+        _incomplete(f"version file scan failed: {exc}")
     if tag:
         print(f"## target version: {tag}")
 
@@ -399,10 +471,75 @@ _LOCK_NAME = re.compile(r'^\s*name = "([^"]+)"')
 _LOCK_CHANGE = re.compile(r"^\s*(?:name|version) = ")
 _QUOTED_REQ = re.compile(r'^\s*"([A-Za-z0-9][A-Za-z0-9._-]*)(?:\s*\[[^\]]*\])?\s*(?:[=<>!~@;]|")')
 _PLAIN_REQ = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)(?:\s*\[[^\]]*\])?\s*(?:[=<>!~@;]|$)")
+_PIP_COMMENT = re.compile(r"(?<!\S)#")
+# Consume unterminated quotes too so escaped quotes in a long line are never rescanned for closing quotes.
+_MANIFEST_TOKEN = re.compile(r"""(?<!\S)#|"(?:\\.|[^"\\])*(?:"|\\?$)|'[^']*(?:'|$)""")
+_PIP_REQUIREMENT_OPTIONS = {"--config-settings", "--global-option", "--hash", "--install-option"}
+_MAX_DEPENDENCY_LINE = 16_384
+_RESOLVER_OPTION_GAP = "resolver options changed in requirements files"
+_DEPENDENCY_LINE_GAP = f"changed dependency line exceeds {_MAX_DEPENDENCY_LINE:,} characters"
 
 
-def _introduced_dependencies(diff_text: str) -> set[str]:
-    """Return PEP 503 names of dependencies added or changed in a manifest/lock unified diff.
+def _dependency_diff_lines(diff_text: str) -> Iterator[tuple[str, str, str]]:
+    """Yield each hunk line's path, diff prefix and body, with empty prefixes at boundaries."""
+    path = ""
+    in_hunk = False
+    for raw_line in diff_text.split("\n"):
+        line = raw_line.removesuffix("\r")
+        if line.startswith("diff --git "):
+            path = ""
+            in_hunk = False
+        elif not in_hunk and line.startswith(("--- ", "+++ ")):
+            header_path = line[4:].rstrip(" \t").removesuffix('"')
+            if header_path != "/dev/null":
+                path = header_path
+            yield path, "", ""
+        elif line.startswith("@@"):
+            in_hunk = True
+            yield path, "", ""
+        elif path and line[:1] in (" ", "+", "-"):
+            yield path, line[0], line[1:]
+
+
+def _dependency_line_body(text: str, *, requirements: bool) -> str:
+    """Remove outer padding and comments while retaining URL fragments and manifest strings."""
+    body = text.strip()
+    if "#" not in body:
+        return body
+    if requirements:
+        comment = _PIP_COMMENT.search(body)
+    else:
+        comment = next((token for token in _MANIFEST_TOKEN.finditer(body) if token[0] == "#"), None)
+    return body[: comment.start()].rstrip() if comment else body
+
+
+def _resolver_option_changed(text: str, body: str, prefix: str, continuing: set[str]) -> bool:
+    """Identify a changed global option and track continued requirements on both sides of the hunk."""
+    # Pip accepts abbreviated and aliased long options, so only the exact per-requirement names stay out of the gap.
+    global_option = body.startswith("-") and re.split(r"[=\s]", body, maxsplit=1)[0] not in _PIP_REQUIREMENT_OPTIONS
+    changed = prefix != " " and global_option and prefix not in continuing
+    # Pip joins physical lines before stripping comments and trailing spaces.
+    extends = text.endswith("\\") and not text.lstrip().startswith("#")
+    # Removed lines continue only the old requirement. Shared context updates each side independently.
+    for side in ("-", "+") if prefix == " " else (prefix,):
+        if extends and (side in continuing or not global_option):
+            continuing.add(side)
+        else:
+            continuing.discard(side)
+    return changed
+
+
+def _lock_changed_package(body: str, prefix: str, block: str, names: set[str]) -> str:
+    """Associate a changed lock field with the current package block."""
+    if prefix != "-" and (match := _LOCK_NAME.match(body)):
+        block = match.group(1)
+    if prefix != " " and block and _LOCK_CHANGE.match(body):
+        names.add(block)
+    return block
+
+
+def _dependency_changes(diff_text: str, *, diagnostics: list[str] | None = None) -> tuple[set[str], bool]:
+    """Return changed dependency names and whether requirements resolver options changed.
 
     Lock files (``uv.lock``, ``poetry.lock``) attribute a changed ``name``/``version`` line to the package block it
     sits in, so a version bump and a newly locked transitive dependency both count. Manifests count only added
@@ -411,46 +548,52 @@ def _introduced_dependencies(diff_text: str) -> set[str]:
 
     Args:
         diff_text: Output of ``git diff -U2`` limited to dependency manifests.
+        diagnostics: Optional list receiving the reasons for any gaps.
 
     Returns:
-        Normalized dependency names; empty when nothing dependency-related changed.
+        Normalized dependency names and a flag for changes to global resolver options.
 
     Examples:
-        >>> sorted(_introduced_dependencies('+++ b/pyproject.toml\\n+    "Foo_Bar>=1",\\n+    "baz[x]==2",'))
-        ['baz', 'foo-bar']
-        >>> _introduced_dependencies('+++ b/uv.lock\\n name = "pkg"\\n-version = "1"\\n+version = "2"')
-        {'pkg'}
-        >>> _introduced_dependencies('+++ b/uv.lock\\n name = "pkg"\\n version = "1"')
-        set()
+        >>> diff = '+++ b/pyproject.toml\\n+    "Foo_Bar>=1",\\n+    "baz[x]==2",'
+        >>> names, options_changed = _dependency_changes(diff)
+        >>> sorted(names), options_changed
+        (['baz', 'foo-bar'], False)
+        >>> _dependency_changes('+++ b/uv.lock\\n name = "pkg"\\n-version = "1"\\n+version = "2"')
+        ({'pkg'}, False)
+        >>> _dependency_changes('+++ b/requirements.txt\\n+--find-links "some path"')
+        (set(), True)
     """
     names: set[str] = set()
-    path = ""
     block = ""
-    for line in diff_text.splitlines():
-        if len(line) > 16_384:
-            continue
-        if line.startswith("+++ "):
-            path = line[4:].removeprefix("b/")
+    gaps: set[str] = set()
+    continuing: set[str] = set()
+    for path, prefix, text in _dependency_diff_lines(diff_text):
+        if not prefix:
             block = ""
+            continuing.clear()
             continue
-        if line.startswith(("--- ", "@@")):
-            block = "" if line.startswith("@@") else block
+        requirements = path.endswith(".txt")
+        body = _dependency_line_body(text, requirements=requirements)
+        if requirements and _resolver_option_changed(text, body, prefix, continuing):
+            gaps.add(_RESOLVER_OPTION_GAP)
+        if len(body) > _MAX_DEPENDENCY_LINE:
+            if prefix != " ":
+                gaps.add(_DEPENDENCY_LINE_GAP)
             continue
-        body, changed = line[1:], line[:1] in "+-"
         if path.endswith(".lock"):
-            if (m := _LOCK_NAME.match(body)) and not line.startswith("-"):
-                block = m.group(1)
-            if changed and block and _LOCK_CHANGE.match(body):
-                names.add(block)
-        elif line.startswith("+"):
-            regex = _PLAIN_REQ if Path(path).name.startswith("requirements") else _QUOTED_REQ
+            block = _lock_changed_package(body, prefix, block, names)
+        elif prefix == "+":
+            regex = _PLAIN_REQ if requirements else _QUOTED_REQ
             if m := regex.match(body):
                 names.add(m.group(1))
-    return {re.sub(r"[-_.]+", "-", n).lower() for n in names}
+    if diagnostics is not None:
+        diagnostics.extend(sorted(gaps))
+    return {re.sub(r"[-_.]+", "-", n).lower() for n in names}, _RESOLVER_OPTION_GAP in gaps
 
 
 #: pip-audit exit codes that still carry a complete JSON report: 0 clean, 1 vulnerabilities found.
 _PIP_AUDIT_OK_EXITS = (0, 1)
+_EMPTY_AUDIT_JSON = '{"dependencies": []}'
 
 
 def _first_line(text: str) -> str:
@@ -458,19 +601,67 @@ def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
 
-def _spawn(cmd: list[str], timeout: int) -> tuple[subprocess.CompletedProcess[str] | None, str]:
-    """Run one CVE-scan step; a timeout or launch failure becomes a reason instead of aborting the whole audit."""
+def _run_without_pipes(
+    cmd: list[str], timeout: float, input_data: bytes | None, env: dict[str, str] | None
+) -> subprocess.CompletedProcess[bytes]:
+    """Capture dependency subprocess I/O without pipe readers that can outlive a timeout."""
+    # On Windows, subprocess.run drains pipes after killing the child. Descendants can keep those pipes open.
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr, tempfile.TemporaryFile() as stdin:
+        if input_data is not None:
+            stdin.write(input_data)
+            stdin.seek(0)
+        proc = subprocess.run(cmd, stdin=stdin, stdout=stdout, stderr=stderr, check=False, timeout=timeout, env=env)  # noqa: S603
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(
+            proc.args,
+            proc.returncode,
+            stdout=stdout.read() if proc.stdout is None else proc.stdout,
+            stderr=stderr.read() if proc.stderr is None else proc.stderr,
+        )
+
+
+def _spawn(
+    cmd: list[str],
+    timeout: int,
+    *,
+    input_text: str | None = None,
+    decode_errors: str = "strict",
+    deadline: float | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[subprocess.CompletedProcess[str] | None, str]:
+    """Capture a command's result and let a shared deadline expire the whole section."""
     name = Path(cmd[0]).name
+    remaining = deadline - monotonic() if deadline is not None else float("inf")
+    if remaining <= 0:
+        raise subprocess.TimeoutExpired(cmd, 0)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=timeout)  # noqa: S603
+        input_data = input_text.encode("utf-8") if input_text is not None else None
+        if deadline is None:
+            proc = subprocess.run(cmd, input=input_data, capture_output=True, check=False, timeout=timeout, env=env)  # noqa: S603
+        else:
+            proc = _run_without_pipes(cmd, min(timeout, remaining), input_data, env)
+        # Decode in this thread so unreadable output also produces an incomplete row on Windows.
+        stdout = proc.stdout.decode("utf-8", decode_errors) if isinstance(proc.stdout, bytes) else proc.stdout
+        stderr = proc.stderr.decode("utf-8", decode_errors) if isinstance(proc.stderr, bytes) else proc.stderr
     except subprocess.TimeoutExpired:
-        return None, f"{name} timed out after {timeout}s"
+        if remaining <= timeout or (deadline is not None and monotonic() >= deadline):
+            raise
+        reason = f"{name} timed out after {timeout}s"
     except OSError as exc:
-        return None, f"{name} could not start: {exc}"
-    return proc, ""
+        reason = f"{name} process failed: {exc}"
+    except UnicodeError:
+        reason = f"{name} output was not valid UTF-8"
+    else:
+        if deadline is not None and monotonic() >= deadline:
+            raise subprocess.TimeoutExpired(cmd, min(timeout, remaining))
+        return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr), ""
+    return None, reason
 
 
-def _audit_locked(pip_audit: str, uv: str, extras: list[str]) -> tuple[subprocess.CompletedProcess[str] | None, str]:
+def _audit_locked(
+    pip_audit: str, uv: str, extras: list[str], deadline: float
+) -> tuple[subprocess.CompletedProcess[str] | None, str, list[list[str | None]] | None]:
     """Audit the ``uv.lock`` runtime set through a ``pylock.toml`` export.
 
     ``pylock.toml`` carries every package regardless of environment markers, so the result does not vary with the Python
@@ -481,45 +672,56 @@ def _audit_locked(pip_audit: str, uv: str, extras: list[str]) -> tuple[subproces
     flags = ["--locked", "--no-dev", "--no-default-groups", "--no-emit-project", "--format", "pylock.toml"]
     with tempfile.TemporaryDirectory() as tmp:
         lock = Path(tmp) / "pylock.toml"
-        export, why = _spawn([uv, "export", *flags, *(f"--extra={g}" for g in extras), "-o", str(lock)], 120)
+        export, why = _spawn(
+            [uv, "export", *flags, *(f"--extra={g}" for g in extras), "-o", str(lock)], 120, deadline=deadline
+        )
         if export is None:
-            return None, why
-        if export.returncode != 0 or not lock.is_file():
-            return None, f"uv export of uv.lock failed ({_first_line(export.stderr) or 'no output'})"
+            return None, why, None
+        if export.returncode != 0:
+            return None, f"uv export of uv.lock failed ({_first_line(export.stderr) or 'no output'})", None
         target = f"uv.lock export (no dev groups; extras: {', '.join(extras) or 'none'})"
-        # uv writes one [[packages]] table per package; pip-audit errors on a lock without any, so an empty runtime set
-        # is reported as clean here instead of reaching it.
-        if "[[packages]]" not in lock.read_text(encoding="utf-8"):
-            return subprocess.CompletedProcess([], 0, stdout='{"dependencies": []}', stderr=""), target
-        proc, why = _spawn([pip_audit, "--locked", tmp, "--format=json"], 120)
-    return (proc, target) if proc else (None, why)
+        checked, why = _spawn(
+            [sys.executable, str(_PARSE_AUDIT_SCRIPT), "--exported-lock", str(lock)], 30, deadline=deadline
+        )
+        if checked is None:
+            return None, why, None
+        if checked.returncode != 0:
+            return None, _first_line(checked.stderr) or "could not read the exported lock", None
+        try:
+            packages = json.loads(checked.stdout)
+        except ValueError:
+            packages = None
+        if not isinstance(packages, list):
+            return None, "exported lock reader did not return a package list", None
+        # pip-audit rejects empty locks. An explicitly empty package list establishes an empty runtime set.
+        if not packages:
+            return subprocess.CompletedProcess([], 0, stdout=_EMPTY_AUDIT_JSON, stderr=""), target, packages
+        proc, why = _spawn([pip_audit, "--locked", tmp, "--format=json"], 120, deadline=deadline)
+    return (proc, target, packages) if proc else (None, why, None)
 
 
-def _audit_declared(pip_audit: str, pyproject: Path) -> tuple[subprocess.CompletedProcess[str] | None, str]:
+def _audit_declared(
+    pip_audit: str, reqs: list[str], deadline: float
+) -> tuple[subprocess.CompletedProcess[str] | None, str]:
     """Audit the requirements ``pyproject.toml`` declares (core plus non-dev extras) when there is no lock.
 
     pip-audit's own project mode reads neither extras nor dynamic dependencies, so the declared requirements are written
     to a requirements file and resolved by pip-audit. Dynamic dependencies cannot be read statically and mean nothing is
     scanned rather than an empty set reading clean.
     """
-    reqs = parse_audit_json.shipped_requirements(pyproject)
-    if reqs is None:
-        return None, "pyproject.toml dependencies are dynamic or unreadable, so no shipped dependency set"
+    target = "pyproject.toml requirements (unlocked; markers follow the scanning interpreter)"
+    if not reqs:
+        return subprocess.CompletedProcess([], 0, stdout=_EMPTY_AUDIT_JSON, stderr=""), target
     with tempfile.TemporaryDirectory() as tmp:
         req = Path(tmp) / "requirements.txt"
         req.write_text("\n".join(reqs) + "\n", encoding="utf-8")
-        proc, why = _spawn([pip_audit, "-r", str(req), "--format=json"], 180)
-    return (
-        (proc, "pyproject.toml requirements (unlocked; markers follow the scanning interpreter)")
-        if proc
-        else (
-            None,
-            why,
-        )
-    )
+        proc, why = _spawn([pip_audit, "-r", str(req), "--format=json"], 180, deadline=deadline)
+    return (proc, target) if proc else (None, why)
 
 
-def _run_pip_audit(pip_audit: str) -> tuple[subprocess.CompletedProcess[str] | None, str]:
+def _run_pip_audit(
+    pip_audit: str, deadline: float
+) -> tuple[subprocess.CompletedProcess[str] | None, str, list[list[str | None]] | None]:
     """Audit the dependencies the project ships, never the environment ``pip-audit`` happens to run in.
 
     A bare ``pip-audit`` inspects its own installed packages, which are neither the release's locked versions nor its
@@ -529,60 +731,151 @@ def _run_pip_audit(pip_audit: str) -> tuple[subprocess.CompletedProcess[str] | N
 
     Args:
         pip_audit: Resolved path to the ``pip-audit`` executable.
+        deadline: Shared monotonic deadline for the dependency section.
 
     Returns:
-        ``(completed process, description of what was scanned)``, or ``(None, reason)`` when no shipped dependency
-        set can be established and nothing was scanned.
+        The completed process, target description and expected locked packages. A missing process carries a reason.
     """
-    pyproject = Path("pyproject.toml")
-    extras = parse_audit_json.shipped_extra_groups(pyproject)
-    if extras is None:
-        return None, "no readable [project] table in pyproject.toml, so no shipped dependency set"
-    if not Path("uv.lock").is_file():
-        return _audit_declared(pip_audit, pyproject)
+    # A filesystem read can block even before pip-audit starts. Put manifest I/O in a child that can be timed out.
+    manifest, why = _spawn([sys.executable, str(_PARSE_AUDIT_SCRIPT), "--scan-input"], 30, deadline=deadline)
+    if manifest is None:
+        return None, why, None
+    if manifest.returncode != 0:
+        detail = _first_line(manifest.stderr).removeprefix("parse_audit_json: ")
+        return None, detail or "could not read the dependency manifest", None
+    try:
+        selection = json.loads(manifest.stdout)
+    except ValueError:
+        return None, "dependency manifest reader returned invalid JSON", None
+    if not isinstance(selection, dict) or set(selection) not in ({"requirements"}, {"extras"}):
+        return None, "dependency manifest reader returned no shipped dependency selection", None
+    ((kind, values),) = selection.items()
+    if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+        return None, "dependency manifest reader returned invalid dependency entries", None
+    if kind == "requirements":
+        proc, target = _audit_declared(pip_audit, values, deadline)
+        return proc, target, None
     uv = which("uv")
     if not uv:
-        return None, "uv.lock present but uv not installed, so the locked dependency set is unknown"
-    return _audit_locked(pip_audit, uv, extras)
+        return None, "uv.lock present but uv not installed, so the locked dependency set is unknown", None
+    return _audit_locked(pip_audit, uv, values, deadline)
 
 
-def _check_code_signals(git: str, range_arg: str) -> None:
+def _check_code_signals(git: str, range_arg: str, *, audit_deadline: float = float("inf")) -> None:
     """Print release-blocking code signals and the dependency CVE scan, split by release-range scope."""
     print("--- check: code-signals ---")
     print("## release-blocking TODOs / FIXME / HACK / XXX (outside tests):")
-    _print_untrusted("repo source lines (code signals)", _grep_code_signals())
+    try:
+        _print_untrusted("repo source lines (code signals)", _grep_code_signals())
+    except OSError as exc:
+        _incomplete(f"code signal scan failed: {exc}")
     print("## dependency CVE scan:")
+    sys.stdout.flush()
+    deadline = min(monotonic() + _DEPENDENCY_SCAN_SECONDS, audit_deadline)
+    try:
+        _check_dependency_cves(git, range_arg, deadline)
+    except subprocess.TimeoutExpired:
+        print("scan-skipped: dependency scan deadline exceeded")
+
+
+def _print_dependency_report(target: str, report: str, diagnostics: list[str]) -> None:
+    """Report the actual range gaps while retaining the parser's vulnerability summary."""
+    print(f"scan-target: {target}")
+    if diagnostics:
+        # The parser's existing flag controls classification but only carries the resolver-option reason.
+        banner, _, summary = report.partition("\n")
+        if banner.rstrip("\r") == f"scan-partial: {_RESOLVER_OPTION_GAP}":
+            report = summary
+    for reason in diagnostics:
+        _partial(reason)
+    print(report.rstrip())
+
+
+def _check_dependency_cves(git: str, range_arg: str, deadline: float) -> None:
+    """Audit and classify shipped dependencies within one shared deadline."""
     pip_audit = which("pip-audit")
-    if pip_audit:
-        parse_script = Path(__file__).parent / "parse_audit_json.py"
-        audit_proc, target = _run_pip_audit(pip_audit)
-        diff_text = _run([git, "diff", "-U2", range_arg, "--", *_DEP_MANIFESTS], timeout=20)
-        introduced = ",".join(sorted(_introduced_dependencies(diff_text)))
-        if audit_proc is None:
-            print(f"scan-skipped: {target}")
-        # pip-audit exits 1 when it finds vulnerabilities and still prints the full JSON; only a higher code is a crash.
-        elif audit_proc.returncode in _PIP_AUDIT_OK_EXITS and parse_script.is_file():
-            parse_proc = subprocess.run(  # noqa: S603
-                [sys.executable, str(parse_script), "--introduced", introduced],
-                input=audit_proc.stdout,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=10,
-            )
-            if parse_proc.returncode == 0:
-                print(f"scan-target: {target}")
-                print(parse_proc.stdout, end="")
-            else:
-                print(f"pip-audit ran but JSON parsing failed ({_first_line(audit_proc.stderr) or 'no stderr'})")
-        else:
-            print(
-                f"pip-audit ran but JSON parsing failed (exit {audit_proc.returncode}: "
-                f"{_first_line(audit_proc.stderr) or 'no stderr'})"
-            )
-    else:
+    if not pip_audit:
         print(PIP_AUDIT_MISSING_SIGNAL)
         print("pip-audit not installed — CVE scan skipped; install with: pip install pip-audit")
+        return
+
+    try:
+        audit_proc, target, locked_packages = _run_pip_audit(pip_audit, deadline)
+    except (OSError, UnicodeError) as exc:
+        print(f"scan-skipped: dependency scan failed: {exc}")
+        return
+    if audit_proc is None:
+        print(f"scan-skipped: {target}")
+        return
+
+    # Exit 1 is a complete audit that found vulnerabilities.
+    if audit_proc.returncode not in _PIP_AUDIT_OK_EXITS:
+        print(
+            f"pip-audit ran but JSON parsing failed (exit {audit_proc.returncode}: "
+            f"{_first_line(audit_proc.stderr) or 'no stderr'})"
+        )
+        return
+
+    # A failed diff leaves vulnerabilities unclassified rather than counting them as pre-existing.
+    diff_text = _run(
+        [git, "diff", "-U2", "--no-ext-diff", "--no-textconv", range_arg, "--", *_DEP_MANIFESTS],
+        deadline=deadline,
+        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+    )
+    # Keep package names intact and send large lock inventories through stdin instead of the command line.
+    diagnostics: list[str] = []
+    introduced = _dependency_changes(diff_text, diagnostics=diagnostics)[0] if diff_text is not None else None
+    context = json.dumps(
+        {
+            "introduced": sorted(introduced) if introduced is not None else None,
+            "resolver_options_changed": bool(diagnostics),
+            "locked": locked_packages,
+            "require_dependencies": bool(audit_proc.args),
+        }
+    )
+    parse_proc, why = _spawn(
+        [sys.executable, str(_PARSE_AUDIT_SCRIPT), "--report-context"],
+        30,
+        input_text=f"{context}\n{audit_proc.stdout}",
+        deadline=deadline,
+    )
+    if parse_proc is not None and parse_proc.returncode == 0 and parse_proc.stdout.strip():
+        _print_dependency_report(target, parse_proc.stdout, diagnostics)
+    else:
+        parser_error = _first_line(parse_proc.stderr) if parse_proc is not None else ""
+        detail = why or parser_error or _first_line(audit_proc.stderr) or "no stderr"
+        print(f"pip-audit ran but JSON parsing failed ({detail})")
+
+
+def _gather(git: str, repo: str, tag: str, range_arg: str, audit_deadline: float) -> int:
+    """Gather the readiness sections from the verified checkout root."""
+    remotes, why = _spawn([git, "remote"], 10)
+    if remotes is None or remotes.returncode != 0:
+        print("--- check: git-remotes ---")
+        _incomplete(f"git remote: {why}" if remotes is None else f"git remote failed (exit {remotes.returncode})")
+    no_remotes = remotes is not None and remotes.returncode == 0 and remotes.stdout == ""
+    gh = None
+    if no_remotes:
+        _github_check_not_applicable("gh-auth")
+    else:
+        gh = which("gh")
+        exit_code = _check_gh_auth(gh)
+        if exit_code:
+            return exit_code
+
+    _check_repo_state(git, range_arg)
+    if no_remotes:
+        _github_check_not_applicable("ci-health")
+        _github_check_not_applicable("open-issues-prs")
+    elif gh is not None:
+        _check_ci_health(git, gh, repo)
+        _check_open_issues_prs(gh, repo)
+    _check_docs_alignment(git, range_arg)
+    _check_version_consistency(tag)
+    _check_code_signals(git, range_arg, audit_deadline=audit_deadline)
+
+    print("--- check: end ---")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -592,11 +885,12 @@ def main(argv: list[str] | None = None) -> int:
         argv: Optional argument list (defaults to ``sys.argv[1:]``).
 
     Returns:
-        Exit code: 1 on bad args; 2 on gh not authenticated or invalid tag; 0 otherwise.
+        Exit code: 1 on bad args or unavailable checkout root, 2 on unauthenticated gh or invalid input, 0 at the end.
 
     Examples:
         No doctest — subprocess-dependent; covered by pytest.
     """
+    audit_deadline = monotonic() + _AUDIT_BUDGET_SECONDS
     args = list(sys.argv[1:] if argv is None else argv)
     # Honour only ``-h/--help`` via argparse; every other flag flows through the manual
     # loop below (unknown arg → exit 1, gh/tag guards → exit 2). A broad parse_args
@@ -616,7 +910,7 @@ def main(argv: list[str] | None = None) -> int:
         a = args[i]
         if a == "--repo":
             i += 1
-            repo = args[i] if i < len(args) else ""  # noqa: F841
+            repo = args[i] if i < len(args) else ""
         elif a == "--tag":
             i += 1
             tag = args[i] if i < len(args) else ""
@@ -628,26 +922,37 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         i += 1
 
-    git = _resolve("git")
+    try:
+        git = _resolve("git")
+    except FileNotFoundError as exc:
+        _incomplete(str(exc))
+        return 1
 
     range_arg, exit_code = _derive_range(git, range_arg)
     if exit_code:
         return exit_code
 
-    gh = which("gh")
-    exit_code = _check_gh_auth(gh)
-    if exit_code:
-        return exit_code
-
-    _check_repo_state(git, range_arg)
-    _check_ci_health(git, gh)
-    _check_open_issues_prs(gh, git)
-    _check_docs_alignment(git, range_arg)
-    _check_version_consistency(tag)
-    _check_code_signals(git, range_arg)
-
-    print("--- check: end ---")
-    return 0
+    checkout, why = _spawn([git, "rev-parse", "--show-toplevel"], 30)
+    if checkout is None or checkout.returncode != 0:
+        _incomplete(
+            f"checkout root: {why}" if checkout is None else f"checkout root lookup failed (exit {checkout.returncode})"
+        )
+        return 1
+    # Strip only the Git line terminator. Spaces may be part of the checkout path.
+    root = Path(checkout.stdout[:-2] if checkout.stdout.endswith("\r\n") else checkout.stdout.removesuffix("\n"))
+    if not root.is_absolute():
+        _incomplete("Git did not report an absolute checkout root")
+        return 1
+    try:
+        caller_dir = Path.cwd()
+        os.chdir(root)
+    except (OSError, ValueError) as exc:
+        _incomplete(f"cannot enter checkout root: {exc}")
+        return 1
+    try:
+        return _gather(git, repo, tag, range_arg, audit_deadline)
+    finally:
+        os.chdir(caller_dir)
 
 
 if __name__ == "__main__":

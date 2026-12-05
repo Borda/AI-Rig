@@ -36,22 +36,41 @@ Slow work runs side by side. Phase headings below name the work; this list fixes
 1. **Prerequisites, sequential**: Delegation strategy steps 1–2 (waived-changes ledger, published baseline, gather prompt), then the **Phase 2a** preflight block, its run-path block and its partition file.
 2. **Fan-out, one response**: the gather spawn (Phase 1), the Codex wave runner spawn (Phase 2a, only when `CODEX_AVAILABLE=1`), both watch files, and every check that needs no gather output: Phase 1a, Phase 1b, the Phase 2 data-gathering block and the Unreleased leftovers scan.
 3. **While agents run**: interpret Checks 4a, 4b, 5 and 6 and answer the pip-audit gap question. Then end the turn.
-4. **Gather returned**: validate its envelope, reconcile the ledger, apply the breaking-waiver gate, then spawn the Phases 5–6 changelog audit and contributors agents. When `SHIPPED_ELSEWHERE_TAGS` is non-empty, the data block's unreleased-commit and changed-file sections wait for this step and are read against `release-shipped-${CSID}`. Changelog scope and Changelog evidence wait for this run's Agent A envelope, validated by `parse_release_envelopes.py`; never fill them from an earlier run's changelog audit file.
+4. **Gather returned**: validate its envelope, reconcile the ledger, apply the breaking-waiver gate and the Phase 1c breaking-change gate, then spawn the Phases 5–6 changelog audit and contributors agents. When `SHIPPED_ELSEWHERE_TAGS` is non-empty, the data block's unreleased-commit and changed-file sections wait for this step and are read against `release-shipped-${CSID}`. Changelog scope and Changelog evidence wait for this run's Agent A envelope, validated by `parse_release_envelopes.py`; never fill them from an earlier run's changelog audit file.
 5. **Join before the verdict**: no Findings summary verdict and no verdict line while gather, the changelog audit, the contributors agent or the Codex wave runner is outstanding. A runner that is `timed_out` counts as returned, with the pass not completed. Then run the **Pinned-head check** below once.
 
 - Consume an agent's result only after its own completion notification carries its envelope. An `agent_watch.py` `done` row for an agent that has not notified yet is still running: a file may be half written.
-- `GH_AUTH=0` in the preflight → spawn nothing. Run the data-gathering block alone; it reports `audit-rc: 2` and the verdict is `BLOCKED`.
-- The run stops early (waiver gate aborted, gather failed, or the data-gathering block reported `audit-rc: 2` after a passing preflight) while the Codex runner has not notified yet → `SendMessage` it by its current name (`codex-audit-waves`, or `codex-audit-waves-<next_wave>` for a continuation) to stop after its current wave. Never message a runner that already notified: a send resumes it. Do not wait for it, discard its result and say that its Codex calls already spent quota. A host without `SendMessage` skips the message; the runner's per-invocation files still keep any later run apart from it. An `audit-rc: 2` stop also spawns no Phases 5–6 agents and prints the `BLOCKED` verdict only after gather has notified or gone ⏱.
+- `GH_AUTH=0` in the preflight → spawn nothing. Run the data-gathering block alone; it reports `audit-rc: 2` and the verdict is `BLOCKED`. Follow the **Final HEAD check** before replying.
+- `GH_AUTH=not-applicable` in the preflight → continue the fan-out using local evidence. In the gather prompt, replace GitHub PR discovery, association and body reads with classification from the pinned range's Git commits and diffs. Keep the off-branch subtraction, Truth check and waiver gate. In Phases 5–6, keep the changelog audit and use Git authors/coauthors for contributors with GitHub enrichment marked not applicable.
+- The run stops early (waiver gate aborted, gather failed, or the data-gathering block reported `audit-rc: 2` after a passing preflight) → spawn no further agents or waves. If the Codex runner is still outstanding, `SendMessage` its current name (`codex-audit-waves` or `codex-audit-waves-<next_wave>`) to stop after its current wave. A send resumes a runner that already notified, so only message an outstanding runner. A host without `SendMessage` still joins the runner. For every early stop, follow **Join before the verdict**: wait for every spawned agent, including the current Codex runner, to notify completion or reach its documented timeout. Then run the **Final HEAD check** and report the early-stop verdict.
 
-**Pinned-head check** — the release range, the deprecation scan and the Codex pass read the pinned end commit `END_SHA`, never live HEAD. Gather's classification and truth check read live HEAD, and working-tree checks (Working tree row, leftovers scan, docs and changelog reads) read the checkout. HEAD that is not `END_SHA` never stops the run, re-pins or regathers. The block prints a warning line naming the audited commit and the count of commits not audited, or `⚠ pinned range missing` when the range sentinel is gone. Copy that line into the final reply above the readiness table and into the report file, never between the verdict line and `## Confidence`. It never changes the verdict.
+**Pinned-head check** — commit lists, changed-file and dependency diffs, and the Codex partition use the pinned range. Python deprecation markers, scheduled-symbol definitions and the Codex source reads use `END_SHA`. Gather's classification and truth check also consult live HEAD. Checkout reads include working-tree status, version declarations, code signals, docs and Unreleased leftovers, changelog audit and removal schedule, and the CVE scan's dependency manifests and lockfiles. The CVE scan uses the pinned dependency diff only to classify changes. Upstream review, CI, issues and PR checks use current reports and service state. The block warns if HEAD differs from `END_SHA` or if the range sentinel is missing. Its result has no effect on the verdict, the pinned range or whether the run continues.
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
+IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT="."
 END_SHA="${RANGE##*..}"
-HEAD_SHA=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || HEAD_SHA=""  # timeout: 3000
-[ -n "$END_SHA" ] || echo "⚠ pinned range missing — HEAD not compared with the audited commit"
-[ -z "$END_SHA" ] || [ "$HEAD_SHA" = "$END_SHA" ] || echo "⚠ HEAD is not the audited commit: the range, deprecation scan and Codex pass cover $RANGE at $END_SHA; HEAD ${HEAD_SHA:-unknown} has $(git rev-list --count "$END_SHA..HEAD" 2>/dev/null || echo '?') commit(s) not audited"  # timeout: 3000
+HEAD_SHA=$(git -C "${REPO_ROOT:-.}" rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || HEAD_SHA=""  # timeout: 3000
+if [ -z "$END_SHA" ]; then
+    echo "⚠ pinned range missing — HEAD not compared with the audited commit"
+elif [ "$HEAD_SHA" != "$END_SHA" ]; then
+    if [ -z "$HEAD_SHA" ]; then
+        DRIFT="HEAD unavailable; drift could not be measured"
+    elif DRIFT_COUNTS=$(git -C "${REPO_ROOT:-.}" rev-list --left-right --count "$END_SHA...$HEAD_SHA" 2>/dev/null); then  # timeout: 3000
+        IFS=$' \t' read -r PINNED_ONLY HEAD_ONLY <<< "$DRIFT_COUNTS"
+        if [ "$HEAD_ONLY" = 0 ]; then
+            DRIFT="HEAD $HEAD_SHA is behind the audited commit; pinned endpoint has $PINNED_ONLY commit(s) absent from HEAD"
+        elif [ "$PINNED_ONLY" = 0 ]; then
+            DRIFT="HEAD $HEAD_SHA is ahead and has $HEAD_ONLY commit(s) not audited"
+        else
+            DRIFT="HEAD $HEAD_SHA diverged and has $HEAD_ONLY commit(s) not audited; pinned endpoint has $PINNED_ONLY commit(s) absent from HEAD"
+        fi
+    else
+        DRIFT="HEAD $HEAD_SHA differs; drift could not be measured"
+    fi
+    echo "⚠ HEAD is not the audited commit: pinned range $RANGE ends at $END_SHA; $DRIFT. The CVE manifests and lockfiles, changelog removal schedule and other working-tree inputs are read from the checkout."
+fi
 ```
 
 ### Phase 0: Release-model guardrail
@@ -70,53 +89,76 @@ Use **Delegation strategy** above — spawn gather subagent for `$RANGE` in the 
 
 Verify all APIs scheduled for removal at `$TARGET` absent from the pinned end commit `END_SHA` (never live HEAD: a commit landing mid-run must not add or drop this critical row). Needs no gather output: runs in the fan-out response.
 
-**Step 1** — find all scheduled removals from two sources (run in parallel):
+**Step 1** — find scheduled removals from two sources: Python markers at `END_SHA` and the changelog removal schedule in the checkout. The latter can differ from the schedule at `END_SHA`, including with uncommitted changes. Step 3 checks definitions at `END_SHA` for candidates from either source.
 
 ```bash
-# Source A: pyDeprecate remove_in= markers (includes deprecated_class, deprecated_instance)
+# Source A: pyDeprecate removal keywords on pinned Python declarations
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT="."
-# empty END_SHA + 2>/dev/null would read as "no removals" on a critical row: scan HEAD and say so
 IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
 END_SHA="${RANGE##*..}"
-[ -n "$END_SHA" ] || { echo "⚠ pinned release range missing — deprecation scan reads HEAD" >&2; END_SHA=HEAD; }
-git -C "$REPO_ROOT" grep -n 'remove_in=' "$END_SHA" -- '*.py' 2>/dev/null | grep -v '^\s*#'  # timeout: 5000
+if [ -z "$END_SHA" ]; then
+    echo "scheduled-removal-scan: inconclusive (pinned end commit missing)"
+elif [[ "$RANGE" == "$END_SHA" || ! "$END_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+    echo "scheduled-removal-scan: inconclusive (pinned end commit invalid)"
+else
+    python -I "$PLUGIN_ROOT/bin/check_scheduled_removal.py" --repo-root "$REPO_ROOT" --commit "$END_SHA" --discover || echo "scheduled-removal-scan: inconclusive (pinned reader failed)"  # timeout: 75000
+fi
 
 # Source B: CHANGELOG 🗑️ Deprecated entries — prior releases may name removal version in prose
-CHANGELOG_FILE=$(python -I "$PLUGIN_ROOT/bin/resolve_changelog_file.py" --repo-root "${REPO_ROOT:-.}" --write-sentinel)  # timeout: 5000
-[ -f "${REPO_ROOT:-.}/$CHANGELOG_FILE" ] && grep -n '🗑️\|Deprecated\|remove_in\|scheduled for removal\|will be removed' "${REPO_ROOT:-.}/$CHANGELOG_FILE" 2>/dev/null | head -60  # timeout: 3000
+if ! CHANGELOG_FILE=$(python -I "$PLUGIN_ROOT/bin/resolve_changelog_file.py" --repo-root "${REPO_ROOT:-.}" --write-sentinel) || [ -z "$CHANGELOG_FILE" ]; then  # timeout: 5000
+    echo "scheduled-removal-scan: inconclusive (changelog lookup failed)"
+elif [ -e "${REPO_ROOT:-.}/$CHANGELOG_FILE" ]; then
+    if ! (
+        set -o pipefail
+        { grep -n '🗑️\|Deprecated\|remove_in\|scheduled for removal\|will be removed' "${REPO_ROOT:-.}/$CHANGELOG_FILE" 2>/dev/null || [ "$?" -eq 1 ]; } | sed -n '1,60p;61s/.*/scheduled-removal-scan: inconclusive (changelog match limit reached)/p'  # timeout: 3000
+    ); then
+        echo "scheduled-removal-scan: inconclusive (changelog scan failed)"
+    fi
+fi
 ```
 
-**Step 2** — for each `remove_in="V.W"` found, compare with `$TARGET`:
+`scheduled-removal-scan: inconclusive`, or a failed or timed-out fence → Scheduled removals row `⚠ Incomplete` with the reason. The pinned reader reports this state when it cannot read or parse relevant source. Keep any candidates and changelog evidence gathered, and set the verdict to `BLOCKED` while the scan is incomplete.
 
+**Step 2** — for each `scheduled-removal-scan: candidate` and each version named in the changelog schedule, compare the removal version with `$TARGET`:
+
+- Each candidate points to the keyword's line at `END_SHA`. Candidates on the same line are printed left to right.
+- For `remove_in=unresolved`, read the marker and its version expression at the reported `file:line` in `END_SHA`. Compare the version if established. Otherwise, record `⚠ Version unresolved` with that pinned location in the Scheduled removals row and continue the audit. This warning alone leaves the verdict unchanged.
 - Skip version comparison when `$TARGET` empty or `"next"` — report informational only
-- OVERDUE = `remove_in ≤ $TARGET`:
+- With the Write tool, save the removal version and a trailing newline to this session's `${TMPDIR:-/tmp}/release-audit-removal-version-${CSID}`, then run this block verbatim. `OVERDUE` means `remove_in ≤ $TARGET`.
+- `UNRESOLVED` from the comparator is a `⚠ Version unresolved` warning. Cite its source and continue without an overdue finding. A failed comparison or missing result leaves the check incomplete.
 
 ```bash
 # stdlib version parse — no packaging dep
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r TARGET < "${TMPDIR:-/tmp}/release-audit-target-${CSID}" 2>/dev/null || TARGET=""
-python -I "$PLUGIN_ROOT/bin/compare_removal_version.py" "<remove_in_value>" "${TARGET:-0}"  # timeout: 5000
+IFS= read -r REMOVAL_VERSION < "${TMPDIR:-/tmp}/release-audit-removal-version-${CSID}" 2>/dev/null || REMOVAL_VERSION=""
+python -I "$PLUGIN_ROOT/bin/compare_removal_version.py" -- "$REMOVAL_VERSION" "${TARGET:-0}"  # timeout: 5000
 ```
 
-**Step 3** — for each OVERDUE item, check if old symbol still present at `END_SHA`. Read 3-line context around `remove_in=` match to extract deprecated function or class name (typically decorated name 1–2 lines above), then:
+**Step 3** — for each `OVERDUE` item, identify the API at `END_SHA`.
+
+- For a Python candidate, use the pinned context at `END_SHA` to verify the call is an API deprecation and identify the actual API, including its module and enclosing class. A caller-supplied `remove_in` keyword or the name of the assignment target alone does not establish that identity. If the API cannot be identified, record `⚠ API unresolved` with the pinned location and continue the audit.
+- For a changelog item or a candidate whose definition needs lookup, preserve the full API name (`package.module.Class.member` where applicable). Resolve a bare name from the schedule's pinned context before drawing a conclusion. With the Write tool, save the qualified name and a trailing newline to this session's `${TMPDIR:-/tmp}/release-audit-symbol-${CSID}`, then run this block verbatim. Repeat the write for each lookup. For layouts or indirect bindings the helper cannot identify, verify the specific API in the pinned source before declaring it present or removed.
 
 ```bash
+# definition-level only — parse pinned Python files regardless of indentation
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT="."
 IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
+IFS= read -r SYMBOL < "${TMPDIR:-/tmp}/release-audit-symbol-${CSID}" 2>/dev/null || SYMBOL=""
 END_SHA="${RANGE##*..}"
-[ -n "$END_SHA" ] || { echo "⚠ pinned release range missing — deprecation scan reads HEAD" >&2; END_SHA=HEAD; }
-# definition-level only — comments/docstrings may reference removed names
-git -C "$REPO_ROOT" grep -n "^def <symbol>\|^class <symbol>\|    def <symbol>\|    class <symbol>" "$END_SHA" -- '*.py' 2>/dev/null  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/check_scheduled_removal.py" --repo-root "$REPO_ROOT" --commit "$END_SHA" --symbol="$SYMBOL"  # timeout: 75000
 ```
 
 **Outcomes per symbol**:
 
-- Absent at `END_SHA` → ✓ correctly removed
-- Still present AND OVERDUE → ✗ **CRITICAL** — add to Phase 2 findings table as: `` | Scheduled removal overdue | ✗ `<symbol>` still present (remove_in="V.W") | <file:line> | critical | ``
+- `scheduled-removal: absent` with no confirmed pinned definition or binding → ✓ removed at `END_SHA`.
+- `scheduled-removal: present` for the established API identity, or a definition or binding of that API confirmed in pinned source → ✗ **CRITICAL** — cite the definition from the pinned commit in the Phase 2 findings table: `` | Scheduled removal overdue | ✗ `<symbol>` still present (remove_in="V.W") | <file:line> | critical | ``
+- A requested lookup that returns `scheduled-removal: inconclusive` or no status → Scheduled removals row `⚠ Incomplete`. Report the symbol, lookup error, and any confirmed definition location. The audit remains `BLOCKED` while the pinned lookup is incomplete.
 - `$TARGET` not set → surface OVERDUE candidates as informational (`⚠ remove_in="V.W" scheduled but target version unknown`)
 
 ### Phase 1b: Upstream review verdict check
@@ -124,28 +166,51 @@ git -C "$REPO_ROOT" grep -n "^def <symbol>\|^class <symbol>\|    def <symbol>\| 
 Verify no blocking `/oss:review` (or codex-lineage review) verdict already exists for the current branch before declaring readiness — closes the gap where `audit` re-derives blockers a prior review already found instead of surfacing them immediately as a pre-flight failure.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT="."
 IFS= read -r BRANCH_REF < "${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH_REF" 2>/dev/null || BRANCH_REF=""
-PR_NUM=$(gh pr view --json number --jq .number 2>/dev/null || true)  # timeout: 15000
-REVIEW_FILE=""
-for F in .reports/review/*/review-report.md .reports/review/*/*/review-report.md .reports/codex/review/*/review-notes.md; do
-    [ -f "$F" ] || continue
-    # newest review that names this PR or branch — a newer review of another branch is no blocker here
-    { [ -n "$PR_NUM" ] && grep -qE "^PR:[[:space:]]+#$PR_NUM[[:space:]]*$" "$F"; } || { [ -n "$BRANCH_REF" ] && grep -qF -- "$BRANCH_REF" "$F"; } || continue
-    [ -z "$REVIEW_FILE" ] || [ "$F" -nt "$REVIEW_FILE" ] && REVIEW_FILE="$F"
-done
-echo "REVIEW_FILE=${REVIEW_FILE:-none}"
+PR_NUM=""
+PR_URL=""
+if ! REMOTES=$(git -C "$REPO_ROOT" remote 2>/dev/null); then
+    echo "upstream-review: incomplete (Git remote lookup failed)"
+elif [ -n "$REMOTES" ]; then
+    if PR_URL=$(cd -- "$REPO_ROOT" && gh pr view --json url --jq .url 2>/dev/null) && [[ "$PR_URL" =~ ^https?://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+/pull/([1-9][0-9]*)$ ]]; then  # timeout: 15000
+        PR_NUM="${BASH_REMATCH[1]}"
+    else
+        PR_URL=""
+        echo "upstream-review: incomplete (PR lookup failed or returned no PR identity)"
+    fi
+fi
+if [ -z "$PR_NUM" ] && [ -z "$BRANCH_REF" ]; then
+    echo "upstream-review: incomplete (branch identity missing)"
+fi
+python -I "$PLUGIN_ROOT/bin/check_scheduled_removal.py" --repo-root "$REPO_ROOT" --upstream-review --branch="$BRANCH_REF" --pr="$PR_NUM" --pr-url="$PR_URL"  # timeout: 15000
 ```
 
-- `none` → skip this check (informational: no prior review on file for this PR/branch).
-- Match under `.reports/review/pr-*/run-*/review-report.md` or the legacy pre-rename `.reports/review/*/review-report.md` (both oss lineage) → read its `Outcome:` YAML field (token alone, optional leading `✓`/`⚠`/`✗`). Token `MAJOR_REVISION` (or the archived name `NEEDS_WORK`) or `REJECT` → add to Phase 2 Findings summary: `| Upstream review blocking | ✗ <REVIEW_FILE> reports <Outcome value> | <path> | critical |`. `APPROVE`/`MINOR_EDITS`/`INSUFFICIENT_BUT_PROMISING`/`null` → no finding.
-- Match under `.reports/codex/review/*/review-notes.md` (codex lineage) → grep `Recommendation:` / `Blocking findings:` lines. `MAJOR_REVISION` (or the archived `needs-more-work`) with non-empty `Blocking findings:` → same critical finding, quoting the blocking finding IDs.
+Use the fields returned by the reader and cite `REVIEW_FILE` as the evidence location. When the PR lookup succeeds, the reader matches the number and repository URL from the `PR:` and `Link:` header fields or the Codex `PR Snapshot` row. A report without `PR:` can match by declaring only the requested URL in `Link:`, compared ignoring letter case. A report with the right number and no valid link is incomplete evidence. When no PR is known, the reader matches the exact `Branch:` header. If no declared identity matches, a report with no declared identity may match by mentioning the branch. Within the applicable group the reader returns the newest report with readable verdict fields and reports unreadable verdicts as incomplete. It checks that the file is regular and every path hop stays inside the repository, and extracts the fields from the checked file handle. Use those fields without reopening the path. Another process can still move a report or its directory after validation and before the read completes.
+
+- `upstream-review: incomplete` or a missing `REVIEW_FILE=` line → Upstream review verdict row `⚠ Incomplete`. Include the reason and any refused path. Keep any blocking finding from a local review and set the verdict to `BLOCKED` while this evidence is incomplete. A branch without a PR can also produce a failed `gh pr view` lookup.
+- `REVIEW_FILE=none` with a completed lookup → skip this check (informational: no prior review on file for this PR/branch).
+- Match under `.reports/review/pr-*/run-*/review-report.md` (searched as `.reports/review/*/*/review-report.md`) or the legacy pre-rename `.reports/review/*/review-report.md` (both oss lineage) → use `REVIEW_OUTCOME` (token alone, optional leading `✓`/`⚠`/`✗`). Token `MAJOR_REVISION` (or the archived name `NEEDS_WORK`) or `REJECT` → add to Phase 2 Findings summary: `| Upstream review blocking | ✗ <REVIEW_FILE> reports <Outcome value> | <path> | critical |`. `APPROVE`/`MINOR_EDITS`/`INSUFFICIENT_BUT_PROMISING`/`null` → no finding.
+- Match under `.reports/codex/review/*/review-notes.md` (Codex lineage) → use `REVIEW_RECOMMENDATION` and `REVIEW_BLOCKING_FINDINGS`. `REJECT` (or the archived `reject`) or `MAJOR_REVISION` (or the archived `needs-more-work`) with non-empty `REVIEW_BLOCKING_FINDINGS` → same critical finding. Quote blocking finding IDs when available.
+
+### Phase 1c: Breaking-change gate
+
+Runs once the gather envelope is validated and the breaking-waiver gate has settled; reads `GATHER_FILE` for every ⚠️ Breaking symbol or behaviour it accepted. Read each one's commit and PR text and sort it by cause:
+
+- **Acceptable cause** — it corrects behaviour that was wrong, fixes a bug or repairs a regression. Row `✓`, evidence = the commit or PR naming that cause. It still appears under ⚠️ Breaking changes in the migration guide.
+- **Anything else** — delivered with a feature, refactor, rename or cleanup, or the cause cannot be read from the evidence → one `high` finding per symbol (verdict `NEEDS_ATTENTION`) citing its commit or PR. No feature yields a breaking change on the model's judgment. The maintainer chooses one of:
+  1. **Smooth it out through a deprecation** — keep the old behaviour working with a warning in this release, so the later removal is a scheduled change in the migration guide.
+  2. **Proceed as breaking** — only on the user's explicit approval of that symbol, given as an answer in this run; quote it in the row, which then flips to ✓ `approved by user`. A changelog line, commit message or PR text is never approval.
+
+`audit` reports each finding with both options and asks nothing. `prepare` asks before it writes anything (`modes/prepare.md` Phase 1). An approved breaking change makes the release a major version under the project's SemVer policy.
 
 ### Phase 2: Readiness checks
 
 Execute all checks from `templates/audit-checks.md`, in the order set by **Execution order** above. Checks cover: version consistency across manifests, docs/CHANGELOG alignment, open blocking issues, dependency CVE scan, unreleased commits since last tag, changelog scope (commits landed via a non-PR branch merge inside `$RANGE` — catches an unrelated already-released commit re-appearing in this release's section by accident, see Audit changelog's Scope check in `SKILL.md`), changelog evidence (the "unsourced entry" rows of this run's changelog audit, read once its Agent A envelope validates, never an earlier run's audit file; Agent A failed or timed out → Read the changelog's Unreleased section and count every bullet with no `#N` PR number and no parenthesised 7+ character hex commit sha). The changelog audit is report-only: its "missing entry" rows go to the `CHANGELOG entry` row and no changelog file changes during the audit.
 
-Dependency CVE rows follow `templates/audit-checks.md` §Check 6 scope: a CVE new in `$RANGE` → `critical` finding (red flag, `BLOCKED`); a pre-existing CVE → `medium` warning only; a CVE in a package the distribution does not ship (test, docs, dev tooling) is never a finding.
+Dependency CVE rows follow `templates/audit-checks.md` §Check 6 scope: a checkout CVE whose package changed in the pinned dependency diff → `critical` finding (red flag, `BLOCKED`); a pre-existing CVE → `medium` warning only; a CVE in a package the distribution does not ship (test, docs, dev tooling) is never a finding.
 
 Every `critical` row from the Scope check (already-released commit landed a second time) → add to the Findings summary table below, `severity: critical` — this is the check that must be visible to the reviewer before the PR merges, not something the audit file alone carries.
 
@@ -167,9 +232,9 @@ IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/de
 python -I "$PLUGIN_ROOT/bin/scan_unreleased_leftovers.py" --repo-root "$REPO_ROOT" ${TARGET:+--version "$TARGET"}; echo "leftovers-rc: $?"  # timeout: 60000
 ```
 
-`leftovers-rc: 0` → `Unreleased leftovers` row ✓. `1` → row ✗ with the hit count; every printed `path:line: <marker>` row becomes its own Findings summary row, severity `high`, listed as a ✗ blocking item under `NEEDS_ATTENTION` (`BLOCKED` stays reserved for `critical`, so `prepare` continues past Phase 1 and its Phase 2c gate stops it after the changelog); never auto-edit the docs. `2` → row ⚠ with the scanner's error line. After hits are fixed or reviewed as false positives and the user accepts them, the row flips to ✓ with detail `N fixed; M reviewed false positives accepted` — never leave ⚠/✗ on a resolved row, and drop their Findings summary rows and `NEEDS_ATTENTION` items.
+`leftovers-rc: 0` → `Unreleased leftovers` row ✓. `1` → row ✗ with the hit count and verdict `NEEDS_ATTENTION` unless another finding blocks the audit. Any other or missing exit code → row `⚠ Incomplete` with the scanner's error or `scan-partial:` detail and verdict `BLOCKED`. In every case, keep each printed `path:line: <marker>` as a `high` finding. Never auto-edit the docs. After a complete scan, resolving the hits or accepting them as false positives flips the row to ✓ with detail `N fixed; M reviewed false positives accepted` and removes the resolved Findings summary rows and `NEEDS_ATTENTION` items.
 
-**Resolved rows flip to ✓ (every check row, not only leftovers)** — when a ⚠/✗ finding is fixed or reviewed and accepted during the run, re-render its row `✓` with detail naming the outcome (`N fixed; M accepted`), drop its Findings summary rows and `NEEDS_ATTENTION`/blocking items, and recompute the verdict. `⚠`/`✗` stay only for still-open findings. See `templates/audit-checks.md` §Resolved findings read ✓.
+**Resolved rows flip to ✓** — when all findings in a complete check are fixed or reviewed and accepted during the run, re-render its row `✓` with detail naming the outcome (`N fixed; M accepted`), drop its Findings summary rows and `NEEDS_ATTENTION`/blocking items, and recompute the verdict. Preserve warnings for partial or incomplete evidence. See `templates/audit-checks.md` §Resolved findings read ✓.
 
 After readiness table, if issues found, append **Findings summary** table:
 
@@ -186,7 +251,12 @@ Checklist checks above (version/docs/CVE/deprecation) are static and can't catch
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-GH_AUTH=0; gh auth status >/dev/null 2>&1 && GH_AUTH=1  # timeout: 15000
+GH_AUTH=0
+if REMOTES=$(git remote 2>/dev/null) && [ -z "$REMOTES" ]; then
+    GH_AUTH=not-applicable
+elif gh auth status >/dev/null 2>&1; then  # timeout: 15000
+    GH_AUTH=1
+fi
 CODEX_STATUS=$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo "absent")  # timeout: 5000
 if [ "$CODEX_STATUS" = "available" ]; then CODEX_AVAILABLE=1; echo "bridge@borda-ai-rig available"; else CODEX_AVAILABLE=0; echo "⚠ bridge@borda-ai-rig is ${CODEX_STATUS} — skipping adversarial audit pass"; fi
 echo "GH_AUTH=$GH_AUTH CODEX_AVAILABLE=$CODEX_AVAILABLE"
@@ -194,7 +264,7 @@ echo "GH_AUTH=$GH_AUTH CODEX_AVAILABLE=$CODEX_AVAILABLE"
 
 `CODEX_AVAILABLE=0` → skip this phase entirely, no finding added.
 
-`CODEX_AVAILABLE=1` and `GH_AUTH=1` → run the run-path block once. It makes a fresh workspace directory per invocation and persists it to `release-codex-run-${CSID}`. The printed paths stay fixed for this invocation's continuation runners and ⏱ path (after a compaction, reload the directory from that sentinel) and never collide with a runner left from an earlier run:
+`CODEX_AVAILABLE=1` with either `GH_AUTH=1` or `GH_AUTH=not-applicable` → run the run-path block once. It makes a fresh workspace directory per invocation and persists it to `release-codex-run-${CSID}`. The printed paths stay fixed for this invocation's continuation runners and ⏱ path (after a compaction, reload the directory from that sentinel) and never collide with a runner left from an earlier run:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
@@ -246,7 +316,9 @@ From the returned findings: every `critical`/`high` finding → add a row to the
 
 ### Output routing
 
-Write full report to `.reports/release/$BRANCH-$DATE.md` (create dir with `mkdir -p .reports/release` if needed; path already exists → append counter suffix `-2`, `-3`, never overwrite) — **not** `.temp/`. Overrides quality-gates default `.temp/output-...` path. Print verdict line and executive summary to terminal per quality-gates rules.
+Write full report to `.reports/release/$BRANCH-$DATE.md` (create dir with `mkdir -p .reports/release` if needed; path already exists → append counter suffix `-2`, `-3`, never overwrite) — **not** `.temp/`. Overrides quality-gates default `.temp/output-...` path. Include any warning from the Pinned-head check in the report above the readiness table.
+
+**Final HEAD check** — after writing the report or at any early stop after the range was pinned, run the **Pinned-head check** before replying, after the join when agents were spawned. Keep earlier warnings even if HEAD has since moved back. If the check adds a warning and this invocation wrote a report, add it above that report's readiness table once, then recheck as the final tool call. Copy every distinct warning into the final reply above the readiness table (or above the verdict if there is no table). Print the executive summary and verdict per quality-gates rules.
 
 ### Verdict line (mandatory final output)
 

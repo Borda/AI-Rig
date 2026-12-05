@@ -40,17 +40,23 @@ class TestSummarize:
             pytest.param(
                 {"dependencies": [{"vulns": []}, {"vulns": [{}, {}]}]}, "2 deps, 2 vulns", id="vulns-summed-across-deps"
             ),
-            pytest.param({}, "0 deps, 0 vulns", id="missing-dependencies-key"),
-            pytest.param({"dependencies": [{}]}, "1 deps, 0 vulns", id="missing-vulns-key-in-dep"),
         ],
     )
     def test_summary_for_payload_shape(self, payload: dict, expected: str) -> None:
-        """Zero deps give '0 deps, 0 vulns'; vuln counts are summed across deps; absent keys count as empty.
-
-        A missing top-level ``dependencies`` key is treated as an empty list (graceful fallback), and a dep entry
-        without a ``vulns`` key is treated as zero vulns.
-        """
+        """Count verified dependency records and their vulnerabilities."""
         assert summarize(payload) == expected
+
+    @pytest.mark.parametrize(
+        "summary",
+        [
+            pytest.param(summarize, id="plain"),
+            pytest.param(lambda payload: summarize_scoped(payload, set()), id="scoped"),
+        ],
+    )
+    def test_summary_rejects_dependency_without_audit_evidence(self, summary: Callable[[dict], str]) -> None:
+        """A named dependency needs an explicit vulnerability list or a skip reason in either summary."""
+        with pytest.raises(ValueError, match="vulnerability results or skip reason"):
+            summary({"dependencies": [{"name": "unverifiable"}]})
 
     @pytest.mark.parametrize(
         ("payload", "expected"),
@@ -94,6 +100,17 @@ class TestMain:
         feed_stdin("not json {{")
         rc = main()
         assert (rc, "invalid JSON" in capsys.readouterr().err) == (1, True)
+
+    def test_incomplete_dependency_exits_one_without_summary(
+        self, feed_stdin: Callable[[str], None], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """The scoped CLI rejects incomplete input even when another package has valid results."""
+        feed_stdin(json.dumps({"dependencies": [{"name": "verified", "vulns": []}, {"name": "unknown"}]}))
+
+        assert main(["--introduced", ""]) == 1
+        result = capsys.readouterr()
+        assert result.out == ""
+        assert "dependency record 2" in result.err
 
     def test_stdin_read_error_exits_one(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

@@ -22,7 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from _scan_helpers import index_path_for, write_tree
+from _scan_helpers import index_path_for, init_repo, run_git, write_tree
 
 # The scan-index implementation now lives in the package:
 # discovery/parsing -> codemap_py.scanner, graph/dedup/index-write -> codemap_py.graph.
@@ -443,6 +443,38 @@ class TestDedupModules:
 
 class TestScanExclusionMeta:
     """End-to-end: a real scan writes excluded_roots and collisions into the index meta."""
+
+    def test_scans_ordinary_worktree_directory_but_not_linked_checkout(self, tmp_path: Path, scan_index: Path) -> None:
+        """Only the registered copy is pruned, including from the source-root election and fingerprint."""
+        init_repo(tmp_path)
+        write_tree(tmp_path, {".worktrees/pkg/__init__.py": "", ".worktrees/pkg/main.py": "VALUE = 1\n"})
+        run_git(tmp_path, "add", "-A")
+        run_git(tmp_path, "commit", "-qm", "base")
+        copy = tmp_path / "copies" / "topic"
+        run_git(tmp_path, "worktree", "add", "--detach", str(copy))
+        write_tree(copy, {"src/decoy/__init__.py": "", "src/decoy/main.py": "VALUE = 2\n"})
+
+        index = _scan_and_load(scan_index, tmp_path)
+
+        expected_paths = {".worktrees/pkg/__init__.py", ".worktrees/pkg/main.py"}
+        assert ({module["path"] for module in index["modules"]}, index["src_roots"]) == (
+            expected_paths,
+            [".worktrees"],
+        )
+        assert set(index["file_shas"]) == expected_paths
+
+    def test_source_root_fallback_skips_registered_src_checkout(self, tmp_path: Path, scan_index: Path) -> None:
+        """A linked checkout named src cannot become the fallback source root for flat modules."""
+        init_repo(tmp_path)
+        write_tree(tmp_path, {"app.py": "VALUE = 1\n"})
+        run_git(tmp_path, "add", "-A")
+        run_git(tmp_path, "commit", "-qm", "base")
+        run_git(tmp_path, "worktree", "add", "--detach", str(tmp_path / "src"))
+
+        index = _scan_and_load(scan_index, tmp_path)
+
+        assert index["src_roots"] == []
+        assert {module["path"] for module in index["modules"]} == {"app.py"}
 
     def test_excluded_roots_and_collisions_in_index(self, tmp_path: Path, scan_index):
         """Scanning a polluted tree prunes the worktree copy and records both meta keys.

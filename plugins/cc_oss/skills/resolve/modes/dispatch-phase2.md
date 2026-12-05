@@ -86,7 +86,12 @@ _PRESERVE="pr=${_PR_NUMBER}, impl-dir=${IMPL_DIR}, dispatch-mode=${DISPATCH_MODE
 python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel resolve-keep-items "oss:resolve" "Phase 2 dispatch (after Phase 1 challenge verdicts)" "$IMPL_DIR" "${_PRESERVE}; phase-reports=${IMPL_DIR}/challenge-domain-*.md" "resume: re-cat own agent-resolution.md, worktree-isolation.md, modes/conflict-resolution.md, modes/dispatch-prelude.md plus the phase file of the first unfinished phase (current phase only): modes/dispatch-phase2.md, or modes/dispatch-phase3.md once every group's envelope is in phase2-commits.jsonl; re-read challenge-log.txt for verdicts + item-tasks.tsv for created tasks (report mode: item-tasks.tsv does not exist — use selected-items.txt as scope instead), continue Phase 2 implementation for items not yet in phase2-commits.jsonl, else re-enter Phase 3 (its fences resume from merge-plan.json / merge-result.json); group tags and per-link items come from phase2-groups.tsv, never re-derived; a chained group resumes at its next link from chain-<tag>.tsv via the spawn-base block, never re-formed; a link listed in phase2-spawned.tsv is in flight or done, never spawned again — never re-issue Step 3d, item selection already answered" -- calls_ahead=40 "drop=expanded challenge analysis"  # timeout: 5000
 IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/resolve-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""
 python -I "$PLUGIN_ROOT/bin/compaction_boundary.py" "$_OSS_SHARED"
-git worktree list --porcelain | sed -n 's/^worktree //p' > "$IMPL_DIR/worktrees-before.txt"  # timeout: 5000
+if _WORKTREES_BEFORE=$(git worktree list --porcelain); then  # timeout: 5000
+    printf '%s\n' "$_WORKTREES_BEFORE" | sed -n 's/^worktree //p' > "$IMPL_DIR/worktrees-before.txt"
+else
+    : > "$IMPL_DIR/worktrees-before.txt"
+    echo "⚠ worktree snapshot unavailable — specialist worktrees will be kept"
+fi
 ```
 
 Follow the Boundary step printed above before Phase 2 dispatch; reports are `challenge-domain-*.md` and `challenge-log.txt` in the preserved impl-dir. On resume, continue with the persisted groups and task map.

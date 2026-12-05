@@ -12,7 +12,7 @@
 
 **Commit-label distrust**: `fix:`/`feat:`/etc. type prefix and subject line are self-reported by the author, not verified — a commit titled `fix: progress bar` can in fact reintroduce a feature, and a mislabeled subject slips through unnoticed more often than a mislabeled body trailer. Classify from the actual diff (files touched, symbols added/changed, net behavior at HEAD), never from the type prefix or subject text alone — treat both as a hint to check, not a verdict.
 
-**SHA tracking (for provenance)**: alongside PR numbers, also retain the full 40-char commit sha(s) contributing to each net-surviving entry — already visible in context from Gather changes' `git log $RANGE --no-merges --format="--- %H%n%B"` output. Needed downstream by the Provenance record step (`release-draft-template.md` "Post-write bookkeeping"), which derives each sha's content-stable `git patch-id --stable` for the actual store key — a bullet folding N squashed commits keeps all N shas, each mapped to that one bullet's final text once written.
+**SHA tracking (for provenance)**: alongside PR numbers, also retain the full commit ID(s) from Git without truncation contributing to each net-surviving entry — already visible in context from Gather changes' `git log $RANGE --no-merges --format="--- %H%n%B"` output. Needed downstream by the Provenance record step (`release-draft-template.md` "Post-write bookkeeping"), which derives each sha's content-stable `git patch-id --stable` for the actual store key — a bullet folding N squashed commits keeps all N shas, each mapped to that one bullet's final text once written.
 
 Section order (fixed): 🚀 Added → ⚠️ Breaking Changes → 🌱 Changed → 🗑️ Deprecated → ❌ Removed → 🔧 Fixed → 🔒 Security → 🔄 Reverted
 
@@ -71,23 +71,13 @@ python -I "$PLUGIN_ROOT/bin/symbol_exists_at_ref.py" "$REF" "$SYMBOL" "$PUBLIC_P
 
 If the baseline is unresolved, keep the claim qualified as not baseline-verified. For TypeScript/JavaScript/Go/Rust, inspect a declaration at each ref in `git show <ref>:<path>`. A raw `git grep -w` hit only locates a candidate. For a manifest/config claim, use `git grep -nF '<name>' <ref> -- 'pyproject.toml' 'setup.cfg' '*.toml'` to locate candidates at both refs, then confirm the exact key/extra declaration and relevant section. A command or parse failure leaves presence inconclusive.
 
-**Category-specific outcomes**: 🚀 Added/🌱 Changed final name present at HEAD → keep (note "truth-checked"); absent → remove from the classified table and append (reload `$WAIVED_FILE` per "Waived changes ledger" below, exact prefix matching `templates/gather-prompt.md`'s delegated-path phrasing):
-
-```bash
-echo "REMOVED: <item> — symbol not found in HEAD" >> "$WAIVED_FILE"
-```
+**Category-specific outcomes**: 🚀 Added/🌱 Changed final name present at HEAD → keep (note "truth-checked"); absent → remove from the classified table and append `REMOVED: <item> — symbol not found in HEAD` using **Waived changes ledger** below. This prefix matches the delegated gather's records.
 
 Cannot determine current state → keep with "(not HEAD-verified)" qualifier.
 
 For ❌ Removed, old name **present at the published baseline and absent at `HEAD`** → **keep the ❌ Removed claim** only with published deprecation evidence at `$BASELINE_REF`. If the baseline had no applicable warning or notice, reclassify under ⚠️ Breaking Changes after verifying that the old public behavior shipped and no longer works. Old name still present at HEAD → remove the removal claim and append `REMOVED: <item> — old name still present in HEAD` to `$WAIVED_FILE`. Correct its category only when the diff proves another user-visible change. If the old name is absent at the published baseline, omit the removal claim and append `REMOVED: <item> — old name absent at <BASELINE_REF>, never shipped` to `$WAIVED_FILE`. Add a replacement entry only when its final name exists at HEAD. An unresolved baseline or inconclusive deprecation evidence keeps the qualified claim.
 
-For ⚠️ Breaking Changes / rename claims, unresolved `$BASELINE_REF` → keep the claim with "(not baseline-verified)". Old name absent at `$BASELINE_REF` and a final name exists at HEAD → reclassify as 🚀 Added (final name only) and append:
-
-```bash
-echo "NET-STATE-ADD: ⚠️ Breaking Changes: <item> — <old_name> absent at <BASELINE_REF>, reclassified as Added" >> "$WAIVED_FILE"
-```
-
-— never keep as Breaking without review. This started life as a ⚠️ Breaking Changes claim: in delegated (`prepare`/`audit`) mode it must still count into the returned envelope's `unconfirmed_breaking` and pass the Delegation strategy's item-evidence `AskUserQuestion` gate. Inline modes apply that same gate after Truth check. If no final name exists, omit the unsupported claim and record `REMOVED: ⚠️ Breaking Changes: <item> — no final name exists in HEAD` instead.
+For ⚠️ Breaking Changes / rename claims, unresolved `$BASELINE_REF` → keep the claim with "(not baseline-verified)". Old name absent at `$BASELINE_REF` and a final name exists at HEAD → reclassify as 🚀 Added (final name only) and append `NET-STATE-ADD: ⚠️ Breaking Changes: <item> — <old_name> absent at <BASELINE_REF>, reclassified as Added` using **Waived changes ledger** below. This started life as a ⚠️ Breaking Changes claim: in delegated (`prepare`/`audit`) mode it must still count into the returned envelope's `unconfirmed_breaking` and pass the Delegation strategy's item-evidence `AskUserQuestion` gate. Inline modes apply that same gate after Truth check. If no final name exists, omit the unsupported claim and record `REMOVED: ⚠️ Breaking Changes: <item> — no final name exists in HEAD` instead.
 
 Gate loop (max 3 iterations): truth-check → remove unverified → re-run on updated set → after 3 iterations record remaining unverified claims for the run's final reply and proceed (text written before a tool call can arrive as an empty progress update).
 
@@ -97,11 +87,14 @@ Runs before Identify highlights — highlights and demo must never reference unv
 
 Every exclusion made against a baseline/HEAD check — `REMOVED:`, `NET-STATE-ADD:` here; `CROSS_CYCLE_MATCH:` (Gather changes) and `POST_MERGE_REMOVE:` (`release-draft-template.md`) elsewhere in this skill — is a claim that a real commit made it into range but did not survive into the release the reader sees. Dropping it silently loses that audit trail; it goes to a dedicated ledger instead, never `$GATHER_FILE` (subagent-owned, retried independently — an orchestrator-side append would mix writers and vanish on a gather retry).
 
-`$WAIVED_FILE` (`.temp/release-waived-$BRANCH-$DATE-<unique suffix>`) is created atomically once per invocation, alongside `$GATHER_FILE`, before Gather changes runs (`SKILL.md`'s Delegation strategy step 1, `modes/delegation.md`, for `prepare`/`audit`; the `notes`/`demo` inline setup block otherwise). The sentinel identifies this invocation's ledger across fresh shells; later same-day runs get another file and preserve the earlier evidence. Every phase that appends a waived-changes line reloads it from that sentinel rather than redefining it:
+`$WAIVED_FILE` (`.temp/release-waived-$BRANCH-$DATE-<unique suffix>`) is created atomically once per invocation, alongside `$GATHER_FILE`, before Gather changes runs (`SKILL.md`'s Delegation strategy step 1, `modes/delegation.md`, for `prepare`/`audit`; the `notes`/`demo` inline setup block otherwise). The sentinel identifies this invocation's ledger across fresh shells. For a model-written waiver, read the ledger path from that sentinel, then use the Write tool to stage the complete record in `$WAIVED_FILE.rec`, one record per line. Only after the staging write succeeds, run this fixed block to append the staged records:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r WAIVED_FILE < "${TMPDIR:-/tmp}/release-waived-${CSID}" 2>/dev/null || WAIVED_FILE=""
+[ -n "$WAIVED_FILE" ] && [ -f "$WAIVED_FILE" ] && [ -s "$WAIVED_FILE.rec" ] || { echo "Error: waiver ledger or staged record missing" >&2; exit 1; }
+python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$WAIVED_FILE"  # timeout: 3000
 ```
 
 `notes`/`demo`/plain `--append` modes: this file **is** the deliverable — no further copy. `prepare` mode: consolidated into `releases/$VERSION/waived-changes.md` at the end of the pipeline (see `modes/prepare.md` Phase 6).

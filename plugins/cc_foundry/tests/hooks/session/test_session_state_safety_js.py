@@ -2,23 +2,29 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import tempfile
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from _hook_env import _symlinks_supported
+from project_state_dir import project_state_dir
 
-HOOKS = Path(os.environ.get("FOUNDRY_SAFETY_HOOKS", Path(__file__).resolve().parents[3] / "hooks"))
+CANONICAL_HOOKS = Path(__file__).resolve().parents[3] / "hooks"
+HOOKS = Path(os.environ.get("FOUNDRY_SAFETY_HOOKS", CANONICAL_HOOKS))
 _node = pytest.mark.skipif(shutil.which("node") is None, reason="requires Node")
+_git_available = pytest.mark.skipif(shutil.which("git") is None, reason="requires Git")
 _symlinks = pytest.mark.skipif(not _symlinks_supported(), reason="requires symlink capability")
 
 
@@ -56,9 +62,138 @@ def _invoke(hook: str, project: Path, payload: dict, home: Path) -> subprocess.C
     )
 
 
+def _config_location(target: Path, through_link: bool) -> Path:
+    """Return the config directory or an alias of its physical location."""
+    if not through_link:
+        return target
+    alias = target.with_name("config-link")
+    alias.symlink_to(target, target_is_directory=True)
+    return alias
+
+
+@_node
+@pytest.mark.parametrize(
+    "layout",
+    [
+        pytest.param("linked-claude", marks=_symlinks, id="linked-claude"),
+        pytest.param("linked-state", marks=_symlinks, id="linked-state"),
+        "git-named-ancestor",
+        pytest.param("separate-git-dir", marks=_symlinks, id="separate-git-dir"),
+    ],
+)
+def test_precompact_writes_only_to_config_home(
+    tmp_path: Path, sid: str, layout: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checkout and its Git data are never destinations for a snapshot."""
+    parent = tmp_path / ".Git" if layout == "git-named-ancestor" else tmp_path
+    project = parent / "p"
+    project.mkdir(parents=True)
+    home = tmp_path / "home"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "config"))
+    config = project / ".claude"
+    state = config / "state"
+    marker = project / ".git"
+    if layout == "separate-git-dir":
+        target = project / "admin" / "refs" / "heads"
+        target.mkdir(parents=True)
+        marker.write_bytes(b"gitdir: admin\n")
+        config.mkdir()
+        state.symlink_to(target, target_is_directory=True)
+    else:
+        marker.mkdir()
+        if layout == "linked-claude":
+            target = project / "dotfiles" / "state"
+            target.mkdir(parents=True)
+            config.symlink_to(target.parent, target_is_directory=True)
+        elif layout == "linked-state":
+            target = project / "local-state"
+            target.mkdir()
+            config.mkdir()
+            state.symlink_to(target, target_is_directory=True)
+        else:
+            target = state
+            target.mkdir(parents=True)
+    victim = target / "session-context.md"
+    victim.write_bytes(b"keep")
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("{}", encoding="utf-8")
+    result = _invoke(
+        "task-log.js",
+        project,
+        {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": str(transcript)},
+        home,
+    )
+
+    assert victim.read_bytes() == b"keep"
+    assert set(target.iterdir()) == {victim}
+    (saved,) = (home / "config" / "state" / "projects").glob("*/session-context.md")
+    assert "Files Modified" in saved.read_text(encoding="utf-8")
+    assert str(state) in result.stderr
+
+
+@_node
+@pytest.mark.parametrize(
+    "through_link", [pytest.param(False, id="direct"), pytest.param(True, marks=_symlinks, id="link")]
+)
+def test_precompact_rejects_config_inside_git_named_directory(
+    tmp_path: Path, sid: str, through_link: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hook refuses a config home whose physical path crosses a Git-named directory."""
+    project = tmp_path / "checkout"
+    project.mkdir()
+    git_named = tmp_path / ".GiT"
+    git_named.mkdir()
+    config_parent = _config_location(git_named, through_link)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_parent / "config"))
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("{}", encoding="utf-8")
+
+    result = _invoke(
+        "task-log.js",
+        project,
+        {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": str(transcript)},
+        tmp_path,
+    )
+
+    assert not (git_named / "config").exists()
+    assert "Git administration directory" in result.stderr
+
+
+@_node
+def test_legacy_notice_is_once_across_concurrent_sessions(tmp_path: Path) -> None:
+    """Simultaneous compactions write complete snapshots and leave legacy state intact."""
+    project = tmp_path / "p"
+    legacy = project / ".claude" / "state" / "session-context.md"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("old snapshot", encoding="utf-8")
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("{}", encoding="utf-8")
+
+    def compact(session_id: str) -> subprocess.CompletedProcess:
+        """Run one session's compaction against the shared project store."""
+        return _invoke(
+            "task-log.js",
+            project,
+            {"hook_event_name": "PreCompact", "session_id": session_id, "transcript_path": str(transcript)},
+            tmp_path,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(compact, ("notice-first", "notice-second"))
+    third = compact("notice-third")
+
+    assert sum("Previous project state" in result.stderr for result in (first, second)) == 1
+    assert third.stderr == ""
+    assert legacy.read_text(encoding="utf-8") == "old snapshot"
+    state = project_state_dir(project)
+    assert (state / ".legacy-state-notified").is_file()
+    assert (state / "session-context.md").read_text(encoding="utf-8").endswith("(none detected)\n")
+    assert list(state.glob(".state-*")) == []
+
+
 @_node
 @_symlinks
-@pytest.mark.parametrize("surface", ["file", "state"])
+@pytest.mark.parametrize("surface", ["file", "state", "claude"])
 def test_precompact_refuses_symlink_writes(tmp_path: Path, sid: str, surface: str) -> None:
     """A linked snapshot or linked state parent never changes an outside target."""
     project = tmp_path / "project"
@@ -66,7 +201,9 @@ def test_precompact_refuses_symlink_writes(tmp_path: Path, sid: str, surface: st
     state.mkdir(parents=True)
     outside = tmp_path / "outside"
     outside.mkdir()
-    victim = outside / "session-context.md"
+    target_state = outside / "state" if surface == "claude" else outside
+    target_state.mkdir(exist_ok=True)
+    victim = target_state / "session-context.md"
     victim.write_text("keep me", encoding="utf-8")
     link = {"file": state / "session-context.md", "state": state, "claude": project / ".claude"}[surface]
     target = {"file": victim, "state": outside, "claude": outside}[surface]
@@ -81,7 +218,7 @@ def test_precompact_refuses_symlink_writes(tmp_path: Path, sid: str, surface: st
         tmp_path,
     )
     assert victim.read_text(encoding="utf-8") == "keep me"
-    assert not (outside / "state").exists()
+    assert set(target_state.iterdir()) == {victim}
 
 
 @_node
@@ -98,28 +235,36 @@ def test_precompact_omits_unverified_contract(tmp_path: Path, sid: str) -> None:
         {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": str(transcript)},
         tmp_path,
     )
-    saved = (tmp_path / ".claude" / "state" / "session-context.md").read_text(encoding="utf-8")
+    saved = (project_state_dir(tmp_path) / "session-context.md").read_text(encoding="utf-8")
     assert "UNTRUSTED_BODY" not in saved
     assert "Files Modified" in saved
 
 
 @_node
 @_symlinks
-@pytest.mark.parametrize("surface", ["file", "state"])
+@pytest.mark.parametrize("surface", ["file", "state", "claude"])
 def test_error_breadcrumb_refuses_symlinks(tmp_path: Path, sid: str, surface: str) -> None:
     """A failing handler cannot append or rotate an outside file via a state symlink."""
-    state = tmp_path / ".claude" / "state"
+    project = tmp_path / "project"
+    state = project / ".claude" / "state"
     state.mkdir(parents=True)
     outside = tmp_path / "outside"
     outside.mkdir()
-    victim = outside / "hook-errors.jsonl"
+    target_state = outside / "state" if surface == "claude" else outside
+    target_state.mkdir(exist_ok=True)
+    victim = target_state / "hook-errors.jsonl"
     original = "keep me\n" * 205
     victim.write_text(original, encoding="utf-8")
-    link = state / "hook-errors.jsonl" if surface == "file" else state
+    link = {"file": state / "hook-errors.jsonl", "state": state, "claude": project / ".claude"}[surface]
     shutil.rmtree(link, ignore_errors=True)
-    link.symlink_to(victim if surface == "file" else outside, target_is_directory=surface == "state")
-    _invoke("task-log.js", tmp_path, {"hook_event_name": "UserPromptSubmit", "session_id": sid, "prompt": {}}, tmp_path)
+    link.symlink_to(victim if surface == "file" else outside, target_is_directory=surface != "file")
+    result = _invoke(
+        "task-log.js", project, {"hook_event_name": "UserPromptSubmit", "session_id": sid, "prompt": {}}, tmp_path
+    )
     assert victim.read_text(encoding="utf-8") == original
+    assert result.stderr == ""
+    logged = json.loads((project_state_dir(project) / "hook-errors.jsonl").read_text(encoding="utf-8"))
+    assert logged["event"] == "UserPromptSubmit"
 
 
 @_node
@@ -164,7 +309,7 @@ def test_payload_path_components_reject_traversal(tmp_path: Path, sid: str, stat
 @pytest.mark.parametrize("future", [False, True])
 def test_restore_rejects_future_and_delimits_context(tmp_path: Path, future: bool) -> None:
     """Fresh handovers identify their prior-session provenance; future handovers remain untouched."""
-    store = tmp_path / ".claude" / "state" / "session"
+    store = project_state_dir(tmp_path) / "session"
     store.mkdir(parents=True)
     created = datetime.now(timezone.utc) + timedelta(minutes=10 if future else -1)
     doc = store / "example.md"
@@ -515,7 +660,7 @@ def test_cleanup_budget_keeps_partial_progress_and_other_roots(tmp_path: Path) -
     assert not (cache / "a-expired").exists()
     assert (cache / "large" / "entry-10019").exists()
     assert len(list((cache / "large").iterdir())) == 10020
-    errors = (tmp_path / ".claude" / "state" / "hook-errors.jsonl").read_text(encoding="utf-8")
+    errors = (project_state_dir(tmp_path) / "hook-errors.jsonl").read_text(encoding="utf-8")
     assert ".cache" in errors
     assert "budget" in errors
 
@@ -542,7 +687,7 @@ def test_cleanup_git_resource_failure_is_logged_and_closed(tmp_path: Path, failu
     _age_tree(cache)
     _cleanup(tmp_path, fail_git=failure)
     assert keep.is_file()
-    error = json.loads((tmp_path / ".claude" / "state" / "hook-errors.jsonl").read_text(encoding="utf-8"))
+    error = json.loads((project_state_dir(tmp_path) / "hook-errors.jsonl").read_text(encoding="utf-8"))
     assert error["event"] == "SessionEnd"
     assert "Git unavailable" in error["error"]
 
@@ -569,11 +714,11 @@ def test_cleanup_completed_run_unlinks_only_untracked_links(tmp_path: Path, trac
 
 @_node
 @_symlinks
-def test_precompact_accepts_owned_linked_claude_without_chmod(tmp_path: Path, sid: str) -> None:
-    """An owned dotfiles directory accepts private hook state without changing its own mode."""
+def test_precompact_leaves_checkout_link_mode_intact(tmp_path: Path, sid: str) -> None:
+    """A linked dotfiles directory remains untouched while config-home state is written."""
     project = tmp_path / "project"
     project.mkdir()
-    config = tmp_path / "config"
+    config = project / "config"
     config.mkdir(mode=0o755)
     before = config.stat().st_mode
     (project / ".claude").symlink_to(config, target_is_directory=True)
@@ -585,7 +730,8 @@ def test_precompact_accepts_owned_linked_claude_without_chmod(tmp_path: Path, si
         {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": str(transcript)},
         tmp_path,
     )
-    assert (config / "state" / "session-context.md").is_file()
+    assert (project_state_dir(project) / "session-context.md").is_file()
+    assert not (config / "state").exists()
     assert config.stat().st_mode == before
 
 
@@ -596,7 +742,8 @@ def test_error_log_preserves_claude_directory_mode(tmp_path: Path, sid: str) -> 
     config.mkdir(mode=0o755)
     before = config.stat().st_mode
     _invoke("task-log.js", tmp_path, {"hook_event_name": "UserPromptSubmit", "session_id": sid, "prompt": {}}, tmp_path)
-    assert (config / "state" / "hook-errors.jsonl").is_file()
+    assert (project_state_dir(tmp_path) / "hook-errors.jsonl").is_file()
+    assert not (config / "state").exists()
     assert config.stat().st_mode == before
 
 
@@ -604,7 +751,9 @@ def test_error_log_preserves_claude_directory_mode(tmp_path: Path, sid: str) -> 
 @_symlinks
 def test_state_write_rejection_emits_one_diagnostic(tmp_path: Path, sid: str) -> None:
     """A linked state directory produces one stderr diagnostic and leaves its target untouched."""
-    config = tmp_path / ".claude"
+    project = tmp_path / "project"
+    project.mkdir()
+    config = Path(os.environ["CLAUDE_CONFIG_DIR"])
     config.mkdir()
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -613,12 +762,205 @@ def test_state_write_rejection_emits_one_diagnostic(tmp_path: Path, sid: str) ->
     transcript.write_text("{}", encoding="utf-8")
     result = _invoke(
         "task-log.js",
-        tmp_path,
+        project,
         {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": str(transcript)},
         tmp_path,
     )
     assert result.stderr.count("task-log:") == 1
     assert not list(outside.iterdir())
+
+
+@_node
+@_symlinks
+def test_precompact_refuses_checkout_local_state_link(tmp_path: Path, sid: str) -> None:
+    """A state link is refused even when its target is in the checkout."""
+    config = tmp_path / ".claude"
+    config.mkdir()
+    state = tmp_path / "local-state"
+    state.mkdir()
+    (config / "state").symlink_to(state, target_is_directory=True)
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("{}", encoding="utf-8")
+
+    _invoke(
+        "task-log.js",
+        tmp_path,
+        {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": str(transcript)},
+        tmp_path,
+    )
+
+    assert not list(state.iterdir())
+    assert (project_state_dir(tmp_path) / "session-context.md").is_file()
+
+
+@pytest.mark.parametrize("folder", [pytest.param(".GIT", id="upper"), pytest.param(".Git", id="mixed")])
+@_node
+@_symlinks
+def test_precompact_refuses_claude_link_through_folder_named_like_git(tmp_path: Path, sid: str, folder: str) -> None:
+    """A config link may not lead through a folder named like Git's own, whatever the case of its name."""
+    project, home = tmp_path / "project", tmp_path / "home"
+    home.mkdir()
+    target = project / "mirror" / folder / "refs"
+    target.mkdir(parents=True)
+    (project / ".claude").symlink_to(target, target_is_directory=True)
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("{}", encoding="utf-8")
+
+    _invoke(
+        "task-log.js",
+        project,
+        {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": str(transcript)},
+        home,
+    )
+
+    assert not list(target.iterdir())
+    assert (project_state_dir(project) / "session-context.md").is_file()
+
+
+def _git_fixture(cwd: Path, *args: str) -> None:
+    """Build a throwaway Git layout without relying on user configuration."""
+    command = ["git", "-c", "user.name=Hook Test", "-c", "user.email=hooks@example.test", "-c", "commit.gpgsign=false"]
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    result = subprocess.run([*command, *args], cwd=cwd, env=env, capture_output=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+
+
+@_node
+@_git_available
+@_symlinks
+def test_precompact_preserves_branch_ref_redirected_by_state_link(tmp_path: Path, sid: str) -> None:
+    """A state link into a separate in-checkout Git directory cannot replace a branch ref."""
+    project = tmp_path / "project"
+    project.mkdir()
+    admin = project / "admin-store"
+    _git_fixture(project, "init", "--separate-git-dir", str(admin), "-b", "session-context.md")
+    _git_fixture(project, "commit", "--allow-empty", "-m", "Initial")
+    heads = admin / "refs" / "heads"
+    ref = heads / "session-context.md"
+    original = ref.read_bytes()
+    config = project / ".claude"
+    config.mkdir()
+    (config / "state").symlink_to(heads, target_is_directory=True)
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("{}", encoding="utf-8")
+
+    _invoke(
+        "task-log.js",
+        project,
+        {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": str(transcript)},
+        tmp_path,
+    )
+
+    assert ref.read_bytes() == original
+    assert not (heads / "hook-errors.jsonl").exists()
+    assert (project_state_dir(project) / "session-context.md").is_file()
+
+
+@_node
+@_git_available
+@_symlinks
+def test_precompact_refuses_claude_link_to_separate_git_directory(tmp_path: Path, sid: str) -> None:
+    """A project subdirectory inherits the enclosing checkout's Git administration boundary."""
+    checkout = tmp_path / "checkout"
+    project = checkout / "project"
+    project.mkdir(parents=True)
+    admin = project / "admin-store"
+    _git_fixture(checkout, "init", "--separate-git-dir", str(admin))
+    config = admin / "refs"
+    (project / "admin-alias").symlink_to(config, target_is_directory=True)
+    (project / ".claude").symlink_to(project / "admin-alias", target_is_directory=True)
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("{}", encoding="utf-8")
+
+    _invoke(
+        "task-log.js",
+        project,
+        {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": str(transcript)},
+        tmp_path,
+    )
+
+    assert not (config / "state").exists()
+    assert (project_state_dir(checkout) / "session-context.md").is_file()
+
+
+@_node
+@_git_available
+def test_precompact_writes_state_in_linked_worktree(tmp_path: Path, sid: str) -> None:
+    """A worktree has a home-state key distinct from its primary checkout."""
+    checkout = tmp_path / "checkout"
+    project = tmp_path / "worktree"
+    checkout.mkdir()
+    _git_fixture(checkout, "init")
+    _git_fixture(checkout, "commit", "--allow-empty", "-m", "Initial")
+    _git_fixture(checkout, "worktree", "add", "--detach", str(project))
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("{}", encoding="utf-8")
+
+    result = _invoke(
+        "task-log.js",
+        project,
+        {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": str(transcript)},
+        tmp_path,
+    )
+
+    assert (project_state_dir(project) / "session-context.md").is_file()
+    assert not (project / ".claude").exists()
+    assert project_state_dir(project) != project_state_dir(checkout)
+    assert result.stderr == ""
+
+
+@_node
+@pytest.mark.parametrize(
+    "marker",
+    [
+        pytest.param(b"not a gitdir line\n", id="malformed"),
+        pytest.param(b"gitdir: missing-admin\n", id="missing-target"),
+        pytest.param(b"gitdir: admin-\xff\n", id="undecodable-target"),
+    ],
+)
+def test_precompact_ignores_unresolvable_gitfile(tmp_path: Path, sid: str, marker: bytes) -> None:
+    """An invalid or dangling marker is enough to identify a checkout without reading it."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "admin-\ufffd").mkdir()
+    (project / ".git").write_bytes(marker)
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("{}", encoding="utf-8")
+
+    result = _invoke(
+        "task-log.js",
+        project,
+        {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": str(transcript)},
+        tmp_path,
+    )
+
+    assert not (project / ".claude").exists()
+    assert (project / ".git").read_bytes() == marker
+    assert (project_state_dir(project) / "session-context.md").is_file()
+    assert result.stderr == ""
+
+
+@_node
+@_symlinks
+def test_precompact_refuses_claude_link_to_nested_checkout(tmp_path: Path, sid: str) -> None:
+    """Physical containment alone cannot authorize state writes inside a nested worktree."""
+    nested = tmp_path / "nested"
+    config = nested / "config"
+    config.mkdir(parents=True)
+    (nested / ".git").write_text("gitdir: elsewhere", encoding="utf-8")
+    (tmp_path / ".claude").symlink_to(config, target_is_directory=True)
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("{}", encoding="utf-8")
+
+    _invoke(
+        "task-log.js",
+        tmp_path,
+        {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": str(transcript)},
+        tmp_path,
+    )
+
+    assert not (config / "state").exists()
+    assert (project_state_dir(tmp_path) / "session-context.md").is_file()
 
 
 @_node
@@ -651,28 +993,263 @@ def test_invalid_identifier_keeps_logging_and_compaction(tmp_path: Path, sid: st
         },
         tmp_path,
     )
-    assert (tmp_path / ".claude" / "state" / "session-context.md").is_file()
+    assert (project_state_dir(tmp_path) / "session-context.md").is_file()
 
 
 @_node
 def test_session_end_reaps_only_old_regular_state_temporaries(tmp_path: Path) -> None:
     """Teardown removes abandoned atomic-write files but retains fresh files and other state."""
-    state = tmp_path / ".claude" / "state"
+    state = project_state_dir(tmp_path)
     state.mkdir(parents=True)
-    old = state / ".state-old"
+    old = state / (".state-" + "0" * 32)
     old.write_text("orphan", encoding="utf-8")
     permanent = state / "session-context.md"
     permanent.write_text("snapshot", encoding="utf-8")
+    lookalike = state / ".state-backup"
+    lookalike.write_bytes(b"keep")
     _age_tree(state)
-    fresh = state / ".state-fresh"
+    fresh = state / (".state-" + "1" * 32)
     fresh.write_text("in flight", encoding="utf-8")
-    directory = state / ".state-directory"
+    directory = state / (".state-" + "2" * 32)
     directory.mkdir()
+    _age_tree(directory)
+    younger = state / (".state-" + "3" * 32)
+    younger.touch()
+    three_days_ago = time.time() - 3 * 24 * 60 * 60
+    os.utime(younger, (three_days_ago, three_days_ago))
     _cleanup(tmp_path, payload={"hook_event_name": "SessionEnd", "agent_id": "../escape", "session_id": "cleanup"})
     assert not old.exists()
     assert fresh.is_file()
+    assert younger.is_file()
+    assert lookalike.read_bytes() == b"keep"
     assert permanent.read_text(encoding="utf-8") == "snapshot"
     assert directory.is_dir()
+
+
+def _write_index(checkout: Path, paths: list[str]) -> None:
+    """Write a disposable v2 index without materializing its paths in the working tree."""
+    git_dir = checkout / ".git"
+    (git_dir / "objects").mkdir(parents=True)
+    (git_dir / "refs" / "heads").mkdir(parents=True)
+    (git_dir / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+    index = bytearray(struct.pack("!4sII", b"DIRC", 2, len(paths)))
+    for name in sorted(name.encode("utf-8") for name in paths):
+        entry = struct.pack("!10I20sH", *([0] * 6), 0o100644, 0, 0, 0, b"\x01" * 20, len(name)) + name + b"\0"
+        index.extend(entry + b"\0" * (-len(entry) % 8))
+    index.extend(hashlib.sha1(index, usedforsecurity=False).digest())
+    (git_dir / "index").write_bytes(index)
+
+
+@_node
+@_git_available
+@pytest.mark.parametrize(
+    "through_link", [pytest.param(False, id="direct"), pytest.param(True, marks=_symlinks, id="link")]
+)
+def test_session_end_keeps_indexed_files_in_versioned_config(
+    tmp_path: Path, sid: str, through_link: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even a file with an expired temporary name is protected inside a versioned config home."""
+    project = tmp_path / "checkout"
+    project.mkdir()
+    config = tmp_path / "config"
+    config.mkdir()
+    configured = _config_location(config, through_link)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(configured))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setenv("TMP", str(tmp_path))
+    state = project_state_dir(project)
+    state.mkdir(parents=True)
+    tracked = state / (".state-" + "0" * 32)
+    tracked.write_bytes(b"keep unstaged contents")
+    untracked = state / (".state-" + "1" * 32)
+    untracked.touch()
+    _age_tree(state)
+
+    name = tracked.relative_to(configured).as_posix()
+    _write_index(config, [name])
+    assert subprocess.check_output(["git", "ls-files", "-z"], cwd=config, timeout=30) == name.encode("utf-8") + b"\0"
+
+    _invoke("task-log.js", project, {"hook_event_name": "SessionEnd", "session_id": sid}, tmp_path)
+
+    assert tracked.read_bytes() == b"keep unstaged contents"
+    assert not untracked.exists()
+
+
+@_node
+@_git_available
+def test_session_end_expires_untracked_temporary_with_large_index(
+    tmp_path: Path, sid: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unrelated index paths cannot exhaust expiry's output budget or hide protected spelling variants."""
+    project = tmp_path / "checkout"
+    project.mkdir()
+    config = tmp_path / "config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    state = project_state_dir(project)
+    state.mkdir(parents=True)
+    expired = state / (".state-" + "0" * 32)
+    ascii_alias = state / (".state-" + "a" * 32)
+    unicode_letter = state / (".state-" + "b" * 32)
+    unicode_dot = state / (".state-" + "c" * 32)
+    expired.touch()
+    ascii_alias.write_bytes(b"keep mixed-case name")
+    unicode_letter.write_bytes(b"keep compatibility letter")
+    unicode_dot.write_bytes(b"keep compatibility punctuation")
+    _age_tree(state)
+
+    unrelated = [f"source/{('long' * 50 + '/') * 6}{i:04d}.txt" for i in range(7500)]
+    assert sum(len(name) + 1 for name in unrelated) > 8 * 1024 * 1024
+    _write_index(
+        config,
+        [*unrelated, ".StAtE-" + "A" * 32, "other/.\u017ftate-" + "b" * 32, "other/\uff0estate-" + "c" * 32],
+    )
+    monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
+
+    _invoke("task-log.js", project, {"hook_event_name": "SessionEnd", "session_id": sid}, tmp_path)
+
+    assert not expired.exists()
+    assert ascii_alias.read_bytes() == b"keep mixed-case name"
+    assert unicode_letter.read_bytes() == b"keep compatibility letter"
+    assert unicode_dot.read_bytes() == b"keep compatibility punctuation"
+    assert not (state / "hook-errors.jsonl").exists()
+
+
+@_node
+@_symlinks
+def test_session_end_keeps_state_temporaries_through_outside_claude(tmp_path: Path, sid: str) -> None:
+    """Expiry leaves outside state and its mode intact while owned artifacts still age out."""
+    project = tmp_path / "project"
+    project.mkdir()
+    outside = tmp_path / "outside"
+    state = outside / "state"
+    state.mkdir(parents=True, mode=0o755)
+    old = state / ".state-old"
+    old.write_bytes(b"keep")
+    (project / ".claude").symlink_to(outside, target_is_directory=True)
+    run = project / ".reports" / "audit" / "run"
+    run.mkdir(parents=True)
+    (run / "result.jsonl").write_bytes(b"{}")
+    _age_tree(run)
+    _age_tree(state)
+    mode = state.stat().st_mode
+
+    result = _invoke("task-log.js", project, {"hook_event_name": "SessionEnd", "session_id": sid}, tmp_path)
+
+    assert old.read_bytes() == b"keep"
+    assert state.stat().st_mode == mode
+    assert not run.exists()
+    assert result.stderr == ""
+
+
+@_node
+@_symlinks
+@pytest.mark.parametrize("linked_part", [".claude", "state", "session", "LATEST", "example.md"])
+def test_restore_refuses_handover_redirected_outside_checkout(tmp_path: Path, linked_part: str) -> None:
+    """An outside handover or pointer is neither injected nor consumed."""
+    project = tmp_path / "project"
+    config = project / ".claude"
+    state = config / "state"
+    store = state / "session"
+    store.mkdir(parents=True)
+    doc = store / "example.md"
+    pointer = store / "LATEST"
+    created = datetime.now(timezone.utc).isoformat()
+    original = f"---\ncreated: {created}\nconsumed: false\n---\nBODY_TEXT".encode()
+    doc.write_bytes(original)
+    pointer.write_bytes(b"example\n")
+    link = {item.name: item for item in (config, state, store, doc, pointer)}[linked_part]
+    directory = link.is_dir()
+    target = tmp_path / "outside"
+    link.rename(target)
+    link.symlink_to(target, target_is_directory=directory)
+
+    result = _invoke(
+        "session-restore.js",
+        project,
+        {"hook_event_name": "SessionStart", "source": "clear", "cwd": str(project)},
+        tmp_path,
+    )
+
+    assert doc.read_bytes() == original
+    assert pointer.read_bytes() == b"example\n"
+    assert result.stdout == ""
+    assert "Previous project state remains at" in result.stderr
+
+
+@_node
+@_symlinks
+def test_restore_refuses_session_link_into_common_git_directory(tmp_path: Path) -> None:
+    """A linked session directory inside Git's common store cannot inject or consume a handover."""
+    project = tmp_path / "project"
+    state = project / ".claude" / "state"
+    store = state / "shared git store"
+    store.mkdir(parents=True)
+    gitdir = tmp_path / "admin"
+    gitdir.mkdir()
+    (project / ".git").write_bytes(b"gitdir: ../admin\r\n")
+    (gitdir / "commondir").write_bytes(b"../project/.claude/state/shared git store\r\n")
+    (state / "session").symlink_to(store, target_is_directory=True)
+    created = datetime.now(timezone.utc).isoformat()
+    original = f"---\ncreated: {created}\nconsumed: false\n---\nBODY_TEXT".encode()
+    doc = store / "example.md"
+    doc.write_bytes(original)
+    pointer = store / "LATEST"
+    pointer.write_bytes(b"example\n")
+
+    result = _invoke("session-restore.js", project, {"hook_event_name": "SessionStart", "cwd": str(project)}, tmp_path)
+
+    assert doc.read_bytes() == original
+    assert pointer.read_bytes() == b"example\n"
+    assert result.stdout == ""
+    assert "Previous project state remains at" in result.stderr
+
+
+@_node
+@pytest.mark.parametrize(
+    "config_location",
+    [
+        pytest.param("versioned", marks=_git_available),
+        pytest.param("linked-inside-home", marks=_symlinks),
+        pytest.param("linked-outside-home", marks=_symlinks),
+    ],
+)
+def test_task_created_appends_telemetry_under_versioned_or_linked_home(
+    tmp_path: Path, sid: str, config_location: str
+) -> None:
+    """Global telemetry follows the user's home configuration, even across a Git root or directory link."""
+    project = tmp_path / "project"
+    project.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    config = home / ".claude"
+    target = _create_home_config(config, config_location)
+
+    result = _invoke(
+        "task-log.js",
+        project,
+        {"session_id": sid, "hook_event_name": "TaskCreated", "task_id": "17", "subject": "log this"},
+        home,
+    )
+
+    log = target / "logs" / "invocations.jsonl"
+    [line] = log.read_text(encoding="utf-8").splitlines()
+    entry = json.loads(line)
+    assert (entry["event"], entry["task_id"], entry["subject"]) == ("task_created", "17", "log this")
+    assert result.stderr == ""
+
+
+def _create_home_config(config: Path, location: str) -> Path:
+    """Create the requested home configuration and return its physical directory."""
+    if location == "versioned":
+        subprocess.run(["git", "init", str(config)], check=True, capture_output=True, timeout=30)
+        return config
+    parent = config.parent if location == "linked-inside-home" else config.parent.parent
+    target = parent / "dotfiles"
+    target.mkdir()
+    config.symlink_to(target, target_is_directory=True)
+    return target
 
 
 @_node

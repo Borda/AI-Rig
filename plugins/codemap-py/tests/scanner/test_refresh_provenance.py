@@ -20,6 +20,36 @@ def _git(root: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
 
 
+@pytest.mark.parametrize(
+    ("container", "copy_name"),
+    [
+        pytest.param(".worktrees", "copy", id="worktree-directory"),
+        pytest.param(".claude/worktrees", "copy", id="claude-directory"),
+        pytest.param(".codex/worktrees", "copy", id="codex-directory"),
+        pytest.param(".worktrees", "copy\u2028review", id="unicode-line-separator"),
+    ],
+)
+def test_document_walk_keeps_ordinary_worktree_directory(tmp_path: Path, container: str, copy_name: str) -> None:
+    """A lookalike Git pointer does not hide real docs, while a registered copy stays out."""
+    ordinary = tmp_path / container / "ordinary"
+    copy = tmp_path / "docs" / copy_name
+    admin = tmp_path / ".git" / "worktrees" / "copy"
+    ordinary.mkdir(parents=True)
+    (copy / "src").mkdir(parents=True)
+    admin.mkdir(parents=True)
+    (ordinary / ".git").write_text(f"gitdir: {admin.as_posix()}\n", encoding="utf-8")
+    (copy / ".git").write_text(f"gitdir: {admin.as_posix()}\n", encoding="utf-8")
+    (admin / "commondir").write_text("../..\n", encoding="utf-8")
+    (admin / "gitdir").write_text(f"{(copy / '.git').as_posix()}\n", encoding="utf-8")
+    (ordinary / "api.rst").touch()
+    (copy / "api.rst").touch()
+    (copy / "api.md").touch()
+    (copy / "src" / "nested.rst").touch()
+
+    assert _iter_doc_files(tmp_path) == ([ordinary / "api.rst"], [])
+    assert _iter_doc_files(copy / "src") == ([], [])
+
+
 @pytest.fixture(name="scanned_repo")
 def _scanned_repo(tmp_path: Path) -> tuple[Path, dict]:
     """Commit one module, full-scan it, and return ``(root, index)``."""

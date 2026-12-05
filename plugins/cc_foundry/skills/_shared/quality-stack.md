@@ -1,8 +1,8 @@
 # Shared Quality Stack
 
-Used by develop mode skills (feature, fix, refactor). Canonical home: cc_foundry `_shared/quality-stack.md`; consumer plugins ship the propagated copy as `foundry--quality-stack.md` (source-plugin prefix — a plugin-local file can never collide with a propagated copy) and load via `cat "$_SHARED/foundry--quality-stack.md"` (not the Read tool — `Bash(cat:*)` grant is version-proof).
+Develop's feature, fix, and refactor skills load their propagated `foundry--quality-stack.md` with `dev_load_shared.py --qs-dir`. The loader renders the bootstrap tokens for the installed Develop plugin before returning the document.
 
-> `$_SHARED` = **the loading plugin's own** `skills/_shared`, set by the consumer before `cat`-ing this file, and persisted by it in that same fence to `${TMPDIR:-/tmp}/qs-shared-dir-${CSID}` — the sibling-loading fences below run as separate `Bash()` calls and read `$_SHARED` back from that sentinel. This doc is a byte-identical `propagate_shared.py` copy present in every plugin using it, so it must never name a specific plugin's variable — the sibling files it loads below resolve out of whichever `_shared` the consumer set.
+> The loader saves the loading plugin's own `skills/_shared` directory in `${TMPDIR:-/tmp}/qs-shared-dir-${CSID}`. Each sibling-loading fence reads `$_SHARED` from that sentinel because each `Bash()` call starts a separate shell. `propagate_shared.py` keeps both copies of this document byte-identical.
 
 Skip branch safety guard in `plan` mode — plan makes no code changes.
 
@@ -454,17 +454,38 @@ Replace bare agent names in spawn prompts with `foundry:` prefixed equivalents: 
 
 **Context optimization between cycles**:
 
-- Context usage high → write review state to `.claude/state/develop-review-state.md` before compaction:
-  ```markdown
-  # Develop Review State
-  cycle: <N>
-  resolved: [list]
-  unresolved: [list]
-  files_modified: [list]
-  agents_with_issues: [list]
-  ```
-- After compaction, read back to resume at correct cycle
-- Delete file when review loop completes
+When context usage is high, check that this plugin's session store helper answers. If it fails, keep the current cycle in conversation and continue the review without a saved checkpoint.
+
+```bash
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/session_store.py" path  # timeout: 5000
+```
+
+Before compaction, use the Write tool to stage the checkpoint at `.temp/state/session-stage-develop-review-state.md`, then save it to the checkout's store under the user's Claude config home.
+
+```markdown
+# Develop Review State
+cycle: <N>
+resolved: [list]
+unresolved: [list]
+files_modified: [list]
+agents_with_issues: [list]
+```
+
+```bash
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/session_store.py" put develop-review-state.md --from .temp/state/session-stage-develop-review-state.md  # timeout: 5000
+```
+
+After compaction, read the saved checkpoint to resume at the correct cycle.
+
+```bash
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/session_store.py" get develop-review-state.md  # timeout: 5000
+```
+
+When the review loop completes, remove its saved checkpoint.
+
+```bash
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/session_store.py" remove develop-review-state.md  # timeout: 5000
+```
 
 ## Codex Mechanical Delegation
 

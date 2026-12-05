@@ -14,7 +14,14 @@ from pathlib import Path
 from codemap_py.schema import SCAN_VERSION, EntityType
 
 from .docs_xrefs import _iter_config_files, _iter_doc_files, _raise_walk_error
-from .exclusions import SKIP_DIRS, Exclusions, _load_exclusions, _match_exclusion
+from .exclusions import (
+    SKIP_DIRS,
+    Exclusions,
+    _is_linked_checkout,
+    _load_exclusions,
+    _match_exclusion,
+    _skip_python_directory,
+)
 
 #: Matches posix paths that denote test code (tests directories, test_*.py, *_test.py, conftest.py).
 _TEST_PATH_RE = re.compile(r"(^|/)tests?/|/test_[^/]+\.py$|/[^/]+_test\.py$|/conftest\.py$")
@@ -43,6 +50,15 @@ def _is_python_source(filename: str) -> bool:
     return filename.endswith((".py", ".pyi"))
 
 
+def _python_subdirs(directory: Path, names: list[str], skip_dirs: set[str]) -> list[str]:
+    """Keep Python walk directories allowed by project exclusions and Git registration."""
+    return [
+        name
+        for name in names
+        if not _skip_python_directory(name, skip_dirs) and not _is_linked_checkout(directory / name)
+    ]
+
+
 def _iter_python_files(root: Path, exclusions: Exclusions | None = None) -> tuple[list[Path], dict[str, int]]:
     """Walk root with directory pruning, returning non-symlink .py/.pyi files and exclusion counts.
 
@@ -60,16 +76,15 @@ def _iter_python_files(root: Path, exclusions: Exclusions | None = None) -> tupl
     counts: dict[str, int] = {}
     result: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, onerror=_raise_walk_error):
+        directory = Path(dirpath)
         pruned = [d for d in dirnames if d in exclusions.dirs]
         for d in pruned:
-            counts[d] = counts.get(d, 0) + _count_py_files(Path(dirpath) / d)
-        # Dot-dirs prune generically (mirrors _exclusions.is_excluded): never part of
-        # the import space, and can hold vendored checkouts that dominate the index.
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs and not d.startswith(".")]
+            counts[d] = counts.get(d, 0) + _count_py_files(directory / d)
+        dirnames[:] = _python_subdirs(directory, dirnames, skip_dirs)
         for fn in filenames:
             if not _is_python_source(fn):
                 continue
-            fp = Path(dirpath) / fn
+            fp = directory / fn
             if fp.is_symlink():
                 continue
             rel = fp.relative_to(root).as_posix()
@@ -288,7 +303,7 @@ def _detect_src_root_from_init(root: Path) -> Path | None:
     """Strategy 2: find top-level package directories via the __init__ chain (``.py`` or ``.pyi``).
 
     Prunes while descending, using the same rules as :func:`_iter_python_files`: built-in
-    ``SKIP_DIRS``, any dot-directory, and the user's ``[tool.codemap] exclude`` /
+    directory exclusions, registered worktree copies and the user's ``[tool.codemap] exclude`` /
     ``.codemapignore`` entries. The previous form paired two unbounded ``rglob`` sweeps with
     a post-hoc ``SKIP_DIRS`` filter, which both cost ~17s on a tree holding vendored
     checkouts and benchmark snapshots, and let an excluded subtree win the election.
@@ -304,11 +319,11 @@ def _detect_src_root_from_init(root: Path) -> Path | None:
     skip_dirs = SKIP_DIRS | exclusions.dirs
     source_roots: set[Path] = set()
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, onerror=_raise_walk_error):
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs and not d.startswith(".")]
+        pkg_dir = Path(dirpath)
+        dirnames[:] = _python_subdirs(pkg_dir, dirnames, skip_dirs)
         present = [name for name in _INIT_NAMES if name in filenames]
         if not present:
             continue
-        pkg_dir = Path(dirpath)
         rel_dir = pkg_dir.relative_to(root).as_posix()
         if exclusions.globs and all(
             _match_exclusion(f"{rel_dir}/{name}" if rel_dir != "." else name, exclusions) is not None
@@ -357,7 +372,7 @@ def detect_src_root(root: Path) -> Path:
         return result
     # Strategy 3: src/ heuristic
     src_dir = root / "src"
-    if src_dir.is_dir() and not (src_dir / "__init__.py").exists():
+    if src_dir.is_dir() and not _is_linked_checkout(src_dir) and not (src_dir / "__init__.py").exists():
         return src_dir
     return root
 

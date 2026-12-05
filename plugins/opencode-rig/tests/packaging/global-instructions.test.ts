@@ -185,7 +185,13 @@ describe("worktree rule copies", () => {
     expect(where).toContain("unless the user or the project names another place")
     const root = affirmedSentence(placement, "`<repo>` is the primary checkout")
     expect(root).toContain("also when you start from a linked worktree")
-    expect(root).toContain("the parent of the directory `git rev-parse --git-common-dir` prints")
+    expect(affirmedSentence(placement, "It is the current toplevel when")).toContain("`git rev-parse --git-common-dir`")
+    const linked = affirmedSentence(placement, "Otherwise it is the first `worktree` entry")
+    expect(linked).toContain("`git worktree list --porcelain -z`")
+    expect(linked).toContain("only when that path is a work tree whose git dir is that common dir")
+    const otherwise = ruleSentence(placement, "In any other case", ["not"])
+    expect(otherwise).toContain("a separate git dir")
+    expect(otherwise).toContain("ask where it should go")
     expect(affirmedSentence(placement, "When `<repo>/.worktrees/.gitignore` is missing")).toContain(
       "write it holding `*`",
     )
@@ -203,12 +209,6 @@ describe("worktree rule copies", () => {
   /** Ensure explicit untracked mode overrides Git configuration during removal checks. */
   it("lists ignored files even when configuration hides untracked files", () => {
     expect(removal).toContain("`git status --short --ignored --untracked-files=normal`")
-  })
-
-  /** Keep nonstandard Git directory layouts anchored to their checkout. */
-  it("uses current toplevel for submodules and separate Git directories", () => {
-    expect(placement).toContain("submodule or separate git dir")
-    expect(placement).toContain("current toplevel")
   })
 
   it("leaves rig-implement deferring to the shared rule instead of restating it", () => {

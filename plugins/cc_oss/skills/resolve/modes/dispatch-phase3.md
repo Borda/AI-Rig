@@ -387,9 +387,42 @@ _WT_TOTAL=0; _WT_REMOVED=0; _KEPT_UNCONFIRMED=""; _KEPT_UNCOMMITTED=""
 while IFS= read -r _wt; do
     [ -n "$_wt" ] || continue
     _WT_TOTAL=$((_WT_TOTAL + 1))
-    # capture BEFORE removal — the worktree dir (and any `git -C` into it) is gone once `remove` succeeds
-    _wt_branch=$(git -C "$_wt" symbolic-ref --short HEAD 2>/dev/null)
-    if git worktree remove "$_wt" --force 2>/dev/null; then  # timeout: 5000 — a failure (locked worktree, already gone) must not abort merge-back, but must not read as success either
+    _wt_root=$(git -C "$_wt" rev-parse --show-toplevel 2>/dev/null) || _wt_root=""
+    _wt_branch=$(git -C "$_wt" symbolic-ref --quiet HEAD 2>/dev/null) || _wt_branch=""
+    if [ ! -s "$IMPL_DIR/worktrees-before.txt" ] || [ -L "$_wt" ] || [ ! "$_wt" -ef "$_wt_root" ] ||
+        [ "$_wt_branch" != "refs/heads/worktree-${_wt_root##*/}" ]; then
+        echo "⚠ $_wt: kept — specialist worktree ownership could not be verified"
+        continue
+    fi
+    if grep -Fqx -e "$_wt_root" "$IMPL_DIR/worktrees-before.txt" || [ "$?" -ne 1 ] ||
+        grep -q '^"' "$IMPL_DIR/worktrees-before.txt" || [ "$?" -ne 1 ]; then
+        echo "⚠ $_wt: kept — existed before dispatch or snapshot unreadable"
+        continue
+    fi
+    _wt_branch=${_wt_branch#refs/heads/}
+    # Git's ordinary remove can miss ignored files and edits hidden by index flags.
+    if ! _wt_status=$(git -C "$_wt" status --porcelain --ignored --untracked-files=normal --ignore-submodules=none 2>&1) ||
+        ! _wt_index=$(git -C "$_wt" ls-files -v 2>&1) ||
+        { [ -n "$_wt_index" ] && { printf '%s\n' "$_wt_index" | grep -qv '^H ' || [ "$?" -ne 1 ]; }; }; then
+        echo "⚠ $_wt: kept — worktree has hidden index entries or unreadable state"
+        continue
+    fi
+    # Test runs leave rebuildable caches; every other row is work. Same names as the cleanup helper.
+    if printf '%s\n' "$_wt_status" |
+        grep -Evq '^$|^!! "?([^"]*/)?((__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.hypothesis|\.ipynb_checkpoints|\.cache|\.tox|\.nox|\.venv|venv|node_modules)/|\.DS_Store)"?$' ||
+        [ "$?" -ne 1 ]; then
+        echo "⚠ $_wt: kept — uncommitted, untracked or non-cache ignored files"
+        continue
+    fi
+    # Removal discards the checkout's private Git history along with its files.
+    if ! _wt_local=$(git -C "$_wt" for-each-ref --count=1 refs/bisect/ refs/worktree/ refs/rewritten/ 2>&1) ||
+        [ -n "$_wt_local" ] || ! _wt_reflog=$(git -C "$_wt" reflog show --format=%H HEAD 2>&1) ||
+        ! _wt_held=$(printf '%s\n' "$_wt_reflog" | git -C "$_wt" rev-list --max-count=1 --stdin --not --branches --tags --remotes 2>&1) ||
+        [ -n "$_wt_held" ]; then
+        echo "⚠ $_wt: kept — private or unreadable checkout history"
+        continue
+    fi
+    if git worktree remove -- "$_wt" 2>/dev/null; then  # timeout: 5000 — locked or missing trees must not abort merge-back
         _WT_REMOVED=$((_WT_REMOVED + 1))
         if [ -n "$_wt_branch" ]; then
             if [ "$COMMIT_MODE" = "each" ]; then
@@ -408,18 +441,17 @@ while IFS= read -r _wt; do
                 printf '%s\tuncommitted\n' "$_wt_branch" >> "$IMPL_DIR/recovery-branches.txt"  # Step 11 lists it with its cleanup command
             fi
         fi
+    else
+        echo "⚠ $_wt: kept — Git refused worktree removal"
     fi
 done < "$IMPL_DIR/specialist-worktrees.txt"
 [ "$_WT_TOTAL" -gt 0 ] && echo "→ removed $_WT_REMOVED/$_WT_TOTAL specialist worktree(s)"
 [ -n "$_KEPT_UNCONFIRMED" ] && echo "→ specialist branches kept as recovery — awaiting the final report's content check:$_KEPT_UNCONFIRMED"
 [ -n "$_KEPT_UNCOMMITTED" ] && echo "→ specialist branches kept as recovery — the staged diff is not yet committed:$_KEPT_UNCOMMITTED"
 if [ -f "$IMPL_DIR/worktrees-before.txt" ]; then
-    # a worktree present now but absent from the before-Phase-2 snapshot AND never removed above
-    # (the loop only ever iterates specialist-worktrees.txt) came from a group whose envelope never
-    # arrived (§Health monitoring's stalled-group case) — report it, never auto-remove: the group
-    # may still be running.
+    # Report new worktrees with no envelope separately from reported trees kept above.
     git worktree list --porcelain | sed -n 's/^worktree //p' > "$IMPL_DIR/worktrees-after-cleanup.txt"  # timeout: 5000
-    comm -13 <(sort "$IMPL_DIR/worktrees-before.txt") <(sort "$IMPL_DIR/worktrees-after-cleanup.txt") > "$IMPL_DIR/worktrees-unreported.txt"
+    comm -13 <(sort -u "$IMPL_DIR/worktrees-before.txt" "$IMPL_DIR/specialist-worktrees.txt") <(sort -u "$IMPL_DIR/worktrees-after-cleanup.txt") > "$IMPL_DIR/worktrees-unreported.txt"
     [ -s "$IMPL_DIR/worktrees-unreported.txt" ] && echo "⚠ worktree(s) created this run but never reported by any group's envelope (a stalled group?) — left untouched, reclaim manually once you've confirmed the group isn't still running: $(tr '\n' ' ' < "$IMPL_DIR/worktrees-unreported.txt")"
 fi
 _GITDIR=$(git rev-parse --git-common-dir 2>/dev/null || echo ".git")  # timeout: 3000

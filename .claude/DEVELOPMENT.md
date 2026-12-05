@@ -192,7 +192,7 @@ When multiple analysis agents return findings inline, the orchestrator's context
 
 ## Hook internals
 
-Foundry has 25 JavaScript files (21 event handlers, 4 helpers); `report-header-table.js` is a shared helper and not a separately registered handler. OSS registers four active handlers plus the shared report helper; Develop and Research each register three active handlers plus the helper. Codemap-py registers six Python hooks plus `_hookutil.py`, a shared helper.
+Foundry ships 32 JavaScript files (21 registered event handlers, the statusline, and 10 helpers). OSS registers four active handlers plus the shared report helper. Develop and Research each register three active handlers plus the helper. Codemap-py registers six Python hooks plus `_hookutil.py`, a shared helper.
 
 | Hook                  | Event                       | Matcher     | Purpose                |
 | --------------------- | --------------------------- | ----------- | ---------------------- |
@@ -205,7 +205,7 @@ Foundry has 25 JavaScript files (21 event handlers, 4 helpers); `report-header-t
 
 - `report-header-table` is a shared helper used by report gates.
 - `blueprint-allow`, `sentinel-read-allow`, and Foundry's optional `github-read-allow` are decision modules called by `allow-dispatch`; none of the four is a separately registered event handler.
-- The `hooks/lib/` libraries are `audit-log` (shared audit record writer), `approval-grants` (Foundry approval records and single-use token claims), and `shell-git` (Foundry shell lexer for `commit-guard`, `rule-inject`, and `gh-write-guard`).
+- The `hooks/lib/` libraries are `audit-log` (shared audit record writer), `approval-store` (approval checks), `approval-grants` (approval records and single-use token claims), `command-classifier` (Git and GitHub command classification), `shell-git` (shell lexer), and `project-state` (checkout identity and config-home state access for `task-log.js` and `session-restore.js`).
 - Each of the OSS, Develop, and Research plugins also ships `hooks/lib/audit-log`.
 - Codemap-py hooks add ambient index status and session-sharded telemetry and narrowly discourage redundant structural scans. They fail open and are not required for scanning or querying.
 - Together the Foundry hooks provide routing context, Bash auto-allow with an audit trail, report/artifact gates, push and protected-write guards, activity-scoped rule injection, setup and stale-install checks, optional command rewriting, session handover, status display, timing logs, and teammate-quality reminders.
@@ -224,9 +224,9 @@ Foundry has 25 JavaScript files (21 event handlers, 4 helpers); `report-header-t
 | `UserPromptSubmit`   | Writes queue marker to `state/queue/` to light processing badge 💬 in statusline                                                                                                                                                             |
 | `SubagentStart`      | Creates `state/agents/<id>.json` with agent type, model, color, start timestamp — one file per agent (no race)                                                                                                                               |
 | `SubagentStop`       | Deletes per-agent file; appends completion entry to `invocations.jsonl`                                                                                                                                                                      |
-| `PreCompact`         | Appends to `logs/compactions.jsonl`; extracts modified file paths from transcript; writes `state/session-context.md`                                                                                                                         |
+| `PreCompact`         | Appends to `logs/compactions.jsonl`, extracts modified file paths, and writes `session-context.md` under the checkout's config-home store.                                                                                                   |
 | `Stop`               | Clears `state/tools/` — resets 🔧 row between turns (agents intentionally NOT cleared — may still be running); clears `state/queue/` processing markers (dismisses 💬 badge) and removes orphaned timing start markers from `state/timings/` |
-| `SessionEnd`         | Deletes entire `/tmp/claude-state-<session>/` directory (agents, tools, codex, queue, timings, dedup locks); runs `git worktree prune`; removes orphaned worktrees >2h                                                                       |
+| `SessionEnd`         | Removes the `/tmp/claude-state-<session>/` state directory and preserves worktree files and registrations.                                                                                                                                   |
 
 **State files layout:**
 
@@ -240,8 +240,11 @@ Foundry has 25 JavaScript files (21 event handlers, 4 helpers); `report-header-t
 ├── queue/<timestamp>.json       # processing badge markers (UserPromptSubmit → Stop)
 └── pending/<tool_use_id>.json   # agent type cache for SubagentStart resolution
 
-.claude/state/
-└── session-context.md      # modified-file breadcrumb (survives compaction)
+<Claude config home>/state/projects/<readable-name>-<hash>/
+├── session-context.md      # modified-file breadcrumb (survives compaction)
+├── session/               # <slug>.md, LATEST, PARKED.md, dropped.jsonl
+├── develop-review-state.md
+└── hook-errors.jsonl
 
 .claude/logs/               # skill-specific logs (project-scoped)
 # Hook audit logs are global — written to ~/.claude/logs/:
@@ -250,11 +253,14 @@ Foundry has 25 JavaScript files (21 event handlers, 4 helpers); `report-header-t
 #   timings.jsonl           append-only: per-tool wall-clock timing (includes project field)
 ```
 
+The config home is `CLAUDE_CONFIG_DIR` when set and `~/.claude` otherwise. Each linked worktree gets its own store. A moved or renamed checkout starts with an empty store because the key uses its resolved path. With an empty new store and either `session-context.md` or `session/` in `<checkout>/.claude/state`, Foundry reports the legacy path once. The legacy contents stay in place without migration or cleanup. Hooks read the project-local `.temp/state/skill-contract.md` for compaction.
+
 **Age-out rules:**
 
 - Agents: 10-minute safety net — files older than 10 min with no corresponding Stop event indicate a crashed agent; the statusline excludes them.
 - Codex activity uses the same session-scoped state and active-agent safety filters; the renderer does not promise a separate Codex timeout row.
-- Worktrees: 2-hour cutoff in SessionEnd cleanup.
+- Config-home project state: `SessionEnd` expires only ordinary, singly linked `.state-<32 lowercase hex digits>` temporary files older than 30 days in the project store.
+- Worktrees: Foundry reports eligible managed worktrees after two idle hours at session startup or resume. Review the report and approve specific IDs to retire them.
 
 **Inline `SessionStart` hook** (shell command, not a JavaScript file): `claude auth status > ~/.claude/state/subscription.json` snapshots billing plan data for the status line asynchronously. The plugin also registers `session-restore.js` for the `clear` matcher.
 

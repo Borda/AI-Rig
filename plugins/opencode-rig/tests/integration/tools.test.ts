@@ -62,6 +62,27 @@ describe("plugin registration", () => {
 })
 
 describe("rig_evidence", () => {
+  it("blocks finalization and new runs when an explicit file scan exceeds its cap", async () => {
+    const project = new Project()
+    mkdirSync(project.path("full"))
+    mkdirSync(project.path("later"))
+    Array.from({ length: 5_000 }, (_, index) => writeFileSync(project.path(`full/${index}.txt`), "source"))
+    const harness = await createHarness(project)
+    const request = { action: "start", skill: "rig-research", paths: ["full", "later"] }
+    const started = await harness.call("rig_evidence", request)
+    expect(started.content).toContain("Scope entries: 5000")
+    await harness.call("rig_evidence", { action: "record", reviewer: "reviewer" })
+    project.write("later/overflow.txt", "missed source")
+    const finalized = await harness.call("rig_evidence", { action: "finalize" })
+    expect(finalized.metadata.ok).toBe(false)
+    expect(finalized.content).toMatch(/scan incomplete.*5,000/)
+    await expect(harness.call("rig_evidence", request)).rejects.toThrow(/scan incomplete.*5,000/)
+    project.write("full/overflow.txt", "same-directory overflow")
+    await expect(harness.call("rig_evidence", { ...request, paths: ["full"] })).rejects.toThrow(
+      /scan incomplete.*5,000/,
+    )
+  })
+
   it("runs the documented lifecycle and writes a report", async () => {
     const project = changedProject()
     const harness = await createHarness(project, { gates: ["true"] })

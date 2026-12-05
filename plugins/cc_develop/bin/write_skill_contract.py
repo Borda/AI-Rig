@@ -1,7 +1,8 @@
 #!/usr/bin/env python
-"""Write the compaction contract that the PreCompact hook appends verbatim.
+"""Manage the compaction contract that the PreCompact hook appends verbatim.
 
-Only the skeleton is shared. `preserve` and `next` stay bespoke per boundary by design
+Purpose: Keep the current compaction checkpoint readable from the session's checkout.
+Scope: Only the skeleton is shared. `preserve` and `next` stay bespoke per boundary by design
 (compaction.md §Verbatim-file principle) — this script parameterises the mkdir + write
 around them, never the prose itself.
 
@@ -11,6 +12,13 @@ explicitly instead, so the bin/ help contract still holds.
 
 Usage: python write_skill_contract.py [KEEP] <skill> <phase> <run-dir> <preserve> <next>
        python write_skill_contract.py [KEEP] <skill> <phase> <run-dir> <preserve> <next> <label> <items>
+       python write_skill_contract.py --has-owned <skill> <run-dir>
+       The ownership probe reads the current checkpoint without modifying it.
+       python write_skill_contract.py --clear-if-owned <skill> <run-dir>
+       Clear a matching checkpoint outside review snapshots.
+       python write_skill_contract.py --in-snapshot <path>
+       The location probe returns success when the current directory is within the snapshot.
+       Prefix a write with --preserve-other-owner to keep another session's digest-bound checkpoint intact.
        KEEP is `--keep-sentinel <name>` or `--keep-file <path>`, never both.
        Either form may end with -- calls_ahead=<N> drop=<text> interactive=false
   Metadata keys are optional, unique, and accepted only after a literal `--`; N is a non-negative integer.
@@ -35,7 +43,10 @@ Usage: python write_skill_contract.py [KEEP] <skill> <phase> <run-dir> <preserve
   An empty `<items>` omits the block, so a caller need not branch.
   Every other positional value must be a single line: a line break inside `preserve` or `next` could
   forge a top-level `- next:` / `- run-dir:` line in the owner-stamped contract, so it exits 2.
-Exit codes: 0 = written · 1 = contract file unwritable · 2 = invalid arguments or metadata
+Outputs: The contract and owner stamp. A managed review snapshot also records its stamp in Git's private worktree
+admin directory for retirement eligibility.
+Failure: Exit 1 for an unwritable or unverified contract, or 2 for invalid write arguments.
+Used by: Skill boundary fences, compaction hooks and the managed-worktree sweep.
 """
 
 from __future__ import annotations
@@ -55,12 +66,16 @@ from pathlib import Path
 #: skill is running in, which is the caller's working directory, not this script's location.
 _CONTRACT = Path(".temp/state/skill-contract.md")
 _OWNER = _CONTRACT.with_suffix(".owner")
+_REVIEW_CHECKPOINT = "ai-rig-review-checkpoint"
 
 #: Argument synopsis printed for -h or --help: the five-argument form and the seven-argument form with label and items.
 _USAGE = (
-    "usage: write_skill_contract.py [--keep-sentinel <name> | --keep-file <path>] <skill> <phase> <run-dir> <preserve> <next>\n"
-    "       write_skill_contract.py [--keep-sentinel <name> | --keep-file <path>] <skill> <phase> <run-dir> <preserve> <next> <label> <items>\n"
-    "       Either form: [-- calls_ahead=<non-negative int> drop=<text> interactive=false]"
+    "usage: write_skill_contract.py [--preserve-other-owner] [--keep-sentinel <name> | --keep-file <path>]\n"
+    "       <skill> <phase> <run-dir> <preserve> <next> [<label> <items>]\n"
+    "       Either write form: [-- calls_ahead=<non-negative int> drop=<text> interactive=false]\n"
+    "       write_skill_contract.py --has-owned <skill> <run-dir>\n"
+    "       write_skill_contract.py --clear-if-owned <skill> <run-dir>\n"
+    "       write_skill_contract.py --in-snapshot <path>"
 )
 
 #: Leading option naming the flat session sentinel that holds the user's `--keep` items.
@@ -232,19 +247,138 @@ def _parse_metadata(args: list[str]) -> tuple[list[str], str]:
     return args[:boundary], "- gate-metadata:\n" + "".join(f"    - {key}: {value}\n" for key, value in metadata.items())
 
 
+def _review_snapshot(root: Path) -> bool:
+    """Recognize the checkout location allocated by the detached review workflow."""
+    # A placement alias loses its .worktrees spelling once the shell enters it.
+    return root.name.startswith("oss-review-") and (
+        root.parent.name == ".worktrees" or _review_admin_dir(root) is not None
+    )
+
+
+def _in_snapshot(raw: str) -> bool:
+    """Detect the snapshot or a descendant before a delivery command can replace its checkpoint."""
+    current = Path.cwd().resolve()
+    ancestors = (current, *current.parents)
+    if any(_review_snapshot(parent) for parent in ancestors):
+        return True
+    if not raw:
+        return False
+    try:
+        snapshot = Path(raw).resolve(strict=True)
+        return any(parent.samefile(snapshot) for parent in ancestors)
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def _state_dir_problem() -> str:
     """Return why the state directory cannot be trusted, or an empty string.
 
     ``.temp`` and ``.temp/state`` may resolve only inside the project's .temp or .reports directories: the contract is
-    replaced and removed there by name, so neither external targets nor instruction sources are allowed.
+    replaced there by name, so neither external targets nor instruction sources are allowed. A review snapshot keeps its
+    checkpoint at the literal path that the worktree sweep can verify.
     """
     root = Path.cwd().resolve()
+    if _review_snapshot(root):
+        for parent in (_CONTRACT.parent.parent, _CONTRACT.parent):
+            try:
+                info = parent.lstat()
+            except FileNotFoundError:
+                break
+            if (
+                not stat.S_ISDIR(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            ):
+                return f"unsafe parent {parent}: expected a real directory"
     state = (root / ".temp" / "state").resolve()
     allowed = any(state.is_relative_to(root / top) for top in (".temp", ".reports"))
     if allowed:
         return ""
     location = "inside the tree but outside .temp/ and .reports/" if state.is_relative_to(root) else "outside the tree"
     return f".temp/state resolves to {state}, {location}"
+
+
+def _read_artifact(path: Path, limit: int) -> bytes:
+    """Read only a small, regular contract artifact without following a leaf symlink."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError(f"{path} is not a regular file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as handle:
+        opened = os.fstat(handle.fileno())
+        if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(info, opened):
+            raise ValueError(f"{path} changed before it could be read")
+        raw = handle.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"{path} exceeds the contract size limit")
+    return raw
+
+
+def _has_owned_contract(args: list[str]) -> bool:
+    """Verify the checkpoint's skill, run, byte digest and session before preserving it."""
+    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not session_id or len(args) != 2 or not all(args):
+        return False
+    skill, run_dir = args
+    try:
+        if _multiline_field({"skill": skill, "run-dir": run_dir}) or _state_dir_problem():
+            return False
+        stamped = _read_stamped_contract()
+        if stamped is None:
+            return False
+        raw, owner_session = stamped
+        return (
+            owner_session == session_id
+            and raw.startswith(f"## Active Skill Contract\n- skill: {skill} · phase: ".encode())
+            and raw.split(b"\n", 3)[2:3] == [f"- run-dir: {run_dir}".encode()]
+        )
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _read_stamped_contract() -> tuple[bytes, str] | None:
+    """Return the contract and session only when the owner stamp matches those bytes."""
+    try:
+        owner = json.loads(_read_artifact(_OWNER, 4 * 1024))
+        session_id = owner.get("session_id") if isinstance(owner, dict) else None
+        if not isinstance(session_id, str) or not session_id:
+            return None
+        raw = _read_artifact(_CONTRACT, 256 * 1024)
+    except (FileNotFoundError, ValueError):
+        return None
+    if owner.get("sha256") == hashlib.sha256(raw).hexdigest():
+        return raw, session_id
+    return None
+
+
+def _clear_if_owned(args: list[str]) -> int:
+    """Clear only the named run's checkpoint in the session checkout."""
+    if _in_snapshot("") or not _has_owned_contract(args):
+        return 0
+    try:
+        _CONTRACT.unlink(missing_ok=True)
+        _OWNER.unlink(missing_ok=True)
+    except OSError as exc:
+        print(f"write_skill_contract: cannot clear {_CONTRACT}: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _review_admin_dir(root: Path) -> Path | None:
+    """Find the private Git directory of a marked snapshot using Git's reciprocal paths."""
+    try:
+        marker = root / ".git"
+        text = _read_artifact(marker, 4096).decode().rstrip("\r\n")
+        if not text.startswith("gitdir: "):
+            return None
+        admin = (root / text.removeprefix("gitdir: ")).resolve(strict=True)
+        if admin.parent.name != "worktrees" or admin.is_relative_to(root):
+            return None
+        backlink = _read_artifact(admin / "gitdir", 4096).decode().rstrip("\r\n")
+        if (admin / backlink).resolve(strict=True) != marker:
+            return None
+        return admin if (admin / "ai-rig-managed").is_file() else None
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def _atomic_write(path: Path, raw: bytes) -> None:
@@ -261,7 +395,7 @@ def _atomic_write(path: Path, raw: bytes) -> None:
                 temporary.unlink(missing_ok=True)
 
 
-def _write_contract(contract: str) -> int:
+def _write_contract(contract: str, *, review: bool = False) -> int:
     """Atomically write LF bytes, then stamp the intended bytes for this session."""
     if problem := _state_dir_problem():
         print(f"write_skill_contract: cannot write {_CONTRACT}: {problem}", file=sys.stderr)
@@ -278,7 +412,18 @@ def _write_contract(contract: str) -> int:
                 "sha256": digest,
                 "written_at": datetime.now(timezone.utc).isoformat(),
             }
-            _atomic_write(_OWNER, (json.dumps(owner) + "\n").encode("utf-8"))
+            stamp = (json.dumps(owner) + "\n").encode("utf-8")
+            _atomic_write(_OWNER, stamp)
+            root = Path.cwd().resolve()
+            if review and root.name.startswith("oss-review-") and (admin := _review_admin_dir(root)) is not None:
+                # The sweep gets provenance outside the PR checkout. A failed receipt only keeps the tree in place.
+                try:
+                    _atomic_write(admin / _REVIEW_CHECKPOINT, stamp)
+                except OSError as exc:
+                    print(
+                        f"write_skill_contract: could not record review checkpoint for retirement: {exc}",
+                        file=sys.stderr,
+                    )
     except (OSError, UnicodeError) as exc:
         # A failed stamp must not leave valid-looking ownership on a failed boundary write.
         with suppress(OSError):
@@ -289,16 +434,35 @@ def _write_contract(contract: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Invalidate prior ownership on every invocation, then validate arguments and write the contract."""
+    """Probe ownership or invalidate the prior stamp and write the next checkpoint."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "--clear-owned":
+        # Older review instructions may still call this on exit. Never unlink from a snapshot.
+        return 0
+    if args and args[0] == "--has-owned":
+        return 0 if _has_owned_contract(args[1:]) else 1
+    if args and args[0] == "--clear-if-owned":
+        return _clear_if_owned(args[1:])
+    if args and args[0] == "--in-snapshot":
+        return 0 if len(args) == 2 and _in_snapshot(args[1]) else 1
+    preserve_other_owner = args[:1] == ["--preserve-other-owner"]
+    if preserve_other_owner:
+        args = args[1:]
     if problem := _state_dir_problem():
         print(f"write_skill_contract: cannot write {_CONTRACT}: {problem}", file=sys.stderr)
         return 1
     try:
+        if (
+            preserve_other_owner
+            and (stamped := _read_stamped_contract()) is not None
+            and stamped[1] != os.environ.get("CLAUDE_CODE_SESSION_ID")
+        ):
+            print("write_skill_contract: kept another session's checkpoint")
+            return 0
         _OWNER.unlink(missing_ok=True)
     except OSError as exc:
         print(f"write_skill_contract: cannot write {_CONTRACT}: {exc}", file=sys.stderr)
         return 1
-    args = list(sys.argv[1:] if argv is None else argv)
     if "-h" in args or "--help" in args:
         print(_USAGE)
         print()
@@ -351,7 +515,7 @@ def main(argv: list[str] | None = None) -> int:
     if any(line.strip() == "- gate-metadata:" for line in contract.splitlines()):
         print("write_skill_contract: gate-metadata is a reserved line", file=sys.stderr)
         return 2
-    return _write_contract(contract + metadata)
+    return _write_contract(contract + metadata, review=skill == "oss:review")
 
 
 if __name__ == "__main__":

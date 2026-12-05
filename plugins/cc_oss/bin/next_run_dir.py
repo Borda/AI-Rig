@@ -1,9 +1,10 @@
 #!/usr/bin/env python
 """next_run_dir.py — atomically allocate the next ``pr-<N>/run-<NNN>`` report directory.
 
-Prints the created directory's path on success. Used by ``/oss:review`` Step 2 so two concurrent
-reviews of the same PR, or a hand-deleted run leaving a gap in the sequence, can never allocate the
-same run directory and silently overwrite each other's report.
+Prints the created directory's path on success, with forward slashes on every OS, which the review recipes
+require. Used by ``/oss:review`` Step 2 so two concurrent reviews of the same PR, or a hand-deleted run
+leaving a gap in the sequence, can never allocate the same run directory and silently overwrite each
+other's report.
 
 Usage:
     python next_run_dir.py --pr-dir .reports/review/pr-1481
@@ -111,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        print(allocate_run_dir(args.pr_dir))
+        print(allocate_run_dir(args.pr_dir).as_posix())
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1

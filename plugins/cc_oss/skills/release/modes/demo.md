@@ -65,6 +65,9 @@ For each headline feature, read actual diff or changed source file to understand
 Write Python script in jupytext percent format, following the repo-wide notebook standard:
 
 ```bash
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/release-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""
+[ -n "$_OSS_SHARED" ] || { echo "Error: notebook standard path missing" >&2; exit 1; }
 cat "$_OSS_SHARED/notebook-style.md"  # timeout: 5000
 ```
 
@@ -142,8 +145,6 @@ echo "$DEMO_OUT" > "${TMPDIR:-/tmp}/release-demo-out-${CSID}"  # same sentinel S
 echo "DEMO_OUT=$DEMO_OUT"
 ```
 
-Write generated script to `$DEMO_OUT` using Write tool.
-
-Notify: `→ written to $DEMO_OUT`
+Write the generated script to `$DEMO_OUT` using the Write tool. Notify `→ written to $DEMO_OUT` only after the write succeeds.
 
 > Convert `.py` → `.ipynb` with `jupytext --to notebook $DEMO_OUT` — user runs this; skill does not execute it.

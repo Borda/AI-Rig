@@ -223,6 +223,8 @@ echo "OSS_AVAILABLE=$OSS_AVAILABLE PR_NUMBER=$PR_NUMBER"  # <inputs> prose branc
 
 > loads: worktree-isolation.md
 
+The flag parser writes the goal slug to `dev-review-worktree-slug-${CSID}` for §Enter.
+
 `--worktree` set → run review in an isolated git worktree so no dimension agent can accidentally mutate main sources — **before** Step 1.
 
 ```bash

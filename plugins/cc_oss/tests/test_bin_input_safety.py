@@ -110,7 +110,7 @@ def test_requirement_whitespace_does_not_stall(manifest: str, space_count: int) 
     """Nonmatching whitespace after a requirement cannot cause quadratic parsing."""
     quote = '"' if manifest.endswith(".toml") else ""
     diff = f"+++ b/{manifest}\n+{quote}package" + " " * space_count + "?\n"
-    assert rac._introduced_dependencies(diff) == set()
+    assert rac._dependency_changes(diff) == (set(), False)
 
 
 @pytest.mark.timeout(2)

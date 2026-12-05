@@ -8,13 +8,16 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from functools import cache
 from pathlib import Path
 
 import pytest
+from _oss_shell_plugin import render_shell
 from _text_io import bash_block_after, write_lf
 
 _REVIEW = Path(__file__).resolve().parents[2] / "skills/review"
+_PLUGIN = _REVIEW.parents[1]
 _BASH = shutil.which("bash")
 _skip_no_bash = pytest.mark.skipif(_BASH is None, reason="The Step 7 recipes run in Bash")
 _RUNNING = "already running in this session for PR 1542"
@@ -46,10 +49,29 @@ def _seed_contract(tmp_path: Path, text: str) -> Path:
     return contract
 
 
+def _seed_owned_contract(tmp_path: Path, session: str) -> Path:
+    """Write a checkpoint that the completion fence can verify for the current review run."""
+    write_lf(tmp_path / f"oss-review-run-dir-{session}", "review-run\n")
+    writer = _PLUGIN / "bin/write_skill_contract.py"
+    subprocess.run(
+        [sys.executable, "-I", str(writer), "oss:review", "reply", "review-run", "preserve", "next"],
+        cwd=tmp_path,
+        env=_env(tmp_path, session),
+        check=True,
+        timeout=30,
+    )
+    return tmp_path / ".temp/state/skill-contract.md"
+
+
 def _run(block: str, tmp_path: Path, session: str) -> subprocess.CompletedProcess[str]:
     """Run one skill recipe in a fresh Bash with the session's sentinels and require a clean exit."""
     result = subprocess.run(
-        [_BASH, "-c", block], cwd=tmp_path, env=_env(tmp_path, session), capture_output=True, text=True, check=False
+        [_BASH, "-c", render_shell(block, _PLUGIN, "oss")],
+        cwd=tmp_path,
+        env=_env(tmp_path, session),
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     return result
@@ -118,7 +140,7 @@ def test_7b_contract_clear_reflects_fresh_state(tmp_path: Path, resolve_sentinel
     wait is stale by the time it matters.
     """
     _seed(tmp_path, "review-clear-test", "1542", resolve_sentinel)
-    contract = _seed_contract(tmp_path, "- skill: oss:review · phase: x\n")
+    contract = _seed_owned_contract(tmp_path, "review-clear-test")
 
     _run(_bash_block_after("### 7b — Confidence block"), tmp_path, "review-clear-test")
 
@@ -135,7 +157,7 @@ def test_7b_does_not_trust_7a_snapshot_across_the_idle_window(tmp_path: Path) ->
     """
     session = "review-toctou-test"
     _seed(tmp_path, session, "1542", None)
-    contract = _seed_contract(tmp_path, "- skill: oss:review · phase: x\n")
+    contract = _seed_owned_contract(tmp_path, session)
     before = _run(_bash_block_after("**Already-running check**"), tmp_path, session)
     write_lf(tmp_path / f"oss-resolve-active-{session}", "1542\n")  # resolve starts during the idle gate
 

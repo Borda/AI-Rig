@@ -8,7 +8,7 @@
  */
 
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -51,7 +51,7 @@ export class Project {
   readonly root: string
 
   constructor() {
-    this.root = mkdtempSync(join(tmpdir(), "opencode-rig-test-"))
+    this.root = mkdtempSync(join(realpathSync(tmpdir()), "opencode-rig-test-"))
     track(() => rmSync(this.root, { recursive: true, force: true }))
   }
 

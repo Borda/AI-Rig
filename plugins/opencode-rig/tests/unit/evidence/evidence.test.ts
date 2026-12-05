@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
+import { readlinkSync, rmSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 import { collectCommitScope, collectScope, detectDrift, refreshScope, scopeBase } from "../../../src/evidence.ts"
-import { scopeDigest } from "../../../src/digest.ts"
+import { scopeDigest, sha256 } from "../../../src/digest.ts"
 import { Project } from "../../helpers/harness.ts"
 
 describe("collectScope", () => {
@@ -71,9 +72,67 @@ describe("collectScope", () => {
     project.write("src/a.ts", "a\n")
     project.write("src/node_modules/pkg/index.js", "x\n")
     project.write("src/.opencode-rig/run.json", "{}\n")
-    project.write("src/.worktrees/leaf/a.ts", "nested checkout\n")
     const scope = collectScope(project.root, ["src"])
     expect(scope.entries.map((entry) => entry.path)).toEqual(["src/a.ts"])
+  })
+
+  /** Check real checkout registration against explicit walks and scopes inside the copy. */
+  it("skips registered worktree copies and includes ordinary worktree directories", () => {
+    const project = Project.withCommit({ ".gitignore": "scratch/\n.worktrees/\n" })
+    project.git("worktree", "add", "--detach", "scratch/task", "HEAD")
+    project.write("scratch/task/src/a.ts", "checkout source\n")
+    project.write(".worktrees/ordinary/a.ts", "ordinary source\n")
+    const scope = collectScope(project.root, [".", "scratch/task/src", "scratch/task/src/a.ts"])
+    expect(scope.entries.map((entry) => entry.path)).toEqual([".gitignore", ".worktrees/ordinary/a.ts"])
+    expect(collectScope(join(project.root, "scratch/task"), ["src"]).entries.map((entry) => entry.path)).toEqual([
+      "src/a.ts",
+    ])
+  })
+
+  it("includes a regular file named .worktrees at the root", () => {
+    const project = new Project()
+    project.write(".worktrees", "ordinary file\n")
+    expect(collectScope(project.root, ["."]).entries.map((entry) => entry.path)).toEqual([".worktrees"])
+  })
+
+  /** Resolve an alias from Git status before reading changed source bytes. */
+  it("excludes changed aliases that resolve inside a nested checkout", () => {
+    const project = Project.withCommit({ ".gitignore": "scratch/\n", "src/a.ts": "original\n" })
+    project.git("worktree", "add", "--detach", "scratch/task", "HEAD")
+    symlinkSync(project.path("scratch/task/src"), project.path("alias"), "junction")
+    project.write("src/a.ts", "selected checkout\n")
+    expect(collectScope(project.root).entries.map((entry) => entry.path)).toEqual(["src/a.ts"])
+  })
+
+  it("retains a changed tracked symlink into a nested checkout", ({ skip }) => {
+    const project = Project.withCommit({ ".gitignore": "scratch/\n", "src/a.ts": "original\n" })
+    project.git("config", "core.symlinks", "true")
+    const link = project.path("alias.ts")
+    try {
+      symlinkSync(join("src", "a.ts"), link, "file")
+    } catch (error) {
+      if (process.platform !== "win32" || !["EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? ""))
+        throw error
+      skip()
+    }
+    project.commit("track link")
+    project.git("worktree", "add", "--detach", "scratch/task", "HEAD")
+    rmSync(link)
+    symlinkSync(join("scratch", "task", "src", "a.ts"), link, "file")
+    expect(collectScope(project.root, ["alias.ts"]).entries).toEqual([
+      { path: "alias.ts", status: " M", sha256: sha256(readlinkSync(link, { encoding: "buffer" })) },
+    ])
+  })
+
+  it("finds source through an absolute alias to the invoking linked checkout", () => {
+    const project = Project.withCommit({ ".gitignore": "scratch/\n", "src/a.ts": "original\n" })
+    project.git("worktree", "add", "--detach", "scratch/task", "HEAD")
+    project.write("scratch/task/src/a.ts", "updated\n")
+    const outside = new Project()
+    symlinkSync(project.path("scratch/task"), outside.path("alias"), "junction")
+    const scope = collectScope(project.path("scratch/task"), [outside.path("alias/src")])
+    expect(scope.paths).toEqual(["src"])
+    expect(scope.entries).toEqual([{ path: "src/a.ts", status: "M", sha256: sha256("updated\n") }])
   })
 
   it("records no base outside Git", () => {

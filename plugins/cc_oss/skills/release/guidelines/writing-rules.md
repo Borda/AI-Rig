@@ -13,13 +13,13 @@ Write for reader, not commit author.
 | Bare `@name` scope | `@handle` only for a real GitHub user/org mention (Contributors line). Decorator or annotation name → backticks (`` `@cached` ``); role handle or other non-GitHub word → drop the `@` |
 | Bare `#N` scope | `#N` only for a real PR/issue number. Ordinal or step ref → plain number or word (`1st`, `step 7`); code-shaped token (C macro, hex color) → backticks |
 | Version numbers | In prose, write every version with a `v` prefix (`v0.25.0`, never bare `0.25.0`) so it reads apart from plain numbers; tags, code, filenames and manifest fields keep their own spelling |
-| Code examples | Real usage showing new surface; not pseudocode |
-| Tables | Use for option/preset comparisons; skip for single-item features |
+| Code examples | Real usage that demos a new capability or illustrates a change (before/after); not pseudocode, never filler. An unchanged API with unchanged behaviour gets none |
+| Tables | Use for option/preset comparisons; skip for single-item features. Exception: a significant measured performance gain on an unchanged API gets a before/after table (metric or workload, before, after, change) with its conditions, figures taken from a real measurement only |
 | Breaking changes | Rare — use sparingly; false alarms scare users more than change itself |
 | Fix items | Say what was broken and under what condition — not just "fixed X" |
 | Changed items | Behaviour changes only — old behaviour → new behaviour |
 | Deprecated items | Name old API and replacement; omit removal version if unknown |
-| Removed items | State deprecated-since version and migration target; scheduled removal of an already-deprecated API → calm, reassuring wording (planned, announced earlier, replacement ready), never alarm |
+| Removed items | State deprecated-since version and migration target; scheduled removal of an already-deprecated API → listed under the guide's Scheduled changes, calm and reassuring (planned, announced earlier, replacement ready, a final reminder), never alarm |
 
 > **Breaking vs Deprecated**: Normal flow is deprecate → announce removal version → Removed. Breaking Changes = rare case where **public API or user-facing behaviour** breaks **immediately** on upgrade, no prior warning, no fallback — including dependency version incompatibilities affecting users directly. Private API and test changes never Breaking Changes. Old behaviour still works (even with deprecation warning) → belongs in Deprecated, not here. When in doubt, not Breaking Changes
 

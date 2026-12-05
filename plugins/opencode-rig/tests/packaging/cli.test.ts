@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { parse } from "jsonc-parser"
@@ -17,7 +17,14 @@ const { GLOBAL_INSTRUCTION_FILES } = (await import(pathToFileURL(CLI).href)) as 
 
 /** Normalize a shipped reference the same way setup does before it stamps the block. */
 function shippedBody(path: string): string {
-  const text = readFileSync(path, "utf8").replace(/\r\n/g, "\n")
+  const lines = readFileSync(path, "utf8").replace(/\r\n/g, "\n").split("\n")
+  const isComment = (line: string | undefined) => line?.trimStart().startsWith("<!-- policy-sibling:")
+  const text = lines
+    .filter((line, index) => {
+      if (isComment(line)) return false
+      return !(line.trim() === "" && isComment(lines[index - 1]) && lines[index - 2]?.trim() === "")
+    })
+    .join("\n")
   return text.endsWith("\n") ? text : `${text}\n`
 }
 
@@ -33,9 +40,21 @@ function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex")
 }
 
-/** Wrap a body exactly the way setup does, so a test can plant a stale or edited block. */
-function managedBlock(body: string): string {
-  return `<!-- opencode-rig:delivery-principles begin sha256=${digest(body)} -->\n${body}<!-- opencode-rig:delivery-principles end -->\n`
+/** Construct the expected managed block. An empty record represents an earlier release. */
+function managedBlock(body: string, record = ""): string {
+  const stamp = `sha256=${digest(body)}${record ? ` ${record}` : ""}`
+  return `<!-- opencode-rig:delivery-principles begin ${stamp} -->\n${body}<!-- opencode-rig:delivery-principles end -->\n`
+}
+
+/** Verify the new adoption record and its independently located copy. */
+function expectAdoptedInstructions(text: string, claude: string): void {
+  const anchor = /^<!-- opencode-rig:adopted-claude (line-[a-f0-9]{32}) -->$/m.exec(text)?.[1]
+  expect(anchor).toBeDefined()
+  const record = `created=yes separator=none prefix=- adopted=${anchor}:${claude.length}:${digest(claude)}`
+  expect(text).toMatch(/ file=[a-f0-9]{64}:[a-f0-9]{64} -->/)
+  expect(text.replace(/ file=[a-f0-9]{64}:[a-f0-9]{64}/, "")).toBe(
+    `${managedBlock(INSTRUCTIONS_BODY, record)}<!-- opencode-rig:adopted-claude ${anchor} -->\n${claude}<!-- opencode-rig:adopted-claude ${anchor} end -->\n`,
+  )
 }
 
 function globalInstructionsFile(project: Project): string {
@@ -69,8 +88,12 @@ function cli(project: Project, args: string[], env: NodeJS.ProcessEnv = {}): Cli
       encoding: "utf8",
       env: {
         ...process.env,
+        HOME: project.path("home"),
+        USERPROFILE: project.path("home"),
         OPENCODE_CONFIG_DIR: project.path("config"),
         OPENCODE_RIG_HOME: project.path("home"),
+        XDG_CONFIG_HOME: project.path("xdg"),
+        CODEX_HOME: project.path("codex"),
         ...env,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -193,11 +216,11 @@ describe("opencode-rig CLI", () => {
     expect(cli(project, ["remove", "--project"]).status).toBe(0)
   })
 
-  it("removes retired stamped cards only when asked", () => {
+  /** A stamped copy under another name cannot prove that setup installed it there. */
+  it("keeps copied stamped card when pruning extras", () => {
     const project = new Project()
     cli(project, ["init", "--project"])
     const retired = project.path(".opencode/agents/rig-reviewer.md")
-    // A pre-rename card: stamped by us, no longer in this package's roster.
     writeFileSync(retired, readFileSync(project.path(".opencode/agents/rig-auditor.md"), "utf8"), "utf8")
     project.write(".opencode/agents/custom.md", "# mine\n")
 
@@ -207,9 +230,8 @@ describe("opencode-rig CLI", () => {
 
     const pruned = cli(project, ["init", "--prune-extra", "--project"])
     expect(pruned.status).toBe(0)
-    expect(pruned.stdout).toMatch(/PRUNE {4}rig-reviewer\.md/)
-    expect(pruned.stdout).toMatch(/1 removed/)
-    expect(project.exists(".opencode/agents/rig-reviewer.md")).toBe(false)
+    expect(pruned.stdout).toMatch(/KEEP {5}rig-reviewer\.md.*identity could not be verified/)
+    expect(project.exists(".opencode/agents/rig-reviewer.md")).toBe(true)
     expect(project.exists(".opencode/agents/custom.md")).toBe(true)
   })
 
@@ -437,7 +459,7 @@ describe("opencode-rig CLI", () => {
     expect(read[0]!.effect).toBe("deny")
   })
 
-  it("rewrites comments inside the permissions array and keeps the ones outside it", () => {
+  it("preserves comments inside and outside permissions array", () => {
     const project = new Project()
     const original = [
       "{",
@@ -454,7 +476,7 @@ describe("opencode-rig CLI", () => {
     expect(cli(project, ["init", "--project"]).status).toBe(0)
     const text = project.read("opencode.jsonc")
     expect(text).toContain("// my own note about the file")
-    expect(text).not.toContain("// a comment inside the array")
+    expect(text).toContain("// a comment inside the array")
   })
 
   it("merges into the project configuration file that already exists", () => {
@@ -514,7 +536,7 @@ describe("opencode-rig CLI", () => {
     const before = project.read("opencode.jsonc")
 
     const result = cli(project, ["check", "--project"])
-    expect(result.stdout).toMatch(/PERMS    .*shipped rule\(s\) missing \(run init\)/)
+    expect(result.stdout).toMatch(/PERMS    .*shipped rule\(s\) missing \(run opencode-rig setup --project\)/)
     // The permission state is reported, not failed on: a declined merge is not a defect.
     expect(result.status).toBe(0)
     expect(project.read("opencode.jsonc")).toBe(before)
@@ -526,7 +548,7 @@ describe("opencode-rig CLI", () => {
     rmSync(project.path("opencode.jsonc"))
 
     const result = cli(project, ["check", "--project"])
-    expect(result.stdout).toMatch(/PERMS    .*not merged \(run init\)/)
+    expect(result.stdout).toMatch(/PERMS    .*not merged \(run opencode-rig setup --project\)/)
     expect(result.status).toBe(0)
   })
 
@@ -552,7 +574,10 @@ describe("opencode-rig setup global instructions", () => {
     expect(project.exists("home/.config/opencode/AGENTS.md")).toBe(true)
 
     const text = readFileSync(globalInstructionsFile(project), "utf8")
-    expect(text).toBe(managedBlock(INSTRUCTIONS_BODY))
+    expect(text).toMatch(/ file=[a-f0-9]{64}:[a-f0-9]{64} -->/)
+    expect(text.replace(/ file=[a-f0-9]{64}:[a-f0-9]{64}/, "")).toBe(
+      managedBlock(INSTRUCTIONS_BODY, "created=yes separator=none prefix=- adopted=-"),
+    )
     expect(text).toContain("Co-authored-by: OpenCode <219766164+opencode-agent[bot]@users.noreply.github.com>")
     expect(text).toContain("Never hard-wrap a commit message line")
     expect(text).toContain("Worktrees created by name go in `<repo>/.worktrees/<name>`")
@@ -560,6 +585,7 @@ describe("opencode-rig setup global instructions", () => {
     // second run never rewrite the user's file.
     expect(text).not.toContain(PACKAGE_VERSION)
     expect(text).not.toContain(PACKAGE_ROOT)
+    expect(text).not.toContain("plugins/")
     expect(text).toContain(`sha256=${digest(INSTRUCTIONS_BODY)}`)
   })
 
@@ -590,7 +616,7 @@ describe("opencode-rig setup global instructions", () => {
 
   it("creates the file when no Claude global instructions exist", () => {
     const project = new Project()
-    expect(cli(project, ["check"]).stdout).toMatch(/GLOBAL   .*absent \(run setup\)/)
+    expect(cli(project, ["check"]).stdout).toMatch(/GLOBAL   .*absent \(run opencode-rig setup\)/)
     expect(cli(project, ["setup"]).status).toBe(0)
     expect(cli(project, ["check"]).stdout).toContain("global instructions block current")
   })
@@ -631,8 +657,7 @@ describe("opencode-rig setup global instructions", () => {
     const setup = cli(project, ["setup", "--adopt-claude-instructions"])
     expect(setup.status).toBe(0)
     const text = readFileSync(globalInstructionsFile(project), "utf8")
-    expect(text.startsWith(managedBlock(INSTRUCTIONS_BODY))).toBe(true)
-    expect(text.endsWith(claude)).toBe(true)
+    expectAdoptedInstructions(text, claude)
     expect(cli(project, ["check"]).status).toBe(0)
 
     expect(cli(project, ["remove"]).status).toBe(0)
@@ -647,7 +672,8 @@ describe("opencode-rig setup global instructions", () => {
 
     expect(cli(project, ["setup"]).status).toBe(0)
     const text = readFileSync(globalInstructionsFile(project), "utf8")
-    expect(text).toBe(`${user}\n${managedBlock(INSTRUCTIONS_BODY)}`)
+    const record = `created=no separator=lf prefix=${digest(user)} adopted=-`
+    expect(text).toBe(`${user}\n${managedBlock(INSTRUCTIONS_BODY, record)}`)
     expect(cli(project, ["check"]).status).toBe(0)
 
     expect(cli(project, ["remove"]).status).toBe(0)
@@ -667,7 +693,7 @@ describe("opencode-rig setup global instructions", () => {
 
     expect(cli(project, ["setup"]).status).toBe(0)
     const repaired = readFileSync(globalInstructionsFile(project), "utf8")
-    expect(repaired).toBe(`${user}${managedBlock(INSTRUCTIONS_BODY)}`)
+    expect(repaired).toBe(`${user}${managedBlock(INSTRUCTIONS_BODY, "created=no separator=none prefix=- adopted=-")}`)
   })
 
   it("refuses a hand-edited block and leaves every byte in place", () => {
@@ -690,24 +716,56 @@ describe("opencode-rig setup global instructions", () => {
     expect(readFileSync(path, "utf8")).toBe(edited)
   })
 
-  it.runIf(process.platform !== "win32")("refuses a symlinked target and never writes through the link", () => {
+  it("refuses a symlinked target and never writes through the link", ({ skip }) => {
     const project = new Project()
     const target = project.write("elsewhere/AGENTS.md", "# real target\n")
+    const path = globalInstructionsFile(project)
     mkdirSync(project.path("home/.config/opencode"), { recursive: true })
-    symlinkSync(target, globalInstructionsFile(project))
+    try {
+      symlinkSync(target, path)
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error
+      return skip("Windows host cannot create file symlinks")
+    }
 
     const setup = cli(project, ["setup"])
     expect(setup.status).toBe(1)
-    expect(setup.stdout).toMatch(/symlink/)
-    expect(readFileSync(target, "utf8")).toBe("# real target\n")
+    const refusal = `GLOBAL   ${path}: ${path} is a symlink; refusing to write through it`
+    expect(setup.stdout).toContain(refusal)
 
     const check = cli(project, ["check"])
     expect(check.status).toBe(1)
-    expect(check.stdout).toMatch(/symlink/)
+    expect(check.stdout).toContain(`GLOBAL   ${path}: ${path} is a symlink; target not inspected`)
 
-    expect(cli(project, ["remove"]).status).toBe(0)
     expect(readFileSync(target, "utf8")).toBe("# real target\n")
-    expect(project.exists("home/.config/opencode/AGENTS.md")).toBe(true)
+    expect(lstatSync(path).isSymbolicLink()).toBe(true)
+  })
+
+  it("leaves a symlinked instruction file and its target byte-identical on remove", ({ skip }) => {
+    const project = new Project()
+    const target = project.write(
+      "elsewhere/AGENTS.md",
+      managedBlock(INSTRUCTIONS_BODY, "created=yes separator=none prefix=- adopted=-"),
+    )
+    const path = globalInstructionsFile(project)
+    mkdirSync(project.path("home/.config/opencode"), { recursive: true })
+    try {
+      symlinkSync(target, path)
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error
+      return skip("Windows host cannot create file symlinks")
+    }
+    const linkBefore = readlinkSync(path, { encoding: "buffer" })
+    const targetBefore = readFileSync(target)
+
+    const result = cli(project, ["remove"])
+
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain(
+      `GLOBAL   ${path}: left untouched (${path} is a symlink; refusing to write through it)`,
+    )
+    expect(readlinkSync(path, { encoding: "buffer" })).toEqual(linkBefore)
+    expect(readFileSync(target)).toEqual(targetBefore)
   })
 
   it("refuses a symlinked parent directory and writes nothing through it", () => {
@@ -762,8 +820,7 @@ describe("opencode-rig setup global instructions", () => {
     const setup = cli(project, ["setup", "--adopt-claude-instructions"])
     expect(setup.status).toBe(0)
     const text = readFileSync(globalInstructionsFile(project), "utf8")
-    expect(text.startsWith(managedBlock(INSTRUCTIONS_BODY))).toBe(true)
-    expect(text.endsWith(claude)).toBe(true)
+    expectAdoptedInstructions(text, claude)
 
     // A second opt-in run must not append the same copy again.
     expect(cli(project, ["setup", "--adopt-claude-instructions"]).stdout).toContain("global instructions block current")

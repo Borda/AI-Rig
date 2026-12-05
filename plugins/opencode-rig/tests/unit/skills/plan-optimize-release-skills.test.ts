@@ -161,6 +161,26 @@ describe("planning evidence", () => {
 })
 
 describe("release evidence", () => {
+  /** The release range must be immutable before parallel collection and every release write. */
+  it("pins release endpoints before collecting evidence or writing verdicts", () => {
+    const workflow = section("rig-release", "Workflow")
+    const pin = workflow.findIndex((line) => line.includes("**Pin the release range.**"))
+    const start = workflow.findIndex((line) => line.includes("**Start the run.**"))
+    const gates = workflow.findIndex((line) => line.includes("**Run the full gate set.**"))
+    expect(pin).toBeGreaterThanOrEqual(0)
+    expect(pin).toBeLessThan(start)
+    expect(start).toBeLessThan(gates)
+    expect(workflow[pin]).toContain("full commit SHAs")
+    expect(workflow[start]).toContain("`release_head` set to the pinned candidate SHA")
+    expect(workflow[start]).toContain("baseline and candidate SHAs")
+    expect(workflow[gates]).toContain("pinned SHAs")
+    expect(workflow.find((line) => line.includes("**Synchronize documentation.**"))).toContain("pinned candidate SHA")
+    const writeGuard = section("rig-release", "Rules").find((line) => line.includes("Before every release write"))
+    expect(writeGuard).toContain("current `HEAD`")
+    expect(writeGuard).toContain("stop")
+    expect(writeGuard).toContain("pinned candidate SHA")
+  })
+
   it("records a release range as a decision rather than an ignored commit argument", () => {
     const draft = section("rig-release", "Workflow").find((line) => line.includes("**Draft the release pack.**"))
     expect(draft).toContain('action: "record"')
@@ -224,12 +244,15 @@ describe("release evidence", () => {
     expect(workflow[finalize]).toContain('action: "finalize"')
     expect(workflow[finalize]).toContain("fails")
 
-    const project = new Project()
-    project.write("package.json", '{"name":"sample","version":"1.0.1"}')
+    const project = Project.withCommit({
+      ".gitignore": ".opencode-rig/\n",
+      "package.json": '{"name":"sample","version":"1.0.1"}',
+    })
     const harness = await createHarness(project, { gates: ["node -e \"console.log('package.json')\""] })
     const started = await harness.call("rig_evidence", {
       action: "start",
       skill: "rig-release",
+      release_head: project.git("rev-parse", "HEAD"),
       paths: ["package.json"],
     })
     const run_id = started.metadata.run_id
@@ -271,12 +294,15 @@ describe("release evidence", () => {
     )
     project.write("src/index.js", "export const value = 1\n")
     project.write("tests/private.js", "private test fixture\n")
+    project.write(".gitignore", ".opencode-rig/\n")
+    const releaseHead = project.initGit().commit("candidate")
     const harness = await createHarness(project)
     const detected = await harness.call("rig_gate", { action: "detect" })
     expect(detected.metadata.gates).toEqual(["test"])
     const started = await harness.call("rig_evidence", {
       action: "start",
       skill: "rig-release",
+      release_head: releaseHead,
       paths: ["package.json", "src"],
     })
     const run_id = started.metadata.run_id

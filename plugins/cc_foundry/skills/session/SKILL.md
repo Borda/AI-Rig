@@ -1,6 +1,6 @@
 ---
 name: session
-description: 'Session state that outlives a context reset — `dump` sweeps the live conversation and writes a compact handover doc (goal, decisions + why, lessons, standing instructions, files-touched table, outstanding items, next step), then prints `/clear`; the `session-restore.js` SessionStart hook re-injects it automatically. `status`, the default when no mode is given, prints a plain-English readout (purpose, accomplished, discovered, pending, safe to close) and writes no file; `park` stashes a diverging idea mid-session without derailing; `sweep` audits the conversation for unlanded work. TRIGGER when, by mode: `status` (no args) for "what is this session about", "what did we accomplish", "what is still pending", "anything unfinished before I close", "safe to close this session"; `dump` for "dump the session", "handover before clear", "save state before clearing", "carry this over", "I want to clear but keep the plan"; `park` for "park this for later"; `sweep` for "what did we defer", "audit what never landed"; `list` for "what is parked", "show parked items". Run `sweep` only when the user asks to audit or park unlanded ideas. SKIP: surviving auto-compact (that is the skill contract in `.temp/state/skill-contract.md` per `compaction.md`, written by the running skill); reviving a *finished* conversation (Claude Code native `/resume`).'
+description: 'Session state that outlives a context reset — `dump` sweeps the live conversation and writes a compact handover doc (goal, decisions + why, lessons, standing instructions, files-touched table, outstanding items, next step), then prints `/clear`; the `session-restore.js` SessionStart hook re-injects it automatically. `status`, the default when no mode is given, prints a plain-English readout (purpose, accomplished, discovered, pending, safe to close) with TaskList-only task tracking and no file writes; `park` stashes a diverging idea mid-session without derailing; `sweep` audits the conversation for unlanded work. TRIGGER when, by mode: `status` (no args) for "what is this session about", "what did we accomplish", "what is still pending", "anything unfinished before I close", "safe to close this session"; `dump` for "dump the session", "handover before clear", "save state before clearing", "carry this over", "I want to clear but keep the plan"; `park` for "park this for later"; `sweep` for "what did we defer", "audit what never landed"; `list` for "what is parked", "show parked items". Run `sweep` only when the user asks to audit or park unlanded ideas. SKIP: surviving auto-compact (that is the skill contract in `.temp/state/skill-contract.md` per `compaction.md`, written by the running skill); reviving a *finished* conversation (Claude Code native `/resume`).'
 argument-hint: '[status] | dump [name] | recall [name] | list | park <idea> | sweep | drop <item>'
 allowed-tools: Read, Write, Edit, Glob, Bash, TaskList, TaskUpdate, AskUserQuestion
 effort: low
@@ -8,7 +8,7 @@ effort: low
 
 <objective>
 
-Carry the *durable* part of a session across `/clear`, hold open loops until they land, answer where the session stands (`status`). `dump` composes a small handover doc from the live conversation, writes it to `.claude/state/session/<slug>.md`, ends by printing `/clear`. The `session-restore.js` hook (SessionStart, matcher `clear`) injects that doc into the fresh session, so restore is free. Implementation detail — diffs, tool output, exploration transcript, abandoned approaches — dropped on purpose; only the decision that settled an approach survives.
+Carry the *durable* part of a session across `/clear`, hold open loops until they land, answer where the session stands (`status`). `dump` composes a small handover doc from the live conversation, writes it to `session/<slug>.md` in the checkout's state store, ends by printing `/clear`. The `session-restore.js` hook (SessionStart, matcher `clear`) injects that doc into the fresh session, so restore is free. Implementation detail — diffs, tool output, exploration transcript, abandoned approaches — dropped on purpose; only the decision that settled an approach survives.
 
 Runs **inline, never `context: fork`**. Conversation history *is* the authoritative source for what changed, what was decided, what never landed; a forked run would see none of it.
 
@@ -23,7 +23,7 @@ NOT for: auto-compact survival (`compaction.md` skill contract); reviving a fini
   - `dump [name]` — sweep, compose and write handover doc, set `LATEST` pointer, print `/clear` next step. `name` optional; unnamed dumps derive a slug from branch + UTC timestamp.
   - `recall [name]` — print a stored handover into context, mark it consumed. Named, or `LATEST` when omitted. Manual path for dumps the hook skips.
   - `list` — table of stored handovers (slug, age, consumed) plus open parked items.
-  - `park <idea>` — append one open-loop item to `.claude/state/session/PARKED.md`. No dump needed; works any time.
+  - `park <idea>` — append one open-loop item to store entry `session/PARKED.md`. No dump needed; works any time.
   - `sweep` — read conversation for unlanded ideas, unanswered questions, pending tasks; report them, offer to park.
   - `drop <item>` — fuzzy-match a parked item, remove it, log the closure.
 
@@ -31,10 +31,10 @@ NOT for: auto-compact survival (`compaction.md` skill contract); reviving a fini
 
 <constants>
 
-- Store dir: `.claude/state/session/` (project-local; `.claude/state/` gitignored, same as `session-context.md`)
-- Item store: `.claude/state/session/PARKED.md` — one bullet per open item; survives every dump, never auto-deleted
-- Pointer file: `.claude/state/session/LATEST` — plain text, slug of most recent unconsumed dump. Blank or missing = nothing pending.
-- Closure log: `.claude/state/session/dropped.jsonl` — one JSON line per `drop`
+- The store lives under the user's Claude config home, keyed by the checkout path. Moving or renaming the checkout starts with an empty store. Any older `.claude/state/session` in the checkout is ignored and left in place.
+- Item store `session/PARKED.md` holds one bullet per open item, survives every dump and is never auto-deleted.
+- Pointer `session/LATEST` holds the most recent unconsumed dump slug as plain text. Blank or missing = nothing pending.
+- Closure log `session/dropped.jsonl` holds one JSON line per `drop`.
 - Doc size cap: ~1.5K tokens (~75 lines). Compress prose, never drop a decision.
 - Hook auto-restore window: unconsumed **and** `created` within 30 min. Outside it, `recall` is the manual path.
 - Hook truncation threshold: ~8000 chars — above it hook injects `## Goal` + files table + `## Next step` + a `→ /foundry:session recall <slug>` pointer instead of the whole doc.
@@ -46,7 +46,11 @@ NOT for: auto-compact survival (`compaction.md` skill contract); reviving a fini
 
 <workflow>
 
-**Task hygiene** — task tools may be deferred; load before first use: `ToolSearch(query="select:TaskList,TaskCreate,TaskUpdate,TaskGet", max_results=4)`. Resolve `MODE` (Step 0) first, then call `TaskList`. In `status` and `sweep`, including `park` with an empty payload (it runs sweep), `TaskList` is read-only: never call `TaskUpdate`, because their readout judges those same tasks; report a task that looks done or orphaned as an item with its suggested action (mark completed, delete). Every other mode triages each task `TaskList` returns: `completed` if work clearly done, `deleted` if orphaned, keep `in_progress` only if genuinely continuing. Never spend a turn on bookkeeping alone — every `TaskCreate`/`TaskUpdate` ships in the same response as the next substantive tool call; one exception, `TaskUpdate(completed)` immediately before a long output block (`rules/task-lifecycle.md`). <!-- policy-sibling: plugins/cc_foundry/CLAUDE.src.md (§Session-start hygiene read-only exception), plugins/cc_foundry/skills/session/SKILL.md (Task hygiene) -->
+Use `session_store.py` with store names such as `session/PARKED.md`. For a write, use the Write tool at the indicated `.temp/state/session-stage-<name>` path in the current checkout, then run its helper block. A successful write consumes its staged file. For `get`, exit 1 without a diagnostic means the entry is absent. Report helper diagnostics and stop the affected operation.
+
+**Task hygiene** — Resolve `MODE` (Step 0) first, then call `TaskList`. In `status` and `sweep`, including `park` with an empty payload (it runs sweep), `TaskList` is read-only from dispatch through final output. This exception covers session-start hygiene and in-session task tracking. Use `TaskList` only, and never call `TaskUpdate` or `TaskCreate` for triage, workflow steps, pivots, or final completion. Report a task that looks done or orphaned with the suggested action (mark completed, delete). <!-- policy-sibling: plugins/cc_foundry/CLAUDE.src.md (§Session-start hygiene read-only exception), plugins/cc_foundry/skills/session/SKILL.md (Task hygiene) -->
+
+If task tools are deferred, load only `TaskList` for the read-only modes. In other modes, load task tools before first use with `ToolSearch(query="select:TaskList,TaskCreate,TaskUpdate,TaskGet", max_results=4)`. Triage each task `TaskList` returns: `completed` if work clearly done, `deleted` if orphaned, keep `in_progress` only if genuinely continuing. Each task write rides with the next substantive tool call, with the existing exception for `TaskUpdate(completed)` immediately before a long output block (`rules/task-lifecycle.md`).
 
 ## Step 0: Validate and dispatch mode
 
@@ -83,11 +87,16 @@ git branch --show-current 2>/dev/null; date -u +%Y-%m-%dT%H:%M:%SZ; date -u +%Y-
 
 > git parses the relative date itself — no BSD/GNU `date` flag split needed.
 
-This one call also gathers the Substep 1c file evidence and the Substep 1d artifact listing (read-only, independent of the slug). First three lines out: branch, ISO `created` stamp, filesystem-safe stamp. Slug: `<name>` from `$ARGUMENTS` when given (lowercase, non-alphanumerics → `-`); otherwise `<branch with / → ->-<filesystem-safe stamp>`. Empty branch (detached HEAD): `detached`. Reject a `name` containing `/` or `..` — re-ask via `AskUserQuestion` rather than writing outside store dir. `LATEST`, `PARKED`, `dropped` are reserved slugs; re-ask on those too.
+This one call also gathers the Substep 1c file evidence and the Substep 1d artifact listing (read-only, independent of the slug). First three lines out: branch, ISO `created` stamp, filesystem-safe stamp. For a slug, lowercase the supplied `<name>` and replace non-ASCII-alphanumerics with `-`. Without a name, normalize the branch the same way, using `detached` for detached HEAD, and append `-<filesystem-safe stamp>`. Trim leading hyphens and shorten the name or branch as needed for a maximum of 64 characters, keeping the timestamp intact. Slugs must match `[a-z0-9][a-z0-9-]{0,63}`. Reject a name containing `/` or `..`, one that produces no valid slug, or one that normalizes to `latest`, `parked` or `dropped`. Re-ask via `AskUserQuestion`.
 
 ### Substep 1b: Sweep for unlanded work
 
-Run **Step 5 / Mode: sweep** detection only — collect its rows; skip its `unlanded.md` Write, its `AskUserQuestion` and any parking (the doc's `## Outstanding` carries the items) — plus Read `.claude/state/session/PARKED.md` (skip silently if absent). Union becomes doc's `## Outstanding` section. Nothing found and no parked items: omit section.
+Run **Step 5 / Mode: sweep** detection only — collect its rows; skip its `unlanded.md` Write, its `AskUserQuestion` and any parking (the doc's `## Outstanding` carries the items). Get the parked items with this block, skipping an absent entry silently. Union becomes doc's `## Outstanding` section. Nothing found and no parked items: omit section.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/session_store.py" get session/PARKED.md  # timeout: 5000
+```
 
 ### Substep 1c: Gather file evidence
 
@@ -98,7 +107,12 @@ Evidence comes from the Substep 1a call: `git diff --stat HEAD`, then candidate 
 1. **Conversation history — authoritative.** Every `Edit`/`Write` of this session is visible to this skill; that's the touched-file list, and the only source that also knows *what* each change was (`Change`) and whether it landed (`State`).
 2. `git diff --stat HEAD` → `Ref` column (`+N/-M`). A file with no diff entry and no commit is `Ref: uncommitted-new`, or dropped when it was temp scratch.
 3. `git log --name-only --since=…` → candidate committed files no longer appearing in `git diff HEAD`; include only when conversation evidence confirms they belong to this session.
-4. `.claude/state/session-context.md` → `## Files Modified This Session` — **fallback only**. `task-log.js` writes that section from its PreCompact branch, firing only when auto-compact triggers (`autoCompactThreshold`, 0.7 in foundry's guidance); a session dumping before any compaction has no such section, or a stale one from a prior session. Read only when sources 1–3 come up empty.
+4. `session-context.md` in the checkout's state store → `## Files Modified This Session` — **fallback only**. `task-log.js` writes that section from its PreCompact branch, firing only when auto-compact triggers (`autoCompactThreshold`, 0.7 in foundry's guidance); a session dumping before any compaction has no such section, or a stale one from a prior session. When sources 1–3 come up empty, run the path block below and Read `session-context.md` directly inside the printed directory if present.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/session_store.py" path  # timeout: 5000
+```
 
 **Column rules**: `Change` ≤6 words, what changed, never why (why belongs in `## Decisions`). `State` ∈ `done` / `wip` / `needs-test` / `reverted`. Cap 25 rows — over that, group by directory, state elided count explicitly, never silently truncate (`quality-gates.md`). Scratchpad and `.temp/` paths are never rows; belong in `## Artifacts`.
 
@@ -106,7 +120,7 @@ Evidence comes from the Substep 1a call: `git diff --stat HEAD`, then candidate 
 
 Artifact dirs come from the Substep 1a call (`--- artifact dirs (Substep 1d) ---` marker).
 
-Call `TaskList` for tasks still `in_progress` or `pending` — they feed `## Next step` and `## Outstanding`, not a section of their own (task state survives on its own).
+Call `TaskList` for tasks still `in_progress` or `pending` — they feed `## Next step` and `## Outstanding`, not a section of their own.
 
 ### Substep 1e: Compose the doc
 
@@ -167,19 +181,29 @@ implementation detail, tool output, exploration transcript
 
 ### Substep 1f: Write the doc and the pointer
 
-Use **Write tool** for both (it creates `.claude/state/session/` on demand; no `mkdir` permission gap):
+Check the slug with the handover read block in Substep 2b. A slug that already exists is overwritten only after `AskUserQuestion` confirms. Otherwise try `-2`, `-3`, …, shortening the base if needed to fit the 64-character limit. Use the Write tool to stage the composed doc at `.temp/state/session-stage-<slug>.md`. Replace the placeholder with the validated slug.
 
-1. `.claude/state/session/<slug>.md` — composed doc. A slug that already exists is overwritten only after `AskUserQuestion` confirms; otherwise append `-2`, `-3`, … .
-2. `.claude/state/session/LATEST` — slug alone, one line. Read it first when it exists, before calling Write to replace it.
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+SLUG="<resolved slug>"
+python -I "$PLUGIN_ROOT/bin/session_store.py" put "session/$SLUG.md" --from ".temp/state/session-stage-$SLUG.md"  # timeout: 5000
+```
+
+After the doc is stored, use the `session/LATEST` read block in Substep 2a before replacing the pointer. Use the Write tool to stage the slug alone on one line at `.temp/state/session-stage-LATEST`, then run this block.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/session_store.py" put session/LATEST --from .temp/state/session-stage-LATEST  # timeout: 5000
+```
 
 `PARKED.md` is **not** cleared by a dump — doc copies items, doesn't consume them. An item leaves only via `drop`.
 
 ### Substep 1g: Print the next step
 
-Terminal only, short. Confirm path, row count of files table, then:
+Terminal only, short. Use the directory from the Substep 1c path block to confirm the stored file, with the files table row count.
 
 ```text
-→ .claude/state/session/<slug>.md (N files, M decisions, K outstanding)
+→ <store>/session/<slug>.md (N files, M decisions, K outstanding)
 Next: clear the context. I cannot run it for you — Claude Code exposes no programmatic slash invocation, so the line below is yours to send. The SessionStart hook re-injects this doc automatically on the other side.
 
 /clear
@@ -193,18 +217,29 @@ End with a `## Confidence` block per `quality-gates.md` — score on: files tabl
 
 ### Substep 2a: Resolve the target
 
-Named → `.claude/state/session/<name>.md`. Unnamed → read `.claude/state/session/LATEST` (Read tool), use the slug it holds; blank or missing: print `No pending handover. → /foundry:session list`, stop.
+For a named recall, use the slug from the argument, following the name rules in Substep 1a. For unnamed recall, use the slug returned by this block. Blank or missing pointer: print `No pending handover. → /foundry:session list`, stop.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/session_store.py" get session/LATEST  # timeout: 5000
+```
 
 Missing target file: print the miss, fall through to a `list` render so user sees what does exist.
 
 ### Substep 2b: Print it into context
 
-Read the doc, print its body verbatim, frontmatter stripped, under a one-line banner naming slug and age. **Terminal only — never route this to a file**: landing it in context *is* the mechanism, output-routing to `.temp/` would defeat it.
+Read the doc with this block, replacing the placeholder with the validated slug. Print its body verbatim, frontmatter stripped, under a one-line banner naming slug and age. **Terminal only — never route this to a file**: landing it in context *is* the mechanism, output-routing to `.temp/` would defeat it.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+SLUG="<resolved slug>"
+python -I "$PLUGIN_ROOT/bin/session_store.py" get "session/$SLUG.md"  # timeout: 5000
+```
 
 ### Substep 2c: Mark consumed
 
-1. Edit tool on the doc: `consumed: false` → `consumed: true` (frontmatter only).
-2. Read `.claude/state/session/LATEST` (reuse the Substep 2a read when the target was unnamed) and compare its content to the resolved slug. **Only when they match**: Write tool on `.claude/state/session/LATEST` with empty content — hook treats blank and missing alike, so nothing re-injects on next `/clear`. When `LATEST` points to a different, still-unconsumed slug: leave it untouched — recalling an unrelated named doc must never silently drop the pointer to a different pending handover.
+1. Use the Write tool to stage the full doc at `.temp/state/session-stage-<slug>.md`, changing only `consumed: false` to `consumed: true` in the frontmatter. Run the handover `put` block in Substep 1f.
+2. Read `session/LATEST` with the Substep 2a block (reuse that read when the target was unnamed) and compare its content to the resolved slug. **Only when they match**, use the Write tool to stage empty content at `.temp/state/session-stage-LATEST` and run the pointer `put` block in Substep 1f. The hook treats blank and missing alike. Preserve a pointer that names a different pending handover.
 
 End with a `## Confidence` block per `quality-gates.md` — score on: target resolved unambiguously, doc printed intact, consumed marker written.
 
@@ -213,21 +248,33 @@ End with a `## Confidence` block per `quality-gates.md` — score on: target res
 ### Substep 3a: Sweep expired handover docs (≥ 30 days)
 
 ```bash
-# age from frontmatter `created`, never mtime — recall's consumed edit rewrites the file and resets mtime
-CUTOFF=$(date -u -v-30d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)
-find .claude/state/session -maxdepth 1 -name '*.md' ! -name 'PARKED.md' 2>/dev/null | while IFS= read -r f; do
-    c=$(sed -n 's/^created: *//p' "$f" | head -1 | sed "s/^['\"]//; s/['\"]$//")
-    [[ "$c" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || continue
-    consumed=$(sed -n 's/^consumed: *//p' "$f" | head -1)
-    [ "$consumed" = true ] && [[ "$c" < "$CUTOFF" ]] && find "$f" -maxdepth 0 -delete && echo "expired: $f"
-done; echo "sweep done"  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+set -o pipefail
+CUTOFF=$(date -u -v-30d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ) || exit $?
+python -I "$PLUGIN_ROOT/bin/session_store.py" list session/ | while IFS= read -r NAME; do
+    [[ "$NAME" =~ ^session/[a-z0-9][a-z0-9-]{0,63}\.md$ ]] || continue
+    DOC=$(python -I "$PLUGIN_ROOT/bin/session_store.py" get "$NAME") || continue
+    FRONTMATTER=$(printf '%s\n' "$DOC" | sed -n '1{/^---$/!q;d;}; /^---$/q; p')
+    CREATED=$(printf '%s\n' "$FRONTMATTER" | sed -n 's/^created: *//p' | head -1 | sed "s/^['\"]//; s/['\"]$//")
+    [[ "$CREATED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || continue
+    CONSUMED=$(printf '%s\n' "$FRONTMATTER" | sed -n 's/^consumed: *//p' | head -1)
+    if [ "$CONSUMED" = true ] && [[ "$CREATED" < "$CUTOFF" ]]; then
+        python -I "$PLUGIN_ROOT/bin/session_store.py" remove "$NAME" || exit $?
+        echo "expired: $NAME"
+    fi
+done  # timeout: 5000
 ```
 
 > `PARKED.md` excluded by name — parked items have no TTL, only `drop` removes them. Unconsumed docs are kept. Strip surrounding quotes from `created` and require the ISO-8601 UTC shape before comparing; missing or malformed timestamps are kept, never guessed old. Normalized ISO-8601 UTC stamps compare correctly as strings.
 
 ### Substep 3b: Collect and render
 
-Glob `.claude/state/session/*.md` **excluding `PARKED.md`** (it holds bullets, not frontmatter), Read each one's frontmatter for `slug`, `created`, `consumed`, `branch`. Age comes from `created`, not file mtime — marking a doc consumed rewrites the file, would reset mtime. Read `PARKED.md` separately for items table; its ages come from each bullet's `Raised:` date.
+List the remaining entries with this block. For each lower-case slug handover, use the Substep 2b read block and parse its frontmatter for `slug`, `created`, `consumed`, `branch`. Age comes from `created` because marking a doc consumed rewrites the file. Use the Substep 1b read block for the separate parked-items table and take each item's age from its `Raised:` date.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/session_store.py" list session/  # timeout: 5000
+```
 
 ```markdown
 ## Session store — [date]
@@ -250,13 +297,13 @@ Glob `.claude/state/session/*.md` **excluding `PARKED.md`** (it holds bullets, n
 
 `⚠ stale` prefix at ≥14 days, both tables. Nothing in either: `No stored handovers, no parked items.`
 
-End with a `## Confidence` block per `quality-gates.md` — score on: glob returned a result (even empty), every frontmatter parsed, ages computed from `created` / `Raised:`.
+End with a `## Confidence` block per `quality-gates.md` — score on: the store listing succeeded (even if empty), every frontmatter parsed, ages computed from `created` / `Raised:`.
 
 ## Step 4 / Mode: park
 
 Payload is everything after `park ` in `$ARGUMENTS`. Empty payload: run **Mode: sweep** instead, offer its findings as parking candidates, rather than asking for text conversation already holds.
 
-Derive a short kebab slug from payload, then Read `.claude/state/session/PARKED.md` (absent: start a fresh file with `# Parked items` heading), Edit/Write one bullet appended at end:
+Derive a short kebab slug from payload, then use the Substep 1b read block. If the entry is absent, start with the `# Parked items` heading. Keep the existing text and append a bullet at the end.
 
 ```markdown
 # Parked items
@@ -267,6 +314,13 @@ Derive a short kebab slug from payload, then Read `.claude/state/session/PARKED.
 > Keep each summary to one line and each Why to one sentence. Next states what to ask or do when revisiting.
 
 Date from `date -u +%Y-%m-%d` (fold into any bash call this step already makes). Slug already present: update that bullet rather than adding a near-duplicate, say so.
+
+Use the Write tool to stage the complete text at `.temp/state/session-stage-PARKED.md`, then run this block.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/session_store.py" put session/PARKED.md --from .temp/state/session-stage-PARKED.md  # timeout: 5000
+```
 
 Print one line: `Parked: [slug]` plus current open count. Terminal only.
 
@@ -282,7 +336,7 @@ Read the **conversation**, not the filesystem. Nothing to run — history alread
 | Unfinished task | `TaskList` entry still `pending` / `in_progress` |
 | Stated-but-unlanded | a change discussed and agreed, with no Edit/Write backing it in this session |
 
-Call `TaskList` read-only for the fourth row, never `TaskUpdate`; a task that looks done or orphaned stays a row, with its suggested action. Detection stays **behavioural** — a new top-level request without an answer to prior question — never semantic-similarity scoring.
+Call `TaskList` read-only for the fourth row, never `TaskUpdate`; a task that looks done or orphaned stays a row, with its suggested action. Detection stays **behavioural** — a new top-level request without an answer to prior question — never semantic-similarity scoring. Commits held only by a checkout's private refs count as unlanded.
 
 Build the Unlanded table and Write it to `.temp/session/unlanded.md` first:
 
@@ -306,21 +360,25 @@ End with a `## Confidence` block per `quality-gates.md` — score on: every row 
 
 ### Substep 6a: Fuzzy-match the target
 
-Match everything after `drop ` against slugs and summaries in `.claude/state/session/PARKED.md`. Ambiguous (2+ equally close): `AskUserQuestion` to disambiguate, one option per candidate (closest 4; label = slug, description = its summary). No match: render parked list, stop.
+Use the parked-items read block in Substep 1b. Match everything after `drop ` against the slugs and summaries. Ambiguous (2+ equally close): `AskUserQuestion` to disambiguate, one option per candidate (closest 4; label = slug, description = its summary). No match: render parked list, stop.
 
 ### Substep 6b: Remove the bullet and log the closure
 
-Edit tool on `PARKED.md` — remove only matched bullet, leave rest untouched. Then append one audit line:
+Use the Write tool to stage the complete parked-items text at `.temp/state/session-stage-PARKED.md` with only the matched bullet removed. Run this block.
 
 ```bash
-ITEM="<matched slug>"
-[[ "$ITEM" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || { echo "! BLOCKED — resolve the matched slug before logging"; exit 1; }
-mkdir -p .claude/state/session || exit 1
-TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-jq -n --arg ts "$TS" --arg item "$ITEM" '{"ts":$ts,"item":$item,"action":"dropped"}' >> .claude/state/session/dropped.jsonl  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/session_store.py" put session/PARKED.md --from .temp/state/session-stage-PARKED.md  # timeout: 5000
 ```
 
-> jq escapes the slug — a bullet holding quotes or braces can never break the log line.
+Get the UTC timestamp with `date -u +%Y-%m-%dT%H:%M:%SZ`. Use the Write tool to stage one JSON object at `.temp/state/session-stage-dropped.jsonl`, with fields `ts` (timestamp), `item` (matched slug) and `action` (the string `dropped`). Replace the slug placeholder with that same validated slug and run this block.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+ITEM="<matched slug>"
+[[ "$ITEM" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || { echo "! BLOCKED — resolve the matched slug before logging"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/session_store.py" append session/dropped.jsonl --from .temp/state/session-stage-dropped.jsonl  # timeout: 5000
+```
 
 Print `Dropped: [slug]` plus remaining open count. Terminal only.
 
@@ -328,76 +386,32 @@ End with a `## Confidence` block per `quality-gates.md` — score on: match unam
 
 ## Step 7 / Mode: status
 
-Answer the user's "where are we?" in one readout. Terminal only: no file Write, no `TaskUpdate`, no `AskUserQuestion`, no parking, no `/clear`.
+Answer the user's "where are we?" in one readout. Terminal only. Use read-only tools through the verdict, with no file writes, no `TaskUpdate`, no `TaskCreate`, no `AskUserQuestion`, no parking, and no `/clear`.
+
+> The evidence command reads session state and suppresses inherited Git tracing. The plugin's tool-logging hook still writes activity state before the command starts and records its timing after it finishes. The status command has no per-call switch for that hook.
 
 ### Substep 7a: Gather evidence
 
-Conversation gives purpose, work done and findings. Disk gives what is still open — one call:
+Conversation gives purpose, work done and findings. Gather the Git and record inventory with this block.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 LIMIT=40
-TOP=$(git rev-parse --show-toplevel 2>/dev/null) || TOP=$PWD
-REMOTES=$(git remote 2>/dev/null) || REMOTES=unknown
-for SECTION in "uncommitted files, this checkout" "stash entries, whole repository" "local branches with commits on no remote: branch | commits" "active plans"; do
-    # case exits with its read's status: a failed read prints unknown, never 0
-    case $SECTION in
-        uncommitted*) OUT=$(git --no-optional-locks status --porcelain --untracked-files=all 2>/dev/null) ;;
-        stash*) OUT=$(git stash list 2>/dev/null) ;;
-        local*) [ -n "$REMOTES" ] || { echo "--- $SECTION: none pending, no remote configured ---"; continue; }
-            REFS=$(git for-each-ref --format='%(refname)' refs/heads 2>/dev/null) && OUT=$(printf '%s\n' "$REFS" | while IFS= read -r REF; do [ -n "$REF" ] || continue; N=$(git rev-list --count "$REF" --not --remotes 2>/dev/null) || N=unknown; [ "$N" = 0 ] || echo "${REF#refs/heads/} | $N"; done) ;;
-        # .plans absent counts as 0 only once a listing of it succeeds; an unlistable .plans is unknown
-        active*) OUT=; if [ -e "$TOP/.plans" ]; then HAS_ACTIVE=$(find "$TOP/.plans" -mindepth 1 -maxdepth 1 -name active 2>/dev/null) && { [ -z "$HAS_ACTIVE" ] || OUT=$(find "$TOP/.plans/active" -maxdepth 1 -type f 2>/dev/null); }; fi ;;
-    esac || { echo "--- $SECTION: unknown, read failed ---"; continue; }
-    COUNT=$(printf '%s' "$OUT" | grep -c ''); echo "--- $SECTION: $COUNT ---"
-    printf '%s\n' "$OUT" | head -n "$LIMIT" | grep .
-    [ "$COUNT" -le "$LIMIT" ] || echo "... $((COUNT - LIMIT)) more not shown"
-done
-detached_ahead() {
-    local ADMIN LOG_DIR LOG POSITIONS=
-    ADMIN=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
-    LOG_DIR="$ADMIN/logs"
-    LOG="$LOG_DIR/HEAD"
-    if [ -e "$LOG" ]; then
-        [ -f "$LOG" ] || return 1
-        # An expired reflog can start with one of the tree's own commits.
-        POSITIONS=$(awk '/^[0-9a-f]+ [0-9a-f]+ / && (length($1) == 40 || length($1) == 64) && (length($2) == 40 || length($2) == 64) { if (!found++ && $1 ~ /^0+$/) print "^" $2; if (!seen[$2]++) print $2 }' \
-            "$LOG" 2>/dev/null) || return 1
-    elif [ ! -x "$ADMIN" ] || { [ -e "$LOG_DIR" ] && { [ ! -d "$LOG_DIR" ] || [ ! -x "$LOG_DIR" ]; }; }; then
-        return 1
-    fi
-    # Stdin avoids the command-line size limit on long reflogs.
-    { printf '%s\n' HEAD; [ -z "$POSITIONS" ] || printf '%s\n' "$POSITIONS"; } |
-        git -C "$1" rev-list --count --stdin --not --branches --remotes --tags 2>/dev/null
-}
-if WTS=$(git worktree list --porcelain 2>/dev/null); then
-    WT_COUNT=$(printf '%s\n' "$WTS" | grep -c '^worktree ')
-    # read every tree; cap only the printed rows, so a tree past the cap is still counted
-    # if, not case: bash 3.2 cannot parse case inside $( ), and (pattern) form trips the blueprint danger filter
-    ROWS=$(printf '%s\n' "$WTS" | sed -n 's/^worktree //p' | while IFS= read -r WT; do
-        if CHANGES=$(git --no-optional-locks -C "$WT" status --porcelain --untracked-files=all 2>/dev/null); then DIRTY=$(printf '%s' "$CHANGES" | grep -c ''); else DIRTY=unknown; fi
-        BRANCH=$(git -C "$WT" symbolic-ref -q --short HEAD 2>/dev/null); RC=$?
-        if [ "$RC" = 1 ]; then BRANCH="detached HEAD"; AHEAD=$(detached_ahead "$WT") || AHEAD=unknown
-        elif [ "$RC" != 0 ]; then BRANCH=unknown; AHEAD=unknown
-        elif [ -z "$REMOTES" ]; then AHEAD=-
-        else AHEAD=$(git -C "$WT" rev-list --count HEAD --not --remotes 2>/dev/null) || AHEAD=unknown; fi
-        [ "$DIRTY" = 0 ] && [ "$RC" -le 1 ] && { [ "$AHEAD" = 0 ] || [ "$AHEAD" = - ]; } && continue
-        echo "$WT | $BRANCH | $DIRTY | $AHEAD"
-    done)
-    NOT_CLEAN=$(printf '%s' "$ROWS" | grep -c '')
-    echo "--- worktrees: $WT_COUNT, $((WT_COUNT - NOT_CLEAN)) clean and not listed; path | branch | uncommitted files | commits on no remote ---"
-    printf '%s\n' "$ROWS" | head -n "$LIMIT" | grep .
-    [ "$NOT_CLEAN" -le "$LIMIT" ] || echo "... $((NOT_CLEAN - LIMIT)) more not clean, not shown: state unknown"
-else echo "--- worktrees: unknown, git worktree list failed ---"; fi  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/session_status_evidence.py" --limit "$LIMIT"  # timeout: 30000
 ```
 
-> Every `git status` passes `--no-optional-locks`: another session may own a listed tree; reading it must not take its index lock. It also passes `--porcelain --untracked-files=all`, so display settings such as `status.showUntrackedFiles` or `status.branch` can neither hide a file nor add a line. A failed read prints `unknown`, never `0` or an empty list. A branch counts commits on no remote. A detached tree counts commits reachable from HEAD or its own HEAD reflog, excluding branches, remotes, tags, and the creation commit and its history. The first valid reflog entry identifies the creation commit only if its old ID is all zeros. A missing reflog counts from HEAD alone. With no remote configured, branch commits are not pending: the branch list says so and a worktree row shows `-`. Every worktree is read, but only one with uncommitted files, commits or an unknown is listed; a tree missing from the list is clean, unless a `... N more not clean, not shown` line follows. Each list prints its total and at most 40 lines; `... N more not shown` marks the rest.
+> The helper uses worktree cleanup readers for held work. `git status` runs with `--no-optional-locks` to avoid taking another checkout's index lock. It passes `--porcelain --untracked-files=all` to count changed and untracked files independently of display settings. Linked worktrees also count ignored files that cleanup keeps and files that Git is told not to check (`assume-unchanged`, `skip-worktree`). A registered checkout has its own row, including when Git groups it into an ignored parent directory. The primary checkout's ignored files, unchecked files and nested worktrees are omitted because cleanup keeps it.
+>
+> With a remote configured, branch counts show commits beyond remote-tracking refs. When a bare repository has no tracking refs, the helper can compare with branch tips in configured remotes at verified absolute local paths. An unavailable comparison reads as `unknown`. Without a configured remote, `-` means no branch commits are pending. Every checkout also counts commits reachable from HEAD or either ID in its own HEAD reflog that branches, remotes and tags do not reach. A linked checkout excludes its creation commit and ancestors only when the first reflog entry's old ID is all zeros. The primary checkout has no borrowed creation snapshot to exclude. For attached HEAD, `+ N reflog-only` reports this work separately from branch commits. Detached HEAD reports the count based on HEAD and its reflog. For either checkout, `+ N private-ref-only` reports additional commits held by its private refs. An unreadable reflog is `unknown`.
+>
+> The helper skips the bare repository entry and verifies each checkout against the registry before reading its state. Git and filesystem reads can observe changes made during collection. Failed, partial or overdue reads print `unknown`. The helper waits up to 25 seconds and prints available evidence, including completed fields in a checkout row whose other reads stalled. Rows show checkouts with uncommitted files, nested worktrees, commits or unknowns. Unlisted checkouts are clean unless a `... N more not clean, not shown` line follows. Each list shows its total and at most 40 lines.
 
-Same turn: call `TaskList`; Read `.claude/state/session/PARKED.md` (skip silently if absent).
+Same turn, use the parked-items read block in Substep 1b. The `verified notes` section gives canonical paths for direct `.notes/` entries whose contents resolve to ordinary files in an accepted record root. Read the canonical file to check it contains the item. The verdict still checks whether that physical location survives closing.
 
 Pending items: run **Step 5 / Mode: sweep** detection only — collect its rows; skip its `unlanded.md` Write, its `AskUserQuestion` and any parking. Add:
 
 - background shells, agents, monitors or scheduled wake-ups this session started with no completion seen — never poll them;
-- this session's uncommitted files, stash entries and commits on no remote (any local branch, checked out or not, and any detached HEAD), in the current checkout and in every worktree it created or worked in; count other dirty or unpushed worktrees and branches in one line;
+- this session's uncommitted files, stash entries, unpushed branch commits and commits held only by a checkout's HEAD, reflog or private refs, including on an attached branch, in the current checkout and every worktree it created or worked in. Count other dirty or unpushed worktrees and branches in one line;
 - active plans and parked items this session touched or raised; count the rest in one line.
 
 Shared tree: attribute every change by conversation evidence. Changes this session did not make are never its pending work — one line with their count, "not from this session". Owner unprovable → say unknown.
@@ -408,8 +422,8 @@ First match wins:
 
 | Verdict | When |
 | -- | -- |
-| **No** | Closing would lose or interrupt something: background work still running or its result unread; a question or approval waiting on an answer; a decision or finding that pending work needs and no file holds. |
-| **Yes, with loose ends** | Nothing lost, but work is unfinished and safe on disk: uncommitted edits, unpushed commits, open plan or task with its detail written down. |
+| **No** | Closing would lose or interrupt something: background work still running or its result unread; a question or approval waiting on an answer; pending work, a decision, or a finding held by no file. |
+| **Yes, with loose ends** | Nothing lost, but work is unfinished and safe on disk. |
 | **Yes** | Nothing pending from this session, nothing running, its changes committed. |
 
 - Unknown tree, stash, branch or push state in a checkout this session touched never yields plain **Yes**.
@@ -418,9 +432,10 @@ First match wins:
 - A `... N more not clean, not shown` worktree line makes the state of every unlisted tree unknown: a tree this session worked in may be among them.
 - An unknown picks one row: an unknown in a tree or stash holding this session's work → **No**, with checking it by hand as the action; any other unknown, with nothing else pending → **Yes, with loose ends**, naming each unknown.
 - No remote configured: commits on a local branch are not pending, so a committed local-only repository can reach plain **Yes**.
-- Detached commits flagged by the worktree readout that no branch, remote or tag reaches are loose ends. Worktree sweeps keep the tree. Name putting the commits on a new branch as the next action. Removing the tree by hand can orphan them.
-- `TaskList` entries die with the session: an open task recorded nowhere else counts as the third **No** case.
-- For **No**, name the action for each cause that makes closing safe (wait for a result, answer a question, `/foundry:session dump`).
+- Commits flagged by the worktree readout that no branch, remote or tag reaches are loose ends. Worktree cleanup keeps the tree. Name putting the commits on a new branch as the next action, using the checkout's HEAD reflog to find commits left behind by HEAD. Removing the tree by hand can orphan them.
+- For a filesystem record, follow every link in the file and its parent directories to verify the existing canonical path. Compare the resolved location with the physical checkout and its storage roots. Count it only when the record and the path needed to recover it are known to survive SessionEnd, including session teardown and artifact expiry. Use read-only evidence available without a permission prompt.
+- Only Git (committed or stashed work itself, or verified files in a checkout outside artifact folders), `.plans/active/`, `.plans/closed/`, and `.notes/` count as safe on disk when their contents and location meet that test. A committed or stashed symlink stores a pointer, so check the same durability rule for its target if that target holds the work. Unresolvable or unverified records and records kept only elsewhere count as held by no file. For that **No**, name the action to record it in a durable place.
+- For **No**, give an action for each cause. Wait for running work and read its result. Answer an open question or resolve an approval. For work held by no file, advise the user to record the item, context and next action in an ordinary file directly inside `.notes/` in a verified durable checkout and verify the resolved destination. If that location cannot be verified, finish the work or preserve its contents in a verified Git commit or stash before closing. A session dump is a context handover and cannot substitute for this record.
 
 ### Substep 7c: Print the readout
 
@@ -462,14 +477,12 @@ End with a `## Confidence` block per `quality-gates.md` — score on: every acco
 | Mechanism | Survives | Trigger | Store |
 | -- | -- | -- | -- |
 | Skill contract (`compaction.md`) | in-flight skill phase state | auto-compact | `.temp/state/skill-contract.md` |
-| Session handover (this skill) | plan, decisions, lessons, files table, open loops | explicit `dump` before `/clear` | `.claude/state/session/` |
+| Session handover (this skill) | plan, decisions, lessons, files table, open loops | explicit `dump` before `/clear` | `session/` in the checkout's state store |
 
 **Restore is best-effort, dump is not.** Hook injects only when pointer exists, doc unconsumed, and under 30 minutes old — a deliberately narrow window, so an old dump never ambushes an unrelated session. Everything outside it is reachable by `/foundry:session recall <slug>`, which has no age gate. The four cases landing there: dumped and walked away (>30 min); doc over ~8K chars (hook injects head plus a pointer); fresh terminal rather than a `/clear` (matcher is `clear`); wanting the same doc a second time (first restore set `consumed: true`).
 
 **`recall`, not `resume`.** Claude Code's native `/resume` revives a whole past conversation — strictly better recall than any document. This mode name stays clear of it deliberately; the two aren't alternatives.
 
 **Parking is a command, not a behaviour.** The predecessor made parking an automatic behavioural rule documented only inside this file, which loads only on invocation — so it never fired, and store held zero items for four months. `park` is now an explicit mode with an explicit store. Nothing writes to `PARKED.md` unless user asks for it, no TTL deletes from it.
-
-**Scope**: store is project-local — `.claude/state/session/` lives inside working tree, so nothing leaks across projects.
 
 </notes>

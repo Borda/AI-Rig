@@ -20,19 +20,22 @@ fi
 echo "audit scope: target=${TARGET:-none} range=$RANGE"
 IFS= read -r SHIPPED_TAGS < "${TMPDIR:-/tmp}/release-setup-${CSID}/SHIPPED_ELSEWHERE_TAGS" 2>/dev/null || SHIPPED_TAGS=""
 [ -z "$SHIPPED_TAGS" ] || echo "! off-branch tags already shipped: $SHIPPED_TAGS - unreleased-commit and changed-file sections below include their backports; read them against release-shipped-${CSID}"
-# slug on its own line: gh text inside python args makes gh-write-guard ask
-REPO_SLUG=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null)
+AUDIT_RC=0
 AUDIT_OUT=$(python -I "$PLUGIN_ROOT/bin/run_audit_checks.py" \
-    --repo "$REPO_SLUG" \
     ${TARGET:+--tag "$TARGET"} \
-    ${RANGE:+--range "$RANGE"})  # timeout: 300000
-AUDIT_RC=$?
+    ${RANGE:+--range "$RANGE"}) || AUDIT_RC=$?  # timeout: 300000
 echo "$AUDIT_OUT"
 echo "audit-rc: $AUDIT_RC"
 printf '%s\n' "$AUDIT_OUT" | grep -q '^pip-audit-status: not-installed' && echo "PIP_AUDIT_MISSING=1" || echo "PIP_AUDIT_MISSING=0"
 ```
 
 `audit-rc: 2` → verdict `BLOCKED`; skip the interpretive steps below. Name the cause from the printed line: `gh not authenticated` (stdout) is a login failure; `run_audit_checks: invalid tag` or `run_audit_checks: invalid --range` (stderr) is a rejected tag or range, never an auth failure. Inside the audit fan-out this is an early stop (`modes/audit.md` §Execution order): stop the Codex runner, spawn no Phases 5–6 agents, and print the verdict only after the join.
+
+After the exit-2 rule, require both `audit-rc: 0` and the final `--- check: end ---` line in the helper output. Any other or missing exit code or a missing end marker → add a `Readiness data` row with `⚠ Incomplete`, give the reason and set the verdict to `BLOCKED`. With both signals present, each `check-incomplete:` line marks the affected check or subsection `⚠ Incomplete`. Record its reason and set the verdict to `BLOCKED` while any such row remains. Each `scan-partial:` line means a scan covered only part of its input: mark that row `⚠` with the reason, never `✓`; it blocks nothing on its own. Use completed sections as evidence for their own rows.
+
+`check-not-applicable: no git remotes` follows a successful, empty Git remote listing. CI, Blocking issues and Open PRs each read `— Not applicable` with detail `No Git remotes`. Continue interpreting the local checks. A failed remote listing produces `check-incomplete:`.
+
+The helper runs version and code-signal scans from the Git worktree root. It skips the root `.worktrees/` container regardless of case and nested checkouts marked by a `.git` file or directory. The Open PRs check reads the default branch through `gh repo view` in the same repository scope as the PR listing.
 
 ### Check 4a interpretation (after data is in `$AUDIT_OUT`)
 
@@ -71,17 +74,22 @@ All version declarations in `version-consistency` section must match. `$TARGET` 
 
 ### Check 6 scope: new versus pre-existing CVEs
 
-**Only packages the release ships count — never the host environment.** With `uv.lock`, `run_audit_checks.py` exports the locked runtime set to `pylock.toml` and audits it with `pip-audit --locked`: `[project].dependencies`, optional-dependency groups not named `dev`/`test`/`tests`/`testing`/`doc`/`docs`/`lint`/`typing`/`bench`/`benchmark`, their transitive requirements, no project itself, no dev or `[tool.uv] default-groups` groups. The export uses `uv export --locked`, so a lock out of date with `pyproject.toml` is skipped rather than audited, and `pylock.toml` keeps packages gated by environment markers, so the result does not depend on the auditing machine's Python or OS. Without a lock, the `[project]` dependencies plus non-dev extras are written to a requirements file and resolved by pip-audit (unlocked: newest allowed versions, markers follow the scanning interpreter). `[dependency-groups]`, test, docs and other dev tooling never count. A project with no runtime dependencies scans an empty set and reads clean.
+`run_audit_checks.py` scans dependency manifests and lockfiles from the checkout. The pinned range supplies the dependency diff used to classify scan results. A moved HEAD or local manifest changes can make the scanned dependency set differ from the pinned end commit's set. In that case, report the CVE result as checkout evidence with pinned range attribution.
 
-The output starts with `scan-target: <what was scanned>`; copy it into the row detail, and mark the row `⚠` when it says `unlocked`. `scan-skipped: <reason>` (no readable `[project]` table, dynamic dependencies without a lock, `uv.lock` present but `uv` missing, `uv export` failed or the lock is out of date, or a scan step timed out) means nothing was scanned: row `⚠ CVE scan skipped — <reason>`, an informational soft gap like the missing-pip-audit one, never a finding and never a scan of installed packages. A `| skipped: K [pkgs]` suffix on the scan line lists requirements pip-audit could not audit (URL or local paths); they are not in `N deps`: mark the row `⚠` and name them.
+**Only packages the release ships count — never the host environment.** With `uv.lock`, `run_audit_checks.py` exports the locked runtime set to `pylock.toml` and audits it with `pip-audit --locked`: `[project].dependencies`, optional-dependency groups not named `dev`/`test`/`tests`/`testing`/`doc`/`docs`/`lint`/`typing`/`bench`/`benchmark`, their transitive requirements, no project itself, no dev or `[tool.uv] default-groups` groups. The export uses `uv export --locked`, so a lock out of date with `pyproject.toml` is skipped rather than audited, and `pylock.toml` keeps packages gated by environment markers, so the result does not depend on the auditing machine's Python or OS. Without a lock, the `[project]` dependencies plus non-dev extras are written to a requirements file and resolved by pip-audit (unlocked: newest allowed versions, markers follow the scanning interpreter). `[dependency-groups]`, test, docs and other dev tooling never count. A verified empty runtime set establishes zero scanned packages; apply the same completion rules below.
 
-`bin/run_audit_checks.py` splits the scan by `$RANGE`: a vulnerable package whose requirement or lock entry was added or version-changed in the range's `pyproject.toml`, `uv.lock`, `poetry.lock`, `requirements*.txt` or `setup.cfg` diff is **new**; every other vulnerable package is **pre-existing**. The scan line reads `N deps, M vulns | new: K [pkgs] | pre-existing: P [pkgs]`.
+The output starts with `scan-target: <what was scanned>`; copy it into the row detail, and mark the row `⚠` when it says `unlocked`. `scan-skipped: <reason>` means there is no completed CVE result: row `⚠ CVE scan skipped — <reason>`, an informational soft gap. The shared dependency deadline covers manifest and exported lock reads, export, the audit command, and result classification. Keep evidence from completed readiness sections when this deadline expires. A `| skipped: K [pkgs]` suffix lists requirements pip-audit could not audit (URL or local paths). Leave them out of `N deps`, mark the row `⚠` and name them.
 
-- `new: K` with K > 0 → **red flag**: Dependency CVEs row `✗ K new vulns`, Findings summary `severity: critical` (release verdict `BLOCKED`), detail names the packages and the range commits that introduced them. The release shipped the vulnerability; fix or pin before release.
+`bin/run_audit_checks.py` splits the scan by `$RANGE`: a vulnerable package with a recognized added requirement line or changed lock entry in the range's `pyproject.toml`, `uv.lock`, `poetry.lock`, `requirements*.txt`, `requirements/*.txt` or `setup.cfg` diff is **new**. Other vulnerable packages normally read as **pre-existing**. The scan line reads `N deps, M vulns | new: K [pkgs] | pre-existing: P [pkgs]`.
+
+- `new: K` with K > 0 → **red flag**: Dependency CVEs row `✗ K new vulns`, Findings summary `severity: critical` (release verdict `BLOCKED`), detail names the packages found vulnerable in the checkout and the range commits that changed their dependency entries. Fix or pin before release.
 - `new: 0`, `pre-existing: P` with P > 0 (shipped packages only) → **warning**: row `⚠ P pre-existing vulns`, detail names the packages, add a Findings row `severity: medium` only. Never blocks alone; the user may ship and track the upgrade separately.
-- Both zero → `✓ Clean`. Both non-zero → report the red flag first, then the warning on its own line.
-- Line has no `| new:` split (pip-audit JSON parse failed, or script run outside a git range) → treat every vuln as unclassified `⚠`, never as new, and say the scope could not be determined.
-- Limit: a vulnerable transitive dependency pulled in by a new direct dependency counts as new only when the lock file diff shows it; without a lock file in the repo it reads pre-existing.
+- Both zero → `✓ Clean` only with a complete locked scan, complete range attribution (`| new:` and `| pre-existing:`), and no skipped packages or partial-scan diagnostic. An empty dependency report supports a clean result only when the helper verified an empty runtime set. Keep the unlocked warning for unlocked scans. Both non-zero → report the red flag first, then the warning on its own line.
+- `scan-partial: pip-audit returned no record for …` → note the missing locked packages as a coverage gap, and apply the new and pre-existing vulnerability rules to the results that were returned.
+- `scan-partial: resolver options changed in requirements files` or `scan-partial: changed dependency line exceeds …` → a global option such as `--find-links` or `-r` changed, or a changed dependency line exceeded the parser's limit after trimming whitespace and comments. Report the attribution gap and any `| unclassified: U [pkgs]` results as a warning. Apply the critical rule to any `new:` vulnerabilities already attributed.
+- Line has no `| new:` split (the range diff could not be read) → Dependency CVEs row `⚠ Incomplete` and verdict `BLOCKED`, even when the verified runtime set is empty. Retain any reported vulnerabilities as unclassified and name the missing range attribution. In a partial clone this happens when the changed manifest files are not local, because this diff never fetches them: fetch the missing files, for example with one manual `git diff` over the range, then rerun.
+- `pip-audit ran but JSON parsing failed (…)` → nothing was summarised: row `⚠ CVE scan skipped — <reason>`, never `✓ Clean`.
+- Limit: attribution uses changed lines. It can miss source-only edits in tool settings or lock metadata and edits limited to an option's continuation lines. A vulnerable transitive dependency counts as new when the diff shows a recognized change for its own package.
 
 ### Output
 
@@ -114,19 +122,19 @@ Date: [date] | Range: [last-tag]..HEAD ([N] commits)
 |------------------|--------|--------|
 | Release mode     | Linear / Stable-branch (cherry-pick) | [pending subject count or —] |
 | Working tree     | ✓ Clean / ⚠ N files | [filenames if dirty] |
-| CI (last 5 runs) | ✓ Passing / ✗ N failing | [failing job names] |
-| Blocking issues  | ✓ None / ✗ N open | [#N title] |
-| Open PRs (main)  | ✓ None / ⚠ N open | [PR titles] |
+| CI (last 5 runs) | ✓ Passing / ✗ N failing / — Not applicable | [failing job names or No Git remotes] |
+| Blocking issues  | ✓ None / ✗ N open / — Not applicable | [#N title or No Git remotes] |
+| Open PRs (default branch) | ✓ None / ⚠ N open / ⚠ Incomplete / — Not applicable | [PR titles, read error or No Git remotes] |
 | README aligned   | ✓ / ⚠ Review needed | [reason if flagged] |
 | CHANGELOG entry  | ✓ Present / ✗ Missing | [section name or "add [Unreleased]"] |
 | Changelog scope  | ✓ Clean / ✗ N flagged | [scope evidence] |
 | Changelog evidence | ✓ All sourced / ⚠ N unsourced | [unsourced bullets] |
-| Unreleased leftovers | ✓ None / ✗ N hits | [`path:line: marker` rows from `scan_unreleased_leftovers.py`] |
+| Unreleased leftovers | ✓ None / ✗ N hits / ⚠ Incomplete | [`path:line: marker` rows and any coverage gap from `scan_unreleased_leftovers.py`] |
 | Version consistent  | ✓ / ⚠ Mismatch | [files and values] |
 | Dependency CVEs     | ✓ Clean / ⚠ N pre-existing vulns / ✗ N new vulns | [package names, new first] |
-| Scheduled removals  | ✓ All removed / ✗ N still present | [symbol names with `remove_in` version] |
+| Scheduled removals  | ✓ All removed / ✗ N still present / ⚠ Version unresolved / ⚠ API unresolved / ⚠ Incomplete | [symbols and `remove_in` versions, pinned locations for unresolved warnings, and any discovery or lookup error] |
 | Doc proportionality | ✓ / ⚠ N features undertreated | [undertreated features] |
-| Upstream review verdict | ✓ None blocking / ✗ Blocking | [review result] |
+| Upstream review verdict | ✓ None blocking / ✗ Blocking / ⚠ Incomplete | [validated review fields, lookup error or refused report path] |
 | Codex adversarial audit | ✓ Clean / ⚠ N findings / ⚠ not completed (<fault>) / — skipped (codex unavailable) | [audit findings; not completed: unreviewed groups and skipped paths, never verdict-blocking] |
 
 ### Verdict
@@ -140,6 +148,6 @@ Date: [date] | Range: [last-tag]..HEAD ([N] commits)
 [next actions]
 ```
 
-**Resolved findings read ✓** — a row whose findings are all resolved this run (fixed, or reviewed as false positive and accepted by the user) shows `✓`, never `⚠`/`✗`. Detail states the outcome, e.g. `2 fixed; 9 reviewed false positives accepted`. `⚠`/`✗` stay only for findings still open; never keep `⚠` on a row because it once had hits or an override was needed.
+**Resolved findings read ✓** — a complete check whose findings are all resolved this run (fixed, or reviewed as false positive and accepted by the user) shows `✓`. Detail states the outcome, e.g. `2 fixed; 9 reviewed false positives accepted`. Preserve any incomplete or partial status until the missing coverage is established.
 
 **Terminal output** — after writing report file, print readiness check table (`| Check | Status | Detail |` rows only, no YAML header, no verdict prose) directly to terminal, inline in Claude response. Mandatory even when audit runs as sub-phase of `/release prepare` — never treat table as intermediate pipeline output or route only to report file; must appear in terminal before prepare proceeds to Phase 2.

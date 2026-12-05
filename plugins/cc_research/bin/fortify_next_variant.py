@@ -1,28 +1,24 @@
 #!/usr/bin/env python
-"""fortify_next_variant.py — read the current ablation variant by cursor and pre-register cleanup.
+"""Select the next ablation variant and identify an occupied checkout path.
 
-Extracted from ``skills/fortify/SKILL.md`` step 4a-init. Three jobs in one call, because the
-loop pays a ~12 s round-trip per Bash call: advance-or-stop on the cursor, skip variants already
-terminal in ``results.jsonl`` (resume after a compaction), and append the worktree path to the
-cleanup accumulator *before* the worktree exists, closing the interrupt gap.
-
-The cursor lives in a sentinel rather than a shell variable, which would die between Bash calls.
+Purpose: Select the variant at the persistent loop cursor and skip completed variants on resume.
+Scope: Read the run's variants and results and check whether the selected checkout path is occupied.
+Used by: ``skills/fortify/SKILL.md`` step 4a-init.
 
 Usage:
     python "${CLAUDE_PLUGIN_ROOT}/bin/fortify_next_variant.py" -- "$FORTIFY_DIR"
 
-Sentinels read:   fortify-variant-idx-${CSID} (cursor, default 1)
-Sentinels written: fortify-variant-name-${CSID}; fortify-variant-idx-${CSID} on a resume skip
-Appends to:       <fortify_dir>/worktree-paths.txt (cleanup accumulator, created by the skill)
+Outputs: Writes fortify-variant-name-${CSID} and advances fortify-variant-idx-${CSID} on a resume skip.
+         The cursor defaults to 1 when no sentinel exists.
 
 Stdout markers the skill branches on:
     ``FORTIFY_LOOP_DONE=1``     — cursor past the last variant; halt the loop
     ``FORTIFY_SKIP_VARIANT=1``  — cursor already advanced; go straight back to 4a-init
-    ``FORTIFY_STALE_WORKTREE=1`` — the variant's worktree directory already exists; remove it (4f) before 4a
+    ``FORTIFY_STALE_WORKTREE=1`` — the variant's worktree path is occupied; run the guarded teardown (4f) before 4a
     ``! BLOCKED``               — unreadable variant name, line 1 not ``full``, or (past line 1) the ``full``
                                   record is not ``completed`` (full-first gate); halt F4
 
-Exit codes:
+Failure:
     0 — a variant is ready, the loop is done, or the variant was skipped
     1 — variant name unreadable, full-first gate failed, or a sentinel write failed
     2 — argument error (argparse default)
@@ -111,10 +107,8 @@ def is_safe_variant_name(name: str) -> bool:
     """Report whether a normalised variant name is safe to use as one worktree directory component.
 
     The name comes from scientist-authored ``variants.jsonl`` and is joined into
-    ``<fortify_dir>/worktrees/<name>`` for ``git worktree add`` / ``remove --force`` and written
-    as one line of the cleanup accumulator. A path separator would escape ``worktrees/``; a
-    newline or other control character would inject an extra accumulator line (an arbitrary
-    path for the cleanup sweep) and split the name sentinel, whose reader takes line one only.
+    ``<fortify_dir>/worktrees/<name>``. A separator could escape ``worktrees/``, and a newline
+    could split the name sentinel, whose reader takes line one only.
 
     Args:
         name: Output of :func:`normalise_variant_name`.
@@ -290,21 +284,6 @@ def _worktree_path(fortify_dir: str, variant_name: str) -> str:
     return f"{Path(fortify_dir).as_posix()}/worktrees/{variant_name}"
 
 
-def _register_cleanup_path(fortify_dir: str, variant_name: str) -> None:
-    """Append the worktree path to the run directory's cleanup accumulator before the worktree is created.
-
-    The accumulator is ``<fortify_dir>/worktree-paths.txt``, a fixed name inside the run directory. A pointer read from
-    a shared-TMPDIR sentinel would let anything that can write that sentinel repoint this append at an arbitrary file.
-    Over-registering is safe: the post-loop sweep skips paths with no directory on disk.
-    """
-    paths_file = Path(fortify_dir) / "worktree-paths.txt"
-    if paths_file.is_symlink():
-        raise OSError(f"refusing symlink cleanup accumulator: {paths_file}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    with os.fdopen(os.open(paths_file, flags, 0o600), "a", encoding="utf-8", newline="\n") as handle:
-        handle.write(_worktree_path(fortify_dir, variant_name) + "\n")
-
-
 def _resolve_pending_variant(fortify_dir: str, index: int) -> tuple[str, int] | int:
     """Name the variant at ``index``, or return the exit code that ends this step.
 
@@ -407,16 +386,10 @@ def main(argv: list[str] | None = None) -> int:
     if skip_code is not None:
         return skip_code
 
-    stale = Path(_worktree_path(fortify_dir, variant_name)).exists()
-    try:
-        _register_cleanup_path(fortify_dir, variant_name)
-    except OSError as exc:
-        print(f"fortify_next_variant: cannot register cleanup path: {exc}", file=sys.stderr)
-        return 1
-
     print(f"→ variant {index}/{total}: {variant_name}")
-    if stale:
-        print("FORTIFY_STALE_WORKTREE=1 — worktree directory left by an interrupted attempt; run 4f before 4a")
+    worktree = Path(_worktree_path(fortify_dir, variant_name))
+    if worktree.exists() or worktree.is_symlink():
+        print(f"FORTIFY_STALE_WORKTREE=1 — occupied variant path: {worktree}; run 4f before 4a")
     return 0
 
 

@@ -8,7 +8,7 @@
  */
 
 import { isUtf8 } from "node:buffer"
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { scopeDigest, sha256, sha256Path, type ScopeEntry } from "./digest.ts"
 import type { ScopeRecord } from "./run.ts"
@@ -21,17 +21,7 @@ const EMPTY_TREE: Readonly<Record<string, string>> = {
   sha256: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
 }
 const MAX_WALK_FILES = 5_000
-const IGNORED_SEGMENTS = new Set([
-  "node_modules",
-  ".git",
-  ".opencode-rig",
-  ".reports",
-  ".cache",
-  "dist",
-  "coverage",
-  // Task worktrees are separate checkouts, never part of the parent's source scope.
-  ".worktrees",
-])
+const IGNORED_SEGMENTS = new Set(["node_modules", ".git", ".opencode-rig", ".reports", ".cache", "dist", "coverage"])
 
 function git(cwd: string, args: readonly string[]): string | undefined {
   return gitBuffer(cwd, args)?.toString("utf8")
@@ -51,11 +41,12 @@ function gitBuffer(cwd: string, args: readonly string[], discover = false): Buff
   return result.stdout
 }
 
-/** Refuse lexical escapes and existing symlink ancestors outside the project. */
+/** Resolve absolute aliases into the checkout and reject paths outside it. */
 function resolveScopePath(cwd: string, path: string): string {
   const absolute = resolve(cwd, path)
-  const lexical = relative(resolve(cwd), absolute)
-  if (path.split(sep).includes("..") || lexical === ".." || lexical.startsWith(`..${sep}`) || isAbsolute(lexical)) {
+  const lexical = relative(cwd, absolute)
+  const outside = lexical === ".." || lexical.startsWith(`..${sep}`) || isAbsolute(lexical)
+  if (path.split(sep === "\\" ? /[\\/]/ : "/").includes("..") || (outside && !isAbsolute(path))) {
     throw new Error(`scope path escapes the project: ${path}`)
   }
   let ancestor = absolute
@@ -64,7 +55,7 @@ function resolveScopePath(cwd: string, path: string): string {
   if (physical === ".." || physical.startsWith(`..${sep}`) || isAbsolute(physical)) {
     throw new Error(`scope path resolves outside the project: ${path}`)
   }
-  return absolute
+  return outside ? resolve(cwd, physical, relative(ancestor, absolute)) : absolute
 }
 
 /** Normalize scope filters without losing root scopes or native absolute paths. */
@@ -75,6 +66,9 @@ function normalizePaths(cwd: string, paths: readonly string[]): string[] {
 function hashFile(cwd: string, path: string): { status: string; sha256: string } | undefined {
   const absolute = resolveScopePath(cwd, path)
   if (!existsSync(absolute)) return undefined
+  if (lstatSync(absolute).isSymbolicLink()) {
+    return { status: "M", sha256: sha256(readlinkSync(absolute, { encoding: "buffer" })) }
+  }
   const stat = statSync(absolute)
   if (stat.isDirectory()) return undefined
   // Opening a FIFO or device blocks or reads forever; a scope path must be a
@@ -83,13 +77,64 @@ function hashFile(cwd: string, path: string): { status: string; sha256: string }
   return { status: "M", sha256: sha256Path(absolute) }
 }
 
-function walk(root: string, current: string, out: string[]): void {
-  if (out.length >= MAX_WALK_FILES) return
+/** Read one small Git registration line from a regular file. */
+function registrationLine(path: string): string | undefined {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat?.isFile() || stat.size > 4096) return undefined
+  const line = readFileSync(path, "utf8").replace(/\r?\n$/, "")
+  return line && !/[\r\n]/.test(line) ? line : undefined
+}
+
+/** A linked checkout has a Git administrative directory that points back to its own gitfile. */
+function isLinkedCheckout(directory: string): boolean {
+  const pointer = join(directory, ".git")
+  try {
+    const line = registrationLine(pointer)
+    if (!line?.startsWith("gitdir: ") || line.length === 8) return false
+    const admin = realpathSync.native(resolve(directory, line.slice(8)))
+    const common = registrationLine(join(admin, "commondir"))
+    const backlink = registrationLine(join(admin, "gitdir"))
+    return (
+      common !== undefined &&
+      backlink !== undefined &&
+      dirname(admin) === join(realpathSync.native(resolve(admin, common)), "worktrees") &&
+      realpathSync.native(resolve(admin, backlink)) === realpathSync.native(pointer)
+    )
+  } catch (error) {
+    // Missing or unreadable registration is insufficient evidence to exclude source.
+    if ((error as NodeJS.ErrnoException).code) return false
+    throw error
+  }
+}
+
+/** Check ancestors between a path and the selected project for a worktree registration. */
+function hasCheckoutAncestor(root: string, absolute: string): boolean {
+  for (let directory = absolute; relative(root, directory) !== ""; directory = dirname(directory)) {
+    if (directory === dirname(directory)) return false
+    // An alias can expose the invoking worktree's own .git registration.
+    if (isLinkedCheckout(directory) && relative(realpathSync.native(root), realpathSync.native(directory)) !== "") {
+      return true
+    }
+  }
+  return false
+}
+
+/** Check both spellings when a path can be reached through a symlink. */
+function inNestedCheckout(root: string, absolute: string): boolean {
+  if (hasCheckoutAncestor(root, absolute)) return true
+  let existing = absolute
+  while (!lstatSync(existing, { throwIfNoEntry: false })) existing = dirname(existing)
+  const physical = realpathSync.native(existing)
+  return physical !== existing && hasCheckoutAncestor(realpathSync.native(root), physical)
+}
+
+/** Walk source directories without entering registered worktree copies. */
+function* walk(root: string, current: string): Generator<string> {
   for (const entry of readdirSync(current, { withFileTypes: true })) {
     if (IGNORED_SEGMENTS.has(entry.name) || entry.isSymbolicLink()) continue
     const absolute = resolveScopePath(root, join(current, entry.name))
-    if (entry.isDirectory()) walk(root, absolute, out)
-    else if (entry.isFile()) out.push(relative(root, absolute).split(sep).join("/"))
+    if (entry.isDirectory() && !isLinkedCheckout(absolute)) yield* walk(root, absolute)
+    else if (entry.isFile()) yield relative(root, absolute).split(sep).join("/")
   }
 }
 
@@ -103,6 +148,7 @@ function collectChanged(cwd: string, paths: readonly string[]): { entries: Scope
   if (status === undefined) throw new Error("cannot collect working-tree status: Git status failed")
   const records = nulRecords(status)
   const entries: ScopeEntry[] = []
+  const root = resolve(cwd)
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index]
     if (!record?.length) continue
@@ -120,10 +166,15 @@ function collectChanged(cwd: string, paths: readonly string[]): { entries: Scope
         !paths.some((prefix) => prefix === "." || path === prefix || path.startsWith(`${prefix}/`))
       )
         continue
+      if (isUtf8(candidate.rawPath) && hasCheckoutAncestor(root, dirname(resolve(root, path)))) continue
+      const digest = candidate.status.includes("D")
+        ? EMPTY_SHA256
+        : hashChangedFile(cwd, candidate.rawPath, candidate.status !== "??")
+      if (digest === undefined) continue
       entries.push({
         path,
         status: candidate.status,
-        sha256: candidate.status.includes("D") ? EMPTY_SHA256 : hashChangedFile(cwd, candidate.rawPath),
+        sha256: digest,
       })
     }
   }
@@ -151,14 +202,19 @@ function evidencePath(path: Buffer): string {
  * appear in a real filename, so no user-supplied path can impersonate it. */
 export const GIT_BYTES_PREFIX = "\u0000git-bytes:"
 
-/** Hash the original filename bytes after checking physical containment. */
-export function hashChangedFile(cwd: string, path: Buffer): string {
+/** Hash tracked links as source entries and check containment before reading file contents. */
+function hashChangedFile(cwd: string, path: Buffer, tracked: boolean): string | undefined {
   const absolute = Buffer.concat([Buffer.from(resolve(cwd) + sep), path])
+  const entry = lstatSync(absolute, { throwIfNoEntry: false })
+  if (!entry) return EMPTY_SHA256
+  if (tracked && entry.isSymbolicLink()) return sha256(readlinkSync(absolute, { encoding: "buffer" }))
   if (!existsSync(absolute)) return EMPTY_SHA256
   const physical = realpathSync.native(absolute, { encoding: "buffer" })
-  const root = Buffer.from(realpathSync.native(cwd) + sep)
+  const project = realpathSync.native(cwd)
+  const root = Buffer.from(project + sep)
   if (!physical.subarray(0, root.length).equals(root))
     throw new Error(`scope path resolves outside the project: ${evidencePath(path)}`)
+  if (isUtf8(physical) && hasCheckoutAncestor(project, physical.toString("utf8"))) return undefined
   const stat = statSync(absolute)
   if (stat.isDirectory()) return EMPTY_SHA256
   if (!stat.isFile()) throw new Error(`scope path is not a regular file: ${evidencePath(path)}`)
@@ -172,9 +228,11 @@ function collectExplicit(
   changed: readonly ScopeEntry[],
   renameOrigins: ReadonlySet<string>,
 ): ScopeEntry[] {
-  const files: string[] = []
+  const files = new Set<string>()
+  const root = resolve(cwd)
   for (const path of paths) {
     const absolute = resolveScopePath(cwd, path)
+    if (inNestedCheckout(root, absolute)) continue
     if (!existsSync(absolute)) {
       if (renameOrigins.has(path)) throw new Error(`scope path was renamed away: ${path}`)
       if (
@@ -185,10 +243,15 @@ function collectExplicit(
         continue
       throw new Error(`scope path does not exist: ${path}`)
     }
-    if (statSync(absolute).isDirectory()) walk(cwd, absolute, files)
-    else files.push(path)
+    const candidates = statSync(absolute).isDirectory() ? walk(cwd, absolute) : [path]
+    for (const candidate of candidates) {
+      files.add(candidate)
+      if (files.size > MAX_WALK_FILES) {
+        throw new Error(`scope file scan incomplete: more than ${MAX_WALK_FILES.toLocaleString("en-US")} files`)
+      }
+    }
   }
-  return files.map((path) => {
+  return [...files].map((path) => {
     const hashed = hashFile(cwd, path)
     return { path, status: hashed?.status ?? "?", sha256: hashed?.sha256 ?? EMPTY_SHA256 }
   })
@@ -203,14 +266,37 @@ function mergeEntries(...groups: ScopeEntry[][]): ScopeEntry[] {
 }
 
 export function scopeBase(cwd: string): string | null {
-  const value = git(cwd, ["rev-parse", "HEAD"])
+  const value = git(cwd, ["rev-parse", "--verify", "HEAD^{commit}"])
   return value === undefined ? null : value.trim()
+}
+
+/** Fail closed when the live checkout cannot substantiate the pinned candidate. */
+export function assertPinnedHead(cwd: string, expected: string | null | undefined): void {
+  if (!expected || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expected)) {
+    throw new Error("a pinned release HEAD requires a full candidate commit SHA")
+  }
+  const actual = scopeBase(cwd)
+  if (actual !== expected) {
+    throw new Error(`pinned release HEAD mismatch: expected ${expected}, found ${actual ?? "no commit"}; stop this run`)
+  }
+}
+
+/** Use Git's reflogs to detect a checkout or ref move that returns to the pin during a gate. */
+export function pinnedHeadCheckpoint(cwd: string, expected: string | null): string {
+  assertPinnedHead(cwd, expected)
+  const branch = git(cwd, ["symbolic-ref", "--quiet", "HEAD"])?.trim()
+  const logs = ["HEAD", ...(branch ? [branch] : [])].map((ref) => {
+    const log = git(cwd, ["reflog", "show", "--format=%H", ref, "--"])
+    if (!log?.trim()) throw new Error(`cannot verify pinned release HEAD without a readable ${ref} reflog`)
+    return log
+  })
+  return sha256(JSON.stringify([branch, logs]))
 }
 
 /**
  * Collect exact working-tree bytes for the requested paths, or every changed
- * path when no filter is supplied. Explicit file paths are always hashed, so a
- * review of an unchanged file still has authoritative source.
+ * path when no filter is supplied. Explicit file paths in the selected checkout
+ * are hashed even when unchanged.
  */
 export function collectScope(cwd: string, paths: readonly string[] = []): ScopeRecord {
   const normalizedPaths = normalizePaths(cwd, paths)

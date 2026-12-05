@@ -6,7 +6,7 @@ Challenge every factual claim in assembled draft against codebase, project docs.
 
 **Scope**: applies to `notes` mode (DRAFT.md), `prepare` mode (releases/$VERSION/DRAFT.md), `--migration` flag output. Skip for `--summary` (internal audience), `--changelog` entries (structured format, not claim-heavy prose).
 
-Bind the `BASELINE_FILE` literal printed by this invocation's Shared setup before running the block.
+Bind the `BASELINE_FILE` literal printed by this invocation's Shared setup before running the block once from the repository root. Retain the printed `ADVERSARIAL_DIR` literal for this invocation's draft, migration guide and reviewer findings.
 
 ```bash
 # expand to literal value before spawning
@@ -15,8 +15,8 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -n "$RANGE" ] || { echo "Error: adversarial release range unresolved" >&2; exit 1; }
 # this invocation's gather only (modes/delegation.md sentinel), never another run's branch-date file
 [ -n "$GATHER_FILE" ] || IFS= read -r GATHER_FILE < "${TMPDIR:-/tmp}/release-gather-file-${CSID}" 2>/dev/null || GATHER_FILE=""
-ADVERSARIAL_DIR=".temp/release-adversarial-$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')-$(date +%Y-%m-%d)"
-mkdir -p "$ADVERSARIAL_DIR"  # timeout: 5000
+mkdir -p .temp || exit 1  # timeout: 5000
+ADVERSARIAL_DIR=$(mktemp -d ".temp/release-adversarial-$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')-$(date +%Y-%m-%d)-XXXXXXXX") || exit 1  # timeout: 5000
 if [ -n "$GATHER_FILE" ] && [ -f "$GATHER_FILE" ]; then
     GATHER_CONTEXT="Commit classification (for dimension 2 COMPLETENESS only): $GATHER_FILE — read it to find commits the draft should cover. Do NOT use this file to verify factual accuracy — use HEAD git grep for dimension 1."
 else
@@ -28,7 +28,7 @@ printf 'RANGE=%s\nADVERSARIAL_DIR=%s\nGATHER_CONTEXT=%s\nBASELINE_REF=%s\n' "$RA
 
 Write full assembled draft content to `$ADVERSARIAL_DIR/draft-to-review.md` using Write tool. Run producing a standalone migration guide (`--migration` output, `--append` `MIGRATION.md`, prepare `releases/$VERSION/MIGRATION.md`) → also Write that guide's full content to `$ADVERSARIAL_DIR/migration-to-review.md` (Read it first when it already exists), so dimension 1 checks its fences too; no standalone guide → write nothing there.
 
-Spawn adversarial reviewer — use `foundry:sw-engineer` for reliable tool execution (bash + read):
+For each review round (1–3), assign the unused findings path `$ADVERSARIAL_DIR/review-<round>.md` as `REVIEW_FINDINGS`. Spawn the adversarial reviewer using `foundry:sw-engineer` (Bash + Read):
 
 > **Agent waits** — SKILL.md §Agent wait discipline (batch `adversarial`); never `ScheduleWakeup`, `ListAgents` or a `Monitor` loop.
 
@@ -51,15 +51,15 @@ Challenge across 4 dimensions:
 
 For each finding: severity (critical=claim directly contradicts HEAD state, or a migration fence line contradicts its ref | high=significant missing change or SemVer misclassification | medium=overstated claim or minor missing item | low=style/wording inaccuracy). For critical and high findings: quote exact draft text AND quote git grep output or codebase evidence.
 
-Write full findings report to <$ADVERSARIAL_DIR/adversarial-review.md> using the Write tool.
-Return ONLY on your final line: {\"status\":\"done\",\"file\":\"<$ADVERSARIAL_DIR/adversarial-review.md>\",\"critical\":N,\"high\":N,\"medium\":N,\"low\":N,\"confidence\":0.N}")
+Write full findings report to <REVIEW_FINDINGS> using the Write tool.
+Return ONLY on your final line: {\"status\":\"done\",\"file\":\"<REVIEW_FINDINGS>\",\"critical\":N,\"high\":N,\"medium\":N,\"low\":N,\"confidence\":0.N}")
 ```
 
-Expand `<REPO_ROOT>`, `<RANGE>`, `<GATHER_CONTEXT>`, `<$ADVERSARIAL_DIR>`, `<BASELINE_REF>`, and `<MIGRATION_REVIEW>` to literal values before spawning. Use the printed gather-context text and the printed `BASELINE_REF` from Truth check verbatim. A blank baseline leaves Before evidence unverified, so flag any fence or grouped row that claims a Before state. Use `$ADVERSARIAL_DIR/migration-to-review.md` for `<MIGRATION_REVIEW>` when this run wrote it, otherwise use `none`.
+Expand `<REPO_ROOT>`, `<RANGE>`, `<GATHER_CONTEXT>`, `<$ADVERSARIAL_DIR>`, `<BASELINE_REF>`, `<MIGRATION_REVIEW>`, and `<REVIEW_FINDINGS>` to literal values before spawning. Use the printed gather-context text and the printed `BASELINE_REF` from Truth check verbatim. A blank baseline leaves Before evidence unverified, so flag any fence or grouped row that claims a Before state. Use `$ADVERSARIAL_DIR/migration-to-review.md` for `<MIGRATION_REVIEW>` when this run wrote it, otherwise use `none`. Track the current round's findings path in its watch record.
 
 **Pre-handover truth check loop** — no output reaches user until all critical and high findings resolved:
 
-1. Read `$ADVERSARIAL_DIR/adversarial-review.md` from spawned reviewer
+1. Wait for the spawned reviewer's completion notification. Require its successful result to name the current round's exact `REVIEW_FINDINGS` path and read that file. A missing, failed or mismatched result leaves the truth check incomplete and stops draft handover.
 2. **Critical or high findings present**: fix every claim in draft contradicted by HEAD (remove unverified API names, correct wrong descriptions, remove symbols absent from codebase, re-derive a contradicted migration fence from its refs per Snippet shape or drop it with a reason); re-spawn adversarial reviewer on updated draft; repeat until zero critical/high findings or 3 total iterations reached
 3. **After max 3 iterations with persistent critical/high findings**: surface remaining findings to user, stop — don't hand over draft with known false claims
 4. **Medium or low findings**: append as `> ⚠ Reviewer notes: <summary>` to response; these don't block handover

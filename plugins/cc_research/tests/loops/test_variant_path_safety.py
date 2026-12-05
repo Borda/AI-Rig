@@ -1,4 +1,4 @@
-"""Fortify cleanup registration remains bound to the selected run and variant."""
+"""Fortify worktree selection remains bound to the selected run and variant."""
 
 from __future__ import annotations
 
@@ -34,20 +34,25 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return run_dir
 
 
-def test_ambient_worktree_override_cannot_redirect_cleanup(run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Cleanup always registers the path the skill derives for the selected variant."""
-    monkeypatch.setenv("FORTIFY_WORKTREE", str(run.parent / "unrelated-worktree"))
+def test_ambient_worktree_override_cannot_redirect_selection(
+    run: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An occupied ambient path does not count as the variant's worktree."""
+    unrelated = run.parent / "unrelated-worktree"
+    unrelated.mkdir()
+    monkeypatch.setenv("FORTIFY_WORKTREE", str(unrelated))
     assert fortify_next_variant.main([str(run)]) == 0
-    assert (run / "worktree-paths.txt").read_text(encoding="utf-8") == (f"{run.as_posix()}/worktrees/variant-full\n")
+    assert "FORTIFY_STALE_WORKTREE" not in capsys.readouterr().out
+    assert (run.parent / "fortify-variant-name-variant-path").read_text(encoding="utf-8") == "variant-full\n"
 
 
 @_skip_no_symlink
-def test_cleanup_accumulator_symlink_is_not_followed(run: Path) -> None:
-    """A planted accumulator link cannot append cleanup paths to an unrelated file."""
+def test_legacy_accumulator_symlink_is_not_followed(run: Path) -> None:
+    """A leftover accumulator link cannot redirect the current workflow."""
     target = run.parent / "keep.txt"
     target.write_text("keep\n", encoding="utf-8")
     (run / "worktree-paths.txt").symlink_to(target)
-    assert fortify_next_variant.main([str(run)]) == 1
+    assert fortify_next_variant.main([str(run)]) == 0
     assert target.read_text(encoding="utf-8") == "keep\n"
 
 

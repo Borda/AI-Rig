@@ -286,7 +286,7 @@ Parent agent responsibilities:
 
 Extends the named-worktree bullet in the global instructions; every clause there still binds.
 
-- `<repo>` is the primary checkout, also from a linked worktree: the parent of `git rev-parse --path-format=absolute --git-common-dir` in an ordinary `.git` layout. With a submodule or separate git dir, use the current toplevel.
+- `<repo>` is the primary checkout, also from a linked worktree: the current toplevel when `git rev-parse --path-format=absolute --git-dir` equals `git rev-parse --path-format=absolute --git-common-dir`, otherwise the first `worktree` entry of `git worktree list --porcelain -z`, only when that path is a work tree whose git dir is the common dir. When neither holds (bare repository, separate git dir, `core.worktree`), create no tree there and ask where it should go.
 - Removal deletes ignored files without warning: list them first with `git -C <path> status --short --ignored --untracked-files=normal` and keep anything wanted. The explicit untracked mode matters, because `status.showUntrackedFiles=no` would otherwise hide new files that removal deletes.
 
 ## Work handover patches

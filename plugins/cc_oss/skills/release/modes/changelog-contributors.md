@@ -6,15 +6,7 @@
 
 ## Audit changelog
 
-**`prepare`/`audit` modes**: delegated in parallel (see Delegation strategy). Reload paths:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CHANGELOG_AUDIT_FILE < "${TMPDIR:-/tmp}/release-changelog-audit-${CSID}" 2>/dev/null || CHANGELOG_AUDIT_FILE=""
-IFS= read -r CHANGELOG_FILE < "${TMPDIR:-/tmp}/release-changelog-file-${CSID}" 2>/dev/null || CHANGELOG_FILE=""
-```
-
-Read `$CHANGELOG_AUDIT_FILE` for audit findings; report flagged/unsourced counts from delegation envelope. The delegated audit is report-only: `audit` changes no changelog, and `prepare` applies its missing-entry rows inline in Phase 2b, after the readiness verdict. If file missing (delegation skipped), fall back to inline below.
+**`prepare`/`audit` modes**: delegated in parallel (see Delegation strategy). Read the literal `$CHANGELOG_AUDIT_FILE` assigned to Agent A only after this invocation's envelope passed validation for the accepted gather. Report flagged/unsourced counts from that envelope. The delegated audit is report-only. `prepare` uses its Phase 2b fallback to derive a fresh work list when a replacement gather is accepted or the work list cannot be tied to the accepted gather.
 
 **`notes` mode or delegation fallback**:
 
@@ -99,14 +91,7 @@ Always report: "N items added, M flagged for review, K scope-flagged (non-PR bra
 
 ## Extract contributors
 
-**`prepare`/`audit` modes**: delegated in parallel (see Delegation strategy). Reload path:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CONTRIBUTORS_FILE < "${TMPDIR:-/tmp}/release-contributors-${CSID}" 2>/dev/null || CONTRIBUTORS_FILE=""
-```
-
-Read `$CONTRIBUTORS_FILE` for formatted contributors list. If file missing (delegation skipped), fall back to inline below.
+**`prepare`/`audit` modes**: delegated in parallel (see Delegation strategy). Read the literal `$CONTRIBUTORS_FILE` assigned to Agent B only after this invocation's envelope passed validation. If no validated result is available, fall back to inline below.
 
 **`notes` mode or delegation fallback**:
 

@@ -746,6 +746,7 @@ Add `--team` to any code-changing skill. Spawns parallel specialist agents explo
 
 Add `--worktree` to run the **entire** skill inside a fresh git worktree under `.worktrees/` on a new branch **based off your current `HEAD`** (via `git worktree add HEAD` + the harness `EnterWorktree`/`ExitWorktree` tools — not `origin/<default>`).
 
+- The branch is named after the goal; a repeated run for the same goal gets a numbered name instead of failing.
 - The main working tree is never touched; on completion the skill leaves the worktree + branch on disk and reports the path/branch — **you** review and merge (never auto-merged).
 - Uncommitted working-tree changes do not transfer into a worktree — commit or stash first if the run must see them.
 - A default `review --worktree` refuses a dirty tree before entry so it cannot silently omit the changes being reviewed; an explicit path selects committed files.
@@ -765,10 +766,10 @@ Add `--worktree` to run the **entire** skill inside a fresh git worktree under `
 **Worktree cleanup**:
 
 - A `--worktree` run never checks or asks about other worktrees up front.
-- Only when creating its own worktree still fails after one retry does it report leaked worktrees it could reclaim — clean, ≥14-day-old `agent-*`/`oss-*` trees, including directories git no longer has registered (`git worktree prune` cannot see those; it removes the inverse case) — and ask whether to remove them. Nothing is deleted without that answer.
-- Separately, with `foundry` installed, its SessionEnd hook removes clean `agent-*`/`oss-*` trees after 2 hours idle; `dev-*` trees and trees holding uncommitted or ignored run output are never swept.
-- `.worktrees/` is shared with you and other tools, so both cleanups touch a tree there only when an `oss` skill marked it as its own when creating it; your own trees, and other tools' trees with the same name prefixes, are never removed.
-- Trees holding uncommitted work are listed and kept at any age, and your own `dev-*` trees are never candidates.
+- Only when creating its own worktree still fails after one retry does it report leaked worktrees it could reclaim and ask whether to apply cleanup. Approved IDs retire eligible `agent-*`, `oss-*` and `dev-*` checkouts in place by locking them and detaching HEAD. Eligible empty unregistered folders are removed. A retired checkout still occupies its path. To reclaim disk, review its files, run `git worktree unlock <path>`, then `git worktree remove <path>`.
+- Separately, with `foundry` installed, starting or resuming a session names `agent-*`/`oss-*`/`dev-*` trees left idle for two hours or more; no session hook removes a worktree.
+- `.worktrees/` is shared with you and other tools. Develop and OSS mark the checkouts they create. Cleanup requires the ownership marker for eligible trees in this directory and keeps unmarked checkouts.
+- Trees holding uncommitted work are listed and kept at any age, including `dev-*` trees you still work in.
 
 ______________________________________________________________________
 

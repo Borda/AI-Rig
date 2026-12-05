@@ -34,13 +34,15 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from _hook_env import _contract_path_capability, _symlinks_supported
+from _hook_env import _clean_env, _contract_path_capability, _symlinks_supported
+from project_state_dir import project_state_dir
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -1322,7 +1324,7 @@ class TestCompactionLogs:
 
         assert result.returncode == 0, result.stderr
         assert result.stdout == result.stderr == ""
-        snapshot = (project / ".claude" / "state" / "session-context.md").read_bytes()
+        snapshot = (project_state_dir(project) / "session-context.md").read_bytes()
         assert b"- src/result.py\n" in snapshot
         assert (
             b"## Skill Compaction Contract\n" + f"verified for session {sid} at PreCompact\n".encode() + contract
@@ -1338,7 +1340,7 @@ class TestCompactionLogs:
         )
         assert post.returncode == 0, post.stderr
         assert post.stdout == post.stderr == ""
-        assert (project / ".claude" / "state" / "session-context.md").read_bytes() == snapshot
+        assert (project_state_dir(project) / "session-context.md").read_bytes() == snapshot
 
     def test_compactions_append(self, sid: str, tmp_home: Path, run_hook) -> None:
         """Successive pre/post events preserve earlier bytes and append exactly one row each.
@@ -1489,7 +1491,7 @@ def _assert_saved_contract(saved: bytes, raw: bytes, status: str) -> None:
 class TestPreCompactContract:
     """task-log.js: PreCompact writes session-context.md and preserves the skill contract verbatim.
 
-    PreCompact writes ``<cwd>/.claude/state/session-context.md`` (cwd = project root),
+    PreCompact writes ``session-context.md`` in the config-home state store (cwd = project root),
     not the ephemeral ``claude-state-<sid>`` dir — so these tests pass ``cwd`` and
     read the context file from that project-local state dir. The skill contract is
     staged by skills at ``<cwd>/.temp/state/skill-contract.md`` (relocated out of
@@ -1502,10 +1504,9 @@ class TestPreCompactContract:
         Skills stage phase state before a compaction; the summary prose is lossy, so the contract must survive as-is.
         """
         proj = tmp_path / "proj"
-        state = proj / ".claude" / "state"
-        state.mkdir(parents=True)
         contract_dir = proj / ".temp" / "state"
         contract_dir.mkdir(parents=True)
+        state = project_state_dir(proj)
         transcript = tmp_path / "transcript.jsonl"
         _write_transcript(transcript, ["/proj/src/foo.py"])
         contract = "CONTRACT: keep phase 3 in-progress; do NOT re-run steps 1-2.\n- next: verify tests"
@@ -1529,14 +1530,14 @@ class TestPreCompactContract:
         Most compactions happen outside any skill run; the absent contract must be a silent omission.
         """
         proj = tmp_path / "proj"
-        (proj / ".claude" / "state").mkdir(parents=True)
+        proj.mkdir(parents=True)
         transcript = tmp_path / "transcript.jsonl"
         _write_transcript(transcript, ["/proj/src/bar.py"])
 
         result = run_hook("task-log.js", _pre_compact(sid, str(transcript)), home=tmp_home, cwd=proj)
 
         assert result.returncode == 0, result.stderr
-        written = (proj / ".claude" / "state" / "session-context.md").read_text(encoding="utf-8")
+        written = (project_state_dir(proj) / "session-context.md").read_text(encoding="utf-8")
         assert "## Files Modified This Session" in written
         assert "- /proj/src/bar.py" in written
         assert "## Skill Compaction Contract" not in written
@@ -1550,7 +1551,7 @@ class TestPreCompactContract:
         read-only tools and other sessions' edits left out.
         """
         proj = tmp_path / "proj"
-        (proj / ".claude" / "state").mkdir(parents=True)
+        proj.mkdir(parents=True)
         transcript = tmp_path / "transcript.jsonl"
         transcript.write_text("x" * (200 * 1024) + "\n", encoding="utf-8")
         records = [
@@ -1566,7 +1567,7 @@ class TestPreCompactContract:
         result = run_hook("task-log.js", _pre_compact(sid, str(transcript)), home=tmp_home, cwd=proj)
 
         assert result.returncode == 0, result.stderr
-        written = (proj / ".claude" / "state" / "session-context.md").read_text(encoding="utf-8")
+        written = (project_state_dir(proj) / "session-context.md").read_text(encoding="utf-8")
         assert "- /proj/old one.py" in written
         assert "- /proj/multi.py" in written
         assert "- /proj/nb.ipynb" in written
@@ -1646,7 +1647,7 @@ class TestPreCompactContract:
         result = run_hook("task-log.js", _pre_compact(sid, str(transcript)), home=tmp_home, cwd=project)
 
         assert result.returncode == 0, result.stderr
-        saved = (project / ".claude" / "state" / "session-context.md").read_bytes()
+        saved = (project_state_dir(project) / "session-context.md").read_bytes()
         assert b"## Files Modified This Session" in saved
         _assert_saved_contract(saved, raw, status.format(sid=sid))
 
@@ -1663,351 +1664,10 @@ class TestPreCompactContract:
         result = run_hook("task-log.js", _pre_compact(sid, str(transcript)), home=tmp_home, cwd=project)
 
         assert result.returncode == 0, result.stderr
-        saved = (project / ".claude" / "state" / "session-context.md").read_bytes()
+        saved = (project_state_dir(project) / "session-context.md").read_bytes()
         assert b"## Files Modified This Session" in saved
         assert b"## Skill Compaction Contract" not in saved
         assert raw not in saved
-
-
-_requires_git = pytest.mark.skipif(shutil.which("git") is None, reason="git executable not available")
-
-_GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-
-
-def _git(cwd: Path, *args: str) -> str:
-    """Run one git command in ``cwd`` isolated from user/system config, failing the test on error."""
-    return subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
-        cwd=cwd,
-        env=_GIT_ENV,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-
-
-def _age_worktree(tree: Path, seconds: float) -> None:
-    """Backdate a worktree dir and its git admin files, which the sweep reads as last activity."""
-    stamp = time.time() - seconds
-    gitdir = Path(_git(tree, "rev-parse", "--absolute-git-dir").strip())
-    for p in (tree, gitdir / "index", gitdir / "HEAD", gitdir / "logs" / "HEAD"):
-        if p.exists():
-            os.utime(p, (stamp, stamp))
-
-
-@pytest.fixture
-def managed_worktrees(tmp_path: Path) -> Path:
-    """Build a git project with one worktree of each kind the sweep must tell apart; return the project root.
-
-    Old clean agent-/oss- trees are idle; dev-/manual- trees are not managed; agent-dirty has an edit; agent-output
-    holds an untracked deliverable; agent-fresh was just used; agent-orphan is a plain directory unknown to git.
-    """
-    proj = tmp_path / "proj"
-    proj.mkdir()
-    _git(proj, "init", "-q")
-    (proj / ".gitignore").write_text(".temp/\n", encoding="utf-8")
-    (proj / "a.txt").write_text("a\n", encoding="utf-8")
-    _git(proj, "add", ".gitignore", "a.txt")
-    _git(proj, "commit", "-q", "-m", "init")
-    wt_root = proj / ".claude" / "worktrees"
-    idle = ["agent-old", "oss-old", "dev-old", "manual-old", "agent-dirty", "agent-output"]
-    for name in [*idle, "agent-fresh"]:
-        _git(proj, "worktree", "add", "-q", "-b", name, str(wt_root / name), "HEAD")
-    (wt_root / "agent-dirty" / "a.txt").write_text("edited\n", encoding="utf-8")
-    (wt_root / "agent-output" / ".temp").mkdir()
-    (wt_root / "agent-output" / ".temp" / "extract.md").write_text("result\n", encoding="utf-8")
-    (wt_root / "agent-orphan").mkdir()
-    for name in idle:
-        _age_worktree(wt_root / name, 3 * 60 * 60)
-    stamp = time.time() - 3 * 60 * 60
-    os.utime(wt_root / "agent-orphan", (stamp, stamp))
-    skill_root = proj / ".worktrees"
-    skill_root.mkdir()
-    (skill_root / ".gitignore").write_text("*\n", encoding="utf-8", newline="\n")
-    for name in ("oss-old", "dev-old", "oss-unmarked", "agent-unmarked"):
-        _git(proj, "worktree", "add", "-q", "-b", f"skill-{name}", str(skill_root / name), "HEAD")
-        if name in ("oss-old", "dev-old"):
-            _mark_owned(skill_root / name)
-        _age_worktree(skill_root / name, 3 * 60 * 60)
-    return proj
-
-
-def _mark_owned(tree: Path) -> None:
-    """Write the ownership marker a skill create block leaves in the tree's private git admin dir."""
-    gitdir = Path(_git(tree, "rev-parse", "--absolute-git-dir").strip())
-    (gitdir / "ai-rig-managed").touch()
-
-
-@pytest.mark.integration
-@_requires_git
-class TestSessionEndWorktreeCleanup:
-    """task-log.js SessionEnd: stale-worktree sweep never destroys user deliverables or pending work."""
-
-    def test_sweep_removes_only_idle_clean_managed_trees(
-        self, sid: str, tmp_home: Path, managed_worktrees: Path, run_hook
-    ) -> None:
-        """Only an idle, clean, registered agent-*/oss-* tree is removed; every other kind survives.
-
-        Real git worktrees are used because the sweep consults git's own registry and status; deleting a dirty tree, an
-        untracked deliverable, a fresh tree or an unmanaged name would destroy someone's work.
-        """
-        wt_root = managed_worktrees / ".claude" / "worktrees"
-
-        result = run_hook(
-            "task-log.js", {"hook_event_name": "SessionEnd", "session_id": sid}, home=tmp_home, cwd=managed_worktrees
-        )
-
-        assert result.returncode == 0, result.stderr
-        assert not (managed_worktrees / ".worktrees" / "oss-old").exists()
-        assert (managed_worktrees / ".worktrees" / "dev-old").is_dir()
-        assert (managed_worktrees / ".worktrees" / "oss-unmarked").is_dir()
-        assert (managed_worktrees / ".worktrees" / "agent-unmarked").is_dir()
-        assert not (wt_root / "agent-old").exists()
-        assert not (wt_root / "oss-old").exists()
-        assert (wt_root / "dev-old").is_dir()
-        assert (wt_root / "manual-old").is_dir()
-        assert (wt_root / "agent-dirty" / "a.txt").read_text(encoding="utf-8") == "edited\n"
-        assert (wt_root / "agent-output" / ".temp" / "extract.md").is_file()
-        assert (wt_root / "agent-fresh").is_dir()
-        assert (wt_root / "agent-orphan").is_dir()
-
-    @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
-    def test_shared_root_resolving_outside_repository_is_skipped(
-        self, sid: str, tmp_home: Path, tmp_path: Path, run_hook
-    ) -> None:
-        """A ``.worktrees`` symlinked outside the repository is never swept, even for a marked, idle, clean tree.
-
-        ``.worktrees`` is shared with the user and other tools; following it out of the repository would let the hook
-        force-remove registered trees that live elsewhere on disk.
-        """
-        proj = tmp_path / "proj"
-        proj.mkdir()
-        _git(proj, "init", "-q")
-        (proj / "a.txt").write_text("a\n", encoding="utf-8")
-        _git(proj, "add", "a.txt")
-        _git(proj, "commit", "-q", "-m", "init")
-        outside = tmp_path / "outside"
-        outside.mkdir()
-        (proj / ".worktrees").symlink_to(outside, target_is_directory=True)
-        _git(proj, "worktree", "add", "-q", "-b", "far", str(outside / "oss-far"), "HEAD")
-        _mark_owned(outside / "oss-far")
-        _age_worktree(outside / "oss-far", 3 * 60 * 60)
-
-        result = run_hook("task-log.js", {"hook_event_name": "SessionEnd", "session_id": sid}, home=tmp_home, cwd=proj)
-
-        assert result.returncode == 0, result.stderr
-        assert (outside / "oss-far" / "a.txt").is_file()
-
-    @pytest.mark.parametrize(
-        ("setup", "detached", "kept"),
-        [
-            pytest.param("caches", False, False, id="rebuildable-caches-reclaimed"),
-            pytest.param("local-env", False, True, id="ignored-local-settings-kept"),
-            pytest.param("build-output", False, True, id="ignored-build-output-kept"),
-            pytest.param("cache-named-dir", False, True, id="ignored-file-under-cache-named-dir-kept"),
-            pytest.param("nested-dirty-tree", False, True, id="nested-dirty-worktree-kept"),
-            pytest.param("untracked-hidden", False, True, id="untracked-hidden-by-config-kept"),
-            pytest.param("detached-commit", True, True, id="detached-own-commit-kept"),
-            pytest.param("left-behind-commit", True, True, id="left-behind-own-commit-kept"),
-            pytest.param("truncated-reflog", True, True, id="own-commit-truncated-reflog-kept"),
-        ],
-    )
-    def test_sweep_keeps_every_tree_holding_work(
-        self, sid: str, tmp_home: Path, tmp_path: Path, run_hook, setup: str, detached: bool, kept: bool
-    ) -> None:
-        """An idle managed tree is removed only when removing it destroys nothing anyone made.
-
-        Ignored files outside the rebuildable cache list, nested worktrees, untracked files hidden by user config, and
-        commits made in the tree that no branch, remote or tag reaches are all work; ignored caches alone are not.
-        """
-        proj = _held_work_project(tmp_path)
-        tree = proj / ".claude" / "worktrees" / "agent-x"
-        _git(proj, "worktree", "add", "-q", *(["--detach"] if detached else ["-b", "agent-x"]), str(tree), "HEAD")
-        env_extra = _HELD_WORK_SETUPS[setup](tree, tmp_path)
-        _age_worktree(tree, 3 * 60 * 60)
-
-        result = run_hook(
-            "task-log.js",
-            {"hook_event_name": "SessionEnd", "session_id": sid},
-            home=tmp_home,
-            cwd=proj,
-            env_extra=env_extra,
-        )
-
-        assert result.returncode == 0, result.stderr
-        assert tree.is_dir() is kept
-        if setup == "nested-dirty-tree":
-            assert (tree / ".worktrees" / "inner" / "new.txt").is_file()
-            assert (tree / ".worktrees" / "inner" / "a.txt").read_text(encoding="utf-8") == "edited\n"
-
-    def test_sweep_reclaims_a_review_snapshot_that_gained_no_commit(
-        self, sid: str, tmp_home: Path, tmp_path: Path, run_hook
-    ) -> None:
-        """A marked detached snapshot of a commit no ref reaches (a fetched PR head) stays reclaimable.
-
-        Its HEAD is unreachable from every branch, remote and tag, but the tree was created there and never committed,
-        so removing it loses nothing the tree made.
-        """
-        proj = _held_work_project(tmp_path)
-        fetched = _git(proj, "commit-tree", _git(proj, "rev-parse", "HEAD^{tree}").strip(), "-p", "HEAD", "-m", "pr")
-        snapshot = proj / ".worktrees" / "oss-review-7-abc"
-        _git(proj, "worktree", "add", "-q", "--detach", str(snapshot), fetched.strip())
-        _mark_owned(snapshot)
-        _age_worktree(snapshot, 3 * 60 * 60)
-
-        result = run_hook("task-log.js", {"hook_event_name": "SessionEnd", "session_id": sid}, home=tmp_home, cwd=proj)
-
-        assert result.returncode == 0, result.stderr
-        assert not snapshot.exists()
-
-    @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
-    def test_host_root_aliased_to_shared_root_requires_the_marker(
-        self, sid: str, tmp_home: Path, tmp_path: Path, run_hook
-    ) -> None:
-        """A ``.claude/worktrees`` that resolves to ``.worktrees`` gets the shared root's marker rule.
-
-        Policy follows where a root resolves, not how it is spelled: an unmarked user tree reached through the alias
-        must survive, while a skill-marked one is still reclaimed.
-        """
-        proj = _held_work_project(tmp_path)
-        shared = proj / ".worktrees"
-        shared.mkdir()
-        (proj / ".claude").mkdir()
-        (proj / ".claude" / "worktrees").symlink_to(Path("..") / ".worktrees", target_is_directory=True)
-        for name in ("oss-unmarked", "agent-unmarked", "oss-marked"):
-            _git(proj, "worktree", "add", "-q", "-b", name, str(shared / name), "HEAD")
-        _mark_owned(shared / "oss-marked")
-        for name in ("oss-unmarked", "agent-unmarked", "oss-marked"):
-            _age_worktree(shared / name, 3 * 60 * 60)
-
-        result = run_hook("task-log.js", {"hook_event_name": "SessionEnd", "session_id": sid}, home=tmp_home, cwd=proj)
-
-        assert result.returncode == 0, result.stderr
-        assert (shared / "oss-unmarked" / "a.txt").is_file()
-        assert (shared / "agent-unmarked" / "a.txt").is_file()
-        assert not (shared / "oss-marked").exists()
-
-    @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
-    def test_host_root_resolving_outside_repository_is_skipped(
-        self, sid: str, tmp_home: Path, tmp_path: Path, run_hook
-    ) -> None:
-        """A ``.claude/worktrees`` symlinked outside the repository is never swept, like the shared root."""
-        proj = _held_work_project(tmp_path)
-        outside = tmp_path / "outside"
-        outside.mkdir()
-        (proj / ".claude").mkdir()
-        (proj / ".claude" / "worktrees").symlink_to(outside, target_is_directory=True)
-        _git(proj, "worktree", "add", "-q", "-b", "far", str(outside / "agent-far"), "HEAD")
-        _age_worktree(outside / "agent-far", 3 * 60 * 60)
-
-        result = run_hook("task-log.js", {"hook_event_name": "SessionEnd", "session_id": sid}, home=tmp_home, cwd=proj)
-
-        assert result.returncode == 0, result.stderr
-        assert (outside / "agent-far" / "a.txt").is_file()
-
-
-def _held_work_project(tmp_path: Path) -> Path:
-    """Build a git project whose ``.gitignore`` covers caches and local files; return its root."""
-    proj = tmp_path / "proj"
-    proj.mkdir()
-    _git(proj, "init", "-q")
-    (proj / "a.txt").write_text("a\n", encoding="utf-8")
-    ignores = "__pycache__/\n.pytest_cache/\n.cache/\nlocal.env\nbuild/\n"
-    (proj / ".gitignore").write_text(ignores, encoding="utf-8", newline="\n")
-    _git(proj, "add", "a.txt", ".gitignore")
-    _git(proj, "commit", "-q", "-m", "init")
-    return proj
-
-
-def _commit_in(tree: Path, name: str) -> None:
-    """Commit one new file inside ``tree``."""
-    (tree / name).write_text(name, encoding="utf-8")
-    _git(tree, "add", name)
-    _git(tree, "commit", "-q", "-m", name)
-
-
-def _hold_caches(tree: Path, tmp_path: Path) -> dict[str, str]:
-    """Leave only rebuildable ignored caches in the tree."""
-    (tree / "src" / "__pycache__").mkdir(parents=True)
-    (tree / "src" / "__pycache__" / "m.pyc").write_bytes(b"\0")
-    (tree / ".pytest_cache").mkdir()
-    (tree / ".cache" / "codemap").mkdir(parents=True)
-    (tree / ".cache" / "codemap" / "proj.json").write_text("{}", encoding="utf-8")
-    return {}
-
-
-def _hold_local_env(tree: Path, tmp_path: Path) -> dict[str, str]:
-    """Leave an ignored local settings file, which no tool can rebuild."""
-    (tree / "local.env").write_text("TOKEN=x\n", encoding="utf-8")
-    return {}
-
-
-def _hold_build_output(tree: Path, tmp_path: Path) -> dict[str, str]:
-    """Leave ignored build output outside the rebuildable cache list."""
-    (tree / "build").mkdir()
-    (tree / "build" / "out.bin").write_bytes(b"\1")
-    return {}
-
-
-def _hold_ignored_file_in_tracked_cache_named_dir(tree: Path, tmp_path: Path) -> dict[str, str]:
-    """Leave ignored local settings inside a tracked directory that merely shares a cache folder's name."""
-    (tree / "tools" / "venv").mkdir(parents=True)
-    (tree / "tools" / "venv" / "local.env").write_text("TOKEN=x\n", encoding="utf-8")
-    return {}
-
-
-def _hold_nested_dirty_tree(tree: Path, tmp_path: Path) -> dict[str, str]:
-    """Register a nested tree under the tree's own self-ignoring ``.worktrees`` and leave edits in it."""
-    (tree / ".worktrees").mkdir()
-    (tree / ".worktrees" / ".gitignore").write_text("*\n", encoding="utf-8", newline="\n")
-    inner = tree / ".worktrees" / "inner"
-    _git(tree, "worktree", "add", "-q", "-b", "inner", str(inner), "HEAD")
-    (inner / "a.txt").write_text("edited\n", encoding="utf-8")
-    (inner / "new.txt").write_text("new\n", encoding="utf-8")
-    return {}
-
-
-def _hold_untracked_hidden(tree: Path, tmp_path: Path) -> dict[str, str]:
-    """Leave an untracked file while the user's git config hides untracked files from plain status."""
-    config = tmp_path / "gitconfig"
-    config.write_text("[status]\n\tshowUntrackedFiles = no\n", encoding="utf-8")
-    (tree / "new.txt").write_text("new\n", encoding="utf-8")
-    return {"GIT_CONFIG_GLOBAL": str(config)}
-
-
-def _hold_detached_commit(tree: Path, tmp_path: Path) -> dict[str, str]:
-    """Commit on the tree's detached HEAD, which no branch, remote or tag reaches."""
-    _commit_in(tree, "own.txt")
-    return {}
-
-
-def _hold_left_behind_commit(tree: Path, tmp_path: Path) -> dict[str, str]:
-    """Commit on the detached HEAD, then move HEAD back, so only the tree's reflog still names the commit."""
-    base = _git(tree, "rev-parse", "HEAD").strip()
-    _commit_in(tree, "own.txt")
-    _git(tree, "checkout", "-q", "--detach", base)
-    return {}
-
-
-def _hold_truncated_reflog(tree: Path, tmp_path: Path) -> dict[str, str]:
-    """Commit on the detached HEAD and drop the reflog's creation entry, as reflog expiry would."""
-    _commit_in(tree, "own.txt")
-    log = Path(_git(tree, "rev-parse", "--absolute-git-dir").strip()) / "logs" / "HEAD"
-    log.write_bytes(b"".join(log.read_bytes().splitlines(keepends=True)[1:]))
-    return {}
-
-
-_HELD_WORK_SETUPS: dict[str, Callable[[Path, Path], dict[str, str]]] = {
-    "caches": _hold_caches,
-    "local-env": _hold_local_env,
-    "build-output": _hold_build_output,
-    "cache-named-dir": _hold_ignored_file_in_tracked_cache_named_dir,
-    "nested-dirty-tree": _hold_nested_dirty_tree,
-    "untracked-hidden": _hold_untracked_hidden,
-    "detached-commit": _hold_detached_commit,
-    "left-behind-commit": _hold_left_behind_commit,
-    "truncated-reflog": _hold_truncated_reflog,
-}
 
 
 def _plant_oversize(candidate: Path, content: bytes, cap: int) -> None:
@@ -2042,6 +1702,442 @@ _UNSAFE_KINDS = [
 ]
 
 _requires_node = pytest.mark.skipif(shutil.which("node") is None, reason="node executable not available")
+_requires_git = pytest.mark.skipif(shutil.which("git") is None, reason="git executable not available")
+
+
+def _expiry_git(repo: Path, env: dict[str, str], *args: str) -> None:
+    """Run Git against an isolated expiry fixture."""
+    result = subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+
+
+@pytest.fixture
+def expiry_repo(tmp_path: Path, tmp_home: Path) -> tuple[Path, dict[str, str]]:
+    """Create a Git project with isolated home, configuration and temporary paths."""
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _clean_env(
+        HOME=str(tmp_home),
+        USERPROFILE=str(tmp_home),
+        XDG_CONFIG_HOME=str(tmp_home),
+        CODEX_HOME=str(tmp_home),
+        CLAUDE_CONFIG_DIR=os.environ["CLAUDE_CONFIG_DIR"],
+        TMPDIR=str(tmp_path),
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_NOSYSTEM="1",
+    )
+    _expiry_git(project, env, "init", "-q")
+    return project, env
+
+
+def _end_expiry_session(repo: Path, env: dict[str, str], *node_options: str) -> str:
+    """Invoke the real SessionEnd handler in the temporary project."""
+    hook = Path(__file__).resolve().parents[3] / "hooks" / "task-log.js"
+    result = subprocess.run(
+        ["node", *node_options, str(hook)],
+        cwd=repo,
+        env=env,
+        input=b'{"hook_event_name":"SessionEnd","session_id":"expiry"}',
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    stderr = result.stderr.decode("utf-8", errors="replace")
+    assert result.returncode == 0, stderr
+    return stderr
+
+
+def _age_artifacts(root: Path) -> None:
+    """Backdate an artifact and its descendants without following links."""
+    old = time.time() - 40 * 24 * 60 * 60
+    for entry in [*root.rglob("*"), root]:
+        if not entry.is_symlink():
+            os.utime(entry, (old, old))
+
+
+@_requires_node
+@_requires_git
+@pytest.mark.integration
+def test_session_end_keeps_indexed_state_temporaries(expiry_repo: tuple[Path, dict[str, str]]) -> None:
+    """SessionEnd preserves old checkout files whether indexed or untracked."""
+    project, env = expiry_repo
+    state = project / ".claude" / "state"
+    state.mkdir(parents=True)
+    tracked = state / (".state-" + "0" * 32)
+    tracked.write_bytes(b"keep")
+    _expiry_git(project, env, "add", "--", tracked.relative_to(project).as_posix())
+    expired = state / (".state-" + "1" * 32)
+    expired.touch()
+    _age_artifacts(state)
+
+    _end_expiry_session(project, env)
+
+    assert tracked.read_bytes() == b"keep"
+    assert expired.is_file()
+
+
+@_requires_node
+@_requires_git
+@pytest.mark.integration
+@pytest.mark.skipif(not _symlinks_supported(), reason="requires symlink capability")
+def test_session_end_preserves_state_inside_nested_linked_checkout(
+    expiry_repo: tuple[Path, dict[str, str]],
+) -> None:
+    """A nested linked checkout reached via .claude keeps its state files."""
+    project, env = expiry_repo
+    _expiry_git(
+        project, env, "-c", "user.name=Test", "-c", "user.email=t@example.com", "commit", "-qm", "init", "--allow-empty"
+    )
+    linked = project / "linked"
+    _expiry_git(project, env, "worktree", "add", "--detach", str(linked), "HEAD")
+    config = linked / "config"
+    state = config / "state"
+    state.mkdir(parents=True)
+    old = state / ".state-tracked"
+    old.write_bytes(b"keep")
+    _expiry_git(linked, env, "add", "--", old.relative_to(linked).as_posix())
+    _age_artifacts(state)
+    (project / ".claude").symlink_to(config, target_is_directory=True)
+
+    stderr = _end_expiry_session(project, env)
+
+    assert old.read_bytes() == b"keep"
+    assert (linked / ".git").is_file()
+    assert stderr == ""
+
+
+@_requires_node
+@_requires_git
+@pytest.mark.integration
+@pytest.mark.parametrize("parent", [".reports/review", ".reports/review/pr-open", ".reports/audit", ".temp"])
+def test_session_end_preserves_linked_worktrees_and_expires_siblings(
+    expiry_repo: tuple[Path, dict[str, str]], parent: str
+) -> None:
+    """An expired run or loose-file root keeps uncommitted checkout data and expires an ordinary sibling."""
+    repo, env = expiry_repo
+    _expiry_git(
+        repo,
+        env,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "Initial commit",
+        "--allow-empty",
+    )
+    artifact_root = repo / parent
+    worktree = artifact_root / "run-checkout" / "tree"
+    worktree.parent.mkdir(parents=True)
+    _expiry_git(repo, env, "worktree", "add", "--detach", str(worktree), "HEAD")
+    uncommitted = worktree / "draft.txt"
+    uncommitted.write_text("uncommitted work", encoding="utf-8")
+    (worktree.parent / "result.jsonl").write_text("{}", encoding="utf-8")
+    expired = artifact_root / "run-expired" / "result.jsonl"
+    expired.parent.mkdir()
+    expired.write_text("{}", encoding="utf-8")
+    _age_artifacts(artifact_root)
+
+    _end_expiry_session(repo, env)
+
+    assert uncommitted.read_text(encoding="utf-8") == "uncommitted work"
+    assert (worktree / ".git").is_file()
+    assert not expired.exists()
+
+
+@_requires_node
+@_requires_git
+@pytest.mark.parametrize(
+    ("checkout", "create_marker", "relative_file"),
+    [
+        pytest.param(".plans", Path.mkdir, "blueprint/draft", id="artifact-root-ancestor"),
+        pytest.param(".reports/review/pr-checkout", Path.mkdir, "run-local/draft", id="nested-run-parent"),
+        pytest.param(
+            ".cache/local",
+            lambda marker: marker.symlink_to("missing"),
+            "draft",
+            marks=pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create file symlinks"),
+            id="dangling-marker",
+        ),
+    ],
+)
+def test_session_end_preserves_contents_inside_git_markers(
+    expiry_repo: tuple[Path, dict[str, str]], checkout: str, create_marker: Callable[[Path], None], relative_file: str
+) -> None:
+    """A .git directory or symlink protects descendant artifacts even without valid Git metadata."""
+    repo, env = expiry_repo
+    uncommitted = repo / checkout / relative_file
+    uncommitted.parent.mkdir(parents=True)
+    uncommitted.write_text("keep", encoding="utf-8")
+    create_marker(repo / checkout / ".git")
+    _age_artifacts(repo / checkout)
+
+    _end_expiry_session(repo, env)
+
+    assert uncommitted.read_text(encoding="utf-8") == "keep"
+
+
+@_requires_node
+@_requires_git
+def test_session_end_preserves_checkout_when_scan_deadline_precedes_git_entry(
+    expiry_repo: tuple[Path, dict[str, str]], tmp_path: Path
+) -> None:
+    """An expired checkout file ahead of .git in traversal order survives a partial scan."""
+    repo, env = expiry_repo
+    temp = repo / ".temp"
+    checkout = temp / "local"
+    checkout.mkdir(parents=True)
+    uncommitted = checkout / "draft"
+    uncommitted.write_text("keep", encoding="utf-8")
+    (checkout / ".git").touch()
+    expired = temp / "expired"
+    expired.touch()
+    trigger = temp / "trigger"
+    trigger.touch()
+    unscanned = temp / "unscanned"
+    unscanned.touch()
+    _age_artifacts(temp)
+    preload = tmp_path / "deadline.cjs"
+    preload.write_text(
+        """
+const fs = require('fs');
+const path = require('path');
+const read = fs.readdirSync;
+const stat = fs.lstatSync;
+const now = Date.now();
+Date.now = () => now;
+fs.readdirSync = (dir, ...args) => {
+  if (dir === path.join(process.cwd(), '.temp')) return ['expired', 'local', 'trigger', 'unscanned'];
+  if (dir === path.join(process.cwd(), '.temp', 'local')) return ['draft', '.git'];
+  return read(dir, ...args);
+};
+fs.lstatSync = (file, ...args) => {
+  if (file === path.join(process.cwd(), '.temp', 'local', 'draft') ||
+      file === path.join(process.cwd(), '.temp', 'trigger')) Date.now = () => now + 1000;
+  return stat(file, ...args);
+};
+""",
+        encoding="utf-8",
+    )
+
+    _end_expiry_session(repo, env, "--require", str(preload))
+
+    assert uncommitted.read_text(encoding="utf-8") == "keep"
+    assert not expired.exists()
+    assert not trigger.exists()
+    assert unscanned.is_file()
+    errors = project_state_dir(repo) / "hook-errors.jsonl"
+    assert "artifact scan budget spent: .temp" in errors.read_text(encoding="utf-8")
+
+
+@_requires_node
+@_requires_git
+def test_session_end_preserves_unreadable_subtree_and_expires_siblings(
+    expiry_repo: tuple[Path, dict[str, str]], tmp_path: Path
+) -> None:
+    """A directory read error protects its enclosing run and allows expiry of a fully scanned sibling."""
+    repo, env = expiry_repo
+    reviews = repo / ".reports" / "review"
+    checkout = reviews / "run-local" / "blocked" / "tree"
+    checkout.mkdir(parents=True)
+    uncommitted = checkout / "draft"
+    uncommitted.write_text("keep", encoding="utf-8")
+    (checkout / ".git").touch()
+    expired = reviews / "run-expired"
+    expired.mkdir()
+    _age_artifacts(reviews)
+    preload = tmp_path / "unreadable.cjs"
+    preload.write_text(
+        """
+const fs = require('fs');
+const path = require('path');
+const read = fs.readdirSync;
+fs.readdirSync = (dir, ...args) => {
+  if (dir === path.join(process.cwd(), '.reports', 'review', 'run-local', 'blocked')) {
+    throw Object.assign(new Error('directory inaccessible'), { code: 'EACCES' });
+  }
+  return read(dir, ...args);
+};
+""",
+        encoding="utf-8",
+    )
+
+    _end_expiry_session(repo, env, "--require", str(preload))
+
+    assert uncommitted.read_text(encoding="utf-8") == "keep"
+    assert not expired.exists()
+    errors = project_state_dir(repo) / "hook-errors.jsonl"
+    assert "directory inaccessible" in errors.read_text(encoding="utf-8")
+
+
+@_requires_node
+@_requires_git
+@pytest.mark.parametrize(
+    ("candidate_path", "checkout_path"),
+    [
+        pytest.param(".reports/review/run", ".reports/review/run/nested/tree", id="recursive-expiry"),
+        pytest.param(".temp/tree/draft", ".temp/tree", id="loose-file-expiry"),
+    ],
+)
+def test_session_end_preserves_checkout_created_after_inventory(
+    expiry_repo: tuple[Path, dict[str, str]], tmp_path: Path, candidate_path: str, checkout_path: str
+) -> None:
+    """A .git marker added after inventory protects the checkout before deletion begins."""
+    repo, env = expiry_repo
+    checkout = repo / checkout_path
+    checkout.mkdir(parents=True)
+    uncommitted = checkout / "draft"
+    uncommitted.write_text("keep", encoding="utf-8")
+    _age_artifacts(repo / Path(candidate_path).parts[0])
+    preload = tmp_path / "checkout.cjs"
+    preload.write_text(
+        """
+const fs = require('fs');
+const path = require('path');
+const resolve = fs.realpathSync;
+fs.realpathSync = (file, ...args) => {
+  if (file === path.join(process.cwd(), process.env.EXPIRY_CANDIDATE)) {
+    fs.writeFileSync(path.join(process.cwd(), process.env.EXPIRY_CHECKOUT, '.git'), 'gitdir: fixture');
+  }
+  return resolve(file, ...args);
+};
+""",
+        encoding="utf-8",
+    )
+
+    _end_expiry_session(
+        repo, {**env, "EXPIRY_CANDIDATE": candidate_path, "EXPIRY_CHECKOUT": checkout_path}, "--require", str(preload)
+    )
+
+    assert uncommitted.read_text(encoding="utf-8") == "keep"
+    assert (checkout / ".git").is_file()
+
+
+@_requires_node
+@_requires_git
+@pytest.mark.integration
+def test_session_end_expires_own_linked_artifacts_and_preserves_late_checkout(
+    expiry_repo: tuple[Path, dict[str, str]], tmp_path: Path
+) -> None:
+    """Expiry in a linked checkout removes old artifacts and keeps a checkout created at the removal boundary."""
+    repo, env = expiry_repo
+    _expiry_git(
+        repo, env, "-c", "user.name=Test", "-c", "user.email=t@example.com", "commit", "-qm", "init", "--allow-empty"
+    )
+    linked = tmp_path / "linked"
+    _expiry_git(repo, env, "worktree", "add", "--detach", str(linked), "HEAD")
+    run = linked / ".reports" / "review" / "run-expired"
+    run.mkdir(parents=True)
+    artifact = run / "result.jsonl"
+    artifact.touch()
+    _age_artifacts(run)
+    preload = tmp_path / "late-worktree.cjs"
+    preload.write_text(
+        """
+const fs = require('fs');
+const path = require('path');
+const target = path.join(process.cwd(), '.reports', 'review', 'run-expired');
+for (const name of ['rmSync', 'rmdirSync']) {
+  const remove = fs[name];
+  fs[name] = (file, ...args) => {
+    if (file === target) {
+      const checkout = path.join(target, 'checkout');
+      fs.mkdirSync(checkout);
+      fs.writeFileSync(path.join(checkout, '.git'), 'gitdir: fixture');
+      fs.writeFileSync(path.join(checkout, 'draft'), 'keep');
+    }
+    return remove(file, ...args);
+  };
+}
+""",
+        encoding="utf-8",
+    )
+
+    _end_expiry_session(linked, env, "--require", str(preload))
+
+    assert not artifact.exists()
+    assert (linked / ".git").is_file()
+    assert (run / "checkout" / ".git").read_text(encoding="utf-8") == "gitdir: fixture"
+    assert (run / "checkout" / "draft").read_text(encoding="utf-8") == "keep"
+
+
+@_requires_node
+@_requires_git
+@pytest.mark.integration
+@pytest.mark.parametrize("session_id", ["expiry", "stale"])
+def test_session_end_preserves_worktrees_inside_session_state(
+    expiry_repo: tuple[Path, dict[str, str]], session_id: str
+) -> None:
+    """Current and stale session state may contain a checkout that must survive teardown."""
+    repo, env = expiry_repo
+    # Git on Windows refuses a checkout path near 220 characters, which session state under tmp_path exceeds.
+    with tempfile.TemporaryDirectory(prefix="e") as short:
+        _assert_session_end_keeps_state_worktree(repo, {**env, "TMPDIR": short}, Path(short), session_id)
+
+
+def _assert_session_end_keeps_state_worktree(repo: Path, env: dict[str, str], temp: Path, session_id: str) -> None:
+    """End a session twice around an aged checkout inside the hook's own session state."""
+    _expiry_git(
+        repo, env, "-c", "user.name=Test", "-c", "user.email=t@example.com", "commit", "-qm", "init", "--allow-empty"
+    )
+    _end_expiry_session(repo, env)
+    sentinel = next(temp.glob("claude-state-user-*"))
+    state = sentinel / f"claude-state-{session_id}"
+    state.mkdir()
+    checkout = state / "linked"
+    _expiry_git(repo, env, "worktree", "add", "--detach", str(checkout), "HEAD")
+    (checkout / "draft").write_text("keep", encoding="utf-8")
+    _age_artifacts(state)
+    disposable = sentinel / "claude-state-disposable"
+    disposable.mkdir()
+    (disposable / "payload").touch()
+    _age_artifacts(disposable)
+
+    _end_expiry_session(repo, env)
+
+    assert (checkout / ".git").is_file()
+    assert (checkout / "draft").read_text(encoding="utf-8") == "keep"
+    assert not disposable.exists()
+
+
+@_requires_node
+@_requires_git
+def test_session_end_keeps_completion_record_when_run_gains_file(
+    expiry_repo: tuple[Path, dict[str, str]], tmp_path: Path
+) -> None:
+    """A completed run with late output stays eligible for a later expiry pass."""
+    repo, env = expiry_repo
+    run = repo / ".reports" / "audit" / "run-expired"
+    run.mkdir(parents=True)
+    completion = run / "result.jsonl"
+    completion.touch()
+    (run / "payload").touch()
+    _age_artifacts(run)
+    preload = tmp_path / "late-file.cjs"
+    preload.write_text(
+        """
+const fs = require('fs');
+const path = require('path');
+const unlink = fs.unlinkSync;
+const run = path.join(process.cwd(), '.reports', 'audit', 'run-expired');
+fs.unlinkSync = (file, ...args) => {
+  if (file === path.join(run, 'payload')) fs.writeFileSync(path.join(run, 'late'), 'keep');
+  return unlink(file, ...args);
+};
+""",
+        encoding="utf-8",
+    )
+
+    _end_expiry_session(repo, env, "--require", str(preload))
+
+    assert (run / "late").read_text(encoding="utf-8") == "keep"
+    assert completion.is_file()
+    _age_artifacts(run)
+    _end_expiry_session(repo, env)
+    assert not run.exists()
 
 
 def _precompact_session_context(tmp_path: Path, project: Path) -> str:
@@ -2066,7 +2162,7 @@ def _precompact_session_context(tmp_path: Path, project: Path) -> str:
         timeout=15,
     )
     assert result.returncode == 0, result.stderr
-    return (project / ".claude" / "state" / "session-context.md").read_text(encoding="utf-8")
+    return (project_state_dir(project) / "session-context.md").read_text(encoding="utf-8")
 
 
 @pytest.fixture

@@ -22,6 +22,7 @@ from unittest import mock
 
 import find_module_refs
 import pytest
+from _scan_helpers import init_repo, run_git
 from codemap_py import scanner
 
 _MODULE = "pkg.old"
@@ -56,22 +57,28 @@ _TREE = {
 }
 
 
-def _symlinks_are_available() -> bool:
-    """Return whether this host can create and resolve a file symlink."""
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
+def _symlinks_are_available(*, directory: bool = False) -> bool:
+    """Return whether this host can create and resolve the requested kind of symlink."""
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
         target = root / "target"
         link = root / "link"
-        target.write_text("target\n", encoding="utf-8")
+        if directory:
+            target.mkdir()
+        else:
+            target.touch()
         try:
-            link.symlink_to(target)
+            link.symlink_to(target, target_is_directory=directory)
         except OSError:
             return False
-        return link.is_symlink() and link.read_text(encoding="utf-8") == "target\n"
+        return link.is_symlink() and link.resolve() == target.resolve()
 
 
 _skip_symlinks_unavailable = pytest.mark.skipif(
     not _symlinks_are_available(), reason="file symlink creation is unavailable on this host"
+)
+_skip_directory_symlinks_unavailable = pytest.mark.skipif(
+    not _symlinks_are_available(directory=True), reason="directory symlink creation is unavailable on this host"
 )
 _skip_grep_unavailable = pytest.mark.skipif(
     sys.platform == "win32" or shutil.which("grep") is None, reason="needs a POSIX grep for the parity oracle"
@@ -361,6 +368,107 @@ class TestKinds:
 
 class TestWalk:
     """Which files are visited."""
+
+    @pytest.mark.parametrize(
+        "worktree_dir",
+        [
+            pytest.param(".worktrees", id="named-worktree"),
+            pytest.param(".claude/worktrees", id="host-worktree"),
+            pytest.param("copies\u2028review", id="unicode-line-separator"),
+        ],
+    )
+    def test_walk_skips_registered_copies_and_searches_ordinary_paths(self, tmp_path: Path, worktree_dir: str) -> None:
+        """A reciprocal registration identifies the copy even when the scope starts below it."""
+        copy = tmp_path / worktree_dir / "copy"
+        admin = tmp_path / ".git" / "worktrees" / "copy"
+        admin.mkdir(parents=True)
+        (copy / "pkg").mkdir(parents=True)
+        (copy / ".git").write_text(f"gitdir: {admin.as_posix()}\n", encoding="utf-8")
+        (admin / "commondir").write_text("../..\n", encoding="utf-8")
+        (admin / "gitdir").write_text(f"{(copy / '.git').as_posix()}\n", encoding="utf-8")
+        (copy / "pkg/copy.py").touch()
+        ordinary = tmp_path / worktree_dir / "ordinary.py"
+        ordinary.touch()
+
+        assert list(find_module_refs.iter_files(str(copy / "pkg"), ("*.py",))) == []
+        assert list(find_module_refs.iter_files(str(tmp_path), ("*.py",))) == [f"{tmp_path}/{worktree_dir}/ordinary.py"]
+
+    @_skip_directory_symlinks_unavailable
+    def test_walks_skip_copy_with_symlinked_git_worktrees_directory(self, tmp_path: Path) -> None:
+        """Reference and module discovery honor registrations stored through a directory symlink."""
+        root = tmp_path / "project"
+        common = root / ".git"
+        common.mkdir(parents=True)
+        admin = tmp_path / "administration" / "topic"
+        admin.mkdir(parents=True)
+        (common / "worktrees").symlink_to(admin.parent, target_is_directory=True)
+        copy = root / "copies" / "topic"
+        copy.mkdir(parents=True)
+        pointer = copy / ".git"
+        pointer.write_text(f"gitdir: {(common / 'worktrees' / 'topic').as_posix()}\n", encoding="utf-8")
+        (admin / "commondir").write_text(f"{common.as_posix()}\n", encoding="utf-8")
+        (admin / "gitdir").write_text(f"{pointer.as_posix()}\n", encoding="utf-8")
+        (copy / "duplicate.py").touch()
+        ordinary = root / ".worktrees" / "ordinary.py"
+        ordinary.parent.mkdir()
+        ordinary.touch()
+
+        references = list(find_module_refs.iter_files(str(root), ("*.py",)))
+        modules, _ = scanner._iter_python_files(root)
+
+        assert (references, modules) == ([f"{root}/.worktrees/ordinary.py"], [ordinary])
+
+    @_skip_symlinks_unavailable
+    def test_explicit_symlink_scope_uses_file_location(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """An explicit file outside a worktree copy stays searchable even when its target is in the copy."""
+        init_repo(tmp_path)
+        run_git(tmp_path, "commit", "--allow-empty", "-qm", "base")
+        copy = tmp_path / "copies" / "topic"
+        run_git(tmp_path, "worktree", "add", "--detach", str(copy))
+        target = copy / "copy.py"
+        target.write_text("import pkg.old\n", encoding="utf-8")
+        link = tmp_path / "tracked.py"
+        link.symlink_to(target)
+        run_git(tmp_path, "add", "--", link.name)
+        monkeypatch.chdir(tmp_path)
+
+        hits, _tier = find_module_refs.find_refs("import", _MODULE, "", link.name)
+        explicit_hits, _tier = find_module_refs.find_refs("import", _MODULE, "", ".", files=[link.name])
+
+        assert hits == explicit_hits == ["tracked.py:1:import pkg.old"]
+
+    @_skip_directory_symlinks_unavailable
+    def test_absolute_alias_scope_keeps_invoking_linked_checkout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A scope spelled through a directory symlink still reaches the invoking checkout."""
+        init_repo(tmp_path)
+        run_git(tmp_path, "commit", "--allow-empty", "-qm", "base")
+        copy = tmp_path / "copies" / "topic"
+        run_git(tmp_path, "worktree", "add", "--detach", str(copy))
+        (copy / "main.py").touch()
+        alias = tmp_path / "alias"
+        alias.symlink_to(copy, target_is_directory=True)
+        monkeypatch.chdir(copy)
+
+        assert list(find_module_refs.iter_files(str(alias), ("*.py",))) == [f"{alias}/main.py"]
+
+    @_skip_directory_symlinks_unavailable
+    def test_parent_after_scope_symlink_stays_in_other_checkout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Resolving the scope's parents must follow a directory symlink before interpreting dot-dot."""
+        init_repo(tmp_path)
+        run_git(tmp_path, "commit", "--allow-empty", "-qm", "base")
+        copy = tmp_path / "copies" / "topic"
+        run_git(tmp_path, "worktree", "add", "--detach", str(copy))
+        (copy / "pkg").mkdir()
+        (copy / "main.py").touch()
+        alias = tmp_path / "alias"
+        alias.symlink_to(copy / "pkg", target_is_directory=True)
+        monkeypatch.chdir(tmp_path)
+
+        assert list(find_module_refs.iter_files(str(alias / ".." / "main.py"), ("*.py",))) == []
 
     @mock.patch("find_module_refs.os.walk", autospec=True)
     def test_windows_walk_paths_use_posix_separators(

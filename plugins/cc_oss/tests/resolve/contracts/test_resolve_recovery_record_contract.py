@@ -52,7 +52,8 @@ def test_kept_branch_is_recorded_with_its_reason(tmp_path: Path, mode: str, reas
     (repo / "core.py").write_text("VALUE = 1\n", encoding="utf-8")
     _git(repo, "add", "core.py")
     _git(repo, "commit", "-q", "-m", "base")
-    worktree = tmp_path / "agent-worktree"
+    write_lf(impl / "worktrees-before.txt", _git(repo, "rev-parse", "--show-toplevel") + "\n")
+    worktree = tmp_path / "agent-a1"
     _git(repo, "worktree", "add", "-q", "-b", "worktree-agent-a1", str(worktree))
     write_lf(worktree / "core.py", "VALUE  = 2\n")
     _git(worktree, "commit", "-qam", "specialist work")
@@ -75,5 +76,38 @@ def test_kept_branch_is_recorded_with_its_reason(tmp_path: Path, mode: str, reas
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
+    assert not worktree.exists(), "a clean specialist checkout should be removed"
     assert (impl / "recovery-branches.txt").read_text(encoding="utf-8") == f"worktree-agent-a1\t{reason}\n"
     assert _git(repo, "branch", "--list", "worktree-agent-a1") != "", "the branch is kept, never deleted"
+
+
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_cleanup_preserves_hidden_work(tmp_path: Path, flag: str) -> None:
+    """The shipped cleanup keeps an edited checkout even when Git status hides the edit."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    write_lf(repo / "tracked", "original\n")
+    _git(repo, "add", "tracked")
+    _git(repo, "commit", "-qm", "base")
+    write_lf(tmp_path / "worktrees-before.txt", _git(repo, "rev-parse", "--show-toplevel") + "\n")
+    worktree = tmp_path / "agent-hidden"
+    _git(repo, "worktree", "add", "-qb", "worktree-agent-hidden", str(worktree))
+    _git(worktree, "update-index", flag, "tracked")
+    write_lf(worktree / "tracked", "hidden edit\n")
+    assert _git(worktree, "status", "--porcelain") == ""
+    write_lf(tmp_path / "specialist-worktrees.txt", f"{worktree.as_posix()}\n")
+    write_lf(tmp_path / f"resolve-impl-dir-{_SESSION}", f"{tmp_path.as_posix()}\n")
+
+    result = subprocess.run(
+        [_BASH, "-c", _cleanup_fence()],
+        cwd=repo,
+        env=_ENV | {"TMPDIR": str(tmp_path)},
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (worktree / "tracked").read_text(encoding="utf-8") == "hidden edit\n"
+    assert "refs/heads/worktree-agent-hidden" in _git(repo, "worktree", "list", "--porcelain")

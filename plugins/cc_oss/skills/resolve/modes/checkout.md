@@ -19,7 +19,7 @@ IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/resolve-oss-shared-${CSID}" 2>/dev/n
 [ "$WT_ENABLED" = "true" ] && [ -f "$_OSS_SHARED/worktree-isolation.md" ] && python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_SHARED/worktree-isolation.md"  # timeout: 5000
 ```
 
-`WT_ENABLED=true` → follow §Enter (base off HEAD, `EnterWorktree(path=…)`) + §resolve (do NOT alter checkout/mutex/fingerprint/push — Enter is the only addition; the mutex path is worktree-invariant, Step 11 restore becomes a harmless no-op, and the push still targets the fork). Then continue Step 4 below inside the worktree.
+`WT_ENABLED=true` → follow §Enter using the `resolve-pr-number-${CSID}` sentinel already written by intake. Follow §resolve, then continue Step 4 inside the worktree. The mutex still applies across checkouts, and the push still targets the fork.
 
 *Skip only when `MODE = report` with no PR# (`$PR_NUMBER` unset — no remote branch to check out). In pr mode, runs unconditionally regardless of `SELECTED_ITEMS` — conflict resolution must happen even when 0 action items selected.*
 

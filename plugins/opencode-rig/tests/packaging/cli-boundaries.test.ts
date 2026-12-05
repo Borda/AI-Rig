@@ -1,7 +1,16 @@
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
 import { PACKAGE_ROOT, Project } from "../helpers/harness.ts"
@@ -138,7 +147,7 @@ describe("instruction boundaries", () => {
     expect(cli(project, ["setup", "--adopt-claude-instructions"]).status).toBe(0)
     const text = project.read("home/.config/opencode/AGENTS.md")
     expect(text.startsWith(adopted)).toBe(true)
-    expect(text.endsWith(adopted)).toBe(true)
+    expect(text).toContain(`${adopted}<!-- opencode-rig:adopted-claude`)
     expect(text.split(adopted)).toHaveLength(3)
   })
 
@@ -181,7 +190,8 @@ describe("instruction boundaries", () => {
     expect(check.status).toBe(1)
     expect(check.stdout).toContain("stale global instructions block")
     expect(cli(project, ["setup"]).status).toBe(0)
-    expect(project.read("home/.config/opencode/AGENTS.md")).toBe(`${prefix}${current}${suffix}`)
+    const migrated = current.replace("created=yes", "created=no").replace(/ file=[a-f0-9]{64}:[a-f0-9]{64}/, "")
+    expect(project.read("home/.config/opencode/AGENTS.md")).toBe(`${prefix}${migrated}${suffix}`)
     expect(cli(project, ["check"]).status).toBe(0)
   })
 })
@@ -191,6 +201,9 @@ describe("instruction byte round trip", () => {
 
   // Each user ending meets the block as setup wrote it and after an editor turned the whole file into CRLF.
   it.each([
+    ["empty content", ""],
+    ["only whitespace", " \t\r\n\n"],
+    ["only a UTF-8 byte order mark", "\uFEFF"],
     ["no final line break", "# User rules\nKeep it."],
     ["a final LF", "# User rules\nKeep it.\n"],
     ["a final CRLF", "# User rules\r\nKeep it.\r\n"],
@@ -229,9 +242,93 @@ describe("instruction byte round trip", () => {
     const check = cli(project, ["check"])
     expect(check.status).toBe(1)
     expect(check.stdout).toMatch(/not valid UTF-8/)
+    expect(check.stdout).not.toContain("refusing to write")
 
     expect(cli(project, ["remove"]).status).toBe(0)
     expect(readFileSync(project.path(AGENTS))).toEqual(bytes)
+  })
+
+  it("keeps an existing OpenCode file whose bytes equal the Claude source", () => {
+    const project = new Project()
+    const user = "# My rules\r\n"
+    project.write(AGENTS, user)
+    project.write("home/.claude/CLAUDE.md", user)
+    expect(cli(project, ["setup", "--adopt-claude-instructions"]).status).toBe(0)
+    expect(cli(project, ["remove"]).status).toBe(0)
+    expect(project.read(AGENTS)).toBe(user)
+  })
+
+  it("removes recorded adoption after the Claude source changes and keeps edits around it", () => {
+    const project = new Project()
+    const claude = "home/.claude/CLAUDE.md"
+    project.write(claude, "\uFEFF# Adopted rules\r\n")
+    expect(cli(project, ["setup", "--adopt-claude-instructions"]).status).toBe(0)
+    project.write(claude, "# Revised Claude rules\n")
+    const before = "# Added above\r\n"
+    const after = "\n# Added below\n"
+    project.write(AGENTS, `${before}${project.read(AGENTS)}${after}`)
+
+    expect(cli(project, ["remove"]).status).toBe(0)
+    expect(project.read(AGENTS)).toBe(before + after)
+  })
+
+  it("keeps edited adoption and removes a later intact copy with its separator", () => {
+    const project = new Project()
+    const claude = "home/.claude/CLAUDE.md"
+    project.write(claude, "# First Claude rules")
+    expect(cli(project, ["setup", "--adopt-claude-instructions"]).status).toBe(0)
+    project.write(claude, "# Second Claude rules")
+    expect(cli(project, ["setup", "--adopt-claude-instructions"]).status).toBe(0)
+    project.write(AGENTS, project.read(AGENTS).replace("First Claude", "Local notes!"))
+
+    expect(cli(project, ["remove"]).status).toBe(0)
+    expect(project.read(AGENTS)).toBe("# Local notes! rules")
+  })
+
+  it("keeps the line break before a block once the recorded prefix changes", () => {
+    const project = new Project()
+    project.write(AGENTS, "# Previous heading\n")
+    expect(cli(project, ["setup"]).status).toBe(0)
+    project.write(AGENTS, project.read(AGENTS).replace("Previous heading", "New heading"))
+
+    expect(cli(project, ["remove"]).status).toBe(0)
+    expect(project.read(AGENTS)).toBe("# New heading\n\n")
+  })
+
+  it.each([false, true])("keeps unrecorded surrounding bytes on legacy removal (upgrade=%s)", (upgrade) => {
+    const project = new Project()
+    const body = "# Older principles\n"
+    const digest = createHash("sha256").update(body).digest("hex")
+    const block = `<!-- opencode-rig:delivery-principles begin sha256=${digest} -->\n${body}<!-- opencode-rig:delivery-principles end -->\n`
+    const before = "\uFEFF\r\n\n"
+    const after = "\r\n# Old Claude copy\r\n"
+    project.write(AGENTS, before + block.slice(0, -1) + after)
+    project.write("home/.claude/CLAUDE.md", after)
+    if (upgrade) {
+      expect(cli(project, ["setup"]).status).toBe(0)
+      expect(cli(project, ["check"]).status).toBe(0)
+    }
+
+    expect(cli(project, ["remove"]).status).toBe(0)
+    expect(project.read(AGENTS)).toBe(before + after)
+
+    project.write(AGENTS, block)
+    expect(cli(project, ["remove"]).status).toBe(0)
+    expect(project.read(AGENTS)).toBe("")
+  })
+
+  it.each([
+    ["invalid UTF-8", Buffer.from([0xe9])],
+    ["begin marker", Buffer.from(`<!-- opencode-rig:delivery-principles begin sha256=${"a".repeat(64)} -->`)],
+    ["end marker", Buffer.from("<!-- opencode-rig:delivery-principles end -->")],
+  ])("refuses to adopt Claude input containing %s", (_label, bytes) => {
+    const project = new Project()
+    const claude = project.write("home/.claude/CLAUDE.md", "")
+    writeFileSync(claude, bytes)
+
+    expect(cli(project, ["setup", "--adopt-claude-instructions"]).status).toBe(1)
+    expect(project.exists(AGENTS)).toBe(false)
+    expect(readFileSync(claude)).toEqual(bytes)
   })
 
   it("leaves a block in place rather than rewrite bytes that are not UTF-8", () => {
@@ -245,6 +342,58 @@ describe("instruction byte round trip", () => {
     expect(remove.status).toBe(0)
     expect(remove.stdout).toMatch(/GLOBAL .*left untouched \(not valid UTF-8/)
     expect(readFileSync(project.path(AGENTS))).toEqual(bytes)
+  })
+})
+
+describe("user file rewrites", () => {
+  const AGENTS = "home/.config/opencode/AGENTS.md"
+
+  it.each(["append", "update", "remove", "permissions"])("keeps original bytes when %s cannot publish", (operation) => {
+    const project = new Project()
+    const config = operation === "permissions"
+    const file = config ? "opencode.jsonc" : AGENTS
+    const before = config ? '{\n  // User setting\n  "theme": "custom"\n}\n' : "# My rules\r\n"
+    project.write(file, before)
+    if (operation === "remove") expect(cli(project, ["setup"]).status).toBe(0)
+    if (operation === "update") {
+      const body = "# Older principles\n"
+      const digest = createHash("sha256").update(body).digest("hex")
+      project.write(
+        file,
+        `${before}<!-- opencode-rig:delivery-principles begin sha256=${digest} -->\n${body}<!-- opencode-rig:delivery-principles end -->\n`,
+      )
+    }
+    const target = project.path(file)
+    if (process.platform !== "win32") chmodSync(target, 0o640)
+    const original = readFileSync(target)
+    const mode = statSync(target).mode
+    const preload = project.write(
+      "deny-rename.cjs",
+      `
+      const fs = require('node:fs')
+      const rename = fs.renameSync
+      const target = fs.realpathSync.native(process.env.RIG_TEST_RENAME_TARGET)
+      fs.renameSync = (from, to) => {
+        if (fs.existsSync(to) && fs.realpathSync.native(to) === target) throw new Error('injected rename failure')
+        return rename(from, to)
+      }
+      require('node:module').syncBuiltinESMExports()
+    `,
+    )
+    const command = config ? ["setup", "--project"] : [operation === "remove" ? "remove" : "setup"]
+    const attempt = cli(project, command, project.root, {
+      NODE_OPTIONS: `--require ${JSON.stringify(preload)}`,
+      RIG_TEST_RENAME_TARGET: target,
+    })
+
+    expect(attempt.status).toBe(1)
+    expect(attempt.stdout + attempt.stderr).toContain("injected rename failure")
+    expect(readFileSync(target)).toEqual(original)
+    expect(readdirSync(dirname(target)).filter((name) => name.endsWith(".tmp"))).toEqual([])
+
+    expect(cli(project, command).status).toBe(0)
+    expect(readFileSync(target)).not.toEqual(original)
+    expect(statSync(target).mode).toBe(mode)
   })
 })
 
@@ -309,27 +458,54 @@ describe("project target boundaries", () => {
     expect(project.exists("elsewhere/rig-auditor.md")).toBe(false)
   })
 
-  it("refuses to merge through a project configuration symlink", () => {
-    const project = new Project()
-    const target = project.write("outside.jsonc", "{}\n")
-    symlinkSync(target, project.path("opencode.jsonc"))
+  it.for(["opencode.jsonc", "opencode.json"])(
+    "refuses to merge through a project configuration symlink (%s)",
+    (name, { skip }) => {
+      const project = new Project()
+      const target = project.write("outside.jsonc", "{}\n")
+      const path = project.path(name)
+      try {
+        symlinkSync(target, path)
+      } catch (error) {
+        if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error
+        return skip("Windows host cannot create file symlinks")
+      }
 
-    const result = cli(project, ["setup", "--project"])
+      const result = cli(project, ["setup", "--project"])
+
+      expect(result.status).toBe(1)
+      const refusal = /^CONFIG   (.+): \1 is a symlink; refusing to write through it$/m
+      expect(result.stdout).toMatch(refusal)
+      const check = cli(project, ["check", "--project"])
+      expect(check.status).toBe(1)
+      expect(check.stdout).toMatch(/^CONFIG   (.+): \1 is a symlink; target not inspected$/m)
+      expect(project.read("outside.jsonc")).toBe("{}\n")
+      expect(lstatSync(path).isSymbolicLink()).toBe(true)
+    },
+  )
+
+  it.for([
+    { scope: "--project", dir: "." },
+    { scope: "--global", dir: "config" },
+  ])("refuses a dangling configuration symlink ($scope)", ({ scope, dir }, { skip }) => {
+    const project = new Project()
+    const fallback = join(dir, "opencode.json")
+    project.write(fallback, "{}\n")
+    const path = project.path(join(dir, "opencode.jsonc"))
+    try {
+      symlinkSync(project.path("outside.jsonc"), path)
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error
+      return skip("Windows host cannot create file symlinks")
+    }
+
+    const result = cli(project, ["setup", scope])
 
     expect(result.status).toBe(1)
-    expect(`${result.stdout}${result.stderr}`).toContain("symlink")
-    expect(project.read("outside.jsonc")).toBe("{}\n")
-  })
-
-  it("refuses a dangling configuration symlink", () => {
-    const project = new Project()
-    symlinkSync(project.path("outside.jsonc"), project.path("opencode.jsonc"))
-
-    const result = cli(project, ["setup", "--project"])
-
-    expect(result.status).toBe(1)
-    expect(`${result.stdout}${result.stderr}`).toContain("symlink")
+    expect(result.stdout).toMatch(/^CONFIG   (.+): \1 is a symlink; refusing to write through it$/m)
     expect(project.exists("outside.jsonc")).toBe(false)
+    expect(project.read(fallback)).toBe("{}\n")
+    expect(lstatSync(path).isSymbolicLink()).toBe(true)
   })
 
   it("refuses a symlinked global config root", () => {

@@ -235,7 +235,7 @@ Hooks are optional; they are not required for indexing or querying.
 | Hook                                                       | Runtime | Purpose                                                                                 |
 | ---------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------- |
 | [`seed-session.py`](hooks/seed-session.py)                 | Claude  | Seeds session state at start.                                                           |
-| [`inject-preamble.py`](hooks/inject-preamble.py)           | Both    | Ambient index-status preamble and bounded refresh scheduling.                           |
+| [`inject-preamble.py`](hooks/inject-preamble.py)           | Both    | Ambient index status and bounded refresh. Its source probe shares index exclusions.     |
 | [`guard-redundant-scan.py`](hooks/guard-redundant-scan.py) | Both    | Narrow guard against redundant import greps.                                            |
 | [`log-skill-start.py`](hooks/log-skill-start.py)           | Claude  | Skill-start telemetry records.                                                          |
 | [`log-tool-use.py`](hooks/log-tool-use.py)                 | Both    | Runtime-scoped tool records.                                                            |

@@ -19,17 +19,28 @@ Set up run directory (shared by all agents) and resolve skill paths.
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 TIMESTAMP=$(date -u +%Y-%m-%dT%H-%M-%SZ)
-_RUN_ROOT=$(pwd -P) || { echo "! BLOCKED — review checkout path unavailable"; exit 1; }
+IFS= read -r _REPORT_BASE < "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" 2>/dev/null || _REPORT_BASE=""
+_RUN_BASE=.
+if [ -s "${TMPDIR:-/tmp}/oss-review-wt-${CSID}" ] || grep -qx 'WT_ENABLED=true' "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" 2>/dev/null; then
+    [ -n "$_REPORT_BASE" ] || { echo "! BLOCKED — original review checkout path unavailable"; exit 1; }
+    _RUN_BASE=$_REPORT_BASE
+fi
+_RUN_ROOT=$(cd -- "$_RUN_BASE" && pwd -P) || { echo "! BLOCKED — review checkout path unavailable: $_RUN_BASE"; exit 1; }
 # Git Bash converts argv paths for native Python, but the sentinel carries literal text.
 if command -v cygpath >/dev/null 2>&1; then
     _RUN_ROOT=$(cygpath -m "$_RUN_ROOT") || { echo "! BLOCKED — review checkout path conversion failed"; exit 1; }
 fi
 RUN_DIR="$_RUN_ROOT/.temp/review/$TIMESTAMP"
-mkdir -p "$RUN_DIR" || { echo "! BLOCKED — run directory allocation failed"; exit 1; } # timeout: 5000
-# Use the absolute worktree path after exit and in agent handoffs.
+if [ "$_RUN_BASE" = . ]; then
+    mkdir -p "$RUN_DIR" || { echo "! BLOCKED — run directory allocation failed: $RUN_DIR"; exit 1; }  # timeout: 5000
+else
+    # Multiple snapshots can share the invoking checkout and start in the same second.
+    mkdir -p "${RUN_DIR%/*}" && _ALLOCATED_RUN=$(mktemp -d "$RUN_DIR-XXXXXX") ||
+        { echo "! BLOCKED — run directory allocation failed: $RUN_DIR"; exit 1; }  # timeout: 5000
+    RUN_DIR=$_ALLOCATED_RUN
+fi
+# Keep the handoff path usable across agent shells and after worktree exit.
 printf '%s\n' "$RUN_DIR" > "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit 1
-# deliverable → main tree (worktree-isolation.md §review): --worktree sets orig-root at §Enter, else pwd — report stays reachable outside worktree
-IFS= read -r _REPORT_BASE < "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" 2>/dev/null || _REPORT_BASE="$(pwd)"
 [ -n "$_REPORT_BASE" ] || _REPORT_BASE="$(pwd)"
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 # fail closed: a lost/emptied sentinel must never fall through into a bare "pr-" directory nothing can find later

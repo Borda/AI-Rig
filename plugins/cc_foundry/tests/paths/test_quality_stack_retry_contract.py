@@ -483,7 +483,8 @@ def _fence_unassigned_var_refs(fence_body: str) -> set[str]:
         # `;`-split so a compound one-liner (`X=$(...); [ -n "$X" ] || X=fallback`) sees its own earlier assignment
         # before the later reference — a whole-line check would flag $X as unassigned on its first (assigning) use.
         for segment in line.split(";"):
-            ref_segment = strip_trailing_comment(segment)
+            # The shared-doc loader renders this exact token before Bash sees the fence.
+            ref_segment = strip_trailing_comment(segment).replace("${CLAUDE_PLUGIN_ROOT}", "")
             for m in ref_re.finditer(ref_segment):
                 var = m.group(1)
                 if len(var) > 1 and not var.isdigit() and var not in available and not defended(var, ref_segment):

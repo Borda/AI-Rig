@@ -152,6 +152,8 @@ Downstream blocks read back, e.g. `IFS= read -r TEAM_MODE < "${TMPDIR:-/tmp}/dev
 
 > loads: worktree-isolation.md
 
+The flag parser writes the goal slug to `dev-refactor-worktree-slug-${CSID}` for §Enter.
+
 `--worktree` set → offload the whole run into an isolated git worktree — **before** codemap detection or any edit, so codemap scans + all mutations land in the worktree (per-worktree ephemeral index; parallel runs never share one index).
 
 ```bash

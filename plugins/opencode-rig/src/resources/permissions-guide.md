@@ -266,10 +266,10 @@ rig_git_grant action=approve confirm="Approve always" scope_acknowledged=true
 - Rules you wrote yourself are never removed, reordered, or weakened. Shipped rules are inserted ahead of yours, and OpenCode evaluates the last matching rule, so within that file your configuration keeps the final say.
 - If you already declare a rule in the `git rebase` family — `git rebase*`, `git rebase --abort`, or any other rule whose command starts with `git rebase` — the four shipped recovery allows are not added. Your rule governs that whole family, so `git rebase --abort` follows your effect rather than the shipped one. The blanket `git rebase*` stop is still added unless you declared that exact rule yourself.
 - That guarantee covers the rules in the file being merged. A `deny` you keep in another configuration file is not protected by it: cross-file precedence is your own configuration, and an agent's own rules are appended after all of them.
-- Comments outside the `permissions` array, every other key, and the content of every rule survive. Comments inside the `permissions` array are rewritten away, because the array is re-serialized.
+- Your existing text survives unchanged, comments inside and outside the `permissions` array included: the missing rules are inserted into it and nothing is re-serialized.
 - Re-running `init` is a no-op once the rules are present.
 - If the file still uses the deprecated singular `permission` key, `init` leaves it untouched and prints the snippet instead, because mixing the two forms makes precedence ambiguous.
 
 `opencode-rig print-config` prints the same snippet without writing anything, for a configuration you would rather edit by hand. `opencode-rig check` reports whether the shipped rules are present and never fails on the report, so a configuration you have reviewed and declined is not a blocker.
 
-`init` rewrites the configuration file in place and keeps no backup of the previous content, so keep your own copy before the first merge. A file you already keep under version control already has one.
+`init` replaces the configuration file with a complete new copy and keeps no backup of the previous content, so keep your own copy before the first merge. A file you already keep under version control already has one.

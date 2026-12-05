@@ -88,12 +88,12 @@ def run_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[FenceH
 
 @pytest.fixture
 def worktree_reply(review_allocation: tuple[FenceHarness, Path, Path]) -> tuple[FenceHarness, Path, Path, Path, Path]:
-    """Allocate review state in the worktree directory and freeze a reply in the main directory."""
+    """Allocate review state from the worktree directory and freeze a reply in the main directory."""
     harness, main, worktree = review_allocation
     allocate = fence_containing(REVIEW_MODES / "agent-launch.md", "next_run_dir.py")
     allocated = harness.run(allocate, cwd=worktree)
     assert allocated.returncode == 0, allocated.stdout + allocated.stderr
-    (record_file,) = (worktree / ".temp" / "review").glob("*/run-record.json")
+    (record_file,) = (main / ".temp" / "review").glob("*/run-record.json")
     attempt = _allocate_reply(harness, main)
     return harness, main, worktree, record_file, attempt
 
@@ -105,11 +105,11 @@ def test_allocation_writes_run_dir_for_both_shell_and_native_readers(
     review_allocation: tuple[FenceHarness, Path, Path], has_cygpath: bool
 ) -> None:
     """Write a usable drive-qualified path when available and preserve the physical path otherwise."""
-    harness, _, worktree = review_allocation
-    pwd = harness.run("pwd -P", cwd=worktree)
+    harness, main, worktree = review_allocation
+    pwd = harness.run("pwd -P", cwd=main)
     assert pwd.returncode == 0, pwd.stderr
     physical = pwd.stdout.rstrip("\n")
-    drive_path = worktree.as_posix() if os.name == "nt" else "C:/Users/me/review worktree"
+    drive_path = main.as_posix() if os.name == "nt" else "C:/Users/me/review checkout"
     harness.env.update(TEST_PHYSICAL=physical, TEST_DRIVE_PATH=drive_path)
     cygpath = worktree.parent / "shims" / "cygpath"
     cygpath.write_text(
@@ -131,6 +131,7 @@ def test_allocation_writes_run_dir_for_both_shell_and_native_readers(
     assert raw == f"{checkout}/.temp/review/{timestamp}\n"
     run_root = Path(aw.msys_to_native(checkout, os.name == "nt")) / ".temp" / "review"
     assert (worktree / run_root / timestamp / "run-record.json").is_file()
+    assert not (worktree / ".temp").exists()
 
 
 @needs_shell_tools

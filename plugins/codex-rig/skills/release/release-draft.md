@@ -18,13 +18,13 @@
 
 ## Highlights
 
-> Present the strongest changes with useful examples or concrete before/after outcomes. Scale to the release; omit filler.
+> Present the strongest changes. A code example demos a new capability or illustrates a change; an unchanged API with a significant measured performance gain gets a compact before/after table with its conditions instead of code. Never invent figures. Scale to the release; omit filler.
 
 [Release highlights]
 
 ## Migration guide
 
-> Give actionable compatibility guidance. Say “No migration required for this release” only when verified.
+> Give actionable compatibility guidance under `### Breaking changes`, `### Scheduled changes` (earlier deprecated, now removed or changed: a clarification and final reminder) and `### New deprecations`, omitting empty ones. Say “No migration required for this release” only when verified.
 
 [Migration guidance]
 

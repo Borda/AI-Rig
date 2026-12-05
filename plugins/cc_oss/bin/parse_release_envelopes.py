@@ -1,23 +1,21 @@
 #!/usr/bin/env python
-"""parse_release_envelopes.py — validate the changelog-audit and contributors agent envelopes for oss:release.
+"""Validate release agents' handoffs against the files assigned for this invocation.
 
-Both delegated agents return a compact JSON envelope. This script fails the run when either reports a non-``done``
-status, names a file that was never written, or names a file outside the working root, then re-persists the returned
-paths — a subagent may canonicalize them, so the sentinels must carry the agent's own spelling, not the orchestrator's
-guess.
+Purpose: Keep gather, changelog audit and contributor evidence tied to the same gather directory.
+Scope: Validate the reports at their assigned workspace paths. The optional changelog source is a separate workspace
+    input. A successful result establishes path identity at validation time.
 
 Usage:
-    python "${CLAUDE_PLUGIN_ROOT}/bin/parse_release_envelopes.py" --envelope-a "$ENVELOPE_A" --envelope-b "$ENVELOPE_B"
+    parse_release_envelopes.py --gather-file "$GATHER_FILE" --envelope-gather "$ENVELOPE"
+    parse_release_envelopes.py --gather-file "$GATHER_FILE" --envelope-a "$ENVELOPE_A" --envelope-b "$ENVELOPE_B"
 
-Sentinels written to ``${TMPDIR:-/tmp}/<name>-${CSID}``:
-    release-changelog-audit, release-contributors, release-changelog-file (only when envelope A carries one that
-    resolves inside the working root and names a CHANGELOG file; otherwise dropped with a warning and the stale
-    sentinel removed)
+Outputs: Gather validation has no sentinel writes. Audit and contributor validation writes the original accepted path
+    spellings to ``release-changelog-audit`` and ``release-contributors`` session sentinels and prints their counts.
+    The release-changelog-file sentinel is refreshed from envelope A or cleared when absent or rejected.
 
-Exit codes:
-    0 — both envelopes valid; summary printed. A rejected ``changelog_file`` degrades here, not to 1: it is optional
-        and ``modes/prepare.md`` re-derives it, so the run continues with a warning on stdout.
-    1 — either delegation failed, named a missing file, or named a file that resolves outside the working root
+Failure: Exit 1 for an invalid required result, before publishing any paths. A rejected optional changelog source warns
+    and permits discovery through the changelog resolver.
+Used by: The delegated gather and changelog/contributor joins in ``oss:release``.
 """
 
 from __future__ import annotations
@@ -184,28 +182,39 @@ def field(data: dict | None, key: str, absent: str = "null") -> str:
     return absent if value is None else str(value)
 
 
-def validate(data: dict | None, label: str, root: Path) -> str:
-    """Check one envelope's status, file existence, and containment within *root*.
+def _validate_result(data: dict | None, label: str, root: Path, expected: Path) -> str:
+    """Accept only a completed report at the assigned workspace path.
 
     Args:
         data: Decoded envelope, or ``None``.
         label: Delegation name used in the failure message.
-        root: Directory the named file must resolve inside — the delegate must not name a file
-            elsewhere on disk (see :func:`_within_root`).
+        root: Resolved working directory.
+        expected: Report path assigned by the caller before dispatch.
 
     Returns:
         The validated file path.
 
     Raises:
-        SystemExit: exit code 1 when the status is not ``done``, the file is absent, or the file
-            resolves outside *root*.
+        SystemExit: Exit code 1 when a report is incomplete, missing or at a different path.
     """
     status = field(data, "status")
     path = field(data, "file")
-    if status != "done" or not path or not Path(path).is_file() or not _within_root(Path(path), root):
-        print(f"Error: {label} delegation failed — status={status}, file={path}", file=sys.stderr)
-        raise SystemExit(1)
-    return path
+    candidate = root / path
+    # Do not let a link at the assigned path redirect the reader to a previous run's file.
+    try:
+        if (
+            status == "done"
+            and candidate == expected
+            and root in expected.parents
+            and ".." not in expected.parts
+            and candidate.resolve(strict=True) == expected
+            and candidate.is_file()
+        ):
+            return path
+    except (OSError, RuntimeError, ValueError):
+        pass
+    print(f"Error: {label} delegation failed — status={status}, file={path}; expected {expected}", file=sys.stderr)
+    raise SystemExit(1)
 
 
 def _resolve_changelog_sentinel(envelope_a: dict | None, root: Path) -> str:
@@ -249,11 +258,15 @@ def main(argv: list[str] | None = None) -> int:
         argv: Argument list override for testing. Defaults to ``sys.argv[1:]``.
 
     Returns:
-        Exit code 0 when both envelopes validate; raises ``SystemExit(1)`` otherwise.
+        Exit code 0 when the selected handoff validates; raises ``SystemExit(1)`` otherwise.
     """
     parser = argparse.ArgumentParser(
         prog="parse_release_envelopes.py",
-        description="Validate the changelog-audit and contributors agent envelopes for oss:release.",
+        description="Validate the agent envelopes for oss:release.",
+    )
+    parser.add_argument("--gather-file", required=True, help="Gather path assigned by the caller before dispatch.")
+    parser.add_argument(
+        "--envelope-gather", help="Gather agent envelope (JSON). Validate only, without sentinel writes."
     )
     parser.add_argument("--envelope-a", default="", help="Changelog-audit agent envelope (JSON).")
     parser.add_argument("--envelope-b", default="", help="Contributors agent envelope (JSON).")
@@ -265,11 +278,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     _set_dry_run(args.dry_run)
 
+    root = Path.cwd().resolve()
+    gather = root / args.gather_file
+    if not args.gather_file or gather.name != "gather.md":
+        print("Error: this invocation's assigned gather path is missing or invalid", file=sys.stderr)
+        return 1
+    if args.envelope_gather is not None:
+        _validate_result(load_envelope(args.envelope_gather), "gather", root, gather)
+        return 0
+
     envelope_a = load_envelope(args.envelope_a)
     envelope_b = load_envelope(args.envelope_b)
-    root = Path.cwd()
-    changelog_audit_file = validate(envelope_a, "changelog-audit", root)
-    contributors_file = validate(envelope_b, "contributors", root)
+    changelog_audit_file = _validate_result(envelope_a, "changelog-audit", root, gather.with_name("changelog-audit.md"))
+    contributors_file = _validate_result(envelope_b, "contributors", root, gather.with_name("contributors.md"))
 
     _write_sentinel("release-changelog-audit", changelog_audit_file)
     _write_sentinel("release-contributors", contributors_file)

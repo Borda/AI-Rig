@@ -224,11 +224,19 @@ Follow the loaded section in order, then continue below.
 
 ## Identify highlights
 
-Pick top 3–5 most significant changes from Classify. Ranking: breaking changes > new public API > major UX improvements > notable fixes. Pull concrete code example from explore-codebase diff for each. Drives Summary pitch and Spotlights section.
+Pick top 3–5 most significant changes from Classify. Ranking: breaking changes > new public API > major UX improvements > notable fixes. Give each one the evidence form that fits it, pulled from the explore-codebase diff. A new capability gets a short code example that demos it; a changed behaviour gets a before/after example that illustrates the change. Code examples exist only to demo a new capability or illustrate a change, never as filler. When the public API holds and the gain is a significant measured performance improvement, show a compact comparison table instead of code (columns: metric or workload, before, after, change), with the conditions under it. Take every figure from a measurement that exists (benchmark output, a CI result, or PR text that quotes measured output with its conditions), never from an estimate or an author's rough claim such as "about 2x faster"; with no measurement, describe the improvement without numbers and omit the table. Drives Summary pitch and Spotlights section.
 
 ## Draft migration guide
 
 Always produce. No ⚠️ Breaking, 🗑️ Deprecated or ❌ Removed items → single line "No breaking changes, deprecations or removals in this release." (no snippet). Any such item → before→after snippet per **Snippet shape** below — deprecations or removals without breaking changes included. State in preamble: API deprecated in prior release and now removed → ❌ Removed (not Breaking).
+
+**Split by what the reader must do.** Group the guide under these subheadings, in this order, and omit an empty one:
+
+- `### ⚠️ Breaking changes` — only what worked before and now fails or behaves differently with no earlier deprecation warning or forwarding shim. Direct wording, one snippet per symbol.
+- `### 📅 Scheduled changes` — removals or changes of something an earlier release already deprecated with a warning. Users should already be on the replacement, so each entry is a clarification and a final reminder in the **Tone for Scheduled changes** below, never a breaking change.
+- `### 🗑️ New deprecations` — what this release deprecates and what to move to before the announced removal.
+
+Evidence decides the group: a warning or forwarding shim for the symbol at the published baseline → Scheduled; none, or evidence that cannot be read → Breaking. A symbol is listed under exactly one subheading, and the upgrade call in the Summary names Breaking changes only; Scheduled changes may add a short reminder clause.
 
 **Snippet shape** (canonical — DRAFT.md Migration guide, `MIGRATION.md`, append, prepare, strike, provenance and review paths reference this, never restate):
 
@@ -252,7 +260,7 @@ new_name(arg, enabled=True)
 # After: returns a tuple
 ```
 
-**Tone for a scheduled removal** (deprecated earlier, removed now as announced): calm, matter-of-fact, reassuring. Say it was deprecated since `<version>` with a warning, this removal is the planned follow-through, then give replacement and a short Before/After per **Snippet shape**. No alarm words (breaking, urgent, must, suddenly, dropped, no longer works), no ⚠️. Say users already on the replacement need no change. Unwarned breaking changes keep direct wording.
+**Tone for Scheduled changes** (deprecated earlier, removed or changed now as announced): calm, matter-of-fact, reassuring. Say it was deprecated since `<version>` with a warning, this removal is the planned follow-through, then give replacement and a short Before/After per **Snippet shape**. No alarm words (breaking, urgent, must, suddenly, dropped, no longer works), no ⚠️. Say users already on the replacement need no change. Unwarned breaking changes keep direct wording.
 
 If `migration_gaps` non-empty (from Validate migration docs): for each `[MISSING-MIGRATION]` item, add that symbol's coverage per **Snippet shape** (its own section, or a row in a grouped block). For each `[SHALLOW]` item, expand existing coverage to add concrete upgrade instructions and its snippet when missing.
 
@@ -295,7 +303,7 @@ IFS= read -r SKILL_DIR < "${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR" 2>/de
 [ -f "$SKILL_DIR/modes/audit.md" ] || { echo "Error: modes/audit.md not found at $SKILL_DIR/modes/audit.md — verify oss plugin installation"; exit 1; }
 # refuse to audit already-published release
 IFS= read -r _REST_LINE < "${TMPDIR:-/tmp}/release-rest-${CSID}" 2>/dev/null || _REST_LINE=""; _AUDIT_VERSION=${_REST_LINE%% *}
-if [ -n "$_AUDIT_VERSION" ]; then
+if [ -n "$_AUDIT_VERSION" ] && { ! REMOTES=$(git remote 2>/dev/null) || [ -n "$REMOTES" ]; }; then
     if gh release view "$_AUDIT_VERSION" --json tagName --jq .tagName >/dev/null 2>&1; then  # timeout: 15000
         echo "! BLOCKED — $_AUDIT_VERSION is already a published release on GitHub. /oss:release audit checks FORWARD readiness only."
         echo "  For retrospective analysis use: /oss:analyse "

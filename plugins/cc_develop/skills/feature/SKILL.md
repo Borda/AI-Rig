@@ -166,6 +166,8 @@ If `ISSUE_REF` non-empty and issue fetch succeeded: include issue title, body, l
 
 > loads: worktree-isolation.md
 
+The flag parser writes the goal slug to `dev-feature-worktree-slug-${CSID}` for §Enter.
+
 When `--worktree` set, offload the whole run into an isolated git worktree — **before** codemap detection or any edit, so codemap scans + all mutations land in the worktree (per-worktree ephemeral index; parallel runs never share one index).
 
 ```bash

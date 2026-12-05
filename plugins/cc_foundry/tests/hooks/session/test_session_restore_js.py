@@ -1,7 +1,7 @@
 """Subprocess tests for ``hooks/session-restore.js``.
 
 The hook fires on ``SessionStart`` with matcher ``clear``.  It reads
-``<cwd>/.claude/state/session/LATEST`` — resolving ``cwd`` from the hook
+``session/LATEST`` under the config-home project store — resolving ``cwd`` from the hook
 payload, never ``process.cwd()`` — and injects the handover document that
 pointer names back into the fresh session as raw stdout.
 
@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from project_state_dir import project_state_dir
 
 HOOK = "session-restore.js"
 
@@ -78,15 +79,8 @@ def _write_handover(
 
     Returns:
         Path of the handover document.
-
-    Example:
-        >>> from tempfile import TemporaryDirectory
-        >>> with TemporaryDirectory() as directory:
-        ...     doc = _write_handover(Path(directory), slug="example", created="2026-01-01T00:00:00Z")
-        ...     doc.name, (doc.parent / "LATEST").read_bytes()
-        ('example.md', b'example\\n')
     """
-    store_dir = project / ".claude" / "state" / "session"
+    store_dir = project_state_dir(project) / "session"
     store_dir.mkdir(parents=True, exist_ok=True)
     (store_dir / "LATEST").write_bytes(f"{slug if pointer is None else pointer}{newline}".encode())
     doc = store_dir / f"{slug}.md"
@@ -149,7 +143,7 @@ class TestSilence:
 
         The session directory exists but holds no handover, the state of every project that never ran the dump.
         """
-        (tmp_path / ".claude" / "state" / "session").mkdir(parents=True)
+        (project_state_dir(tmp_path) / "session").mkdir(parents=True)
 
         result = run_hook(HOOK, _payload(tmp_path))
 
@@ -328,7 +322,38 @@ class TestConsumption:
         run_hook(HOOK, _payload(tmp_path))
 
         assert "consumed: true" in doc.read_text(encoding="utf8")
-        assert not (tmp_path / ".claude" / "state" / "session" / "LATEST").exists()
+        assert not (project_state_dir(tmp_path) / "session" / "LATEST").exists()
+
+    def test_failed_consumed_mark_clears_unchanged_pointer(self, run_hook, tmp_path: Path) -> None:
+        """A failed document write still retires the unchanged pointer and prevents a second injection."""
+        doc = _write_handover(tmp_path)
+        before = doc.read_bytes()
+        fault = tmp_path / "fail-document-write.js"
+        fault.write_text(
+            "const fs = require('fs');\n"
+            "const writeFileSync = fs.writeFileSync;\n"
+            "fs.writeFileSync = (file, ...args) => {\n"
+            "  if (typeof file === 'number') throw new Error('injected document write failure');\n"
+            "  return writeFileSync(file, ...args);\n"
+            "};\n",
+            encoding="utf-8",
+        )
+
+        payload = _payload(tmp_path)
+        first = subprocess.run(
+            ["node", "--require", str(fault), str(HOOK_PATH)],
+            cwd=tmp_path,
+            input=json.dumps(payload).encode(),
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+
+        assert b"[session] restored" in first.stdout
+        assert b"injected document write failure" in first.stderr
+        assert doc.read_bytes() == before
+        assert not doc.with_name("LATEST").exists()
+        assert run_hook(HOOK, payload).stdout == ""
 
     def test_second_clear_is_idempotent(self, run_hook, tmp_path: Path) -> None:
         """A second clear injects nothing and leaves the doc consumed.

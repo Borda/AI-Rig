@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.38.0
+
+- Variant worktree cleanup:
+  - Leftover variant worktrees are no longer deleted by the cleanup sweep: they are retired in place, locked and detached, and keep their path; free the disk with `git worktree unlock <path>`, then `git worktree remove <path>`. The sweep stays unattended and applies only the IDs from its own preview.
+  - `fortify` removes a variant worktree only when this run created it and it holds nothing beyond rebuildable caches, and no longer force-removes or prunes other registrations. A conflicting revert is aborted so its variant can still be removed, and a variant path that stays occupied is reported instead of reused.
+  - Variant worktree cleanup keeps a tree whenever Git cannot be read, instead of taking a failed read as an empty tree, and keeps edits Git is told not to check (`assume-unchanged`, `skip-worktree`) and nested checkouts.
+  - Worktree cleanup needs Git 2.36 or newer; on older Git it reports trees as unknown and keeps them.
+- Review snapshot checkpoint writes follow the same alias and ownership rules as the other plugins.
+- Fortify's variant teardown keeps a variant that holds a checkout nested inside an ignored cache folder instead of deleting that checkout's files.
+
 ## 0.37.0
 
 - Worktree cleanup now covers `.worktrees/` as well as `.claude/worktrees/`; under `.worktrees/` it removes only trees a skill marked as its own, and a `.worktrees` that resolves outside the repository is skipped. It keeps trees holding uncommitted or new files, ignored files other than rebuildable caches, nested worktrees or commits on no branch, remote or tag.

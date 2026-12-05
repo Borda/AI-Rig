@@ -42,11 +42,13 @@ import { sha256, sha256File, scopeDigest, type ScopeEntry } from "../digest.ts"
 import { dispatchRole, ROLE_IDS, type RoleId } from "../dispatch.ts"
 import { doctorReport, installedAgentStatus, resolveAgentDirs, staleRuns } from "../doctor.ts"
 import {
+  assertPinnedHead,
   collectCommitScope,
   collectScope,
   detectDrift,
   lineDiffCount,
   lineHashes,
+  pinnedHeadCheckpoint,
   refreshScope,
   scopeBase,
 } from "../evidence.ts"
@@ -103,6 +105,7 @@ import {
   appendJournal,
   createRun,
   currentGateReceipts,
+  gateSourceDigest,
   finalizeRun,
   loadRun,
   saveRun,
@@ -422,6 +425,7 @@ interface EvidenceInput {
   readonly skill?: string
   readonly paths?: readonly string[]
   readonly commit?: string
+  readonly release_head?: string
   readonly plan_path?: string
   readonly plan_run_id?: string
   readonly plan_digest?: string
@@ -534,6 +538,7 @@ const EVIDENCE_INPUT = {
       description: "Paths that define the scope. Omit to scope the run to every changed path.",
     },
     commit: { type: "string", description: "Collect scope from this commit instead of the working tree. Immutable." },
+    release_head: { type: "string", description: "Pinned candidate commit SHA required at rig-release start." },
     plan_path: { type: "string", description: "Plan file to bind by digest. The plan text itself is not copied." },
     plan_run_id: {
       type: "string",
@@ -926,6 +931,10 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           if (!input.skill || !SKILL_IDS.includes(input.skill)) {
             throw new Error(`start requires skill: one of ${SKILL_IDS.join(", ")}`)
           }
+          if (input.skill === "rig-release") {
+            if (input.commit) throw new Error("rig-release gates require a working-tree scope")
+            assertPinnedHead(paths.projectRoot, input.release_head)
+          }
           let scopePaths = input.paths ?? []
           let trivialOwned: string[] | undefined
           if (input.skill === "rig-implement" && input.trivial_plan?.trim()) {
@@ -1021,6 +1030,11 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
               },
             }
           }
+          if (input.skill === "rig-release") {
+            assertPinnedHead(paths.projectRoot, input.release_head)
+            if (scope.base !== input.release_head)
+              throw new Error("pinned release HEAD changed during scope collection")
+          }
           const run = createRun(paths, { skill: input.skill, scope, ...(plan ? { plan } : {}) })
           const baseline = trivialOwned
             ? {
@@ -1058,6 +1072,10 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
         if (input.action === "inspect") {
           return { content: json(run), metadata: { run_id: run.run_id } }
         }
+        const checkReleaseHead = () => {
+          if (run.skill === "rig-release") assertPinnedHead(paths.projectRoot, run.scope.base)
+        }
+        checkReleaseHead()
 
         if (input.action === "refresh") {
           assertOwnedPathsSafe(paths, run)
@@ -1073,6 +1091,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           if (run.scope.commit) throw new Error("a commit scope is immutable and cannot be refreshed")
           const previous = run.scope.digest
           const next = refreshScope(paths.projectRoot, run.scope)
+          checkReleaseHead()
           const updated: RunRecord = {
             ...run,
             status: "in_progress",
@@ -1154,6 +1173,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
                 }
               : {}),
           }
+          checkReleaseHead()
           save(updated)
           if (input.decision) {
             appendJournal(paths, updated, { event: "decision", text: input.decision })
@@ -1257,6 +1277,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
               problems: [...checked.problems, ...bindingProblems],
             }
           : checked
+        checkReleaseHead()
         if (!result.ok) {
           const failed: RunRecord = { ...run, status: result.status }
           if (run.status === "in_progress") save(failed)
@@ -1302,9 +1323,8 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
       options: { codemode: true },
       execute: async (raw: unknown, context: any) => {
         const input = raw as GateInput
-        const specs = detectGates(paths.projectRoot, options.gates)
-
         if (input.action === "detect") {
+          const specs = detectGates(paths.projectRoot, options.gates)
           if (specs.length === 0) {
             return {
               content:
@@ -1322,7 +1342,14 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
         if (options.execution === "all-sandbox") throw new Error("all-sandbox requires rig_sandbox for gate execution")
         let run = resolveRun(paths, context.sessionID, input.run_id)
         requireInProgress(run)
+        const checkpoint =
+          run.skill === "rig-release" ? pinnedHeadCheckpoint(paths.projectRoot, run.scope.base) : undefined
+        const checkReleaseHead = () => {
+          if (checkpoint !== undefined && pinnedHeadCheckpoint(paths.projectRoot, run.scope.base) !== checkpoint)
+            throw new Error("pinned release HEAD changed during gate execution or approval; stop this run")
+        }
         assertOwnedPathsSafe(paths, run)
+        const specs = detectGates(paths.projectRoot, options.gates)
         if (specs.length === 0) {
           throw new Error("no configured gates detected; record gate_exemption instead of inventing a command")
         }
@@ -1338,6 +1365,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           throw new Error("source changed after the recorded scope; refresh the scope before running gates")
         }
         const approvedScope = run.scope
+        const approvedDigest = gateSourceDigest(run)
         const fileArgs = files
           .map((file) => (file.startsWith("-") ? `./${file}` : file))
           .map((arg) => (/^[a-zA-Z0-9_./:-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'"'"'`)}'`))
@@ -1353,14 +1381,17 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
 
         run = loadRun(paths, run.skill, run.run_id)
         requireInProgress(run)
-        if (detectDrift(paths.projectRoot, approvedScope) || run.scope.digest !== approvedScope.digest)
+        checkReleaseHead()
+        if (detectDrift(paths.projectRoot, approvedScope) || gateSourceDigest(run) !== approvedDigest)
           throw new Error("run scope changed during approval; refresh the scope and request gate approval again")
         const timeout = input.timeout_ms ?? options.gateTimeoutMs
         const samples: GateResult[] = []
         const directory = ensureDir(join(paths.runsRoot, run.skill, run.run_id, "gates"))
         let drift = false
         for (const spec of selected) {
+          checkReleaseHead()
           samples.push(await runGate(spec, paths.projectRoot, files, timeout, directory))
+          checkReleaseHead()
           // Retain intermediate drift even if a later gate restores the original bytes.
           drift = detectDrift(paths.projectRoot, run.scope) || drift
         }
@@ -1371,9 +1402,10 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           receipt: {
             ...result.receipt,
             log_path: result.log_path,
-            ...(drift ? {} : { source_digest: run.scope.digest }),
+            ...(drift ? {} : { source_digest: approvedDigest }),
           },
         }))
+        checkReleaseHead()
         for (const result of results) {
           const sample = `${safeName(result.receipt.id)}-${randomUUID()}`
           writeFileSync(join(directory, `${sample}.json`), `${json(result.receipt)}\n`, {

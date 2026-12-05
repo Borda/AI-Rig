@@ -43,6 +43,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -60,8 +61,6 @@ import codemap_adapter  # noqa: E402
 CONFIG_NAMES = {"conftest.py", "pyproject.toml", "setup.cfg", "pytest.ini", "tox.ini", "noxfile.py", "setup.py"}
 PARALLEL_OPTION = re.compile(r"(?:^|[\s\"'\[,])(?:-n|--numprocesses|--dist|-p\s*xdist)(?:[=\s\"',\]]|$)")
 XDIST_FIXTURES = re.compile(r"\b(?:worker_id|testrun_uid)\b")
-# `.worktrees` and `.claude/worktrees` hold nested worktree checkouts: stale test copies, and untrusted PR review
-# snapshots. The rest of `.claude` (hook tests, for example) is project code and stays selectable.
 SKIPPED_DIRECTORIES = {
     ".git",
     ".venv",
@@ -70,9 +69,7 @@ SKIPPED_DIRECTORIES = {
     ".tox",
     "__pycache__",
     ".reports",
-    ".worktrees",
 }
-SKIPPED_DIRECTORY_PAIRS = {(".claude", "worktrees")}
 
 
 class TargetError(Exception):
@@ -104,7 +101,8 @@ def _contained_path(root: Path, path: str) -> str:
     try:
         repository = root.resolve()
         candidate = repository / path
-        candidate.resolve().relative_to(repository)
+        # Non-strict realpath keeps missing paths and tolerates loops on Python 3.10–3.12.
+        Path(os.path.realpath(candidate)).relative_to(repository)
         return candidate.relative_to(repository).as_posix()
     except (OSError, ValueError) as error:
         raise TargetError(f"path-outside-root:{path}") from error
@@ -129,21 +127,64 @@ def is_test_file(path: str) -> bool:
     return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
 
 
+def _registration_line(path: Path) -> str:
+    """Read a bounded line from a regular Git registration file."""
+    if not stat.S_ISREG(path.lstat().st_mode):
+        return ""
+    with path.open(encoding="utf-8") as handle:
+        # Text mode normalizes physical newlines while preserving Unicode characters in Git paths.
+        line = handle.read(4098).removesuffix("\n")
+    return line if len(line) <= 4096 and "\n" not in line else ""
+
+
+def _is_linked_checkout(directory: Path) -> bool:
+    """Recognize a linked checkout only when its Git registration points back to it."""
+    pointer = directory / ".git"
+    try:
+        prefix, _, target = _registration_line(pointer).partition(": ")
+        if prefix != "gitdir" or not target:
+            return False
+        admin = (directory / target).resolve(strict=True)
+        common = (admin / _registration_line(admin / "commondir")).resolve(strict=True)
+        backlink = (admin / _registration_line(admin / "gitdir")).resolve(strict=True)
+        worktrees = (common / "worktrees").resolve(strict=True)
+        return admin.parent == worktrees and backlink == pointer.resolve(strict=True)
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def _in_nested_checkout(root: Path, candidate: Path) -> bool:
+    """Exclude paths into another checkout, including paths reached through a symlink."""
+    for absolute in {Path(os.path.abspath(candidate)), Path(os.path.realpath(candidate))}:
+        for directory in (absolute, *absolute.parents):
+            if directory == root:
+                break
+            if _is_linked_checkout(directory):
+                return True
+    return False
+
+
 def _python_test_layout(root: Path) -> tuple[list[str], list[str]]:
-    """List test modules and conftest files under the root, skipping environments and generated trees."""
+    """List test modules and conftests, pruning environments, generated trees, and registered copies."""
     tests, conftests = [], []
     for directory, subdirectories, files in os.walk(root):
-        parent = Path(directory).relative_to(root).name  # pairs are repository-relative: "" at the root
         subdirectories[:] = [
             name
             for name in subdirectories
-            if name not in SKIPPED_DIRECTORIES and (parent, name) not in SKIPPED_DIRECTORY_PAIRS
+            if name not in SKIPPED_DIRECTORIES and not _is_linked_checkout(Path(directory, name))
         ]
         for name in files:
-            relative = Path(directory, name).relative_to(root).as_posix()
-            if is_test_file(relative):
+            path = Path(directory, name)
+            relative = path.relative_to(root).as_posix()
+            is_test = is_test_file(relative)
+            if not is_test and name != "conftest.py":
+                continue
+            # A dangling or looping link cannot supply test or fixture content.
+            if path.is_symlink() and (not path.is_file() or _in_nested_checkout(root, path)):
+                continue
+            if is_test:
                 tests.append(relative)
-            elif name == "conftest.py":
+            else:
                 conftests.append(relative)
     return sorted(tests), sorted(conftests)
 
@@ -241,10 +282,12 @@ def sandbox_safe(
 
 
 def choose(root: Path, changed: list[str], base: str, use_codemap: bool, provider_root: Path | None) -> dict[str, Any]:
-    """Build the full target report for one change set."""
+    """Build the target report for a change set within the selected checkout."""
     if not base or base.startswith("-"):
         raise TargetError("invalid-base")
+    root = root.resolve()
     changed = [_contained_path(root, path) for path in changed]
+    changed = [path for path in changed if not _in_nested_checkout(root, root / path)]
     sources: dict[str, str] = {}
     for path in changed:
         if is_test_file(path) and (root / path).is_file():
@@ -259,7 +302,9 @@ def choose(root: Path, changed: list[str], base: str, use_codemap: bool, provide
     # Keep reads lazy for complete provider results and discard all text when this selection finishes.
     texts: dict[str, str | OSError] = {}
     for test in impact or []:
-        sources.setdefault(_contained_path(root, test), "codemap")
+        path = _contained_path(root, test)
+        if not _in_nested_checkout(root, root / path):
+            sources.setdefault(path, "codemap")
     if impact is None or codemap_status == "incomplete":
         # An incomplete index may miss tests, so the heuristics add theirs instead of being skipped.
         for source in python_sources:

@@ -391,9 +391,7 @@ class TestCommitDisposition:
         )
         assert "Result validation alone must never skip this continuation" in handoff
 
-    def test_incomplete_verification_reaches_the_local_snapshot_choice(
-        self, result_step: str, commit_step: str
-    ) -> None:
+    def test_incomplete_verification_reaches_local_snapshot_choice(self, result_step: str, commit_step: str) -> None:
         """A quality-gate failure leaves an eligible local snapshot reachable without inventing consent."""
         assert "Offer a local snapshot before finalization" in result_step
         assert "Incomplete verification is the only blocker" in result_step

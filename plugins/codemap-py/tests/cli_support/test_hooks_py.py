@@ -543,6 +543,23 @@ class TestInjectPreambleCurrency:
     """Currency classification and the once-per-session emit gate."""
 
     @pytest.mark.integration
+    def test_registered_checkout_does_not_count_as_project_source(self, tmp_path: Path) -> None:
+        """Files in a registered copy alone do not trigger the missing-index path."""
+        _init_repo(tmp_path)
+        _git(tmp_path, "worktree", "add", "--detach", str(tmp_path / "copies" / "topic"))
+        (tmp_path / "a.py").unlink()
+
+        assert not _INJECT_MODULE.has_python_source(tmp_path)
+
+    def test_ordinary_worktree_directory_counts_as_project_source(self, tmp_path: Path) -> None:
+        """An ordinary .worktrees directory can supply the only eligible Python source."""
+        ordinary = tmp_path / ".worktrees"
+        ordinary.mkdir()
+        (ordinary / "ordinary.py").touch()
+
+        assert _INJECT_MODULE.has_python_source(tmp_path)
+
+    @pytest.mark.integration
     @pytest.mark.parametrize("runtime", ["claude", "codex"])
     @pytest.mark.parametrize(
         ("identity", "token"),

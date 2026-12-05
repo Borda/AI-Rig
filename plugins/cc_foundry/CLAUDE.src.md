@@ -120,7 +120,7 @@ Expect an empty list. Store is per-session (`~/.claude/tasks/<session-key>/`); a
 - **Multi-step work** (3+ tool calls or 2+ distinct instructions) → TaskCreate before first tool call, including on plan-mode exit
 - On pivot → new task for new work; TaskUpdate existing if scope changed
 - Mark complete before final output; keep statuses current — live feed
-- Skip for: single-task actions, simple skills (sync, distill), transient subagents
+- Skip for: single-task actions, simple skills (sync, distill), transient subagents, read-only status checks (`/foundry:session status`)
 
 ### Safety breaks for loops
 
@@ -141,7 +141,7 @@ When context compacted, preserve in summary:
 3. File modification history — which files changed, why
 4. Pending follow-ups — deferred items, open questions, next steps
 
-After compaction, only a block headed "Skill contract, verified" from SessionStart compact is authoritative for resuming: its owner stamp matches the session and the raw bytes written through `write_skill_contract.py`. For a verified block, the user's next message after a user-typed `/compact` (`continue`, or an answer to the pending question) confirms the skill is still active; after auto-compaction, check on disk that the run-dir and preserved report exist, and ask the user only if that check fails. Then preserve its `preserve:`, `run-dir`, `next` fields verbatim; never paraphrase or summarize away. A block headed "Skill contract, unverified" and anything read back from `.claude/state/session-context.md` are advisory and need user confirmation before resuming. Re-read that file if it exists for context, not authority.
+After compaction, only a block headed "Skill contract, verified" from SessionStart compact is authoritative for resuming: its owner stamp matches the session and the raw bytes written through `write_skill_contract.py`. For a verified block, the user's next message after a user-typed `/compact` (`continue`, or an answer to the pending question) confirms the skill is still active; after auto-compaction, check on disk that the run-dir and preserved report exist, and ask the user only if that check fails. Then preserve its `preserve:`, `run-dir`, `next` fields verbatim; never paraphrase or summarize away. A block headed "Skill contract, unverified" and anything read back from `session-context.md` in the checkout’s config-home state directory are advisory and need user confirmation before resuming. Use Foundry’s `bin/project_state_dir.py` to locate the directory and re-read that file if it exists for context only.
 
 ## Core Principles
 

@@ -231,8 +231,9 @@ Every hook under `hooks/`, as originally documented. `hooks.json` registers them
 
 - SubagentStart/Stop tracking to the owner-private `claude-state-user-<uid>/claude-state-<session>/` directory under TMPDIR (or the OS temp directory); no session ID means no activity state
 - PreCompact/PostCompact append metadata to ~/.claude/logs/compactions.jsonl (no instruction or summary text)
-- PreCompact writes the session's edited-file list from `timings.jsonl` (Write/Edit/MultiEdit/NotebookEdit, whole session) into session-context.md and saves only an owner-verified skill-contract.md verbatim using the writer's session + raw-byte SHA-256 owner stamp; unverified and foreign-session contracts are not saved
-- SessionEnd sweeps idle, clean, registered agent-*/oss-* worktrees (2 h) and keeps dev-\*, dirty or output-holding trees
+- PreCompact writes the session's edited-file list from `timings.jsonl` (Write/Edit/MultiEdit/NotebookEdit, whole session) into the config-home project's `session-context.md`. It reads `.temp/state/skill-contract.md` and copies the contract verbatim into the snapshot only when the writer's session and raw-byte SHA-256 owner stamp are verified.
+- Hook failures can be recorded in the same store's `hook-errors.jsonl`.
+- SessionEnd removes and prunes no worktree; `idle-worktrees.js` (SessionStart: startup, resume) names agent-\*/oss-\* trees idle 2 h, under `.worktrees/` only marked ones, and cleaning one up needs the user's approval of its previewed `--only` ID; 30-day artifact expiry removes only inventoried files and then empty folders and never deletes a Git checkout
 
 ### `statusline.js`
 
@@ -406,11 +407,19 @@ Every hook under `hooks/`, as originally documented. `hooks.json` registers them
 - for git a coarse operator split is unioned so detection only grows
 - fails closed on unparsable quoting or oversized brace expansion
 
+### `lib/project-state.js`
+
+- Resolves the store for `task-log.js` and `session-restore.js` beneath `<Claude config home>/state/projects/<readable-name>-<hash>/`. The config home is `CLAUDE_CONFIG_DIR` when set and `~/.claude` otherwise. The readable name is the checkout folder name with characters outside `[A-Za-z0-9._-]` replaced by underscores and truncated to 40 characters. The hash is the first 16 hex digits of SHA-256 over the UTF-8 resolved checkout root with slash separators. Linked worktrees have separate stores. A moved or renamed checkout starts with an empty store.
+- With an empty new store and an old `.claude/state/session-context.md` or `.claude/state/session/` present, the hook reports the legacy path once. The legacy contents stay in the checkout without migration, writes, or cleanup.
+- The hooks refuse a Claude config home with a `.git` component in either its configured or resolved path, regardless of case. The config home and its ancestors are otherwise user-controlled, including links to a custom location. Keep this location separate from Git administration directories with custom names.
+- The hooks validate directories and files before using them. Node opens, renames, and unlinks by pathname, so a concurrent replacement of a parent directory between validation and I/O can redirect the operation. Keep the config home and its ancestors under trusted control.
+- `SessionEnd` expires only ordinary, singly linked `.state-<32 lowercase hex digits>` temporary files older than 30 days in the config-home project store. When the physical store is in a checkout, Git pathspecs narrow the index listing to possible temporary basenames. Expiry preserves names that match an indexed basename after case conversion and Unicode normalization. Expiry skips deletion if the index cannot be read or Git environment variables override the repository or index.
+
 ### `session-restore.js`
 
-- SessionStart matcher `clear`; reads `<cwd>/.claude/state/session/LATEST` from the hook payload's own `cwd`, and injects that handover doc as raw stdout (the documented SessionStart context channel) when it is unconsumed and under 30 min old — then marks it consumed and unlinks the pointer so a second `/clear` never re-injects
+- SessionStart matcher `clear` resolves the project store from the hook payload's `cwd` and reads `session/LATEST` there. It injects an unconsumed handover under 30 minutes old as fenced context on stdout, then independently marks the unchanged document consumed and clears the unchanged pointer.
 - over ~8000 chars only `## Goal` + files table + `## Next step` + a `/foundry:session recall` pointer go in
-- every other path is a silent exit 0, so it can never block a session start
+- Skipped handovers produce no stdout. State errors can produce a diagnostic on stderr and still exit 0.
 
 ### `write-guard.js`
 
@@ -521,7 +530,7 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 | `compact_gate.py` | Decide if boundary compaction pays: `continue`, non-blocking `advise`, or opt-in `stop`. |
 | `compaction_boundary.py` | Print a skill's compaction Boundary step, then run the optional foundry `compact_gate.py`; `continue` when the provider is missing. Propagated to oss and develop. |
 | `get_plugin_install_path.py` | Resolve the active plugin path from Claude's registry. |
-| `heal_git_artifacts.py` | Reclaim stale skill locks and orphaned git worktrees; `locks --pattern` must be a bare file-name glob ending in `.lock`. Managed prefixes are `agent-`, `oss-` and `variant-`, never `*`. Unreadable/dirty worktrees, non-empty orphans and standalone repositories are protected. Only empty, freshly rechecked unregistered dirs are removable with `--include-orphans`; symlinks are never followed. |
+| `heal_git_artifacts.py` | Reclaim stale skill locks and orphaned git worktrees; `locks --pattern` must be a bare file-name glob ending in `.lock`. Managed prefixes are `agent-`, `oss-` and `variant-`, never `*`. Unreadable or dirty worktrees (private refs, nested Git markers and reads with warnings included), non-empty orphans and standalone repositories are protected. `--apply` needs `--only ID` from the preview. Approved registered checkouts are locked and detached in place. Legacy `retired-*` directories remain recognized. Users reclaim disk with `git worktree unlock <path>`, then `git worktree remove <path>`. With `--include-orphans`, the helper rechecks identity and emptiness before attempting to remove an unregistered directory. Symlinked candidates are skipped. |
 | `jq_write.py` | Apply an atomic `jq` JSON edit (`--arg`, `--slurpfile`); cwd, TMPDIR, `~/.claude/*.json`; an unlisted flag exits 3. |
 | `load_mode.py` | Resolve a skill mode/template directory and emit one file. |
 | `load_shared_doc.py` | Resolve the plugin shared-doc directory and emit one file; `--optional` turns a missing plugin, directory or file into one `⚠ WARNING` line with exit 0 (warn-and-skip, used by the Codex pre-pass and audit cross-validation loads). |
@@ -530,6 +539,7 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 | `merge_settings_permissions.py` | Merge shipped `permissions-{allow,deny}.json` into `~/.claude/settings.json` atomically. |
 | `settings_json.py` | Python-only setup JSON probes and atomic writes for hooks, statusLine, enabledPlugins, env defaults and advisorModel. |
 | `plugin_layout.py` | Print each plugin's manifest-declared skills and agents directories (`PLUGIN_LAYOUT:` lines) so `--local` audit globs honour renamed directories. |
+| `project_state_dir.py` | Print the config-home project store path without creating it. Foundry ships the canonical resolver and Develop ships its own copy for the shared review workflow. |
 | `purge_plugin_cache.py` | Remove orphaned versions from the plugin cache. |
 | `remove_hook_from_registry.py` | Remove matching hook commands from a JSON registry. |
 | `resolve_agent_file.py` | Locate the source file for a calibration target. |
@@ -540,6 +550,10 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 | `state.py` | Persist small shell values across Bash tool-call boundaries. |
 | `symlink_with_guard.py` | Scan and safely manage foundry-init symlink conflicts. |
 | `write_skill_contract.py` | Write contract + owner stamp; leading `--keep-sentinel <name>` (flat session sentinel) or `--keep-file <path>` (file in a per-session state dir) appends user-keep; optional `-- calls_ahead=N drop=... interactive=false` tail. |
+
+> Orphan removal uses `rmdir`, which does not delete directory contents and cannot atomically verify the checked identity. If the candidate or one of its ancestors is replaced after the final check, the call can remove a different empty directory, potentially outside the sweep root.
+
+> If an older cleanup moved a directory containing a nested linked checkout, `git worktree list --porcelain` in the nested checkout's owning repository can show the missing old path as `prunable` when unlocked or `locked` when it still has a Git lock. From that repository, run `git worktree repair <new-nested-path>` with the checkout's actual location, then check the listing for the repaired path. Repair preserves an existing lock. In-place retirement keeps nested registrations at their original paths.
 
 #### Reporting, synchronization, and transforms
 
@@ -583,11 +597,14 @@ pytest plugins/cc_foundry/tests/ -v -k "js"
 
 ### JS hook tests (subprocess, black-box)
 
-Each test spawns `node <hook>.js` with JSON payload on stdin, asserts filesystem side-effects under `/tmp/claude-state-<session_id>/` + exit codes.
+Hook tests spawn `node <hook>.js` with JSON on stdin and check the output, exit status, or filesystem effects. Session tests isolate both the temporary activity directory and the Claude config home.
 
 | File | Hook | Tests | Covered |
 | -- | -- | -- | -- |
-| `test_task_log_js.py` | `task-log.js` | 150 | Agent lifecycle (Pre/PostToolUse, SubagentStart/Stop), tool_use_id→agent_id re-key on SubagentStart (direct + agent_type-fallback match, including named agents matched by name) so SubagentStop's unlink actually lands, background agents kept past dispatch-time PostToolUse, pending/ race condition, worktree `last_active` refresh on tool activity, Codex run tracking (a Bash `bridge_call.py` advise/review/implement call opens `codex/<id>.json`, read from the command's own words with the interpreter as command word (heredoc bodies, comments and `$'...'` text skipped, calls inside `$(...)`, a subshell, `if`/`while`, `bash -c` or behind `env`/`uv run`/`timeout`/a redirect found, a literal `cd` followed for the workspace and the session cwd probed for the job record) so commit, echo, grep or comment text and flag-shaped `--task` text never count; status/result/cancel and the Skill call do not; foreground runs closed at PostToolUse with their run id recorded as consumed, orphans (foreground, or background never dispatched) cleared at Stop/SubagentStop by launching agent; background and detached runs kept per the stored record, launch time and task output path stored, job id stored only when its record is found; runs kept out of the Bash counter), per-tool counters (`last` stamp per call, `inflight` opened at PreToolUse and released on PostToolUse/Failure, floored at 0 on duplicate fire), SessionEnd stale-worktree sweep keeps `dev-*`, uncommitted and fresh trees |
+| `test_idle_worktrees_js.py` | `idle-worktrees.js` | 15 | Idle managed worktrees reported at startup and resume, registered-worktree matching from primary and linked checkouts, retired-tree exclusion, and non-destructive session end. |
+| `test_session_restore_js.py` | `session-restore.js` | 26 | Config-home `LATEST` lookup, 30-minute restore window, output size handling, and handover consumption including CRLF preservation. |
+| `test_session_state_safety_js.py` | `task-log.js`, `session-restore.js`, `statusline.js`, `lib/project-state.js` | 81 | Config-home writes, legacy notice under concurrent sessions, linked-worktree isolation, link rejection, and expiry of old state temporaries. Also covers artifact cleanup and statusline input handling. |
+| `test_task_log_js.py` | `task-log.js` | 166 | Agent lifecycle (Pre/PostToolUse, SubagentStart/Stop), tool_use_id→agent_id re-key on SubagentStart (direct + agent_type-fallback match, including named agents matched by name) so SubagentStop's unlink actually lands, background agents kept past dispatch-time PostToolUse, pending/ race condition, worktree `last_active` refresh on tool activity, Codex run tracking (a Bash `bridge_call.py` advise/review/implement call opens `codex/<id>.json`, read from the command's own words with the interpreter as command word (heredoc bodies, comments and `$'...'` text skipped, calls inside `$(...)`, a subshell, `if`/`while`, `bash -c` or behind `env`/`uv run`/`timeout`/a redirect found, a literal `cd` followed for the workspace and the session cwd probed for the job record) so commit, echo, grep or comment text and flag-shaped `--task` text never count; status/result/cancel and the Skill call do not; foreground runs closed at PostToolUse with their run id recorded as consumed, orphans (foreground, or background never dispatched) cleared at Stop/SubagentStop by launching agent; background and detached runs kept per the stored record, launch time and task output path stored, job id stored only when its record is found; runs kept out of the Bash counter), per-tool counters (`last` stamp per call, `inflight` opened at PreToolUse and released on PostToolUse/Failure, floored at 0 on duplicate fire), uncommitted and fresh trees, PreCompact snapshots and SessionEnd temporary-file expiry in the config-home store |
 | `test_stale_plugin_check_js.py` | `stale-plugin-check.js` | 77 | Runs every shipped copy (foundry, oss, develop, research) under its own plugin name: silent for the installed root, a source-tree root, a missing registry, or another event; for an orphaned, replaced or uninstalled root prints exactly one JSON object whose `systemMessage` names the plugin, both versions and the `claude --resume <session_id>` step (a plain restart when the payload has no session id) and whose `additionalContext` requires an AskUserQuestion before that plugin's workflows run — dropped on a compact/clear after this session already got it, kept on first detection at compact/clear, on resume, and without a session id; each plugin registers its own copy once on SessionStart, and every copy is in the propagation manifest |
 | `test_rules_check_js.py` | `rules-check.js` | 4 | Blank config names every rule and injects the commit rule without frontmatter; silent when all rules are linked or on another event; a partial install names only the missing rule |
 | `test_rule_inject_js.py` | `rule-inject.js` | 80 | Agent injects the rule body once (exact PostToolUse/PostToolUseFailure `additionalContext` shape, no frontmatter), second Agent silent, each `agent_id` and each session injects once; git add/commit/push in any segment or spelling inject (`x && git commit`, `git -C dir push`, `env VAR=1 git push`, heredoc message), `git status`/`echo git commit-ish`/`git commit-tree`/`git stash push` silent; compact/clear reset sentinels; compact restores contracts, clear silent; startup leaves them; a rule over 9,500 chars injects summary + rule and `_full` paths; malformed/empty/foreign payloads, missing rule file and unwritable temp dir exit 0 silently; both shipped rules inject in full under the cap; grouped/wrapped/nested, `GIT`, inline-alias, `bash <<<`, inline `help.autocorrect` and redirection-before-subcommand (`git 2>/dev/null commit`) forms and merge/revert/cherry-pick/am/rebase/annotated tag inject; PreToolUse claims nothing; a commit-guard-blocked push leaves the slot; subagent PreCompact re-arms only that subagent; missing lib fails open; registration matchers |
@@ -613,6 +630,7 @@ Each test spawns `node <hook>.js` with JSON payload on stdin, asserts filesystem
 
 | File | Script | Tests | Covered |
 | -- | -- | -- | -- |
+| [`test_project_state_dir.py`](tests/paths/state/test_project_state_dir.py) | `project_state_dir.py` and `lib/project-state.js` | 5 | Python and Node agree on path hashing and checkout identity, including Unicode, casing, default and custom config homes, and nested working directories. Resolving the path leaves the store uncreated. |
 | `test_check_routing_links.py` | `check_routing_links.py` | 42 | Computed path resolution, orphan-risk detection (R2), bin-ref integrity (R3), security path guard |
 | `test_check_codemap_guard.py` | `check_codemap_guard.py` | 44 | MANIFEST-managed (read with `ast.literal_eval`) vs registry-declared vs provider-CLI classification, registry rot detection, git-root anchoring and raw-project-name invariants |
 | `test_build_blueprint_manifest.py` | `build_blueprint_manifest.py` | 37 | Normalization (CRLF, quote-aware comment strip, blank-run collapse, spacing variants never collide), logical-command splitting (never on `;`/`&&`, continuation-safe, escaped-backslash-aware), heredoc/quote-span bail-out to whole-block-only, danger-token detection (deferred + block-level, dropped count reported), block+command dual hashing with `src` at the opening fence, cross-OS path posix-ification (no backslash ever in emitted JSON), `--update`/`--check` drift + determinism, byte-identical two-run reproducibility |

@@ -5,8 +5,7 @@ Covers:
 * Unreadable / null / malformed ``.variant_name`` → ``! BLOCKED``, exit 1
 * Name normalisation, including an already-prefixed and an upper-case label
 * Resume guard: terminal statuses skip and advance the cursor; a timeout status does not
-* Cleanup pre-registration in the run-dir accumulator (never a TMPDIR pointer or ``FORTIFY_WORKTREE`` override),
-  and the stale-worktree marker
+* Variant-name sentinel and the occupied-worktree marker
 """
 
 from __future__ import annotations
@@ -306,16 +305,11 @@ class TestMainResumeGuard:
         assert "FORTIFY_SKIP_VARIANT=1" not in capsys.readouterr().out
 
 
-class TestMainCleanupRegistration:
-    """Worktree path pre-registration in the run-dir accumulator."""
+class TestMainWorktreeSelection:
+    """Variant selection and occupied worktree detection."""
 
-    def test_writes_name_and_registers_cleanup(
-        self, env: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """The next variant's name lands in the sentinel and its worktree path in ``worktree-paths.txt``.
-
-        Pre-registering the path before the worktree exists lets the cleanup sweep remove it after an interrupted run.
-        """
+    def test_writes_variant_name(self, env: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+        """The next variant's canonical name lands in the sentinel read by creation."""
         sentinels, fortify = env
         _after_full(sentinels, fortify, ["No Augmentation"])
 
@@ -323,37 +317,7 @@ class TestMainCleanupRegistration:
 
         assert code == 0
         assert (sentinels / "fortify-variant-name-testsess").read_text(encoding="utf-8") == "variant-no-augmentation\n"
-        accumulator = fortify / "worktree-paths.txt"
-        assert accumulator.read_text(encoding="utf-8") == f"{fortify.as_posix()}/worktrees/variant-no-augmentation\n"
         assert "→ variant 2/2: variant-no-augmentation" in capsys.readouterr().out
-
-    def test_ignores_pointer_sentinel(self, env: tuple[Path, Path]) -> None:
-        """A repointed ``fortify-paths-ptr`` sentinel in shared TMPDIR no longer redirects the accumulator append."""
-        sentinels, fortify = env
-        _after_full(sentinels, fortify, ["alpha"])
-        elsewhere = sentinels / "elsewhere.txt"
-        (sentinels / "fortify-paths-ptr-testsess").write_text(str(elsewhere) + "\n", encoding="utf-8")
-
-        code = main(["--", str(fortify)])
-
-        assert code == 0
-        assert not elsewhere.exists()
-        assert (fortify / "worktree-paths.txt").read_text(
-            encoding="utf-8"
-        ) == f"{fortify.as_posix()}/worktrees/variant-alpha\n"
-
-    def test_fortify_worktree_env_override(self, env: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
-        """An ambient ``FORTIFY_WORKTREE`` cannot replace the selected variant's cleanup path."""
-        sentinels, fortify = env
-        _after_full(sentinels, fortify, ["alpha"])
-        monkeypatch.setenv("FORTIFY_WORKTREE", "/custom/wt")
-
-        code = main(["--", str(fortify)])
-
-        assert code == 0
-        assert (fortify / "worktree-paths.txt").read_text(encoding="utf-8") == (
-            f"{fortify.as_posix()}/worktrees/variant-alpha\n"
-        )
 
     @pytest.mark.parametrize(
         ("existing_dir", "flagged"),
@@ -365,7 +329,7 @@ class TestMainCleanupRegistration:
     def test_stale_worktree_marker(
         self, env: tuple[Path, Path], capsys: pytest.CaptureFixture[str], existing_dir: tuple[str, ...], flagged: bool
     ) -> None:
-        """A worktree directory left by an interrupted attempt is reported so 4f runs before ``git worktree add``.
+        """An occupied variant path is reported before the skill attempts creation.
 
         Only the variant's own directory counts: an existing but empty ``worktrees/`` parent must not set the marker.
         """

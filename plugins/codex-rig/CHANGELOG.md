@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.56.1
+
+- The named-worktree rule says how to find the primary checkout, and to ask instead of creating a tree when Git names none (bare repository, separate git dir, `core.worktree`).
+- Test-target selection leaves out linked worktree checkouts, recognised by their Git registration wherever they sit, in discovery, changed paths and provider results, so an ordinary folder named like a worktree root stays selectable. A looping symlink no longer aborts discovery, and a checkout whose path holds a Unicode line separator is still excluded.
+- Test-target selection no longer aborts on a symlink loop among changed files on Python 3.10 to 3.12, and still leaves out a linked checkout whose Git `worktrees` folder is a symlink.
+- The release skill writes its readiness table after the checks finish at the pinned release commit and rebuilds the affected rows when checks are rerun.
+- The release skill splits the migration guide into `Breaking changes` (no earlier warning), `Scheduled changes` (earlier deprecated, now removed or changed: a calm clarification and final reminder) and `New deprecations`, and treats missing deprecation evidence as breaking. A breaking change outside a bug, regression or wrong-behaviour fix is flagged, and it ships only after the user approves it or it is smoothed out through a deprecation. Highlights use a code example only to demo a new capability or illustrate a change, and show a before/after table with its conditions for a significant measured performance gain on an unchanged API.
+
 ## 0.56.0
 
 - `release` may start its required gates, on a clean detached snapshot of the pinned head, and scope-only specialist passes while it checks readiness and writes the communication, so long checks no longer wait for the drafts. The verdict still waits for every result (unmeasured).

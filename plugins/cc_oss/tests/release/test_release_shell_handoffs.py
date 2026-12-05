@@ -336,12 +336,36 @@ def test_adversarial_context_is_resolved_before_spawn(tmp_path: Path, has_gather
     assert completed.returncode == 0, completed.stderr
     values = dict(line.split("=", 1) for line in completed.stdout.splitlines())
     assert values["RANGE"] == "v1..v2"
-    assert values["ADVERSARIAL_DIR"] == ".temp/release-adversarial-topic-branch-2026-11-12"
+    assert values["ADVERSARIAL_DIR"].startswith(".temp/release-adversarial-topic-branch-2026-11-12")
     assert (tmp_path / values["ADVERSARIAL_DIR"]).is_dir()
     assert (run_gather if has_gather else "git log v1..v2 --no-merges --oneline") in values["GATHER_CONTEXT"]
     prompt = mode.split("<gather context>\n", 1)[1].split("\n</gather context>", 1)[0]
     assert prompt == "<GATHER_CONTEXT>"
     assert "$(" not in prompt
+
+
+@_skip_shell_unavailable
+def test_draft_review_files_are_isolated_between_invocations(tmp_path: Path) -> None:
+    """Same-branch and same-day review inputs and findings use different directories."""
+    mode = _text("modes/adversarial-review.md")
+    block = "git() { printf 'topic/branch\\n'; }\ndate() { printf '2026-11-12\\n'; }\n" + bash_blocks(mode)[0]
+    first = _run(block, tmp_path, GATHER_FILE="", RANGE="v1..v2")
+    first_path = dict(line.split("=", 1) for line in first.stdout.splitlines())["ADVERSARIAL_DIR"]
+    (tmp_path / first_path / "review-1.md").write_text("first review\n", encoding="utf-8")
+    second = _run(block, tmp_path, GATHER_FILE="", RANGE="v1..v2")
+    second_path = dict(line.split("=", 1) for line in second.stdout.splitlines())["ADVERSARIAL_DIR"]
+
+    assert (first.returncode, second.returncode) == (0, 0), (first.stderr, second.stderr)
+    assert not (tmp_path / second_path / "review-1.md").exists()
+    assert (tmp_path / first_path / "review-1.md").read_text(encoding="utf-8") == "first review\n"
+
+
+def test_draft_review_round_requires_current_findings_file() -> None:
+    """A later review round cannot satisfy its gate with the previous round's report."""
+    lines = _text("modes/adversarial-review.md").splitlines()
+    assert any("review-<round>.md" in line for line in lines)
+    assert any(line.startswith("Return ONLY") and "<REVIEW_FINDINGS>" in line for line in lines)
+    assert any("current round's exact" in line for line in lines)
 
 
 @_skip_shell_unavailable

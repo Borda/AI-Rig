@@ -6,8 +6,9 @@ version that does not exist yet. This helper finds those leftovers deterministic
 flows can block on them instead of relying on a reader to notice.
 
 Scope: Read-only scan below one repository root; inside a git work tree the file list comes from ``git ls-files``
-(tracked plus untracked, ``.gitignore``-d files left out), elsewhere from a filesystem walk. Scanned files are
-``README*`` at any depth, everything under a ``docs/`` directory (binary files skipped), and any ``*.md``, ``*.rst``
+(tracked plus untracked, with unstaged deletions and ignored untracked files left out), elsewhere from a filesystem
+walk. Scanned files are ``README*`` at any depth, everything under a ``docs/`` directory (binary files skipped), and any
+``*.md``, ``*.rst``
 or ``*.txt`` file. Dependency, tooling, build and artifact trees are skipped (``node_modules``, ``.venv``, ``venv``,
 ``vendor``, ``.git``, ``.tox``, ``.nox``, ``__pycache__``, ``site-packages``, Sphinx ``_build``, the release-flow
 artifact directories ``.temp``, ``.reports``, ``.cache``, ``.plans``, ``.notes``) as is the
@@ -33,7 +34,8 @@ Outputs: One ``path:line: <marker>`` row per hit on stdout, paths relative to th
 marker is a fixed label (plus a directive's short argument), never the document's own text. A one-line count summary
 goes to stderr.
 
-Exit codes: 0 no hits; 1 at least one hit; 2 invalid arguments (missing root, unparsable version).
+Failure: Exit 0 means a complete scan with no hits, 1 means a complete scan with hits, and 2 means invalid arguments
+or an incomplete scan. An incomplete scan retains hits already found and explains the omissions on stderr.
 
 Used by: ``skills/release/modes/audit.md`` (readiness check) and ``skills/release/modes/prepare.md`` (post-changelog
 gate).
@@ -45,10 +47,10 @@ import argparse
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
-from collections.abc import Iterator
-from itertools import pairwise
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 #: Directory names never descended into, at any depth.
@@ -59,7 +61,6 @@ _SKIP_DIRS: frozenset[str] = frozenset(
         "venv",
         "vendor",
         ".git",
-        ".worktrees",
         ".tox",
         ".nox",
         "__pycache__",
@@ -73,12 +74,8 @@ _SKIP_DIRS: frozenset[str] = frozenset(
     }
 )
 
-#: Top-level directories skipped only at the repository root (release-flow output).
-_SKIP_ROOT_DIRS: frozenset[str] = frozenset({"releases"})
-
-#: Parent/child directory pairs skipped at any depth: ``.claude/worktrees`` holds the host's agent worktrees (whole
-#: checkout copies), while the rest of ``.claude`` is project documentation worth scanning.
-_SKIP_DIR_PAIRS: frozenset[tuple[str, str]] = frozenset({(".claude", "worktrees")})
+#: Root-only directory exclusions for release output and checkout copies.
+_SKIP_ROOT_DIRS: frozenset[str] = frozenset({"releases", ".worktrees"})
 
 _DOC_SUFFIXES: frozenset[str] = frozenset({".md", ".rst", ".txt"})
 #: Changelog basenames besides any ``CHANGELOG*`` file (compared without extension, case-insensitive).
@@ -254,7 +251,7 @@ def _is_changelog(relative: Path, changelog: Path | None) -> bool:
     return relative == changelog or stem.startswith("changelog") or stem in _CHANGELOG_STEMS
 
 
-def _git_listed(root: Path) -> list[Path] | None:
+def _git_listed(root: Path, issues: list[str]) -> list[Path] | None:
     """Return the files git tracks or would track below ``root`` (ignored files left out), or ``None`` without git.
 
     Respecting ``.gitignore`` keeps local build output (a stale Sphinx ``_build`` tree, a generated site) from holding
@@ -264,19 +261,45 @@ def _git_listed(root: Path) -> list[Path] | None:
     git = shutil.which("git")
     if git is None:
         return None
-    command = [git, "-c", "core.fsmonitor=false", "-C", str(root), "ls-files", "-co", "--exclude-standard", "-z"]
+    command = [git, "-c", "core.fsmonitor=false", "-C", str(root), "ls-files", "-cotd", "--exclude-standard", "-z"]
     try:
-        result = subprocess.run(command, capture_output=True, check=False, timeout=120)  # noqa: S603 - fixed argv
-    except (OSError, subprocess.SubprocessError):
+        result = subprocess.run(  # noqa: S603 - fixed argv
+            command, capture_output=True, check=False, timeout=30, env={**os.environ, "LC_ALL": "C"}
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        issues.append(f"Git file listing failed: {str(exc)!r}")
         return None
     if result.returncode != 0:
+        if not result.stderr.startswith(b"fatal: not a git repository"):
+            issues.append(f"Git file listing failed (exit {result.returncode})")
         return None
-    return [Path(name) for name in result.stdout.decode("utf-8", "surrogateescape").split("\0") if name]
+    if result.stderr:
+        issues.append(f"Git file listing reported a diagnostic: {result.stderr.splitlines()[0][:200]!r}")
+    if result.stdout and not result.stdout.endswith(b"\0"):
+        issues.append("Git file listing ended with an incomplete path")
+        return None
+    candidates: set[Path] = set()
+    deleted: set[Path] = set()
+    for entry in result.stdout.split(b"\0")[:-1]:
+        if entry[:2] not in {b"H ", b"S ", b"M ", b"R ", b"? "} or len(entry) <= 2:
+            issues.append("Git file listing returned an invalid tagged path")
+            return None
+        path = Path(entry[2:].decode("utf-8", "surrogateescape"))
+        (deleted if entry.startswith(b"R ") else candidates).add(path)
+    for path in candidates & deleted:
+        # A Git deletion is expected absence. Recheck it so a replaced or inaccessible path still gets scanned.
+        try:
+            (root / path).lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            candidates.remove(path)
+        except OSError:
+            continue
+    return list(candidates)
 
 
-def _walked(root: Path) -> Iterator[Path]:
+def _walked(root: Path, onerror: Callable[[OSError], None] | None = None) -> Iterator[Path]:
     """Yield every file below ``root`` as a relative path, pruning excluded trees and symlinked directories."""
-    for directory, dirnames, filenames in os.walk(root):
+    for directory, dirnames, filenames in os.walk(root, onerror=onerror):
         current = Path(directory)
         dirnames[:] = sorted(
             name
@@ -291,8 +314,8 @@ def _excluded_directory(directories: tuple[str, ...]) -> bool:
     """Return whether a repository-relative directory lies in a dependency, tooling, artifact or release-output tree."""
     return (
         any(part in _SKIP_DIRS for part in directories)
-        or any(pair in _SKIP_DIR_PAIRS for pair in pairwise(directories))
         or bool(directories and directories[0] in _SKIP_ROOT_DIRS)
+        or directories[:2] == (".claude", "worktrees")
     )
 
 
@@ -301,42 +324,51 @@ def _excluded(relative: Path) -> bool:
     return _excluded_directory(relative.parts[:-1])
 
 
-def iter_doc_files(root: Path) -> Iterator[Path]:
-    """Yield documentation files below ``root`` as relative paths, skipping excluded trees and symlinks.
+def iter_doc_files(root: Path, issues: list[str]) -> Iterator[Path]:
+    """Yield sorted documentation candidates and record errors enumerating them.
 
-    Inside a git work tree the candidate list comes from ``git ls-files`` (tracked plus untracked, ignored files left
-    out); elsewhere from a filesystem walk.
+    Inside a git work tree the candidate list comes from ``git ls-files`` (tracked plus untracked, with unstaged
+    deletions and ignored untracked files left out); elsewhere from a filesystem walk.
 
     Args:
         root: Repository root.
+        issues: Diagnostics for candidate lists that could not be read completely.
 
     Yields:
         Paths relative to ``root``, sorted.
     """
-    listed = _git_listed(root)
-    candidates = listed if listed is not None else list(_walked(root))
+
+    def onerror(exc: OSError) -> None:
+        """Record an unreadable directory while the walk continues elsewhere."""
+        issues.append(f"could not list directory: {str(exc)!r}")
+
+    listed = _git_listed(root, issues)
+    candidates = listed if listed is not None else _walked(root, onerror)
     for relative in sorted(set(candidates)):
-        path = root / relative
-        if _excluded(relative) or not _is_doc(relative) or path.is_symlink() or not path.is_file():
-            continue
-        yield relative
+        if not _excluded(relative) and _is_doc(relative):
+            yield relative
 
 
-def _read_lines(path: Path) -> list[str] | None:
-    """Return a file's lines, or ``None`` when it is too large, binary (NUL byte) or unreadable."""
-    try:
-        if path.stat().st_size > _MAX_BYTES:
-            return None
-        data = path.read_bytes()
-    except OSError:
+def _read_lines(path: Path, root: Path) -> list[str] | None:
+    """Read bounded document text and raise when the candidate cannot be scanned."""
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or stat.S_ISDIR(info.st_mode) or not path.resolve().is_relative_to(root):
         return None
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("not a regular file")
+    if info.st_size > _MAX_BYTES:
+        raise ValueError(f"exceeds {_MAX_BYTES} bytes")
+    with path.open("rb") as document:
+        data = document.read(_MAX_BYTES + 1)
+    if len(data) > _MAX_BYTES:
+        raise ValueError(f"exceeds {_MAX_BYTES} bytes")
     if b"\x00" in data[:8192]:
         return None
-    return data.decode("utf-8", errors="replace").splitlines()
+    return data.decode("utf-8").splitlines()
 
 
-def scan(root: Path, target: tuple[int, ...] | None, changelog: Path | None = None) -> tuple[list[str], int]:
-    """Scan every documentation file below ``root`` and return the hit rows and the number of files read.
+def scan(root: Path, target: tuple[int, ...] | None, changelog: Path | None = None) -> tuple[list[str], int, list[str]]:
+    """Return hit rows, the count of files read, and diagnostics for omitted coverage.
 
     Args:
         root: Repository root.
@@ -344,12 +376,17 @@ def scan(root: Path, target: tuple[int, ...] | None, changelog: Path | None = No
         changelog: Repository-relative changelog path to treat as release history in addition to the name rule.
 
     Returns:
-        Sorted ``path:line: <marker>`` rows and the count of scanned files.
+        Sorted ``path:line: <marker>`` rows, count of scanned files and any incomplete-read diagnostics.
     """
     rows: list[tuple[str, int, str]] = []
     scanned = 0
-    for relative in iter_doc_files(root):
-        lines = _read_lines(root / relative)
+    issues: list[str] = []
+    for relative in iter_doc_files(root, issues):
+        try:
+            lines = _read_lines(root / relative, root)
+        except (OSError, ValueError, RuntimeError) as exc:
+            issues.append(f"could not scan {relative.as_posix()!r}: {str(exc)!r}")
+            continue
         if lines is None:
             continue
         scanned += 1
@@ -359,7 +396,7 @@ def scan(root: Path, target: tuple[int, ...] | None, changelog: Path | None = No
             found = [(n, m) for n, line in enumerate(lines, 1) if (m := line_marker(line, target))]
         rows.extend((relative.as_posix(), number, marker) for number, marker in found)
     rows.sort()
-    return [f"{path}:{number}: {marker}" for path, number, marker in rows], scanned
+    return [f"{path}:{number}: {marker}" for path, number, marker in rows], scanned, issues
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -391,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
         argv: Command-line arguments; ``None`` reads ``sys.argv``.
 
     Returns:
-        0 when clean, 1 when any leftover was found, 2 on invalid arguments.
+        0 when clean, 1 on a complete scan with hits, 2 on invalid arguments or an incomplete scan.
     """
     args = _parse_args(argv)
     root = args.repo_root.resolve()
@@ -404,10 +441,13 @@ def main(argv: list[str] | None = None) -> int:
         if target is None:
             print(f"error: unparsable --version: {args.version}", file=sys.stderr)
             return 2
-    rows, scanned = scan(root, target, _relative_changelog(root, args.changelog))
+    rows, scanned, issues = scan(root, target, _relative_changelog(root, args.changelog))
     for row in rows:
         print(row)
     print(f"unreleased-leftovers: {len(rows)} hit(s) in {scanned} documentation file(s)", file=sys.stderr)
+    if issues:
+        print(f"scan-partial: {len(issues)} coverage gap(s); first: {issues[0]}", file=sys.stderr)
+        return 2
     return 1 if rows else 0
 
 

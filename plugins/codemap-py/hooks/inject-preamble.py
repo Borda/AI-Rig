@@ -58,7 +58,7 @@ if str(_SRC_DIR) not in sys.path:
 
 from codemap_py import scanner  # noqa: E402  (resolve from the installed plugin)
 from codemap_py.index_paths import root_key  # noqa: E402
-from codemap_py.scanner.discovery import fingerprint_file_hashes  # noqa: E402
+from codemap_py.scanner.discovery import _python_subdirs, fingerprint_file_hashes  # noqa: E402
 from codemap_py.scanner.docs_xrefs import _CONFIG_SCAN_PATTERNS  # noqa: E402
 
 #: Largest index file, in bytes, the hook fully parses to count modules; a larger index reports a placeholder instead.
@@ -154,11 +154,12 @@ def has_python_source(root: Path) -> bool:
     exclusions = scanner._load_exclusions(root)
     skip_dirs = scanner.SKIP_DIRS | exclusions.dirs
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [name for name in dirnames if name not in skip_dirs and not name.startswith(".")]
+        directory = Path(dirpath)
+        dirnames[:] = _python_subdirs(directory, dirnames, skip_dirs)
         for name in filenames:
             if not scanner._is_python_source(name):
                 continue
-            path = Path(dirpath) / name
+            path = directory / name
             if (
                 not path.is_symlink()
                 and scanner._match_exclusion(path.relative_to(root).as_posix(), exclusions) is None

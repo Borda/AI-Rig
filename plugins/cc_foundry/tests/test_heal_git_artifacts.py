@@ -19,12 +19,14 @@ import json
 import os
 import re
 import shlex
+import stat
 import struct
 import subprocess
 import sys
 import time
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 from unittest import mock
 
@@ -46,7 +48,12 @@ WorktreeTier = _mod.WorktreeTier
 _LOCK_GLOB = "oss-resolve-*.lock"
 
 
-def _fake_repo_git(repo: Path, worktree_list: str):
+def _worktree_listing(*trees: Path) -> str:
+    """Encode registered checkout paths in the same NUL-delimited records as Git."""
+    return "".join(f"worktree {tree.as_posix()}\0HEAD {'0' * 40}\0detached\0\0" for tree in trees)
+
+
+def _fake_repo_git(repo: Path, worktree_list: str | None):
     """Build a ``_git`` stand-in: ``rev-parse`` names *repo*, ``worktree list`` prints *worktree_list*, rest empty."""
 
     def _git(args, cwd=None):
@@ -60,9 +67,9 @@ def _fake_repo_git(repo: Path, worktree_list: str):
     return _git
 
 
-def _git_answers(answers: dict[str, str]):
+def _git_answers(answers: dict[str, str | None]):
     """Build a ``_git`` stand-in answering by subcommand (``args[0]``) from *answers*, empty for any other."""
-    return lambda args, cwd=None: answers.get(args[0], "")
+    return lambda args, cwd=None: answers.get(args[1] if args[0] == "--no-optional-locks" else args[0], "")
 
 
 def _backdate(path: Path, days: float = 60.0) -> Path:
@@ -111,11 +118,9 @@ def _tracked_filter_payload(git_dir: Path) -> None:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name", ["agent-foreign", "human-foreign"])
-@pytest.mark.parametrize(
-    "flags", [pytest.param([], id="report-only"), pytest.param(["--include-orphans", "--apply"], id="apply-orphans")]
-)
+@pytest.mark.parametrize("apply", [pytest.param(False, id="report-only"), pytest.param(True, id="apply-orphans")])
 def test_foreign_orphan_filter_never_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, flags: list[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, apply: bool
 ) -> None:
     """Foreign gitdir clean filters cannot execute during any worktree sweep, managed name or otherwise."""
     repo = tmp_path / "repo"
@@ -145,6 +150,7 @@ def test_foreign_orphan_filter_never_runs(
     marker.unlink()
     _backdate(child)
     monkeypatch.chdir(repo)
+    flags = ["--include-orphans", "--apply", _only(child, registered=False)] if apply else []
     assert _mod.main(["worktrees", *flags]) == 0
     assert not marker.exists()
     assert (child / "payload").read_text(encoding="utf-8") == "modified\n"
@@ -155,17 +161,65 @@ _ISOLATED_GIT = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgs
 
 def _real_git(cwd: Path, *args: str) -> str:
     """Run one fixture git command isolated from user configuration, failing the test on error."""
-    return subprocess.run(
-        ["git", *_ISOLATED_GIT, *args], cwd=cwd, capture_output=True, text=True, check=True, timeout=30
-    ).stdout
+    return (
+        subprocess.run(["git", *_ISOLATED_GIT, *args], cwd=cwd, capture_output=True, check=True, timeout=30)
+        .stdout.decode("utf-8")
+        .replace("\r\n", "\n")
+    )
+
+
+def _only(tree: Path, *, registered: bool = True) -> str:
+    """Build a selector for fixtures that exercise apply without running a preview first."""
+    path = tree.parent.resolve() / tree.name
+    admin = Path(_real_git(tree, "rev-parse", "--absolute-git-dir").strip()) if registered else None
+    identity = _mod._worktree_identity(path, admin)
+    if identity is None:
+        # A missing or non-directory candidate cannot have an issued approval.
+        identity = f"{_mod._approval_scope(path)}:{'0' * 64}"
+    return f"--only={identity}"
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("explicit_root", [pytest.param(False, id="default-roots"), pytest.param(True, id="root-flag")])
+def test_fresh_review_checkpoint_keeps_old_snapshot_unlocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refreshing the checkpoint alone keeps the detached snapshot live at its original path."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".worktrees/oss-review-x", marked=True)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "reviewer")
+    writer = _SCRIPT.with_name("write_skill_contract.py")
+    command = [sys.executable, "-I", str(writer), "oss:review"]
+    subprocess.run([*command, "analysis", "run", "preserve", "next"], cwd=tree, check=True, timeout=30)
+    admin = _backdate_checkout(tree)
+    _backdate(admin / "ai-rig-review-checkpoint")
+    subprocess.run([*command, "reply", "run", "preserve", "next"], cwd=tree, check=True, timeout=30)
+    contract = tree / ".temp/state/skill-contract.md"
+    contents = contract.read_bytes()
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+
+    entry = _mod._registered_worktrees(repo)[tree]
+    assert entry.lock_reason is None
+    assert entry.branch is None
+    assert contract.read_bytes() == contents
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("root_parts", "flags"),
+    [
+        pytest.param((), [], id="default-roots"),
+        pytest.param((), ["--root", ".worktrees"], id="shared-root-flag"),
+        pytest.param(("team",), ["--root", ".worktrees/team"], id="shared-descendant-flag"),
+    ],
+)
 def test_shared_root_reclaims_only_marked_trees(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], explicit_root: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    root_parts: tuple[str, ...],
+    flags: list[str],
 ) -> None:
-    """Under ``.worktrees`` only a tree whose git admin dir holds the skill ownership marker is removed.
+    """Under ``.worktrees`` only a tree whose Git admin dir holds the skill ownership marker retires.
 
     ``.worktrees`` is shared with the user and other agents, so a managed name alone proves nothing: an unmarked
     ``agent-*`` or ``oss-*`` tree there belongs to someone else and must survive ``--apply``.
@@ -178,17 +232,20 @@ def test_shared_root_reclaims_only_marked_trees(
     (repo / "a.txt").write_text("a\n", encoding="utf-8")
     _real_git(repo, "add", "a.txt")
     _real_git(repo, "commit", "-q", "-m", "init")
-    shared = repo / ".worktrees"
-    for name in ("oss-marked", "oss-foreign", "agent-foreign"):
-        _real_git(repo, "worktree", "add", "-q", "-b", name, str(shared / name), "HEAD")
-        _backdate(shared / name)
-    (Path(_real_git(shared / "oss-marked", "rev-parse", "--absolute-git-dir").strip()) / "ai-rig-managed").touch()
+    shared = (repo / ".worktrees").joinpath(*root_parts)
+    _add_aged_tree(repo, shared / "oss-marked", marked=True)
+    _add_aged_tree(repo, shared / "oss-foreign")
+    _add_aged_tree(repo, shared / "agent-foreign")
     monkeypatch.chdir(repo)
 
-    root_args = ["--root", str(shared)] if explicit_root else []
-    assert _mod.main(["worktrees", *root_args, "--apply"]) == 0
+    assert (
+        _mod.main(["worktrees", *flags, "--apply", _only(shared / "oss-marked"), _only(shared / "agent-foreign")]) == 0
+    )
 
-    assert [(shared / name).is_dir() for name in ("oss-marked", "oss-foreign", "agent-foreign")] == [False, True, True]
+    registered = _mod._registered_worktrees(repo)
+    assert registered[shared / "oss-marked"].lock_reason == _mod._RETIREMENT_LOCK_REASON
+    assert registered[shared / "oss-foreign"].lock_reason is None
+    assert registered[shared / "agent-foreign"].lock_reason is None
     assert "unmarked — agent-foreign" in capsys.readouterr().out
 
 
@@ -200,11 +257,877 @@ def _held_work_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     repo.mkdir()
     _real_git(repo, "init", "-q")
     (repo / "a.txt").write_text("a\n", encoding="utf-8")
-    ignores = "__pycache__/\n.pytest_cache/\n.cache/\nlocal.env\nbuild/\n"
+    ignores = "__pycache__/\n.pytest_cache/\n.cache/\n.venv\n.DS_Store\nlocal.env\nbuild/\n"
     (repo / ".gitignore").write_text(ignores, encoding="utf-8", newline="\n")
     _real_git(repo, "add", "a.txt", ".gitignore")
     _real_git(repo, "commit", "-q", "-m", "init")
     return repo
+
+
+def _add_aged_tree(repo: Path, tree: Path, *, marked: bool = False) -> Path:
+    """Create an aged linked worktree, optionally marked as skill-owned."""
+    _real_git(repo, "worktree", "add", "-q", "--detach", str(tree), "HEAD")
+    admin = _backdate_checkout(tree)
+    if marked:
+        (admin / "ai-rig-managed").touch()
+    return tree
+
+
+def _backdate_checkout(tree: Path) -> Path:
+    """Age the fixture's checkout and Git activity timestamps, returning its Git directory."""
+    admin = Path(_real_git(tree, "rev-parse", "--absolute-git-dir").strip())
+    _backdate(tree)
+    for metadata in ("index", "HEAD", "logs/HEAD"):
+        _backdate(admin / metadata)
+    return admin
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("namespace", "starts_at_held_commit"),
+    [
+        pytest.param("refs/bisect", False, id="bisect-ref"),
+        pytest.param("refs/rewritten", False, id="rewritten-ref"),
+        pytest.param("refs/worktree", False, id="worktree-ref"),
+        pytest.param("refs/worktree", True, id="worktree-ref-protects-creation-commit"),
+    ],
+)
+def test_apply_keeps_commit_reachable_only_from_checkout_private_ref(
+    tmp_path, monkeypatch, capsys, namespace, starts_at_held_commit
+):
+    """Private refs protect otherwise unreached commits, including the checkout's starting commit."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = repo / ".claude" / "worktrees" / "agent-private"
+    snapshot = _real_git(repo, "rev-parse", "HEAD^{tree}").strip()
+    commit = _real_git(repo, "commit-tree", snapshot, "-p", "HEAD", "-m", "held by private ref").strip()
+    _real_git(repo, "worktree", "add", "-q", "--detach", str(tree), commit if starts_at_held_commit else "HEAD")
+    ref = f"{namespace}/held"
+    _real_git(tree, "update-ref", ref, commit)
+    _backdate_checkout(tree)
+    assert _real_git(repo, "for-each-ref", ref) == ""
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+
+    assert tree.is_dir()
+    assert _real_git(tree, "rev-parse", ref).strip() == commit
+    assert "1 commit on no branch, remote or tag" in capsys.readouterr().out
+
+
+def _stub_git_read(monkeypatch, command, trigger, failure):
+    """Intercept exactly one selected Git read and delegate all other calls."""
+    run = subprocess.run
+    matching = []
+
+    def stub_git(argv, **kwargs):
+        """Return the requested failure or run the actual fixture command."""
+        start = 6 if argv[5:6] == ["--no-optional-locks"] else 5
+        if tuple(argv[start : start + len(command)]) != command:
+            return run(argv, **kwargs)
+        matching.append(argv)
+        if len(matching) != trigger:
+            return run(argv, **kwargs)
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        if failure == "malformed":
+            reply = run(argv, **kwargs)
+            reply.stdout += b"HEAD broken\0\0"
+            return reply
+        if failure == "warning":
+            reply = run(argv, **kwargs)
+            assert reply.returncode == 0
+            reply.stderr = b"warning: some entries could not be read\n"
+            return reply
+        return subprocess.CompletedProcess(argv, 1, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", stub_git)
+    return matching
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("apply", "trigger"),
+    [
+        pytest.param(False, 1, id="report"),
+        pytest.param(True, 1, id="apply-scan"),
+        pytest.param(True, 2, id="apply-recheck"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("command", "failure"),
+    [
+        pytest.param(("worktree", "list"), "exit", id="worktree-list-fails"),
+        pytest.param(("status",), "exit", id="status-fails"),
+        pytest.param(("status",), "timeout", id="status-times-out"),
+        pytest.param(("ls-files",), "exit", id="index-listing-fails"),
+        pytest.param(("ls-files",), "timeout", id="index-listing-times-out"),
+        pytest.param(("rev-parse", "--absolute-git-dir"), "exit", id="admin-dir-fails"),
+        pytest.param(("rev-list",), "exit", id="rev-list-fails"),
+        pytest.param(("rev-parse", "--git-common-dir"), "exit", id="common-dir-fails"),
+        pytest.param(("worktree", "list"), "malformed", id="malformed-list"),
+        pytest.param(("worktree", "list"), "warning", id="worktree-list-warns"),
+        pytest.param(("status",), "warning", id="status-warns"),
+        pytest.param(("for-each-ref",), "warning", id="private-ref-list-warns"),
+    ],
+)
+def test_unknown_git_read_keeps_worktree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: tuple[str, ...],
+    trigger: int,
+    failure: str,
+    apply: bool,
+) -> None:
+    """Failures in Git reads block retirement even after an initially clean status."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".worktrees" / "oss-candidate", marked=True)
+    (tree / ".DS_Store").write_bytes(b"cache")
+    _backdate(tree)
+    monkeypatch.chdir(repo)
+    flags = ["--apply", _only(tree)] if apply else []
+    calls = _stub_git_read(monkeypatch, command, trigger, failure)
+    assert _mod.main(["worktrees", *flags]) == 0
+
+    out = capsys.readouterr().out
+    assert len(calls) == trigger
+    assert tree.is_dir()
+    assert re.search(r"unknown — oss-candidate|kept — oss-candidate \([^\n]*unknown", out), out
+    assert "retired in place" not in out
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "break_log",
+    [
+        pytest.param(Path.unlink, id="missing-reflog"),
+        pytest.param(lambda log: (log.unlink(), log.mkdir()), id="unreadable-reflog"),
+    ],
+)
+def test_unreadable_reflog_keeps_worktree(tmp_path, monkeypatch, capsys, break_log):
+    """Unreadable reflogs are unknown even when status and the registry succeed."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".claude" / "worktrees" / "agent-reflog")
+    log = Path(_real_git(tree, "rev-parse", "--absolute-git-dir").strip()) / "logs" / "HEAD"
+    break_log(log)
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+    assert tree.is_dir()
+    assert "unknown — agent-reflog" in capsys.readouterr().out
+
+
+@pytest.mark.integration
+def test_sweep_keeps_nested_worktree_under_ignored_cache(tmp_path, monkeypatch, capsys):
+    """NUL-delimited listing preserves nested registrations even under a rebuildable cache."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".claude" / "worktrees" / "agent-parent")
+    inner = _add_aged_tree(repo, tree / ".cache" / "retired" / _NESTED_WORKTREE_NAME)
+    (inner / "a.txt").write_text("edited\n", encoding="utf-8")
+    (inner / "new.txt").write_text("new\n", encoding="utf-8")
+    _backdate(tree)
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+    assert "1 nested worktree" in capsys.readouterr().out
+    assert (inner / "a.txt").read_text(encoding="utf-8") == "edited\n"
+    assert (inner / "new.txt").read_text(encoding="utf-8") == "new\n"
+
+
+# Native Windows filenames cannot contain LF; exercise the same nested registration with a space there.
+_NESTED_WORKTREE_NAME = "inner\nname" if os.name != "nt" else "inner name"
+
+
+@pytest.mark.integration
+def test_sweep_keeps_foreign_worktree_under_ignored_cache(tmp_path, monkeypatch, capsys):
+    """Keep the foreign checkout and its staged-only state at the path registered by its own repository."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".claude" / "worktrees" / "agent-parent")
+    foreign = tmp_path / "foreign"
+    _real_git(tmp_path, "clone", "-q", str(repo), str(foreign))
+    inner = _add_aged_tree(foreign, tree / ".cache" / "deep" / "inner")
+    (inner / "a.txt").write_bytes(b"staged change\n")
+    _real_git(inner, "add", "a.txt")
+    (inner / "a.txt").write_bytes(b"later edit\n")
+    _backdate(tree)
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+
+    assert (inner / "a.txt").read_bytes() == b"later edit\n"
+    assert _real_git(inner, "show", ":a.txt") == "staged change\n"
+    assert "1 nested worktree" in capsys.readouterr().out
+
+
+@pytest.mark.integration
+def test_apply_preserves_registration_of_worktree_created_after_scan(tmp_path, monkeypatch):
+    """Keep a foreign checkout at its registered path when it appears after the final held-work scan."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".claude" / "worktrees" / "agent-parent")
+    cache = tree / ".cache"
+    cache.mkdir()
+    _backdate(tree)
+    foreign = tmp_path / "foreign"
+    _real_git(tmp_path, "clone", "-q", str(repo), str(foreign))
+    inner = cache / "inner"
+    monkeypatch.chdir(repo)
+    assert _mod.main(["worktrees"]) == 1
+    held_work = _mod._held_work
+    scans = 0
+
+    def create_after_final_scan(*args, **kwargs):
+        """Create the foreign worktree after apply finishes its second inspection."""
+        nonlocal scans
+        held = held_work(*args, **kwargs)
+        scans += 1
+        if scans == 2:
+            assert held.total == 0
+            _real_git(foreign, "worktree", "add", "-q", "--detach", str(inner))
+        return held
+
+    monkeypatch.setattr(_mod, "_held_work", create_after_final_scan)
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+
+    assert inner.is_dir()
+    assert _real_git(inner, "rev-parse", "--show-toplevel").strip() == inner.as_posix()
+    listing = _real_git(foreign, "worktree", "list", "--porcelain")
+    assert f"worktree {inner.as_posix()}\n" in listing
+    assert "prunable" not in listing
+
+
+@pytest.mark.integration
+def test_sweep_keeps_worktree_when_ignored_directory_cannot_be_read(tmp_path, monkeypatch, capsys):
+    """Keep the worktree when the marker walk cannot read an ignored directory."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".claude" / "worktrees" / "agent-parent")
+    cache = tree / ".cache"
+    cache.mkdir()
+    _backdate(tree)
+    monkeypatch.chdir(repo)
+    scandir = os.scandir
+
+    def unreadable_cache(path):
+        """Fail the directory read while leaving Git and all other filesystem reads real."""
+        if path == cache or path == str(cache):
+            raise PermissionError(path)
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", unreadable_cache)
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+
+    assert cache.is_dir()
+    assert "unknown — agent-parent" in capsys.readouterr().out
+
+
+@pytest.mark.integration
+def test_apply_preserves_late_writes_and_frees_branch(tmp_path, monkeypatch, capsys):
+    """Retain the checkout, index and late work while freeing the branch and preventing repeat retirement."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    root = repo / ".claude" / "worktrees"
+    tree = root / "agent-x"
+    _real_git(repo, "worktree", "add", "-q", "-b", tree.name, str(tree))
+    admin = _backdate_checkout(tree)
+    commit = _real_git(tree, "rev-parse", "HEAD").strip()
+    index = (admin / "index").read_bytes()
+    monkeypatch.chdir(repo)
+    acquire = _mod._lock_for_retirement
+
+    def write_at_lock(admin_dir):
+        """Simulate a writer saving after the final held-work check."""
+        (tree / "late.txt").write_bytes(b"late work")
+        return acquire(admin_dir)
+
+    monkeypatch.setattr(_mod, "_lock_for_retirement", write_at_lock)
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+
+    assert (tree / "late.txt").read_bytes() == b"late work"
+    assert (admin / "index").read_bytes() == index
+    assert _real_git(tree, "rev-parse", "HEAD").strip() == commit
+    assert _real_git(tree, "rev-parse", "--abbrev-ref", "HEAD").strip() == "HEAD"
+    assert f"retired in place — {tree}" in capsys.readouterr().out
+    _backdate_checkout(tree)
+    assert _mod.main(["worktrees"]) == 0
+    report = capsys.readouterr().out
+    assert f"retired — {tree} (HEAD detached)" in report
+    assert "--only" not in report
+    assert "git worktree unlock <path> and git worktree remove <path>" in report
+    retry = root / "agent-retry"
+    _real_git(repo, "worktree", "add", "-q", str(retry), tree.name)
+    assert (retry / "a.txt").is_file()
+
+
+@pytest.mark.integration
+def test_sweep_from_retired_external_checkout_excludes_descendants(tmp_path, monkeypatch, capsys):
+    """Keep retired descendants out even when no path lies beneath the primary checkout."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    external = _add_aged_tree(repo, tmp_path / "external")
+    tree = _add_aged_tree(repo, external / ".claude" / "worktrees" / "agent-x")
+    monkeypatch.chdir(external)
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+    nested = _add_aged_tree(repo, tree / ".claude" / "worktrees" / "agent-nested")
+    capsys.readouterr()
+
+    monkeypatch.chdir(tree)
+    assert _mod.main(["worktrees"]) == 0
+    assert _mod.main(["worktrees", "--root", str(nested.parent)]) == 0
+
+    assert nested.name not in capsys.readouterr().out
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+@pytest.mark.parametrize(
+    "target_parts",
+    [
+        pytest.param(("repo", "elsewhere"), id="inside-repository"),
+        pytest.param(("elsewhere",), id="outside-repository"),
+    ],
+)
+def test_apply_ignores_legacy_retirement_symlink(tmp_path, monkeypatch, target_parts):
+    """Keep the checkout, any legacy retirement symlink and its target in place."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".claude" / "worktrees" / "agent-x")
+    target = tmp_path.joinpath(*target_parts)
+    target.mkdir()
+    (tree.parent / "retired").symlink_to(target, target_is_directory=True)
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+
+    assert (tree / "a.txt").is_file()
+    assert (tree.parent / "retired").is_symlink()
+    assert not list(target.iterdir())
+    assert _mod._registered_worktrees(repo)[tree].lock_reason == _mod._RETIREMENT_LOCK_REASON
+
+
+@pytest.mark.integration
+def test_apply_preserves_file_at_legacy_retirement_path(tmp_path, monkeypatch):
+    """Retire in place while preserving a file at the legacy retirement path."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".claude" / "worktrees" / "agent-x")
+    retired = tree.parent / "retired"
+    retired.write_bytes(b"keep")
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+
+    assert (tree / "a.txt").is_file()
+    assert retired.read_bytes() == b"keep"
+    assert _mod._registered_worktrees(repo)[tree].lock_reason == _mod._RETIREMENT_LOCK_REASON
+
+
+@pytest.mark.integration
+def test_apply_keeps_worktree_locked_by_another_caller_after_scan(tmp_path, monkeypatch, capsys):
+    """Honor a foreign lock that appears at the moment the helper acquires its own."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    root = repo / ".claude" / "worktrees"
+    tree = root / "agent-x"
+    _real_git(repo, "worktree", "add", "-q", "-b", tree.name, str(tree))
+    admin = _backdate_checkout(tree)
+    monkeypatch.chdir(repo)
+    acquire = _mod._lock_for_retirement
+
+    def lock_before_retirement(admin_dir):
+        """Let another caller lock the tree after every check the helper made."""
+        _real_git(repo, "worktree", "lock", "--reason", "in use", str(tree))
+        return acquire(admin_dir)
+
+    monkeypatch.setattr(_mod, "_lock_for_retirement", lock_before_retirement)
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+
+    assert (admin / "locked").read_bytes().strip() == b"in use"
+    assert _mod._registered_worktrees(repo)[tree].branch == f"refs/heads/{tree.name}"
+    assert "kept — agent-x (worktree is already locked)" in capsys.readouterr().out
+
+
+@pytest.mark.integration
+def test_apply_leaves_no_lock_behind_when_its_reason_cannot_be_written(tmp_path, monkeypatch, capsys):
+    """Remove the helper's own half-made lock so a later preview can offer the tree again."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = repo / ".claude" / "worktrees" / "agent-x"
+    _real_git(repo, "worktree", "add", "-q", "-b", tree.name, str(tree))
+    admin = _backdate_checkout(tree)
+    monkeypatch.chdir(repo)
+    open_path = Path.open
+
+    class _FullDisk:
+        """Close the real stream, then fail the write as a full disk would."""
+
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __enter__(self):
+            """Enter the wrapped stream."""
+            return self
+
+        def __exit__(self, *exc_info):
+            """Close the wrapped stream."""
+            self.stream.close()
+
+        def write(self, _data):
+            """Refuse the lock reason."""
+            raise OSError(28, "No space left on device")
+
+    def open_with_full_disk(path, mode="r", *args, **kwargs):
+        """Replace only the exclusive creation of the retirement lock."""
+        stream = open_path(path, mode, *args, **kwargs)
+        return _FullDisk(stream) if (path.name, mode) == ("locked", "xb") else stream
+
+    approved = _only(tree)
+    monkeypatch.setattr(Path, "open", open_with_full_disk)
+    assert _mod.main(["worktrees", "--apply", approved]) == 0
+
+    assert not (admin / "locked").exists()
+    assert _mod._registered_worktrees(repo)[tree].branch == f"refs/heads/{tree.name}"
+    assert "kept — agent-x (could not lock the worktree" in capsys.readouterr().out
+
+
+@pytest.mark.integration
+def test_apply_retires_variant_without_using_legacy_retirement_paths(tmp_path, monkeypatch, capsys):
+    """Keep the variant at its path and preserve existing legacy retirement directories."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    root = repo / ".experiments" / "fortify-2026-08-01T00-00-00Z" / "worktrees"
+    tree = _add_aged_tree(repo, root / "variant-example")
+    occupied = root / f"retired-20260801T000000Z-{'1' * 16}-{tree.name}"
+    occupied.mkdir()
+    (occupied / "save.txt").write_bytes(b"older work")
+    monkeypatch.chdir(repo)
+
+    flags = [
+        "worktrees",
+        "--root",
+        str(root),
+        "--managed-prefix",
+        "variant-",
+        "--include-orphans",
+        "--min-age-days",
+        "1",
+    ]
+    assert _mod.main([*flags, "--apply"]) == 2
+    assert tree.is_dir()
+    assert "--only ID from the preview" in capsys.readouterr().err
+    assert _mod.main([*flags, "--fortify-identities"]) == 1
+    (identity,) = capsys.readouterr().out.splitlines()
+    assert _mod.main([*flags, "--apply", "--only", identity]) == 0
+
+    assert (tree / "a.txt").is_file()
+    assert (occupied / "save.txt").read_bytes() == b"older work"
+    assert f"retired in place — {tree}" in capsys.readouterr().out
+    assert _mod.main([*flags, "--fortify-identities"]) == 0
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("reason", ["", "in use", f" {_mod._RETIREMENT_LOCK_REASON} "])
+def test_apply_keeps_foreign_lock_and_attached_branch(tmp_path, monkeypatch, capsys, reason):
+    """Exclude worktrees locked by another caller from preview and preserve the original lock and branch."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = repo / ".claude" / "worktrees" / "agent-locked"
+    _real_git(repo, "worktree", "add", "-q", "-b", tree.name, str(tree))
+    admin = _backdate_checkout(tree)
+    approved = _only(tree)
+    reason_args = ["--reason", reason] if reason else []
+    _real_git(repo, "worktree", "lock", *reason_args, str(tree))
+    original_lock = (admin / "locked").read_bytes()
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees"]) == 0
+    report = capsys.readouterr().out
+    assert "--only" not in report
+    assert f"locked — {tree.name} ({reason.strip() or 'no reason given'}); kept" in report
+    assert _mod.main(["worktrees", "--apply", approved]) == 0
+
+    assert (tree / "a.txt").is_file()
+    entry = _mod._registered_worktrees(repo)[tree]
+    assert entry.lock_reason == reason.strip()
+    assert (admin / "locked").read_bytes() == original_lock
+    assert entry.branch == f"refs/heads/{tree.name}"
+
+
+@pytest.mark.integration
+def test_apply_reports_and_retries_locked_worktree_after_head_lock_clears(tmp_path, monkeypatch, capsys):
+    """Keep the worktree locked after a failed detach and finish it with a fresh preview and approval."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = repo / ".claude" / "worktrees" / "agent-x"
+    _real_git(repo, "worktree", "add", "-q", "-b", tree.name, str(tree))
+    admin = _backdate_checkout(tree)
+    head_lock = admin / "HEAD.lock"
+    head_lock.touch()
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 2
+    report = capsys.readouterr().out
+    assert f"retirement incomplete — {tree} (locked; HEAD detach failed" in report
+    entry = _mod._registered_worktrees(repo)[tree]
+    assert entry.lock_reason == _mod._RETIREMENT_LOCK_REASON
+    assert entry.branch == f"refs/heads/{tree.name}"
+    assert head_lock.is_file()
+    head_lock.unlink()
+
+    assert _mod.main(["worktrees"]) == 1
+    report = capsys.readouterr().out
+    assert f"retirement incomplete — {tree} (locked; branch refs/heads/{tree.name} is still checked out)" in report
+    row = next(line for line in report.splitlines() if "eligible to finish retirement" in line)
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 2
+    assert "candidate identity changed" in capsys.readouterr().out
+    assert _mod.main(["worktrees", "--apply", "--only", row.rsplit("--only ", 1)[1]]) == 0
+    assert f"retired in place — {tree}" in capsys.readouterr().out
+    assert _mod._registered_worktrees(repo)[tree] == _mod.WorktreeRegistration(
+        False, None, _mod._RETIREMENT_LOCK_REASON
+    )
+    _real_git(repo, "worktree", "add", "-q", str(tree.with_name("replacement")), tree.name)
+
+
+@pytest.mark.integration
+def test_apply_retires_worktree_with_long_basename(tmp_path_factory, monkeypatch):
+    """Retirement adds nothing to a basename that already fills the room the host leaves for it."""
+    repo = _held_work_repo(tmp_path_factory.mktemp("r"), monkeypatch)
+    root = repo / ".claude" / "worktrees"
+    # Git for Windows refuses a Git directory path near 220 bytes, counted over the whole path, not the name.
+    size = 200 - len(os.fsencode(root)) - 1 if sys.platform == "win32" else 230
+    wide, rest = divmod(size - len("agent-"), len("界".encode()))
+    tree = _add_aged_tree(repo, root / ("agent-" + "界" * wide + "x" * rest))
+    assert len(tree.name.encode()) == size
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+
+    assert (tree / "a.txt").is_file()
+    assert _mod._registered_worktrees(repo)[tree].lock_reason == _mod._RETIREMENT_LOCK_REASON
+
+
+@pytest.mark.integration
+def test_retirement_lock_protects_checkout_and_missing_registration(tmp_path, monkeypatch, capsys):
+    """Protect the retired registration from a single forced move or remove, prune and garbage collection."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".claude" / "worktrees" / "agent-protected")
+    monkeypatch.chdir(repo)
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+    capsys.readouterr()
+    moved = tmp_path / "moved"
+
+    with pytest.raises(subprocess.CalledProcessError, match="non-zero exit status"):
+        _real_git(repo, "worktree", "move", "--force", str(tree), str(moved))
+    with pytest.raises(subprocess.CalledProcessError, match="non-zero exit status"):
+        _real_git(repo, "worktree", "remove", "--force", str(tree))
+    assert (tree / "a.txt").is_file()
+    assert not moved.exists()
+
+    tree.rename(moved)
+    _real_git(repo, "worktree", "prune", "--expire=now")
+    _real_git(repo, "gc", "--prune=now")
+
+    assert _mod._registered_worktrees(repo)[tree].lock_reason == _mod._RETIREMENT_LOCK_REASON
+    assert _mod.main(["worktrees", "--include-orphans"]) == 0
+    assert f"retired — {tree}" in capsys.readouterr().out
+
+
+@pytest.mark.integration
+def test_sweep_reports_attached_branch_in_legacy_retirement(tmp_path, monkeypatch, capsys):
+    """Recognize an older incomplete retirement from Git without changing the branch or checkout."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    root = repo / ".claude" / "worktrees"
+    moved = root / "retired" / "agent-x-20260801T000000Z"
+    branch = "kept-branch"
+    _real_git(repo, "worktree", "add", "-q", "-b", branch, str(moved))
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--quiet"]) == 2
+    assert _mod.main(["worktrees", "--root", str(moved.parent)]) == 2
+
+    report = capsys.readouterr().out
+    assert f"retirement incomplete — {moved}" in report
+    assert f"refs/heads/{branch}" in report
+    assert _real_git(moved, "rev-parse", "--abbrev-ref", "HEAD").strip() == branch
+
+
+@pytest.mark.integration
+def test_apply_removes_empty_orphan_without_pruning_unrelated_registration(tmp_path, monkeypatch):
+    """Removing an opted-in orphan keeps the registration of an unrelated missing checkout."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    missing = _add_aged_tree(repo, repo / ".worktrees" / "user-missing")
+    missing.rename(tmp_path / "missing")
+    admin = repo / ".git" / "worktrees" / missing.name
+    _backdate(admin / "gitdir", 150)
+    orphan = _aged_dir(repo / ".claude" / "worktrees" / "agent-orphan")
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply", _only(orphan, registered=False), "--include-orphans"]) == 0
+
+    assert not orphan.exists()
+    assert missing.as_posix() in _real_git(repo, "worktree", "list", "--porcelain")
+
+
+@pytest.mark.integration
+def test_apply_keeps_worktree_registered_after_orphan_check(tmp_path, monkeypatch, capsys):
+    """Keep the newly registered checkout and its Git marker even before files are checked out."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    orphan = _aged_dir(repo / ".claude" / "worktrees" / "agent-orphan")
+    monkeypatch.chdir(repo)
+    removal_refusal = _mod._orphan_removal_refusal
+
+    def register_after_check(*args):
+        """Register a real checkout at the path after cleanup has found it empty."""
+        reason = removal_refusal(*args)
+        assert reason is None
+        _real_git(repo, "worktree", "add", "-q", "--no-checkout", "--detach", str(orphan), "HEAD")
+        return reason
+
+    monkeypatch.setattr(_mod, "_orphan_removal_refusal", register_after_check)
+    assert _mod.main(["worktrees", "--apply", _only(orphan, registered=False), "--include-orphans"]) == 0
+
+    assert (orphan / ".git").is_file()
+    assert _real_git(orphan, "rev-parse", "HEAD") == _real_git(repo, "rev-parse", "HEAD")
+    assert f"kept — {orphan.name}" in capsys.readouterr().out
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("explicit_root", "prefix"),
+    [
+        pytest.param(False, "agent-", id="default-roots"),
+        pytest.param(True, "agent-", id="explicit-root"),
+        pytest.param(True, "variant-", id="variant-prefix-outside-fortify-run"),
+    ],
+)
+def test_apply_without_names_keeps_ordinary_worktrees(tmp_path, monkeypatch, capsys, explicit_root, prefix):
+    """An ordinary sweep requires selected names even when the caller provides a root."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    root = repo / ".claude" / "worktrees"
+    tree = _add_aged_tree(repo, root / f"{prefix}registered")
+    orphan = _aged_dir(root / f"{prefix}empty")
+    monkeypatch.chdir(repo)
+    flags = ["--root", str(root)] if explicit_root else []
+
+    assert _mod.main(["worktrees", "--apply", "--include-orphans", "--managed-prefix", prefix, *flags]) == 2
+
+    assert tree.is_dir()
+    assert orphan.is_dir()
+    assert "--only" in capsys.readouterr().err
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("metadata", ["index", "HEAD", "logs/HEAD"])
+def test_sweep_keeps_old_directory_with_recent_git_activity(tmp_path, monkeypatch, capsys, metadata):
+    """Recent index, HEAD or HEAD log writes keep a checkout with an old directory mtime."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".claude" / "worktrees" / "agent-active")
+    admin = Path(_real_git(tree, "rev-parse", "--absolute-git-dir").strip())
+    (admin / metadata).touch()
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees"]) == 0
+    assert "eligible to retire in place" not in capsys.readouterr().out
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+    assert "live; not eligible" in capsys.readouterr().out
+    assert tree.is_dir()
+
+
+@pytest.mark.integration
+def test_apply_keeps_worktree_with_git_activity_after_scan(tmp_path, monkeypatch, capsys):
+    """The retirement eligibility check honors Git activity since the scan."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".claude" / "worktrees" / "agent-active")
+    admin = Path(_real_git(tree, "rev-parse", "--absolute-git-dir").strip())
+    monkeypatch.chdir(repo)
+    sweep = _mod.sweep_worktrees
+
+    def sweep_then_touch_ref(*args, **kwargs):
+        """Record new HEAD activity between the scan and retirement."""
+        states = sweep(*args, **kwargs)
+        (admin / "logs" / "HEAD").touch()
+        return states
+
+    monkeypatch.setattr(_mod, "sweep_worktrees", sweep_then_touch_ref)
+    assert _mod.main(["worktrees", "--root", str(tree.parent), "--apply", _only(tree)]) == 0
+
+    assert "kept — agent-active (registration or activity changed)" in capsys.readouterr().out
+    assert tree.is_dir()
+
+
+@pytest.mark.integration
+def test_report_leaves_other_worktrees_index_untouched(tmp_path, monkeypatch, capsys):
+    """A report reads status without refreshing another worktree's index."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".claude" / "worktrees" / "agent-idle")
+    admin = Path(_real_git(tree, "rev-parse", "--absolute-git-dir").strip())
+    index = admin / "index"
+    unrefreshed = index.read_bytes()
+    _backdate(tree / "a.txt", days=30)
+    monkeypatch.setenv("GIT_OPTIONAL_LOCKS", "1")
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees"]) == 1
+
+    assert "eligible to retire in place — agent-idle" in capsys.readouterr().out
+    assert index.read_bytes() == unrefreshed
+    assert _real_git(tree, "status", "--porcelain") == ""
+    assert index.read_bytes() != unrefreshed, "ordinary Git status must refresh this fixture's index"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("create", "relocate"),
+    [
+        pytest.param(
+            _add_aged_tree,
+            lambda repo, path, dest: _real_git(repo, "worktree", "move", str(path), str(dest)),
+            id="checkout",
+        ),
+        pytest.param(
+            lambda _repo, path: _aged_dir(path), lambda _repo, path, dest: path.rename(dest), id="empty-orphan"
+        ),
+    ],
+)
+def test_apply_keeps_same_path_replacement(tmp_path, monkeypatch, capsys, create, relocate):
+    """Approval for an aged directory cannot authorize a different eligible directory at exactly that path."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = repo / ".claude" / "worktrees" / "agent-replaced"
+    create(repo, tree)
+    monkeypatch.chdir(repo)
+    argv = ["worktrees", "--include-orphans"]
+    assert _mod.main(argv) == 1
+    report = capsys.readouterr().out
+    (selection,) = re.findall(r"--only ([0-9a-f]{64}:[0-9a-f]{64})", report)
+    original = tree.with_name("preserved-original")
+    relocate(repo, tree, original)
+    create(repo, tree)
+    assert _mod.main([*argv, "--apply", "--only", selection]) == 0
+
+    assert tree.is_dir()
+    assert original.is_dir()
+    assert "kept — agent-replaced (candidate identity changed)" in capsys.readouterr().out
+
+
+@pytest.mark.integration
+def test_preview_keeps_line_breaks_inside_candidate_row(tmp_path, monkeypatch, capsys):
+    """A path containing a line separator cannot split its candidate ID from its report row."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _aged_dir(repo / ".claude" / "worktrees" / "agent-before\u2028after")
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--include-orphans"]) == 1
+
+    (row,) = capsys.readouterr().out.splitlines()
+    assert f"removable — {tree.name.encode('unicode_escape').decode('ascii')}" in row
+    assert re.search(r"--only [0-9a-f]{64}:[0-9a-f]{64}$", row)
+
+
+@pytest.mark.integration
+def test_apply_only_retires_selected_eligible_trees(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Repeated selection keeps unlisted trees and reports missing or ineligible candidates."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    root = repo / ".claude" / "worktrees"
+    first = _add_aged_tree(repo, root / "oss-first")
+    second = _add_aged_tree(repo, root / "oss-second")
+    other = _add_aged_tree(repo, root / "oss-first-extra")
+    dirty = _add_aged_tree(repo, root / "oss-dirty")
+    (dirty / "local.env").write_bytes(b"work")
+    _backdate(dirty)
+    monkeypatch.chdir(repo)
+    missing = _only(root / "oss-missing", registered=False)
+
+    assert (
+        _mod.main(
+            [
+                "worktrees",
+                "--apply",
+                _only(first),
+                _only(second),
+                _only(dirty),
+                missing,
+            ]
+        )
+        == 0
+    )
+
+    out = capsys.readouterr().out
+    assert first.is_dir()
+    assert second.is_dir()
+    assert f"retired in place — {first}" in out
+    assert f"retired in place — {second}" in out
+    assert out.count("git worktree unlock <path> and git worktree remove <path>") == 1
+    assert other.is_dir()
+    assert (dirty / "local.env").read_bytes() == b"work"
+    assert "dirty — oss-dirty" in out
+    assert f"approved candidate missing from sweep — {missing.removeprefix('--only=')}; kept" in out
+
+
+@pytest.mark.integration
+def test_apply_only_keeps_named_tree_changed_after_scan(tmp_path, monkeypatch, capsys):
+    """A selected tree still has to pass the final held-work check."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    root = repo / ".claude" / "worktrees"
+    tree = _add_aged_tree(repo, root / "oss-selected")
+    other = _add_aged_tree(repo, root / "oss-unlisted")
+    monkeypatch.chdir(repo)
+    sweep = _mod.sweep_worktrees
+
+    def sweep_before_edit(*args, **kwargs):
+        """Change the checkout after the first sweep has assessed it."""
+        states = sweep(*args, **kwargs)
+        (tree / "a.txt").write_text("late edit\n", encoding="utf-8")
+        return states
+
+    monkeypatch.setattr(_mod, "sweep_worktrees", sweep_before_edit)
+    assert _mod.main(["worktrees", "--root", str(root), "--apply", _only(tree)]) == 0
+    assert (tree / "a.txt").read_text(encoding="utf-8") == "late edit\n"
+    assert other.is_dir()
+    assert "kept — oss-selected" in capsys.readouterr().out
+
+
+@pytest.mark.integration
+def test_apply_only_retires_approved_candidate_with_duplicate_basename(tmp_path, monkeypatch, capsys):
+    """The preview identifies two same-named trees separately so either can be approved in isolation."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    shared = _add_aged_tree(repo, repo / ".worktrees" / "oss-duplicate", marked=True)
+    host = _add_aged_tree(repo, repo / ".claude" / "worktrees" / shared.name)
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees"]) == 1
+    rows = capsys.readouterr().out.splitlines()
+    shared_row = next(row for row in rows if f" at {shared} " in row)
+    host_row = next(row for row in rows if f" at {host} " in row)
+    shared_id = shared_row.rsplit("--only ", 1)[1]
+    assert shared_id != host_row.rsplit("--only ", 1)[1]
+
+    later = time.time() + 86400
+    monkeypatch.setattr(_mod.time, "time", lambda: later)
+    assert _mod.main(["worktrees", "--apply", "--only", shared_id]) == 0
+    registered = _mod._registered_worktrees(repo)
+    assert registered[shared].lock_reason == _mod._RETIREMENT_LOCK_REASON
+    assert registered[host].lock_reason is None
+
+
+def test_worktree_candidate_rejects_windows_reparse_point(tmp_path, monkeypatch):
+    """A junction can look like a directory to pathlib on Python 3.10."""
+    tree = _aged_dir(tmp_path / "agent-junction")
+    metadata = SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    monkeypatch.setattr(Path, "lstat", mock.Mock(return_value=metadata))
+
+    assert _mod._is_linked_entry(tree)
+
+
+def _hold_ignored_cache_named_file(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave a plain ignored file with a rebuildable directory's name."""
+    (tree / ".venv").write_bytes(b"notes")
+
+
+def _hold_ignored_file_named_directory(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave an ignored directory named after a rebuildable file."""
+    (tree / ".DS_Store").mkdir()
+    (tree / ".DS_Store" / "notes").write_bytes(b"work")
+
+
+def _hold_reflog_old_endpoint(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Retain a detached commit only as the old endpoint of a surviving reflog entry."""
+    _hold_left_behind_commit(tree, tmp_path, monkeypatch)
+    log = Path(_real_git(tree, "rev-parse", "--absolute-git-dir").strip()) / "logs" / "HEAD"
+    log.write_bytes(log.read_bytes().splitlines(keepends=True)[-1])
 
 
 def _commit_in(tree: Path, name: str) -> str:
@@ -222,6 +1145,7 @@ def _hold_caches(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     (tree / ".pytest_cache").mkdir()
     (tree / ".cache" / "codemap").mkdir(parents=True)
     (tree / ".cache" / "codemap" / "repo.json").write_text("{}", encoding="utf-8")
+    (tree / ".DS_Store").write_bytes(b"cache")
 
 
 def _hold_local_env(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -283,11 +1207,31 @@ def _hold_non_ascii_untracked(tree: Path, tmp_path: Path, monkeypatch: pytest.Mo
     (tree / "dŝ-Ő.txt").write_text("new\n", encoding="utf-8")
 
 
+def _hold_assume_unchanged_edit(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Edit a tracked file Git is told to assume unchanged, so status stays empty."""
+    _real_git(tree, "update-index", "--assume-unchanged", "a.txt")
+    (tree / "a.txt").write_text("edited\n", encoding="utf-8")
+
+
+def _hold_skip_worktree_edit(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Edit a tracked file marked skip-worktree, so status stays empty."""
+    _real_git(tree, "update-index", "--skip-worktree", "a.txt")
+    (tree / "a.txt").write_text("edited\n", encoding="utf-8")
+
+
+def _hold_absent_skip_worktree_file(tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave a skip-worktree file out of the tree, as a sparse checkout does."""
+    _real_git(tree, "update-index", "--skip-worktree", "a.txt")
+    (tree / "a.txt").unlink()
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("setup", "detached", "kept"),
     [
         pytest.param(_hold_caches, False, False, id="rebuildable-caches-reclaimed"),
+        pytest.param(_hold_ignored_cache_named_file, False, True, id="directory-name-does-not-exempt-file"),
+        pytest.param(_hold_ignored_file_named_directory, False, True, id="file-name-does-not-exempt-directory"),
         pytest.param(_hold_local_env, False, True, id="ignored-local-settings-kept"),
         pytest.param(_hold_build_output, False, True, id="ignored-build-output-kept"),
         pytest.param(
@@ -296,9 +1240,13 @@ def _hold_non_ascii_untracked(tree: Path, tmp_path: Path, monkeypatch: pytest.Mo
         pytest.param(_hold_nested_dirty_tree, False, True, id="nested-dirty-worktree-kept"),
         pytest.param(_hold_untracked_hidden_by_config, False, True, id="untracked-hidden-by-config-kept"),
         pytest.param(_hold_non_ascii_untracked, False, True, id="non-ascii-untracked-kept"),
+        pytest.param(_hold_assume_unchanged_edit, False, True, id="assume-unchanged-edit-kept"),
+        pytest.param(_hold_skip_worktree_edit, False, True, id="skip-worktree-edit-kept"),
+        pytest.param(_hold_absent_skip_worktree_file, False, False, id="absent-skip-worktree-file-reclaimed"),
         pytest.param(_hold_detached_commit, True, True, id="detached-own-commit-kept"),
         pytest.param(_hold_left_behind_commit, True, True, id="left-behind-own-commit-kept"),
         pytest.param(_hold_commit_with_truncated_reflog, True, True, id="own-commit-truncated-reflog-kept"),
+        pytest.param(_hold_reflog_old_endpoint, True, True, id="old-reflog-endpoint-kept"),
     ],
 )
 def test_apply_keeps_every_tree_holding_work(
@@ -309,7 +1257,7 @@ def test_apply_keeps_every_tree_holding_work(
     detached: bool,
     kept: bool,
 ) -> None:
-    """``--apply`` removes an idle managed tree only when removing it destroys nothing anyone made.
+    """``--apply`` keeps idle managed trees in place when the held-work checks detect work.
 
     Ignored files outside the rebuildable cache list, nested worktrees, untracked files hidden by user config, and
     commits made in the tree that no branch, remote or tag reaches are all work; ignored caches alone are not.
@@ -318,46 +1266,125 @@ def test_apply_keeps_every_tree_holding_work(
     tree = repo / ".claude" / "worktrees" / "agent-x"
     _real_git(repo, "worktree", "add", "-q", *(["--detach"] if detached else ["-b", "agent-x"]), str(tree), "HEAD")
     setup(tree, tmp_path, monkeypatch)
-    _backdate(tree)
+    _backdate_checkout(tree)
     monkeypatch.chdir(repo)
 
-    assert _mod.main(["worktrees", "--apply"]) == 0
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
 
     out = capsys.readouterr().out
-    assert tree.is_dir() is kept, out
-    if kept:
-        assert "dirty — agent-x" in out
-    if setup is _hold_nested_dirty_tree:
-        assert (tree / ".worktrees" / "inner" / "new.txt").is_file()
-        assert (tree / ".worktrees" / "inner" / "a.txt").read_text(encoding="utf-8") == "edited\n"
+    assert tree.is_dir(), out
+    assert (_mod._registered_worktrees(repo)[tree].lock_reason is None) is kept, out
+    assert ("dirty — agent-x" in out) is kept
 
 
 @pytest.mark.integration
-def test_apply_reclaims_a_review_snapshot_that_gained_no_commit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_apply_reclaims_review_snapshot_without_new_commits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A marked detached snapshot of a commit no ref reaches (a fetched PR head) stays reclaimable.
 
-    Its HEAD is unreachable from every branch, remote and tag, but the tree was created there and never committed, so
-    removing it loses nothing the tree made.
+    Its HEAD is unreachable from every branch, remote and tag, but the tree was created there and never committed.
     """
     repo = _held_work_repo(tmp_path, monkeypatch)
     tree_id = _real_git(repo, "rev-parse", "HEAD^{tree}").strip()
     fetched = _real_git(repo, "commit-tree", tree_id, "-p", "HEAD", "-m", "pr head").strip()
     snapshot = repo / ".worktrees" / "oss-review-7-abc"
     _real_git(repo, "worktree", "add", "-q", "--detach", str(snapshot), fetched)
-    (Path(_real_git(snapshot, "rev-parse", "--absolute-git-dir").strip()) / "ai-rig-managed").touch()
-    _backdate(snapshot)
+    (_backdate_checkout(snapshot) / "ai-rig-managed").touch()
     monkeypatch.chdir(repo)
 
-    assert _mod.main(["worktrees", "--apply"]) == 0
+    assert _mod.main(["worktrees", "--apply", _only(snapshot)]) == 0
 
-    assert not snapshot.exists()
+    assert _real_git(snapshot, "rev-parse", "HEAD").strip() == fetched
+    assert _mod._registered_worktrees(repo)[snapshot].lock_reason == _mod._RETIREMENT_LOCK_REASON
 
 
 @pytest.mark.integration
 @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
-def test_host_root_aliased_to_shared_root_requires_the_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_review_checkpoint_under_placement_alias_allows_retirement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review writer and sweep recognize a shared root with a different physical name."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    placement = repo / "trees"
+    placement.mkdir()
+    alias = repo / ".worktrees"
+    alias.symlink_to(placement, target_is_directory=True)
+    tree = _add_aged_tree(repo, alias / "oss-review-x", marked=True).resolve()
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "reviewer")
+    writer = _SCRIPT.with_name("write_skill_contract.py")
+    subprocess.run(
+        [sys.executable, "-I", str(writer), "oss:review", "reply", "run", "preserve", "next"],
+        cwd=tree,
+        check=True,
+        timeout=30,
+    )
+    admin = _backdate_checkout(tree)
+    owner = tree / ".temp/state/skill-contract.owner"
+    receipt = admin / "ai-rig-review-checkpoint"
+    assert receipt.read_bytes() == owner.read_bytes()
+    _backdate(receipt)
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+
+    assert _mod._registered_worktrees(repo)[tree].lock_reason == _mod._RETIREMENT_LOCK_REASON
+    assert receipt.read_bytes() == owner.read_bytes()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("extra", "retires"),
+    [
+        pytest.param(None, True, id="written-checkpoint"),
+        pytest.param(".temp/state/local.txt", False, id="unrelated-state"),
+        pytest.param(".temp/state/skill-contract.md", False, id="changed-checkpoint"),
+    ],
+)
+def test_review_snapshot_retires_only_with_proven_checkpoint_residue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: str | None, retires: bool
+) -> None:
+    """Keep the checkpoint in place and withhold retirement when unknown contents are present."""
+    repo = _held_work_repo(tmp_path, monkeypatch)
+    tree = _add_aged_tree(repo, repo / ".worktrees/oss-review-7-abc", marked=True)
+    (repo / ".git/info/exclude").write_bytes(b".temp/\n")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "reviewer")
+    writer = _SCRIPT.with_name("write_skill_contract.py")
+    subprocess.run(
+        [sys.executable, "-I", str(writer), "oss:review", "reply", "run", "preserve", "next"],
+        cwd=tree,
+        check=True,
+        timeout=30,
+    )
+    if extra:
+        (tree / extra).write_bytes(b"local bytes\n")
+    contract = tree / ".temp/state/skill-contract.md"
+    owner = contract.with_suffix(".owner")
+    contents = (contract.read_bytes(), owner.read_bytes())
+    admin = _backdate_checkout(tree)
+    _backdate(admin / "ai-rig-review-checkpoint")
+    monkeypatch.chdir(repo)
+
+    assert _mod.main(["worktrees", "--apply", _only(tree)]) == 0
+
+    assert (_mod._registered_worktrees(repo)[tree].lock_reason == _mod._RETIREMENT_LOCK_REASON) is retires
+    assert (contract.read_bytes(), contract.with_suffix(".owner").read_bytes()) == contents
+
+
+def test_root_spelling_follows_stored_name(tmp_path: Path) -> None:
+    """A case variant naming the same directory takes the stored name; a missing spelling stays as typed.
+
+    A case-insensitive filesystem opens ``.WORKTREES`` as ``.worktrees``, where the marker rule must still apply.
+    """
+    base = tmp_path.resolve()
+    (base / ".worktrees").mkdir()
+    typed = base / ".WORKTREES"
+    expected = base / ".worktrees" if typed.exists() else typed
+
+    assert _mod._on_disk_spelling(typed) == expected
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+def test_host_root_aliased_to_shared_root_requires_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A ``.claude/worktrees`` resolving to ``.worktrees`` gets the shared root's marker rule, as in the hook.
 
     Policy follows where a root resolves, not how it is spelled: an unmarked user tree reached through the alias
@@ -368,29 +1395,72 @@ def test_host_root_aliased_to_shared_root_requires_the_marker(tmp_path: Path, mo
     shared.mkdir()
     (repo / ".claude").mkdir()
     (repo / ".claude" / "worktrees").symlink_to(Path("..") / ".worktrees", target_is_directory=True)
-    for name in ("agent-unmarked", "oss-marked"):
-        _real_git(repo, "worktree", "add", "-q", "-b", name, str(shared / name), "HEAD")
-        _backdate(shared / name)
-    (Path(_real_git(shared / "oss-marked", "rev-parse", "--absolute-git-dir").strip()) / "ai-rig-managed").touch()
+    _add_aged_tree(repo, shared / "agent-unmarked")
+    _add_aged_tree(repo, shared / "oss-marked", marked=True)
     monkeypatch.chdir(repo)
 
-    assert _mod.main(["worktrees", "--apply"]) == 0
+    assert (
+        _mod.main(
+            [
+                "worktrees",
+                "--root",
+                ".claude/worktrees",
+                "--apply",
+                _only(shared / "oss-marked"),
+                _only(shared / "agent-unmarked"),
+            ]
+        )
+        == 0
+    )
 
     assert (shared / "agent-unmarked" / "a.txt").is_file()
-    assert not (shared / "oss-marked").exists()
+    registered = _mod._registered_worktrees(repo)
+    assert registered[shared / "oss-marked"].lock_reason == _mod._RETIREMENT_LOCK_REASON
+    assert registered[shared / "agent-unmarked"].lock_reason is None
 
 
-def test_rebuildable_ignored_names_match_the_session_hook() -> None:
-    """The heal script and foundry's SessionEnd hook treat the same ignored names as rebuildable.
+@pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+def test_host_alias_matches_shared_root_by_filesystem_identity(tmp_path, monkeypatch, capsys):
+    """The host alias protects an orphan when its uppercase target is the shared directory."""
+    shared = tmp_path / ".WORKTREES"
+    orphan = _aged_dir(shared / "agent-empty")
+    host = tmp_path / ".claude" / "worktrees"
+    host.parent.mkdir()
+    host.symlink_to(shared, target_is_directory=True)
+    monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
+    case_alias = (tmp_path / ".worktrees").exists()
 
-    Two sweeps with different lists would disagree about which trees hold work, so one could delete what the other
-    keeps.
-    """
-    lines = (_SCRIPT.parent.parent / "hooks" / "task-log.js").read_text(encoding="utf-8").splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("const REBUILDABLE_IGNORED = new Set(["))
-    end = next(i for i in range(start, len(lines)) if "]);" in lines[i])
-    names = {name for line in lines[start : end + 1] for name in re.findall(r'"([^"]+)"', line)}
-    assert names == set(_mod.REBUILDABLE_IGNORED)
+    assert _mod.main(["worktrees", "--root", str(host), "--include-orphans"]) == int(not case_alias)
+    action = "unmarked" if case_alias else "removable"
+    assert f"{action} — agent-empty" in capsys.readouterr().out
+    assert orphan.is_dir()
+
+
+@pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+def test_root_named_as_shared_keeps_marker_rule_when_linked_elsewhere(tmp_path, monkeypatch, capsys):
+    """A ``.worktrees`` link to a directory of another name never drops the ownership marker rule."""
+    orphan = _aged_dir(tmp_path / "store" / "agent-empty")
+    named = tmp_path / "nested" / ".worktrees"
+    named.parent.mkdir()
+    named.symlink_to(orphan.parent, target_is_directory=True)
+    monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
+
+    assert _mod.main(["worktrees", "--root", str(named), "--include-orphans"]) == 0
+    assert "unmarked — agent-empty" in capsys.readouterr().out
+    assert orphan.is_dir()
+
+
+def test_sweep_containment_accepts_same_repository_spelled_with_other_case(tmp_path):
+    """A root inside the same repository passes containment through a valid case alias."""
+    repo = tmp_path / "repo"
+    (repo / "worktrees").mkdir(parents=True)
+    typed = tmp_path / "REPO" / "worktrees"
+
+    if typed.is_dir():
+        _mod._validate_worktree_root(typed, repo)
+    else:
+        with pytest.raises(ValueError, match="within the repository"):
+            _mod._validate_worktree_root(typed, repo)
 
 
 def test_lock_recheck_treats_brackets_literally(tmp_path: Path) -> None:
@@ -640,8 +1710,26 @@ class TestClassifyWorktree:
             pytest.param("Borda.local", {"is_main": True}, WorktreeTier.MAIN, id="main-tree-never-touched"),
             # A worktree a human made by hand must never be auto-removed.
             pytest.param("my-experiment", {}, WorktreeTier.PROTECTED, id="unmanaged-name-protected"),
-            # worktree-isolation.md contracts dev-* as a user-reviewed deliverable.
-            pytest.param("dev-review-auth", {}, WorktreeTier.PROTECTED, id="dev-prefix-protected"),
+            # A caller that names its own prefixes keeps dev-* out unless it lists it.
+            pytest.param("dev-review-auth", {}, WorktreeTier.PROTECTED, id="dev-prefix-needs-listing"),
+            pytest.param(
+                "dev-review-auth",
+                {"managed_prefixes": _mod.DEFAULT_MANAGED_PREFIXES},
+                WorktreeTier.REMOVABLE,
+                id="dev-prefix-managed-by-default",
+            ),
+            pytest.param(
+                "dev-review-auth",
+                {"managed_prefixes": _mod.DEFAULT_MANAGED_PREFIXES, "dirty_files": 1},
+                WorktreeTier.DIRTY,
+                id="dev-prefix-dirty-kept",
+            ),
+            pytest.param(
+                "dev-review-auth",
+                {"managed_prefixes": _mod.DEFAULT_MANAGED_PREFIXES, "age_days": 3},
+                WorktreeTier.LIVE,
+                id="dev-prefix-recent-kept",
+            ),
             pytest.param("agent-abc", {"age_days": 1}, WorktreeTier.LIVE, id="recent-activity-outranks-everything"),
             pytest.param(
                 "agent-abc", {"age_days": 13.9}, WorktreeTier.LIVE, id="recent-activity-protects-clean-registered"
@@ -731,7 +1819,7 @@ class TestSweepWorktrees:
         """
         root = tmp_path / ".claude" / "worktrees"
         _aged_dir(root / "agent-orphan")
-        monkeypatch.setattr(_mod, "_git", _git_answers({"worktree": f"worktree {tmp_path}"}))
+        monkeypatch.setattr(_mod, "_git", _git_answers({"worktree": _worktree_listing(tmp_path)}))
         states = _mod.sweep_worktrees(tmp_path, root, 14, ("agent-",), time.time())
         assert [(s.path.name, s.tier) for s in states] == [("agent-orphan", WorktreeTier.ORPHAN)]
 
@@ -739,15 +1827,21 @@ class TestSweepWorktrees:
         """A worktree root that does not exist yields no states."""
         assert _mod.sweep_worktrees(tmp_path, tmp_path / "nope", 14, ("agent-",), time.time()) == []
 
+    @mock.patch("foundry_heal_git_artifacts._run_git", return_value="0")
     def test_dirty_registered_worktree_reported_not_removable(
-        self, tmp_path: Path, aged_registered_worktree: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+        self, git, tmp_path: Path, aged_registered_worktree: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A registered worktree with uncommitted files is tiered DIRTY and its changed files are counted."""
         root, wt = aged_registered_worktree
-        answers = {"worktree": f"worktree {tmp_path}\nworktree {wt.resolve()}", "status": " M a.py\0 M b.py\0"}
+        (wt / "logs").mkdir()
+        (wt / "logs" / "HEAD").touch()
+        _backdate(wt / "logs" / "HEAD")
+        _backdate(wt)
+        answers = {"worktree": _worktree_listing(tmp_path, wt), "status": " M a.py\0 M b.py\0", "rev-parse": str(wt)}
         monkeypatch.setattr(_mod, "_git", _git_answers(answers))
         states = _mod.sweep_worktrees(tmp_path, root, 14, ("agent-",), time.time())
         assert (states[0].tier, states[0].dirty_files) == (WorktreeTier.DIRTY, 2)
+        git.assert_called_once()
 
 
 class TestCli:
@@ -811,7 +1905,7 @@ class TestCli:
         """
         root = tmp_path / "variants"
         _aged_dir(root / "variant-lr-1e-4", days=5)
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path}"))
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
         assert _mod.main(["worktrees", "--root", str(root), *extra_args, "--min-age-days", "1"]) == rc
         assert output in capsys.readouterr().out
 
@@ -823,7 +1917,7 @@ class TestCli:
         """
         root = tmp_path / "variants"
         _aged_dir(root / "variant-lr-1e-4", days=5)
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path}"))
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
         argv = ["worktrees", "--root", str(root), "--managed-prefix", prefix, "--include-orphans", "--apply"]
         assert _mod.main(argv) == 2
         assert "! SECURITY" in capsys.readouterr().err
@@ -842,8 +1936,8 @@ class TestCli:
         An unregistered directory has no git state to prove it abandoned, so deleting it is an explicit caller choice.
         """
         orphan = _aged_dir(tmp_path / ".claude" / "worktrees" / "agent-orphan")
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
-        assert _mod.main(["worktrees", "--apply", *extra_args]) == 0
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
+        assert _mod.main(["worktrees", "--apply", _only(orphan, registered=False), *extra_args]) == 0
         assert orphan.is_dir() is kept
         assert output in capsys.readouterr().out
 
@@ -858,9 +1952,20 @@ class TestCli:
         host_orphan = _aged_dir(tmp_path / ".claude" / "worktrees" / "agent-orphan")
         ignore = tmp_path / ".worktrees" / ".gitignore"
         ignore.write_text("*\n", encoding="utf-8", newline="\n")
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
 
-        assert _mod.main(["worktrees", "--apply", "--include-orphans"]) == 0
+        assert (
+            _mod.main(
+                [
+                    "worktrees",
+                    "--apply",
+                    "--include-orphans",
+                    _only(skill_orphan, registered=False),
+                    _only(host_orphan, registered=False),
+                ]
+            )
+            == 0
+        )
 
         assert (skill_orphan.is_dir(), host_orphan.exists(), ignore.is_file()) == (True, False, True)
         assert "unmarked — oss-orphan" in capsys.readouterr().out
@@ -877,7 +1982,7 @@ class TestCli:
         (tmp_path / ".worktrees").symlink_to(outside, target_is_directory=True)
         _aged_dir(outside / "oss-far")
         _aged_dir(tmp_path / ".claude" / "worktrees" / "agent-orphan")
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
 
         rc = _mod.main(["worktrees", "--include-orphans"])
 
@@ -994,52 +2099,34 @@ class TestDeletionGuards:
         link = tmp_path / ".claude" / "worktrees" / "agent-link"
         link.parent.mkdir(parents=True)
         link.symlink_to(target, target_is_directory=True)
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
-        assert _mod.main(["worktrees", "--apply", "--include-orphans", "--min-age-days", "0"]) == 0
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
+        assert (
+            _mod.main(
+                ["worktrees", "--apply", "--include-orphans", "--min-age-days", "0", _only(link, registered=False)]
+            )
+            == 0
+        )
         assert "symlink — agent-link" in capsys.readouterr().out
         assert link.is_symlink()
         assert (target / "keep.txt").is_file()
 
-    def test_unverifiable_registered_worktree_is_dirty(
+    def test_unverifiable_registered_worktree_is_unknown(
         self, tmp_path: Path, aged_registered_worktree: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A registered worktree whose git status cannot be read is DIRTY, not removable.
+        """A registered worktree whose Git reads fail is UNKNOWN.
 
         git failing and a clean tree both print nothing; treating that silence as clean would let a broken checkout
         holding uncommitted work be removed.
         """
         root, wt = aged_registered_worktree
-        monkeypatch.setattr(_mod, "_git", _git_answers({"worktree": f"worktree {tmp_path}\nworktree {wt.resolve()}"}))
+        monkeypatch.setattr(_mod, "_git", _git_answers({"worktree": _worktree_listing(tmp_path, wt), "status": None}))
         states = _mod.sweep_worktrees(tmp_path, root, 14, ("agent-",), time.time())
-        assert states[0].tier is WorktreeTier.DIRTY
-
-    @pytest.mark.parametrize(
-        "answers",
-        [
-            # git refuses dirty, locked and submodule worktrees on purpose; deleting the directory by other means would
-            # defeat that refusal.
-            pytest.param({"rev-parse": ".git"}, id="git-declines-removal"),
-            # A worktree that gained uncommitted files between sweep and removal is kept.
-            pytest.param({"status": " M late.py"}, id="dirtied-after-sweep"),
-        ],
-    )
-    def test_registered_worktree_git_will_not_remove_is_kept(self, tmp_path, monkeypatch, answers):
-        """When git declines to remove a registered worktree, or it turned dirty, the directory and its files stay.
-
-        The removal never falls back to deleting the directory itself, so unsaved work in it cannot be lost.
-        """
-        wt = tmp_path / "agent-locked"
-        wt.mkdir()
-        (wt / "keep.txt").write_text("work", encoding="utf-8")
-        state = _mod.WorktreeState(path=wt, registered=True, dirty_files=0, age_days=99.0, tier=WorktreeTier.REMOVABLE)
-        monkeypatch.setattr(_mod, "_git", _git_answers(answers))
-        assert _mod._remove_worktree(state, tmp_path) is False
-        assert (wt / "keep.txt").exists()
+        assert states[0].tier is WorktreeTier.UNKNOWN
 
     @pytest.mark.parametrize(
         ("age_days_after", "removed"),
         [
-            pytest.param(60.0, True, id="untouched-orphan-removed"),
+            pytest.param(None, True, id="untouched-orphan-removed"),
             pytest.param(0.0, False, id="orphan-touched-since-sweep-kept"),
         ],
     )
@@ -1047,31 +2134,43 @@ class TestDeletionGuards:
         """An unregistered directory modified after the sweep is no longer provably abandoned."""
         orphan = _aged_dir(tmp_path / "agent-orphan")
         state = _mod.WorktreeState(
-            path=orphan, registered=False, dirty_files=0, age_days=60.0, tier=WorktreeTier.ORPHAN
+            path=orphan,
+            registered=False,
+            dirty_files=0,
+            age_days=60.0,
+            tier=WorktreeTier.ORPHAN,
+            identity=_mod._worktree_identity(orphan.resolve()),
         )
-        _backdate(orphan, age_days_after)
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
-        assert _mod._remove_worktree(state, tmp_path) is removed
+        _backdate(orphan, age_days_after) if age_days_after is not None else orphan
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
+        assert (_mod._apply_worktree(state, tmp_path)[1] is None) is removed
         assert orphan.exists() is not removed
 
     @pytest.mark.parametrize(
-        "worktree_list",
+        "got_registration",
         [
-            pytest.param("worktree {main}\nworktree {orphan}", id="registered-since-sweep"),
-            pytest.param("", id="worktree-list-unavailable"),
+            pytest.param(True, id="registered-since-sweep"),
+            pytest.param(False, id="worktree-list-unavailable"),
         ],
     )
-    def test_orphan_rechecks_registration_before_rmtree(self, tmp_path, monkeypatch, worktree_list):
+    def test_orphan_rechecks_registration_before_rmtree(self, tmp_path, monkeypatch, got_registration):
         """An orphan is kept when git now lists it, or when git cannot list worktrees at all.
 
         The sweep snapshot may be stale: a skill can register the directory between sweep and removal. An empty
         listing means git failed (the main tree is always listed), so registration is unverifiable and nothing goes.
         """
         orphan = _aged_dir(tmp_path / "agent-orphan")
-        state = _mod.WorktreeState(path=orphan, registered=False, dirty_files=0, age_days=1.0, tier=WorktreeTier.ORPHAN)
-        listing = worktree_list.format(main=tmp_path.resolve(), orphan=orphan.resolve())
+        state = _mod.WorktreeState(
+            path=orphan,
+            registered=False,
+            dirty_files=0,
+            age_days=1.0,
+            tier=WorktreeTier.ORPHAN,
+            identity=_mod._worktree_identity(orphan.resolve()),
+        )
+        listing = {True: _worktree_listing(tmp_path, orphan), False: None}[got_registration]
         monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, listing))
-        assert _mod._remove_worktree(state, tmp_path) is False
+        assert _mod._apply_worktree(state, tmp_path)[1] is not None
         assert orphan.is_dir()
 
     def test_orphan_with_own_dirty_git_is_kept(self, tmp_path, monkeypatch):
@@ -1082,12 +2181,19 @@ class TestDeletionGuards:
         orphan = _aged_dir(tmp_path / "agent-clone")
         (orphan / ".git").write_text("gitdir: unused\n", encoding="utf-8")
         _backdate(orphan)
-        state = _mod.WorktreeState(path=orphan, registered=False, dirty_files=0, age_days=1.0, tier=WorktreeTier.ORPHAN)
-        fake = _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}")
+        state = _mod.WorktreeState(
+            path=orphan,
+            registered=False,
+            dirty_files=0,
+            age_days=1.0,
+            tier=WorktreeTier.ORPHAN,
+            identity=_mod._worktree_identity(orphan.resolve()),
+        )
+        fake = _fake_repo_git(tmp_path, _worktree_listing(tmp_path))
         monkeypatch.setattr(
             _mod, "_git", lambda args, cwd=None: " M work.py" if args[0] == "status" else fake(args, cwd)
         )
-        assert _mod._remove_worktree(state, tmp_path) is False
+        assert _mod._apply_worktree(state, tmp_path)[1] is not None
         assert orphan.is_dir()
 
 
@@ -1138,27 +2244,41 @@ class TestReclamationBounds:
         payload = orphan / "keep.txt"
         payload.write_text("important data", encoding="utf-8")
         _backdate(orphan)
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
         states = _mod.sweep_worktrees(tmp_path, orphan.parent, 14, ("agent-",), time.time(), include_orphans=True)
         assert states[0].tier is WorktreeTier.DIRTY
-        assert _mod.main(["worktrees", "--include-orphans", "--apply"]) == 0
+        assert _mod.main(["worktrees", "--include-orphans", "--apply", _only(orphan, registered=False)]) == 0
         assert payload.read_text(encoding="utf-8") == "important data"
 
     def test_non_git_orphan_populated_since_sweep_is_kept(self, tmp_path, monkeypatch):
         """The removal recheck catches data added to an empty orphan after inspection."""
         orphan = _aged_dir(tmp_path / "agent-data")
-        state = _mod.WorktreeState(path=orphan, registered=False, dirty_files=0, age_days=1, tier=WorktreeTier.ORPHAN)
+        state = _mod.WorktreeState(
+            path=orphan,
+            registered=False,
+            dirty_files=0,
+            age_days=1,
+            tier=WorktreeTier.ORPHAN,
+            identity=_mod._worktree_identity(orphan.resolve()),
+        )
         payload = orphan / "keep.txt"
         payload.write_text("late data", encoding="utf-8")
         _backdate(orphan)
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
-        assert _mod._remove_worktree(state, tmp_path) is False
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
+        assert _mod._apply_worktree(state, tmp_path)[1] is not None
         assert payload.read_text(encoding="utf-8") == "late data"
 
     def test_empty_orphan_filled_at_deletion_is_kept(self, tmp_path, monkeypatch):
         """Removing a non-Git orphan uses an empty-directory operation that refuses newly added data."""
         orphan = _aged_dir(tmp_path / "agent-data")
-        state = _mod.WorktreeState(path=orphan, registered=False, dirty_files=0, age_days=1, tier=WorktreeTier.ORPHAN)
+        state = _mod.WorktreeState(
+            path=orphan,
+            registered=False,
+            dirty_files=0,
+            age_days=1,
+            tier=WorktreeTier.ORPHAN,
+            identity=_mod._worktree_identity(orphan.resolve()),
+        )
         real_rmdir = Path.rmdir
 
         def fill_then_remove(path):
@@ -1166,9 +2286,9 @@ class TestReclamationBounds:
             (path / "keep.txt").write_text("racing data", encoding="utf-8")
             return real_rmdir(path)
 
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
         monkeypatch.setattr(Path, "rmdir", fill_then_remove)
-        assert _mod._remove_worktree(state, tmp_path) is False
+        assert _mod._apply_worktree(state, tmp_path)[1] is not None
         assert (orphan / "keep.txt").read_text(encoding="utf-8") == "racing data"
 
     def test_lock_replaced_after_sweep_is_kept(self, tmp_path, monkeypatch):
@@ -1190,7 +2310,7 @@ class TestReclamationBounds:
         """A broad or unrecognized prefix cannot authorize cleanup of ordinary repository directories."""
         root = tmp_path / "ordinary-data"
         victim = _aged_dir(root / f"{prefix}archive")
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
         argv = ["worktrees", "--root", str(root), "--managed-prefix", prefix, "--include-orphans", "--apply"]
         assert _mod.main(argv) == 2
         assert "! SECURITY" in capsys.readouterr().err
@@ -1203,22 +2323,22 @@ class TestReclamationBounds:
         payload = orphan / "tracked-data.txt"
         payload.write_text("committed standalone data", encoding="utf-8")
         _backdate(orphan)
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
         states = _mod.sweep_worktrees(tmp_path, orphan.parent, 14, ("agent-",), time.time(), include_orphans=True)
         assert states[0].tier is WorktreeTier.DIRTY
-        assert _mod.main(["worktrees", "--include-orphans", "--apply"]) == 0
+        assert _mod.main(["worktrees", "--include-orphans", "--apply", _only(orphan, registered=False)]) == 0
         assert payload.read_text(encoding="utf-8") == "committed standalone data"
 
-    def test_clean_orphan_with_git_file_remains_reclaimable(self, tmp_path, monkeypatch):
-        """An empty linked-worktree orphan with an owned Git marker remains removable."""
+    def test_orphan_with_only_git_marker_is_kept(self, tmp_path, monkeypatch):
+        """Even a marker pointing into this repository keeps an unregistered directory from being empty."""
         orphan = _aged_dir(tmp_path / ".claude" / "worktrees" / "agent-linked")
         gitdir = tmp_path / "worktrees" / "linked"
         gitdir.mkdir(parents=True)
         (orphan / ".git").write_text(f"gitdir: {gitdir.as_posix()}\n", encoding="utf-8")
         _backdate(orphan)
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
-        assert _mod.main(["worktrees", "--include-orphans", "--apply"]) == 0
-        assert not orphan.exists()
+        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, _worktree_listing(tmp_path)))
+        assert _mod.main(["worktrees", "--include-orphans", "--apply", _only(orphan, registered=False)]) == 0
+        assert (orphan / ".git").read_text(encoding="utf-8") == f"gitdir: {gitdir.as_posix()}\n"
 
     def test_owned_git_marker_does_not_allow_removing_nonempty_orphan(self, tmp_path, monkeypatch):
         """Even a trusted Git marker cannot authorize deleting an unregistered directory's payload."""
@@ -1232,34 +2352,8 @@ class TestReclamationBounds:
         def repository_only(args, cwd=None):
             """Answer repository metadata queries while refusing any child Git invocation."""
             assert cwd in {None, tmp_path}
-            return _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}")(args, cwd)
+            return _fake_repo_git(tmp_path, _worktree_listing(tmp_path))(args, cwd)
 
         monkeypatch.setattr(_mod, "_git", repository_only)
-        assert _mod.main(["worktrees", "--include-orphans", "--apply"]) == 0
+        assert _mod.main(["worktrees", "--include-orphans", "--apply", _only(orphan, registered=False)]) == 0
         assert (orphan / "payload").read_text(encoding="utf-8") == "keep"
-
-    def test_marker_only_orphan_filled_at_deletion_is_kept(self, tmp_path, monkeypatch):
-        """Late data survives when an owned marker-only orphan becomes populated at its deletion boundary."""
-        orphan = _aged_dir(tmp_path / "agent-linked")
-        gitdir = tmp_path / "worktrees" / "linked"
-        gitdir.mkdir(parents=True)
-        marker = orphan / ".git"
-        marker.write_text(f"gitdir: {gitdir.as_posix()}\n", encoding="utf-8")
-        _backdate(orphan)
-        state = _mod.WorktreeState(path=orphan, registered=False, dirty_files=0, age_days=1, tier=WorktreeTier.ORPHAN)
-        real_is_file = Path.is_file
-
-        def fill_at_removal(path):
-            """Insert data after the eligibility check, at the removal branch's marker inspection."""
-            if path == marker and not any(entry.name != ".git" for entry in orphan.iterdir()):
-                calls.append(path)
-                if len(calls) == 2:
-                    (orphan / "payload").write_text("racing data", encoding="utf-8")
-            return real_is_file(path)
-
-        calls = []
-        monkeypatch.setattr(_mod, "_git", _fake_repo_git(tmp_path, f"worktree {tmp_path.resolve()}"))
-        monkeypatch.setattr(Path, "is_file", fill_at_removal)
-        assert _mod._remove_worktree(state, tmp_path) is False
-        assert (orphan / "payload").read_text(encoding="utf-8") == "racing data"
-        assert marker.read_text(encoding="utf-8") == f"gitdir: {gitdir.as_posix()}\n"

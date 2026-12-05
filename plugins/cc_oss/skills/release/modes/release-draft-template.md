@@ -129,7 +129,7 @@ Shepherd review policy (applies when `$SHEPHERD_AVAILABLE == true`):
     - `"🚀 Added"` / `"⚠️ Breaking Changes"` / `"🌱 Changed"` / `"🗑️ Deprecated"` / `"❌ Removed"` / `"🔧 Fixed"` — `add` from Classify each change (this run's incremental classification)
     - `"🏆 Contributors"` — `add` from Extract contributors
     - `"✨ Spotlights / highlights"` — `add` from Identify highlights (one string per spotlight, its own `### <Feature>` sub-heading + write-up)
-    - `"🔄 Migration guide"` — `add` from Draft migration guide (one string per migration unit per Snippet shape — a symbol write-up with its fence, or a grouped block's new table row)
+    - `"🔄 Migration guide"` — `add` from Draft migration guide (one string per migration unit per Snippet shape — a symbol write-up with its fence, or a grouped block's new table row), each placed under its `### ⚠️ Breaking changes`, `### 📅 Scheduled changes` or `### 🗑️ New deprecations` subheading, created when absent
     - `"📋 Summary"` — `add`: 1–3 short pitch-style win candidates (same voice as the Summary template) from just this increment — folded into the whole-release win list per Apply step 5; carried Summary lines keep their wording, subject to the final truth gate below
     - `remove` on any of the above: the `matched_text` values from Gather changes' `CROSS_CYCLE_MATCH` list targeting DRAFT.md — a revert/pivot superseding a bullet/block a PRIOR cycle already wrote. Omit or empty-list `add`/`remove` on any section with nothing new/stale.
 
@@ -162,12 +162,7 @@ Shepherd review policy (applies when `$SHEPHERD_AVAILABLE == true`):
        - A ❌ Removed old name present at the stored `$BASELINE_REF` and absent at HEAD → **keep the removal** when there is evidence of published deprecation at that commit. Verify that the public behavior shipped and no longer works before relabeling it ⚠️ Breaking Changes. Strike the removal if the old name is still present at HEAD or confirmed absent at the published baseline.
        - Breaking/rename claims follow the original baseline review gate before any relabeling.
        - Inconclusive probes keep a qualified claim.
-       - Capture each claim to strike by exact bullet/spotlight text in a section-scoped `POST_MERGE_REMOVE` list (same exact-text discipline as `CROSS_CYCLE_MATCH` — never a bare symbol), and append it to the waived-changes ledger (`modes/classify-truth-check.md` "Waived changes ledger"):
-       ```bash
-       export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-       IFS= read -r WAIVED_FILE < "${TMPDIR:-/tmp}/release-waived-${CSID}" 2>/dev/null || WAIVED_FILE=""
-       [ -n "$WAIVED_FILE" ] && echo "POST_MERGE_REMOVE: $ANCHOR_TEXT — no longer verifiable in merged HEAD, struck from $ARTIFACT" >> "$WAIVED_FILE"  # timeout: 3000
-       ```
+       - Capture each claim to strike by exact bullet/spotlight text in a section-scoped `POST_MERGE_REMOVE` list (same exact-text discipline as `CROSS_CYCLE_MATCH` — never a bare symbol). Stage `POST_MERGE_REMOVE: <exact anchor text> — no longer verifiable in merged HEAD, struck from <artifact>` and run the fixed append block in `modes/classify-truth-check.md` under **Waived changes ledger**.
     2. **Identify highlights re-rank** — re-run SKILL.md's Identify highlights ranking rule (breaking > new public API > major UX > notable fix) over the union of: current Spotlights entries (post-merge, minus anything `POST_MERGE_REMOVE` struck) + this cycle's own newly classified changes (already in context). Pick top 3–5. Resulting set or order differs from what's currently in DRAFT.md's Spotlights → build `updated_spotlights`: the complete ranked list, verbatim `### <Feature>` write-up for every carried-over entry, freshly drafted for anything newly promoted.
     3. **Validate migration docs re-run** — gather every ⚠️ Breaking Changes / 🗑️ Deprecated / ❌ Removed bullet now in the merged DRAFT.md (old + new); re-run SKILL.md's Validate migration docs coverage check (same `$MIGRATION_DOC` detection + grep-based outcome table) against all of them, not just this cycle's new items — catches a gap that reopened (e.g. cross-cycle removal struck a bullet but not the migration doc's now-orphaned instructions).
     4. **Validate docs re-run** — re-run SKILL.md's Validate docs doc-alignment + doc-weight proportionality check over the full accumulated 🚀 Added set (old + new) in the merged DRAFT.md, same formula and UNDERTREATED threshold.
@@ -200,7 +195,7 @@ Shepherd review policy (applies when `$SHEPHERD_AVAILABLE == true`):
     fi
     ```
 
-    **Overwrite guard** — if `$APPEND_STAGE/DRAFT.md` is non-empty, invoke `AskUserQuestion` ("DRAFT.md already exists — overwrite, append, or abort?") with: (a) **Overwrite** · (b) **Append** (after `---` separator; first drop the existing closing drafted-by line so the new one is the only copy, last) · (c) **Abort**. Skip prompt only when the candidate draft is empty or missing. Notify: `→ written to DRAFT.md` / `→ appended to DRAFT.md` / `→ DRAFT.md unchanged — aborted`.
+    **Overwrite guard** — if `$APPEND_STAGE/DRAFT.md` is non-empty, invoke `AskUserQuestion` ("DRAFT.md already exists — overwrite, append, or abort?") with: (a) **Overwrite** · (b) **Append** (after `---` separator; first drop the existing closing drafted-by line so the new one is the only copy, last) · (c) **Abort**. Skip prompt only when the candidate draft is empty or missing. On Abort, report `→ DRAFT.md unchanged — aborted`. On Overwrite or Append, report `→ written to DRAFT.md` or `→ appended to DRAFT.md` only after publication succeeds.
 
 <!-- branch: changelog-confirm — only with --changelog flag; call 2 of ≤2 on notes+changelog path; max 4 total on prepare+changelog+draft path -->
 
@@ -312,16 +307,16 @@ Tripped (block exits 1 naming the artifact) → restore that artifact to the exa
   echo "PROVENANCE_REC=$PROVENANCE_FILE.rec"  # timeout: 3000
   ```
 
-  `$PROVENANCE_FILE` is an append-only record log: never Read it back or rewrite it. For each qualifying bullet/block, build one record per contributing commit sha (from Classify each change's sha tracking — see `modes/classify-truth-check.md` "PR accumulation") sharing that bullet's `anchor_text`. Compute each sha's content-stable identity first — this, not the sha, is the record's matching key:
+  `$PROVENANCE_FILE` is an append-only record log: never Read it back or rewrite it. For each qualifying bullet/block, build one record per contributing commit sha (from Classify each change's sha tracking — see `modes/classify-truth-check.md` "PR accumulation") sharing that bullet's `anchor_text`. Preserve every digit of each commit ID and patch ID (40 hex digits for SHA-1, 64 for SHA-256). Compute each commit's content-stable identity first — this, not the sha, is the record's matching key:
 
   ```bash
-  PATCH_ID=$(git show "<full-40-char-sha>" | git patch-id --stable | awk '{print $1}')  # timeout: 3000
+  PATCH_ID=$(git show "<full-commit-id>" | git patch-id --stable | awk '{print $1}')  # timeout: 3000
   # empty for a merge commit shown without -m, or a genuinely empty commit — rare here since a
   # qualifying bullet traces to a real user-facing diff; record patch_id: null when this happens,
   # the entry then can only ever be struck via the semantic path (documented gap, not a bug)
   ```
 
-  `{"schema_version": 1, "patch_id": "<40-hex patch-id, or null>", "sha": "<full 40-char sha — debug metadata only, never a matching key>", "subject": "<original commit subject — human debugging only, never a matching key>", "artifact": "DRAFT.md"|"CHANGELOG.md"|"MIGRATION.md", "anchor_text": "<exact text just written, verbatim>", "written_at": "$DATE"}`. Migration-guide `anchor_text` = the whole unit per Snippet shape (heading + prose + fence), or the table row for a grouped symbol. Write every new record of this cycle, one compact JSON object per line, to the `PROVENANCE_REC` path printed above with the Write tool, then append the staged `.rec` file with the fixed block below; it adds the trailing newline and deletes the `.rec`. A `CROSS_CYCLE_MATCH`-struck bullet from THIS cycle is never re-recorded — it was removed, not written.
+  `{"schema_version": 1, "patch_id": "<full patch ID from Git, or null>", "sha": "<full commit ID from Git — debug metadata only, never a matching key>", "subject": "<original commit subject — human debugging only, never a matching key>", "artifact": "DRAFT.md"|"CHANGELOG.md"|"MIGRATION.md", "anchor_text": "<exact text just written, verbatim>", "written_at": "$DATE"}`. Migration-guide `anchor_text` = the whole unit per Snippet shape (heading + prose + fence), or the table row for a grouped symbol. Write every new record of this cycle, one compact JSON object per line, to the `PROVENANCE_REC` path printed above with the Write tool, then append the staged `.rec` file with the fixed block below; it adds the trailing newline and deletes the `.rec`. A `CROSS_CYCLE_MATCH`-struck bullet from THIS cycle is never re-recorded — it was removed, not written.
 
   ```bash
   PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT

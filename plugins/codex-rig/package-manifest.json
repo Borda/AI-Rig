@@ -27,12 +27,12 @@
     {
       "mode": "0644",
       "path": ".codex-plugin/plugin.json",
-      "sha256": "95a6172d597cf4224401ff3251ed5fff11917fc9ff76b3612562aea59806a9f2"
+      "sha256": "26c59aca4037d4f4080c386407bba1dcb420d7d10f0bf6dd4308f4e87c0bc594"
     },
     {
       "mode": "0644",
       "path": "CHANGELOG.md",
-      "sha256": "4cf02dc4f343752fdb79d902e667f3e6cfb55df20dc451192bc9935e2f6ce17e"
+      "sha256": "90ea463a7a9a4c7f91d796bab59575719bfa19d7ec0fedc0c289205ab92f4dc1"
     },
     {
       "mode": "0644",
@@ -517,7 +517,7 @@
     {
       "mode": "0644",
       "path": "shared/global-baseline-details.md",
-      "sha256": "6d9741c88c45940435e4cb622f15477276a9a62db2dd92cf053b9058df7ddd14"
+      "sha256": "bd69a30fb0e1b57883c3115691789b4b5bef82e27191d878073d6914d8874b65"
     },
     {
       "mode": "0644",
@@ -672,7 +672,7 @@
     {
       "mode": "0755",
       "path": "shared/test_targets.py",
-      "sha256": "9e7c9f42771bcf626373d6f7c154ed457e81fa913ec5b0092494ecfdb19f38ae"
+      "sha256": "d36e2fadf17d8d7dce1559eee2890a3d618e1a688e839ea4e5f2a71ecd73272e"
     },
     {
       "mode": "0755",
@@ -1067,12 +1067,12 @@
     {
       "mode": "0644",
       "path": "skills/release/SKILL.md",
-      "sha256": "2006b59465d72d678ed1a456fe4454b358f28664998eac58d5986f3c48a70361"
+      "sha256": "e60f3815a6417dfa45dcd00437989c2716652778be68b1213307dee6cfabeacd"
     },
     {
       "mode": "0644",
       "path": "skills/release/release-draft.md",
-      "sha256": "328437ffa44bc76ce9a993f8d79bb1e4fb96ca85d6df851b660bd73ba5832b05"
+      "sha256": "33f3ceb42fd3d7f83f9c443fa04c87b1c6c3c3f1cdd5fe7279aeef9e6b0498ed"
     },
     {
       "mode": "0644",
@@ -1082,7 +1082,7 @@
     {
       "mode": "0644",
       "path": "skills/release/release-writing.md",
-      "sha256": "42ef614b891b7ed2f5d80c414bb24e49d64834ced599327390fd6788004d7dd1"
+      "sha256": "64b46562a5e8bf158b9013a075081e852fc90738b6fe147eb01149045b23776d"
     },
     {
       "mode": "0644",
@@ -1647,7 +1647,7 @@
     {
       "mode": "0644",
       "path": "tests/packaging/release/test_release_summary_contract.py",
-      "sha256": "217f17664739c4cc2706a457fc084a6d92888709cc8b0ef155cc7b591665271c"
+      "sha256": "7c636f11ebc2122e08d736655d8360eba82c1195f096e1229129298dcfb0160d"
     },
     {
       "mode": "0644",
@@ -1682,7 +1682,7 @@
     {
       "mode": "0644",
       "path": "tests/remediate/contract/test_code_remediate_commit_contract.py",
-      "sha256": "bbe3b14b4c2688eb2703cd70fca01358fb45814cad48365b414c0d793e2de43e"
+      "sha256": "da7f206ca003e4a1ea39164c12f841d5ca4d7bb872b3d177ef0a1787ef9145ec"
     },
     {
       "mode": "0644",
@@ -2372,12 +2372,12 @@
     {
       "mode": "0644",
       "path": "tests/shipped/test_test_target_safety.py",
-      "sha256": "8306a9bf84b8f73bdbb444c906afb601e6195d7a6796599ff81b704e7b7812cd"
+      "sha256": "507b14c027dee026da48f1cedfb83ef807c4a037f3dc6f319742fb41dc157714"
     },
     {
       "mode": "0644",
       "path": "tests/shipped/test_test_targets.py",
-      "sha256": "c9d27f27ae5a0920af8d1c360a3bda9444da489ba3312ee2defa7c5d690303f6"
+      "sha256": "04c054e0d0e0243390d3dc4c8f9d83eb7cdbefa6106150e5334a6be5eb208e01"
     },
     {
       "mode": "0644",
@@ -2631,5 +2631,5 @@
       "path": "skills/sync/SKILL.md"
     }
   ],
-  "version": "0.56.0"
+  "version": "0.56.1"
 }

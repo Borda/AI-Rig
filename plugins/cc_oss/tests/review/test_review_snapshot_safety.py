@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -21,6 +23,23 @@ _BASH = shutil.which("bash")
 _ZSH = shutil.which("zsh")
 _skip_no_bash = pytest.mark.skipif(_BASH is None, reason="Review recipes require Bash")
 _SHA = "a" * 40
+_CONTRACT_PATH = Path(".temp/state/skill-contract.md")
+_WRITER = _PLUGIN / "bin/write_skill_contract.py"
+_CANONICAL_WRITER = _PLUGIN.parent / "cc_foundry/bin/write_skill_contract.py"
+if _CANONICAL_WRITER.is_file():
+    _WRITER = _CANONICAL_WRITER
+_DELIVERY_MARKER = "# delivery checkpoint before worktree exit or on resume"
+
+
+def _can_link_directory() -> bool:
+    """Detect whether this host permits creating directory symlinks."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        try:
+            (root / "link").symlink_to(root, target_is_directory=True)
+        except OSError:
+            return False
+        return True
 
 
 def _block(relative: str, marker: str) -> str:
@@ -38,6 +57,11 @@ def _block(relative: str, marker: str) -> str:
     return next(block for block in blocks if marker in block)
 
 
+def _checkpoint(relative: str, marker: str) -> str:
+    """Use the canonical shared writer while testing the plugin's shipped checkpoint fences."""
+    return _block(relative, marker).replace('"$PLUGIN_ROOT/bin/write_skill_contract.py"', f'"{_WRITER.as_posix()}"')
+
+
 def _run(tmp_path: Path, script: str, shell: str | None = _BASH, **values: str) -> subprocess.CompletedProcess[str]:
     """Execute a shipped recipe with isolated sentinel storage and external command doubles.
 
@@ -51,7 +75,17 @@ def _run(tmp_path: Path, script: str, shell: str | None = _BASH, **values: str) 
             [shell, bash_path(file)],
             cwd=tmp_path,
             env=os.environ
-            | {"TMPDIR": bash_path(tmp_path), "CLAUDE_CODE_SESSION_ID": "safety", "CSID": "safety", **values},
+            | {
+                "HOME": bash_path(tmp_path),
+                "USERPROFILE": str(tmp_path),
+                "XDG_CONFIG_HOME": bash_path(tmp_path / "xdg"),
+                "CODEX_HOME": bash_path(tmp_path / ".codex"),
+                "CLAUDE_CONFIG_DIR": bash_path(tmp_path / ".claude"),
+                "TMPDIR": bash_path(tmp_path),
+                "CLAUDE_CODE_SESSION_ID": "safety",
+                "CSID": "safety",
+                **values,
+            },
             capture_output=True,
             encoding="utf-8",
             check=False,
@@ -806,9 +840,17 @@ def test_reply_spawn_recovers_report_path_from_flags(tmp_path: Path) -> None:
 @_skip_no_bash
 def test_run_directory_creation_failure_does_not_publish_sentinel(snapshot: Path, tmp_path: Path) -> None:
     """An unwritable run location blocks before exposing a nonexistent handoff directory."""
-    result = _run(tmp_path, "mkdir() { return 1; }\npython() { return 1; }\n" + _block("SKILL.md", "next_run_dir.py"))
+    original = tmp_path / "invoking"
+    original.mkdir()
+    (tmp_path / "oss-review-flags-safety").write_text("WT_ENABLED=true\n", encoding="utf-8", newline="\n")
+    (tmp_path / "oss-review-orig-root-safety").write_text(bash_path(original) + "\n", encoding="utf-8", newline="\n")
+    deny_original = 'mkdir() { case "$2" in */invoking/.temp/review) return 1 ;; esac; command mkdir "$@"; }\n'
+    result = _run(tmp_path, deny_original + _block("modes/agent-launch.md", "next_run_dir.py"))
     assert result.returncode == 1
+    assert "run directory allocation failed:" in result.stdout
+    assert "/invoking/.temp/review/" in result.stdout
     assert not (tmp_path / "oss-review-run-dir-safety").exists()
+    assert not (tmp_path / ".temp").exists()
 
 
 @_skip_no_bash
@@ -869,7 +911,12 @@ def test_worktree_is_detached_at_snapshot_head(snapshot: Path, tmp_path: Path) -
     stub = """
 git() {
   printf '%s\\n' "$*" >> "$TMPDIR/git-calls"
-  case "$*" in 'rev-parse --show-toplevel') printf '%s\\n' "$PROJECT_ROOT" ;; 'worktree add --detach '*) return 0 ;; *) return 92 ;; esac
+  case "$*" in
+    'rev-parse --show-toplevel') printf '%s\\n' "$PROJECT_ROOT" ;;
+    'rev-parse --path-format=absolute --git-'*) printf '%s\\n' "$PROJECT_ROOT/.git" ;;
+    'worktree add --detach '*) return 0 ;;
+    *) return 92 ;;
+  esac
 }
 """
     result = _run(tmp_path, stub + _block("SKILL.md", "git worktree add --detach"), PROJECT_ROOT=tmp_path.as_posix())
@@ -1029,11 +1076,16 @@ def test_flag_parse_clears_prior_snapshot(tmp_path: Path) -> None:
     sentinels = [tmp_path / f"oss-review-{name}-safety" for name in ("snap-dir", "ci-dir", "ci-gate")]
     for sentinel in sentinels:
         sentinel.write_text("old-pr\n", encoding="utf-8", newline="\n")
+    shared = (
+        'python() { case "$2" in */resolve_shared_path.py) printf "%s\\n" "$SHARED_DIR";; '
+        '*) command python "$@";; esac; }\n'
+    )
     result = _run(
         tmp_path,
-        _block("SKILL.md", "DIRECT_PATH_MODE=false\nif [["),
+        shared + _block("SKILL.md", "DIRECT_PATH_MODE=false\nif [["),
         ARGUMENTS=f"{bash_path(report)} --reply",
         CLAUDE_PLUGIN_ROOT=bash_path(_REVIEW.parents[1]),
+        SHARED_DIR=bash_path(_PLUGIN / "skills/_shared"),
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert [sentinel.name for sentinel in sentinels if sentinel.exists()] == []
@@ -1167,9 +1219,27 @@ def test_real_worktree_is_clean_detached_and_discoverable(
 
 
 @_skip_no_bash
-def test_snapshot_from_a_linked_checkout_lands_under_the_primary_checkout(
-    local_pr: tuple[Path, Path, str, str], tmp_path: Path
-) -> None:
+@pytest.mark.integration
+@pytest.mark.skipif(not _can_link_directory(), reason="host cannot create directory symlinks")
+def test_snapshot_creation_uses_shared_placement_alias(local_pr: tuple[Path, Path, str, str], tmp_path: Path) -> None:
+    """The shipped scope recipe places and marks a snapshot through an in-repository alias."""
+    checkout, _, _, head = local_pr
+    placement = checkout / "trees"
+    placement.mkdir()
+    (checkout / ".worktrees").symlink_to(placement, target_is_directory=True)
+
+    result = _snapshot_from(checkout, tmp_path)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    worktree = native_path((tmp_path / "oss-review-wt-safety").read_text(encoding="utf-8").strip())
+    assert worktree.resolve().parent == placement.resolve()
+    assert _git(worktree, "rev-parse", "HEAD") == head
+    admin = native_path(_git(worktree, "rev-parse", "--absolute-git-dir"))
+    assert (admin / "ai-rig-managed").is_file()
+
+
+@_skip_no_bash
+def test_linked_checkout_snapshot_uses_primary_checkout(local_pr: tuple[Path, Path, str, str], tmp_path: Path) -> None:
     """A review launched inside a linked checkout snapshots under the primary checkout's ``.worktrees``.
 
     A snapshot nested in the linked checkout would sit outside both sweep roots and inside a tree that can itself be
@@ -1178,23 +1248,310 @@ def test_snapshot_from_a_linked_checkout_lands_under_the_primary_checkout(
     checkout, _, base, head = local_pr
     linked = tmp_path / "linked"
     _git(checkout, "worktree", "add", "-q", "--detach", str(linked), base)
-    (tmp_path / "oss-review-flags-safety").write_text(
-        "DIRECT_PATH_MODE=false\nWT_ENABLED=true\n", encoding="utf-8", newline="\n"
-    )
 
-    result = _run(
-        tmp_path,
-        'cd "$CHECKOUT" || exit 1\n' + _block("SKILL.md", "git worktree add --detach"),
-        CHECKOUT=bash_path(linked),
-    )
+    result = _snapshot_from(linked, tmp_path)
 
     assert result.returncode == 0, result.stdout + result.stderr
     worktree = native_path((tmp_path / "oss-review-wt-safety").read_text().strip())
     assert worktree.parent.resolve() == (checkout / ".worktrees").resolve()
     assert not (linked / ".worktrees").exists()
     assert native_path((tmp_path / "oss-review-orig-root-safety").read_text().strip()).resolve() == linked.resolve()
-    assert "⚠" not in result.stdout, "ignored tree under the primary checkout, ownership marker written"
+    assert (native_path(_git(worktree, "rev-parse", "--absolute-git-dir")) / "ai-rig-managed").is_file()
     assert _git(worktree, "rev-parse", "HEAD") == head
+
+
+def test_review_exit_instructions_preserve_snapshot_files() -> None:
+    """The shared review exit instructions leave the snapshot and its compaction checkpoint in place."""
+    lines = (_PLUGIN / "skills/_shared/worktree-isolation.md").read_text(encoding="utf-8").splitlines()
+    start = next(index for index, line in enumerate(lines) if line.startswith("## §review"))
+    end = next(index for index, line in enumerate(lines[start + 1 :], start + 1) if line.startswith("## "))
+    section = lines[start + 1 : end]
+    deletion = re.compile(r"\b(?:remove|delete|unlink|clear|rm)\b[^.;\n]*\b(?:snapshot|contract|checkpoint)\b", re.I)
+
+    destructive = [
+        line for line in section if deletion.search(line) or "--clear-owned" in line or 'action="remove"' in line
+    ]
+    assert destructive == []
+    assert any('ExitWorktree(action="keep")' in line for line in section)
+    preservation = "Leave every file in the snapshot in place, including the compaction contract"
+    assert any(preservation in line for line in section)
+
+
+def test_legacy_snapshot_exit_leaves_checkpoint_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The former cleanup command cannot unlink either snapshot checkpoint artifact."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    _git(checkout, "init")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "safety")
+    writer = [sys.executable, "-I", str(_WRITER)]
+    subprocess.run([*writer, "oss:review", "reply", "run", "preserve", "next"], cwd=checkout, check=True, timeout=30)
+    contract = checkout / _CONTRACT_PATH
+    owner = contract.with_suffix(".owner")
+    contents = (contract.read_bytes(), owner.read_bytes())
+
+    subprocess.run([*writer, "--clear-owned", "oss:review", "run"], cwd=checkout, check=True, timeout=30)
+
+    assert (contract.read_bytes(), owner.read_bytes()) == contents
+
+
+@pytest.mark.skipif(not _can_link_directory(), reason="host cannot create directory symlinks")
+def test_snapshot_checkpoint_refuses_redirect_within_snapshot(tmp_path: Path) -> None:
+    """A snapshot checkpoint never enters a different directory through a checkout-owned link."""
+    checkout = tmp_path / ".worktrees/oss-review-7-example"
+    reports = checkout / ".reports"
+    reports.mkdir(parents=True)
+    (checkout / ".temp").symlink_to(reports, target_is_directory=True)
+
+    result = subprocess.run(
+        [sys.executable, "-I", str(_WRITER), "oss:review", "reply", "run", "preserve", "next"],
+        cwd=checkout,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert result.returncode == 1, result.stderr
+    assert b"unsafe parent .temp" in result.stderr
+    assert not list(reports.iterdir())
+
+
+@_skip_no_bash
+@pytest.mark.parametrize("newline", [pytest.param(b"\n", id="lf"), pytest.param(b"\r\n", id="crlf")])
+def test_exit_checkpoint_requires_resolve_contract_as_well_as_liveness(tmp_path: Path, newline: bytes) -> None:
+    """A resolve liveness entry by itself leaves review responsible for the delivery checkpoint."""
+    worktree = tmp_path / ".worktrees/oss-review-x"
+    worktree.mkdir(parents=True)
+    (tmp_path / "oss-review-wt-safety").write_bytes(bash_path(worktree).encode() + newline)
+    (tmp_path / "oss-review-pr-tag-safety").write_bytes(b"7" + newline)
+    (tmp_path / "oss-resolve-active-safety").write_bytes(b"7" + newline)
+    (tmp_path / "oss-review-run-dir-safety").write_bytes(b"review-run" + newline)
+    checkpoint = _checkpoint("modes/post-agent.md", _DELIVERY_MARKER)
+
+    deferred = _run(tmp_path, 'cd "$WORKTREE" || exit 1\n' + checkpoint, WORKTREE=bash_path(worktree))
+    assert deferred.returncode == 3, deferred.stdout + deferred.stderr
+    assert not (worktree / _CONTRACT_PATH).exists()
+    assert not (tmp_path / _CONTRACT_PATH).exists()
+
+    result = _run(tmp_path, checkpoint)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    contract = (tmp_path / _CONTRACT_PATH).read_text(encoding="utf-8")
+    assert "- skill: oss:review · phase: delivery (after worktree exit)" in contract
+    assert "- run-dir: review-run" in contract
+    gate = _run(tmp_path, _block("modes/post-agent.md", "Step 7a gate skipped"))
+    assert gate.returncode == 0, gate.stderr
+    assert "Step 7a gate skipped" in gate.stdout
+
+
+@_skip_no_bash
+def test_followup_refresh_keeps_checkpoint_readable_with_crlf_sentinels(tmp_path: Path) -> None:
+    """The follow-up refresh accepts CRLF inputs without invalidating the delivery checkpoint."""
+    (tmp_path / "oss-review-pr-tag-safety").write_bytes(b"7\r\n")
+    (tmp_path / "oss-review-run-dir-safety").write_bytes(b"review-run\r\n")
+    report_dir = tmp_path / "review report"
+    (tmp_path / "oss-review-report-dir-safety").write_bytes(bash_path(report_dir).encode() + b"\r\n")
+    delivered = _run(tmp_path, _checkpoint("modes/post-agent.md", _DELIVERY_MARKER))
+    assert delivered.returncode == 0, delivered.stdout + delivered.stderr
+
+    refreshed = _run(tmp_path, _checkpoint("modes/post-agent.md", "# compaction boundary 3"))
+
+    assert refreshed.returncode == 0, refreshed.stdout + refreshed.stderr
+    verified = _run(tmp_path, 'python -I "$WRITER" --has-owned "oss:review" review-run', WRITER=bash_path(_WRITER))
+    assert verified.returncode == 0, verified.stderr
+    lines = (tmp_path / _CONTRACT_PATH).read_text(encoding="utf-8").splitlines()
+    preserve = next(line for line in lines if line.startswith("- preserve: final-report="))
+    report_path, pr = preserve.removeprefix("- preserve: final-report=").rsplit(", pr=", 1)
+    assert native_path(report_path) == report_dir / "review-report.md"
+    assert pr == "7"
+
+
+@_skip_no_bash
+def test_exit_checkpoint_preserves_active_resolve_contract(tmp_path: Path) -> None:
+    """The no-reply path skips follow-up and preserves the same PR's active resolve contract."""
+    for stem, value in (
+        ("oss-review-pr-tag", "7"),
+        ("oss-resolve-active", "7"),
+        ("resolve-impl-dir", "run"),
+        ("oss-review-flags", "REPLY_MODE=false"),
+    ):
+        (tmp_path / f"{stem}-safety").write_text(value + "\n", encoding="utf-8", newline="\n")
+    result = _run(
+        tmp_path,
+        'python -I "$WRITER" "oss:resolve" applying run preserve next',
+        WRITER=bash_path(_WRITER),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    contract = tmp_path / _CONTRACT_PATH
+    owner = contract.with_suffix(".owner")
+    contents = (contract.read_bytes(), owner.read_bytes())
+    checkpoint = _checkpoint("modes/post-agent.md", _DELIVERY_MARKER)
+
+    result = _run(tmp_path, checkpoint)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (contract.read_bytes(), owner.read_bytes()) == contents
+
+
+@_skip_no_bash
+def test_review_delivery_preserves_foreign_session_checkpoint(tmp_path: Path) -> None:
+    """Delivery, follow-up refresh and completion leave a different session's valid checkpoint intact."""
+    (tmp_path / "oss-review-pr-tag-safety").write_bytes(b"7\n")
+    (tmp_path / "oss-review-run-dir-safety").write_bytes(b"review-run\n")
+    written = _run(
+        tmp_path,
+        'python -I "$WRITER" "oss:resolve" applying run preserve next',
+        WRITER=bash_path(_WRITER),
+        CLAUDE_CODE_SESSION_ID="incumbent",
+    )
+    assert written.returncode == 0, written.stdout + written.stderr
+    contract = tmp_path / _CONTRACT_PATH
+    owner = contract.with_suffix(".owner")
+    contents = (contract.read_bytes(), owner.read_bytes())
+
+    delivered = _run(tmp_path, _checkpoint("modes/post-agent.md", _DELIVERY_MARKER))
+    assert delivered.returncode == 0, delivered.stdout + delivered.stderr
+    assert (contract.read_bytes(), owner.read_bytes()) == contents
+
+    refreshed = _run(tmp_path, _checkpoint("modes/post-agent.md", "# compaction boundary 3"))
+    assert refreshed.returncode == 0, refreshed.stdout + refreshed.stderr
+    assert (contract.read_bytes(), owner.read_bytes()) == contents
+
+    completed = _run(tmp_path, _checkpoint("modes/post-agent.md", "never clear a contract it owns"))
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert (contract.read_bytes(), owner.read_bytes()) == contents
+
+
+@_skip_no_bash
+@pytest.mark.integration
+def test_detached_exit_keeps_checkpoint_readable_in_both_checkouts(
+    local_pr: tuple[Path, Path, str, str], tmp_path: Path
+) -> None:
+    """Stage delivery in the invoking subdirectory before exit and retain the original snapshot checkpoint."""
+    checkout, _, base, head = local_pr
+    invoking = tmp_path / "invoking checkout"
+    _git(checkout, "worktree", "add", "-q", "--detach", str(invoking), base)
+    subdirectory = invoking / "subdirectory"
+    subdirectory.mkdir()
+    (tmp_path / "review-skill-dir-safety").write_text(bash_path(_REVIEW) + "\n", encoding="utf-8", newline="\n")
+
+    created = _snapshot_from(subdirectory, tmp_path)
+    assert created.returncode == 0, created.stdout + created.stderr
+    worktree_path = (tmp_path / "oss-review-wt-safety").read_text(encoding="utf-8").strip()
+    worktree = native_path(worktree_path)
+    assert worktree.parent.resolve() == (checkout / ".worktrees").resolve()
+    assert _git(worktree, "rev-parse", "HEAD") == head
+
+    allocation = 'cd "$WORKTREE" || exit 1\ndate() { printf "2026-01-02T03-04-05Z\\n"; }\n' + _block(
+        "modes/agent-launch.md", "next_run_dir.py"
+    )
+    launched = _run(tmp_path, allocation, WORKTREE=worktree_path)
+    assert launched.returncode == 0, launched.stdout + launched.stderr
+    handoff = _run(
+        tmp_path,
+        'IFS= read -r RUN_DIR < "$TMPDIR/oss-review-run-dir-safety" || exit 1\n'
+        'printf "finding\\n" > "$RUN_DIR/agent.md"',
+    )
+    assert handoff.returncode == 0, handoff.stderr
+
+    assert _git(worktree, "status", "--porcelain", "--untracked-files=normal", "--ignored=matching") == ""
+    run_dir = native_path((tmp_path / "oss-review-run-dir-safety").read_text(encoding="utf-8").strip())
+    assert run_dir.is_absolute()
+    assert run_dir.parent.resolve() == (invoking / ".temp/review").resolve()
+    assert (run_dir / "agent.md").read_text(encoding="utf-8") == "finding\n"
+    report_dir = native_path((run_dir / "report-dir.txt").read_text(encoding="utf-8").strip())
+    assert report_dir.parent.resolve() == (invoking / ".reports/review/pr-7").resolve()
+
+    # The checkpoints run in the snapshot; after exit the follow-up starts from the original subdirectory.
+    (report_dir / "findings.jsonl").write_text('{"codex_eligible":false}\n', encoding="utf-8", newline="\n")
+    checkpoints = (
+        'set -e\ncd "$WORKTREE"\n'
+        + _checkpoint("modes/agent-launch.md", "# boundary1:")
+        + '\n[ "$PWD" = "$WORKTREE" ]\n'
+        + _checkpoint("modes/post-agent.md", "# boundary2:")
+    )
+    checkpointed = _run(tmp_path, checkpoints, WORKTREE=bash_path(worktree))
+    assert checkpointed.returncode == 0, checkpointed.stdout + checkpointed.stderr
+    contract = worktree / ".temp/state/skill-contract.md"
+    contract_lines = contract.read_text(encoding="utf-8").splitlines()
+    assert any(
+        native_path(line.removeprefix("- run-dir: ")).resolve() == run_dir.resolve()
+        for line in contract_lines
+        if line.startswith("- run-dir: ")
+    )
+    owner = contract.with_suffix(".owner")
+    contents = (contract.read_bytes(), owner.read_bytes())
+    delivery = _checkpoint("modes/post-agent.md", _DELIVERY_MARKER)
+    snapshot_subdir = worktree / "navigated"
+    snapshot_subdir.mkdir()
+    prepared = _run(tmp_path, 'cd "$WORKTREE" || exit 1\n' + delivery, WORKTREE=bash_path(snapshot_subdir))
+    assert prepared.returncode == 0, prepared.stdout + prepared.stderr
+    assert (contract.read_bytes(), owner.read_bytes()) == contents
+    session = invoking / "subdirectory" / _CONTRACT_PATH
+    text = session.read_text(encoding="utf-8")
+    assert "- skill: oss:review" in text
+    preserve = next(line for line in text.splitlines() if line.startswith("- preserve: final-report="))
+    report_path = preserve.removeprefix("- preserve: final-report=").rsplit(", pr=", 1)[0]
+    assert native_path(report_path) == report_dir / "review-report.md"
+    assert "Step 8" in text
+    assert "Step 7a" in text
+    (tmp_path / "oss-review-invoking-cwd-safety").write_bytes((bash_path(snapshot_subdir) + "\n").encode())
+    refused = _run(tmp_path, 'cd "$WORKTREE" || exit 1\n' + delivery, WORKTREE=bash_path(worktree))
+    assert refused.returncode == 3, refused.stdout + refused.stderr
+    assert "Delivery checkpoint deferred" in refused.stdout
+    assert not (snapshot_subdir / _CONTRACT_PATH).exists()
+    assert (contract.read_bytes(), owner.read_bytes()) == contents
+    reply_cleanup = _checkpoint("modes/post-agent.md", "never clear a contract it owns")
+    replied = _run(tmp_path, 'cd "$ORIGINAL_CWD" || exit 1\n' + reply_cleanup, ORIGINAL_CWD=bash_path(subdirectory))
+    assert replied.returncode == 0, replied.stdout + replied.stderr
+    assert not session.exists()
+
+    (tmp_path / "oss-review-wt-safety").unlink()
+    (tmp_path / "oss-review-orig-root-safety").unlink()
+    (tmp_path / "oss-review-flags-safety").write_text("WT_ENABLED=false\n", encoding="utf-8", newline="\n")
+    restore = _block("modes/post-agent.md", "original report-dir record unavailable")
+    followup = _block("modes/post-agent.md", "# compaction boundary 3")
+    freeze_reply = _block("modes/reply.md", "REPLY_OUT=")
+    cleanup = _block("modes/post-agent.md", "never clear a contract it owns")
+    followup_script = "\n".join(("set -e", 'cd "$ORIGINAL_CWD"', restore, followup, freeze_reply, cleanup))
+    closed = _run(tmp_path, followup_script, ORIGINAL_CWD=bash_path(subdirectory))
+    assert closed.returncode == 0, closed.stdout + closed.stderr
+    assert not session.exists()
+    restored_flags = (tmp_path / "oss-review-flags-safety").read_text(encoding="utf-8").splitlines()
+    assert [flag for flag in restored_flags if flag.startswith("WT_ENABLED=")][-1:] == ["WT_ENABLED=true"]
+    reply_path = native_path((tmp_path / "oss-review-reply-out-safety").read_text(encoding="utf-8").strip())
+    assert reply_path.parent.parent.resolve() == (invoking / ".temp").resolve()
+
+    relaunched = _run(tmp_path, allocation, WORKTREE=worktree_path)
+    assert relaunched.returncode == 0, relaunched.stdout + relaunched.stderr
+    second_run = native_path((tmp_path / "oss-review-run-dir-safety").read_text(encoding="utf-8").strip())
+    assert second_run.parent.resolve() == run_dir.parent.resolve()
+    assert second_run.resolve() != run_dir.resolve()
+
+
+@_skip_no_bash
+def test_linked_checkout_snapshot_without_verifiable_primary_blocks(
+    local_pr: tuple[Path, Path, str, str], tmp_path: Path
+) -> None:
+    """With a separate git directory Git names no primary checkout, so no snapshot is created anywhere."""
+    checkout, _, base, _ = local_pr
+    _git(checkout, "init", "--separate-git-dir", str(tmp_path / "metadata"))
+    linked = tmp_path / "linked"
+    _git(checkout, "worktree", "add", "-q", "--detach", str(linked), base)
+
+    result = _snapshot_from(linked, tmp_path)
+
+    assert result.returncode != 0
+    assert "! BLOCKED — primary checkout unavailable" in result.stdout
+    assert list(tmp_path.rglob(".worktrees")) == []
+
+
+def _snapshot_from(directory: Path, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    """Run the shipped snapshot block from ``directory`` with the ``--worktree`` gate open."""
+    (tmp_path / "oss-review-flags-safety").write_text(
+        "DIRECT_PATH_MODE=false\nWT_ENABLED=true\n", encoding="utf-8", newline="\n"
+    )
+    script = 'cd "$CHECKOUT" || exit 1\n' + _block("SKILL.md", "git worktree add --detach")
+    return _run(tmp_path, script, CHECKOUT=bash_path(directory))
 
 
 @_skip_no_bash

@@ -98,6 +98,31 @@ def test_contained_changed_test_keeps_its_symlink_name(tmp_path):
     assert report["sources"] == {"test_alias.py": "changed-test"}
 
 
+@pytest.mark.skipif(not FILE_SYMLINKS_AVAILABLE, reason="File symlinks are unavailable on this host")
+@pytest.mark.parametrize("name", ["notes.txt", "test_other.py", "conftest.py"])
+def test_discovery_ignores_symlink_loops(tmp_path, name):
+    """Keep discovering valid tests when a directory entry links to itself."""
+    (tmp_path / name).symlink_to(name)
+    (tmp_path / "test_value.py").write_text("def test_value():\n    assert True\n", encoding="utf-8")
+
+    report = HELPER.choose(tmp_path, ["value.py"], "HEAD", False, None)
+
+    assert report["targets"] == ["test_value.py"]
+    assert report["sources"] == {"test_value.py": "heuristic"}
+
+
+@pytest.mark.skipif(not FILE_SYMLINKS_AVAILABLE, reason="File symlinks are unavailable on this host")
+def test_changed_symlink_loop_does_not_abort_selection(tmp_path):
+    """Select tests for an ordinary source change even when another changed file links to itself."""
+    (tmp_path / "notes.txt").symlink_to("notes.txt")
+    (tmp_path / "test_value.py").write_text("def test_value():\n    assert True\n", encoding="utf-8")
+
+    report = HELPER.choose(tmp_path, ["value.py", "notes.txt"], "HEAD", False, None)
+
+    assert report["targets"] == ["test_value.py"]
+    assert report["sources"] == {"test_value.py": "heuristic"}
+
+
 def test_codemap_cannot_select_an_external_test(tmp_path, monkeypatch):
     """Reject an external test returned by the provider before opening it as a sandbox fixture."""
     monkeypatch.setattr(HELPER, "codemap_targets", lambda *args: (["../test_outside.py"], "available"))

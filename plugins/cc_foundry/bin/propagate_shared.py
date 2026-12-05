@@ -77,6 +77,16 @@ MANIFEST: list[dict[str, object]] = [
         ],
     },
     {
+        # Both plugins ship the shared review workflow, which resolves its checkout's compaction state locally.
+        "canonical": "plugins/cc_foundry/bin/project_state_dir.py",
+        "copies": ["plugins/cc_develop/bin/project_state_dir.py"],
+    },
+    {
+        # The review loop saves its checkpoint through the loading plugin's own copy of the store helper.
+        "canonical": "plugins/cc_foundry/bin/session_store.py",
+        "copies": ["plugins/cc_develop/bin/session_store.py"],
+    },
+    {
         # Every plugin's /setup merges its shipped permissions-{allow,deny}.json into ~/.claude/settings.json;
         # the jq filter each inlined drifted per plugin, and a plugin may be installed alone.
         "canonical": "plugins/cc_foundry/bin/merge_settings_permissions.py",

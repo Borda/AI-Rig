@@ -20,6 +20,7 @@ Model recall is never evidence. "Obvious" and "well-known" are not evidence.
 ## Run evidence
 
 - `rig_evidence` binds inputs, outputs, gates, and the scope digest.
+- Release gate receipts bind the pinned candidate SHA and the scope digest. A changed or unavailable HEAD checkpoint blocks the gate, including moves recorded by Git before HEAD returns to the pin.
 - The plan artifact bound to a run carries the scope verdict table and its `revision`; the owned paths and the `in-scope` rows reconcile both ways.
 - If a run's changed paths leave that table's `in-scope` rows, stop and report without finalizing; refresh only after the user approves a plan revision.
 - Finalization fails on source drift and on the owning skill's required evidence; see each skill's Finalize step.

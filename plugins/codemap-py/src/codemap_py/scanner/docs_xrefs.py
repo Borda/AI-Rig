@@ -7,7 +7,7 @@ import os
 import re
 from pathlib import Path
 
-from .exclusions import SKIP_DIRS
+from .exclusions import SKIP_DIRS, _is_linked_checkout
 
 #: Glob patterns, relative to the scan root, for config files scanned for dotted references to code.
 _CONFIG_SCAN_PATTERNS = ("pyproject.toml", "setup.cfg", "setup.py", "*.yml", "*.yaml")
@@ -376,7 +376,9 @@ def _iter_doc_files(root: Path) -> tuple[list[Path], list[Path]]:
 
     ``.rst`` files anywhere under the tree are returned. Markdown files are
     restricted to ``docs/`` subtrees to avoid pulling in README.md, CHANGELOG.md,
-    and other non-API documentation that drives mkdocstrings autorefs.
+    and other non-API documentation that drives mkdocstrings autorefs. An explicitly
+    indexed checkout root is usable, including a linked checkout. Nested registered
+    checkouts and scopes starting below a different checkout are excluded.
 
     Args:
         root: project root to walk.
@@ -384,10 +386,15 @@ def _iter_doc_files(root: Path) -> tuple[list[Path], list[Path]]:
     Returns:
         Tuple of ``(rst_files, md_files)`` lists.
     """
+    cwd = Path.cwd()
+    if any(not cwd.is_relative_to(parent) and _is_linked_checkout(parent) for parent in root.resolve().parents):
+        return [], []
     rst_files: list[Path] = []
     md_files: list[Path] = []
+    # The indexer's worktree container names can also hold project documentation.
+    skip_dirs = SKIP_DIRS - {".claude", ".codex"}
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, onerror=_raise_walk_error):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        dirnames[:] = [d for d in dirnames if d not in skip_dirs and not _is_linked_checkout(Path(dirpath, d))]
         rel_dir = Path(dirpath).relative_to(root).as_posix() if Path(dirpath) != root else ""
         in_docs = rel_dir == "docs" or rel_dir.startswith("docs/")
         for fn in filenames:

@@ -132,6 +132,57 @@ describe("gate history", () => {
     expect(runAt(runPath).gates).toEqual([])
   })
 
+  it.each(["start", "gate approval"])("rejects a different clean release commit during %s", async (phase) => {
+    const project = Project.withCommit({ ".gitignore": ".opencode-rig/\n", "src/a.ts": "baseline\n" })
+    const first = project.git("rev-parse", "HEAD")
+    project.write("src/a.ts", "candidate\n")
+    const candidate = project.commit("candidate")
+    const harness = await createHarness(project, {
+      gates: [`node -e "require('node:fs').writeFileSync('.opencode-rig/executed', 'yes')"`],
+    })
+    const request = { action: "start", skill: "rig-release", release_head: candidate }
+    if (phase === "start") {
+      project.git("checkout", "--detach", first)
+      await expect(harness.call("rig_evidence", request)).rejects.toThrow(/pinned release HEAD/)
+      return
+    }
+    const { metadata } = await harness.call("rig_evidence", request)
+    harness.ctx.permission.assert = async () => {
+      project.git("checkout", "--detach", first)
+      expect(collectScope(project.root).digest).toBe(metadata.scope_digest)
+    }
+    await expect(harness.call("rig_gate", { action: "run" })).rejects.toThrow(/pinned release HEAD/)
+    expect(project.exists(".opencode-rig/executed")).toBe(false)
+    await expect(harness.call("rig_evidence", { action: "record", decision: "candidate" })).rejects.toThrow(
+      /pinned release HEAD/,
+    )
+    await expect(harness.call("rig_evidence", { action: "finalize" })).rejects.toThrow(/pinned release HEAD/)
+    project.git("checkout", "--detach", candidate)
+    const run = JSON.parse((await harness.call("rig_evidence", { action: "inspect" })).content)
+    expect(run.gates).toEqual([])
+    expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+  })
+
+  it("rejects a release gate that restores the pin after reading a different commit", async () => {
+    const project = Project.withCommit({ ".gitignore": ".opencode-rig/\n", "src/a.ts": "baseline\n" })
+    const first = project.git("rev-parse", "HEAD")
+    project.write("src/a.ts", "candidate\n")
+    const candidate = project.commit("candidate")
+    project.write(
+      ".opencode-rig/switch.cjs",
+      `const { execFileSync } = require('node:child_process')\n` +
+        `execFileSync('git', ['checkout', '--detach', '${first}'])\n` +
+        `const bytes = require('node:fs').readFileSync('src/a.ts', 'utf8')\n` +
+        `execFileSync('git', ['checkout', '--detach', '${candidate}'])\n` +
+        `process.exitCode = bytes === 'baseline\\n' ? 0 : 1\n`,
+    )
+    const harness = await createHarness(project, { gates: ["node .opencode-rig/switch.cjs"] })
+    await harness.call("rig_evidence", { action: "start", skill: "rig-release", release_head: candidate })
+    await expect(harness.call("rig_gate", { action: "run" })).rejects.toThrow(/pinned release HEAD changed/)
+    expect(project.git("rev-parse", "HEAD")).toBe(candidate)
+    expect(JSON.parse((await harness.call("rig_evidence", { action: "inspect" })).content).gates).toEqual([])
+  })
+
   it("leaves a source-rewriting gate receipt unbound to any source digest", async () => {
     const { project, harness, runPath } = await started("rig-implement", [
       `node -e "require('fs').writeFileSync('src/a.ts', 'changed by gate')"`,

@@ -1,4 +1,4 @@
-<!-- file: worktree-isolation.md — consumers: plugins/cc_oss/skills/resolve/SKILL.md -->
+<!-- file: worktree-isolation.md — consumers: resolve/SKILL.md, review/modes/scope-context.md -->
 
 # Worktree isolation (`--worktree`) — /oss:resolve
 
@@ -15,7 +15,7 @@ Run right after flag parsing, before any checkout / agent spawn / report dir cre
 ```bash
 # timeout: 5000
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r WT_ENABLED < "${TMPDIR:-/tmp}/oss-<skill>-worktree-${CSID}" 2>/dev/null; [ "$WT_ENABLED" = "true" ] || WT_ENABLED=false
+IFS= read -r WT_ENABLED 2>/dev/null < "${TMPDIR:-/tmp}/oss-resolve-worktree-${CSID}"; [ "$WT_ENABLED" = "true" ] || WT_ENABLED=false
 ```
 
 `WT_ENABLED` != `true` → skip this file.
@@ -25,67 +25,100 @@ IFS= read -r WT_ENABLED < "${TMPDIR:-/tmp}/oss-<skill>-worktree-${CSID}" 2>/dev/
 ```bash
 # timeout: 5000
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-WT_PREFIX="oss-<skill>"
-case "$WT_PREFIX" in *'<'*'>'*) echo "! BLOCKED — unsubstituted placeholder in $WT_PREFIX"; exit 1;; esac
 _GIT_DIR=$(git rev-parse --path-format=absolute --git-dir) && _COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
 if [ "$_GIT_DIR" = "$_COMMON_DIR" ]; then
     echo "primary checkout — create the worktree"
 else
-    printf '%s\n' false > "${TMPDIR:-/tmp}/${WT_PREFIX}-worktree-${CSID}" || exit 1   # later steps read gate: no worktree entered
+    printf '%s\n' false > "${TMPDIR:-/tmp}/oss-resolve-worktree-${CSID}" || exit 1   # later steps read gate: no worktree entered
     echo "⚠ already in worktree — --worktree no-op"
 fi
 ```
 
-3. Create off HEAD + persist main-tree root (for §Deliverable / restore), then enter:
+3. Create off HEAD using the `resolve-pr-number-${CSID}` sentinel written by resolve intake. Persist the original root, then enter:
 
 ```bash
 # timeout: 15000
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-WT_NAME="oss-<skill>-<slug>"      # slug: PR number, or report basename
-case "$WT_NAME" in *'<'*'>'*) echo "! BLOCKED — unsubstituted placeholder in $WT_NAME"; exit 1;; esac   # before any write
-git rev-parse --show-toplevel > "${TMPDIR:-/tmp}/oss-<skill>-orig-root-${CSID}"
-_PRIMARY_ROOT=$(git rev-parse --show-toplevel) || exit 1   # kept when common dir has no checkout parent (submodule, separate git dir)
-_COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) && [ "$(git -C "${_COMMON_DIR%/*}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$_COMMON_DIR" ] && _PRIMARY_ROOT=${_COMMON_DIR%/*}
-WT_ROOT="$_PRIMARY_ROOT/.worktrees"   # primary checkout, not cwd or a linked checkout: never nests
+WT_SLUG=""
+IFS= read -r WT_SLUG 2>/dev/null < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" || :
+case "$WT_SLUG" in ''|*[!0-9]*) echo "! BLOCKED — resolve PR number sentinel missing, empty or invalid"; exit 1;; esac
+# primary checkout: this one when its git dir is the common dir; from a linked one the first listed entry, only when it
+# is a work tree on that common dir. bare repo, separate git dir, core.worktree → block, never nest or write into git data
+_GIT_DIR=$(git rev-parse --path-format=absolute --git-dir) && _COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
+if [ "$_GIT_DIR" = "$_COMMON_DIR" ]; then
+    _PRIMARY_ROOT=$(git rev-parse --show-toplevel) || exit 1
+else
+    # drain the listing so pipefail sees git's status; appended slash keeps trailing newlines of the path
+    _PRIMARY_ENTRY=$(set -o pipefail; git worktree list --porcelain -z | {
+        IFS= read -r -d '' _ENTRY && cat >/dev/null && printf '%s/' "$_ENTRY"
+    }) || { echo "! BLOCKED — cannot list Git worktrees"; exit 1; }
+    case "$_PRIMARY_ENTRY" in 'worktree '?*/) ;; *) echo "! BLOCKED — primary checkout unavailable"; exit 1;; esac
+    _PRIMARY_ROOT=${_PRIMARY_ENTRY#worktree }
+    _PRIMARY_ROOT=${_PRIMARY_ROOT%/}
+    [ "$(git -C "$_PRIMARY_ROOT" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] \
+        && [ "$(git -C "$_PRIMARY_ROOT" rev-parse --path-format=absolute --git-dir)" = "$_COMMON_DIR" ] \
+        || { echo "! BLOCKED — primary checkout unavailable (bare repository, separate git dir or core.worktree)"; exit 1; }
+fi
+WT_ROOT="$_PRIMARY_ROOT/.worktrees"
+if [ -L "$WT_ROOT" ]; then printf '⚠ following symlinked worktree placement root: %s\n' "$WT_ROOT"; fi
+WT_BASE="oss-resolve-$WT_SLUG"
+WT_NAME="$WT_BASE"
+_SUFFIX=2
+while git show-ref --verify --quiet "refs/heads/$WT_NAME" || [ -e "$WT_ROOT/$WT_NAME" ] || [ -L "$WT_ROOT/$WT_NAME" ]; do
+    WT_NAME="$WT_BASE-$_SUFFIX"
+    _SUFFIX=$((_SUFFIX + 1))
+done
+git check-ref-format "refs/heads/$WT_NAME" || { echo "! BLOCKED — invalid worktree branch: $WT_NAME"; exit 1; }
+git rev-parse --show-toplevel > "${TMPDIR:-/tmp}/oss-resolve-orig-root-${CSID}" || exit 1
 mkdir -p "$WT_ROOT" && { [ -f "$WT_ROOT/.gitignore" ] || printf '*\n' > "$WT_ROOT/.gitignore"; } || exit 1   # self-ignoring: no project .gitignore entry needed
 WT="$WT_ROOT/$WT_NAME"
 git -C "$_PRIMARY_ROOT" check-ignore -q "$WT" || echo "⚠ $WT_ROOT/.gitignore does not ignore new trees — add a '*' line, else git add -A stages them"
 git worktree add -b "$WT_NAME" "$WT" HEAD || exit $?   # branch off HEAD, not origin/default; failed add → no marker on a foreign path
-WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written — automatic sweeps will keep this tree"   # .worktrees is shared: sweeps reclaim only marked trees
-echo "$WT" > "${TMPDIR:-/tmp}/oss-<skill>-wt-${CSID}"   # final path, read by EnterWorktree below
+WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written — cleanup will keep this tree"   # .worktrees is shared: cleanup removes only marked trees
+printf '%s\n' "$WT" > "${TMPDIR:-/tmp}/oss-resolve-wt-${CSID}"   # final path, read by EnterWorktree below
 ```
 
-> `add` fails `already exists` → append a disambiguator to `<slug>` (changes branch **and** path), retry once. Never check or ask about other worktrees up front — they don't block this run. **Only if the retry still fails**, run the report (deletes nothing):
+> An existing branch or path gets a numeric suffix on both the new branch and path. If another run claims the selected name during creation, rerun the same block once. If creation still fails, run the report before deciding whether to apply cleanup.
 
 ```bash
 # timeout: 30000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+: > "${TMPDIR:-/tmp}/oss-resolve-worktree-approved-${CSID}" || exit 1
 python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --include-orphans
 ```
 
-> Exit 0 (nothing reclaimable) or exit 2 (environment error) → leftovers aren't the cause; print the `git worktree add` error, stop. Exit 1 but the `add` error names none of the listed paths or branches → leftovers aren't the cause; print the error, stop. Exit 1 and the error names a listed path or branch → Write the full list and the `add` error to `.temp/worktree-leftovers.md` first; print them once as the last reply text before invoking `AskUserQuestion`, as normal Markdown. The question text carries the leftover count, the `add` error headline and `→ .temp/worktree-leftovers.md`, at most 6 plain lines (target 600 characters, hard cap 1,500), no table, pipe layout or code fence. Both options carry a label and a one-line description, no `preview` — never offer removal of an unseen list: (a) **Stop** — keep everything, end the run · (b) **Remove them and retry** — run the block below in this turn, retry the create once. That retry fails too → print the error, stop; never loop back to the report. Removing a worktree deletes a directory tree, so never run the `--apply` form without that answer.
+> Exit 0 (nothing eligible) or exit 2 (environment error) → leftovers aren't the cause; print the `git worktree add` error, stop. Exit 1 but the `add` error names none of the listed paths or branches → leftovers aren't the cause; print the error, stop. Exit 1 and the error names a listed path or branch → Write the full list and the `add` error to `.temp/worktree-leftovers.md` first; print them once as the last reply text before invoking `AskUserQuestion`, as normal Markdown. The question text carries the leftover count, the `add` error headline and `→ .temp/worktree-leftovers.md`, at most 6 plain lines (target 600 characters, hard cap 1,500), no table, pipe layout or code fence. Both options carry a label and a one-line description, no `preview` — only offer cleanup for the displayed list: (a) **Stop** — keep everything, end the run · (b) **Apply cleanup and retry** — run the block below in this turn, retry the create once. Apply reports `retirement incomplete`, or that retry fails → print the error, stop; never loop back to the report. Registered worktrees are retired in place: locked and detached, which frees their branches while their folders stay. Eligible empty orphans are removed. For either action, never run the `--apply` form without that answer.
+
+> After **Apply cleanup and retry**, write the candidate IDs from the approved rows (the value after `--only`), one per line, to `${TMPDIR:-/tmp}/oss-resolve-worktree-approved-${CSID}`. Include only approved candidates from the displayed report.
 
 ```bash
 # timeout: 30000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --include-orphans --apply
-```
-
-> Candidates are only clean, registered-or-orphaned, ≥14-day-old `agent-*`/`oss-*` trees; under the shared `.worktrees/` only trees carrying the `ai-rig-managed` marker the create block writes, so unmarked ones, orphans included, are listed `unmarked` and kept. Both calls pass `--include-orphans`, so the approved list and the removal cover the same unregistered dirs; symlinks are never followed or removed. Work is reported and kept at any age: uncommitted or untracked files, ignored files other than rebuildable caches, nested worktrees, commits made there on no branch, remote or tag; `dev-*` and hand-made names are never candidates. Lock healing (`oss:resolve` Step 8) is unconditional and unaffected.
-
-4. `EnterWorktree(path=<final $WT from `${TMPDIR:-/tmp}/oss-<skill>-wt-${CSID}`>)` — the possibly disambiguated path, never the original slug — session CWD now the worktree.
-
-## Historical review entry — superseded
-
-The branch-based review entry below is historical and must not be executed. `/oss:review` uses its SKILL.md §Worktree isolation contract: a detached PR-head worktree, final report path and detached SHA, and `ExitWorktree(action="keep")` before follow-up.
-
-```bash
-# timeout: 5000
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r _ORIG_ROOT < "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" 2>/dev/null || _ORIG_ROOT="$(pwd)"
+_APPROVED="${TMPDIR:-/tmp}/oss-resolve-worktree-approved-${CSID}"
+[ -s "$_APPROVED" ] || exit 0
+_ONLY=()
+while IFS= read -r _NAME || [ -n "$_NAME" ]; do
+    [ -n "$_NAME" ] || continue
+    _ONLY+=("--only=$_NAME")
+done < "$_APPROVED" || exit 1
+[ "${#_ONLY[@]}" -gt 0 ] || exit 0
+: > "$_APPROVED" || exit 1
+python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --include-orphans --apply "${_ONLY[@]}"
 ```
 
-Prefix `REPORT_DIR` with `$_ORIG_ROOT` (absolute). `$RUN_DIR` (`.temp/`) handoffs may stay in the worktree. Review reads the PR diff as usual (`gh pr diff` is remote — CWD-independent).
+> The preview can mark a checkout `eligible to retire in place` or `eligible to finish retirement`. `locked`, `retired` and `retirement incomplete` describe preserved checkouts. Approved registered candidates are locked with reason `retired by heal_git_artifacts.py` and their HEAD is detached. The original directory remains occupied, so creation must select an available name. To reclaim the disk after reviewing the files, run `git worktree unlock <path>`, then `git worktree remove <path>`. Legacy `retired-*` directories are still recognized. Both calls pass `--include-orphans` so eligible empty unregistered directories can be removed. Symlinks are never followed or removed. Worktrees with held work stay in place, including edits Git is told to skip, uncommitted or untracked files, ignored files other than rebuildable caches, nested worktrees and commits held only by the checkout.
+
+> Only eligible `agent-*`, `oss-*` and `dev-*` trees at least 14 days old are covered. In the shared `.worktrees/` directory, unmarked trees and orphans are kept. Lock healing (`oss:resolve` Step 8) is unconditional and unaffected.
+
+4. Read the final path from `${TMPDIR:-/tmp}/oss-resolve-wt-${CSID}` and pass it to `EnterWorktree(path=…)`. The session CWD is now the worktree.
+
+## §review — keep run output in the invoking checkout
+
+`/oss:review` uses its SKILL.md §Worktree isolation contract for the detached PR-head checkout and exits it with `ExitWorktree(action="keep")` before follow-up.
+
+Step 1 records the invoking checkout root before entering the snapshot. Put run files and handoffs under that root's `.temp/review/`, the reply draft under its `.temp/`, and the review report under `.reports/review/`. Keep the absolute run-directory sentinel for agent handoffs and follow-up after exiting. The compaction contract stays in the checkout the session is in, where the hook reads it. Leave every file in the snapshot in place, including the compaction contract. If the host refuses a write to the recorded root, stop and report the failed step, path and permission error.
 
 ## §resolve — wrap the whole run above its existing isolation
 
@@ -110,4 +143,4 @@ End of run, after gates/push:
 
 ## §Isolated spawns
 
-A spawn that itself passes `isolation="worktree"` gets its own worktree and **cannot write into the session worktree** ("This path is in a different worktree"), nor into the main checkout ("Edit the worktree copy of this file instead of the shared-checkout path"). Never give such an agent a deliverable path inside the session worktree — `$RUN_DIR` under `.temp/` included. Hand it a path outside every checkout (`mktemp -d`, as resolve's `IMPL_DIR`), or take its result from its return envelope or its worktree branch (resolve Phase 2 commits there, then cherry-picks). Review dimension agents spawn without `isolation`, so they write `$RUN_DIR` in the session worktree directly.
+A spawn that itself passes `isolation="worktree"` gets its own worktree and **cannot write into the session worktree** ("This path is in a different worktree"), nor into the main checkout ("Edit the worktree copy of this file instead of the shared-checkout path"). Hand it a path outside every checkout (`mktemp -d`, as resolve's `IMPL_DIR`), or take its result from its return envelope or its worktree branch (resolve Phase 2 commits there, then cherry-picks). Review dimension agents spawn without `isolation` and use the absolute `$RUN_DIR` in the invoking checkout.

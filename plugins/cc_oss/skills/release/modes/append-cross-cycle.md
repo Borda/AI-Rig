@@ -14,7 +14,7 @@
    ```bash
    export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
    REVERT_SHA="<revert-commit-sha>"; case "$REVERT_SHA" in ''|*[!0-9a-f]*) echo "Error: substitute the revert commit sha first" >&2; exit 1;; esac
-   ORIGINAL_SHA=$(git log -1 --format=%B "$REVERT_SHA" | grep -oE 'This reverts commit [0-9a-f]{40}' | grep -oE '[0-9a-f]{40}')  # timeout: 3000
+   ORIGINAL_SHA=$(git log -1 --format=%B "$REVERT_SHA" | sed -nE 's/^This reverts commit ([0-9a-f]{40}|[0-9a-f]{64})[.,].*$/\1/p')  # timeout: 3000
    [ -n "$ORIGINAL_SHA" ] && ORIGINAL_PID=$(git show "$ORIGINAL_SHA" | git patch-id --stable | awk '{print $1}')  # timeout: 3000
    # ORIGINAL_PID empty despite found sha → merge commit w/o -m, or empty commit — rare, treat as "no trailer" below
    [ -n "${ORIGINAL_PID:-}" ] || { echo "no trailer or no stable patch-id — semantic path (step 3)"; exit 0; }  # same block as the lookup: ORIGINAL_PID dies with the Bash call

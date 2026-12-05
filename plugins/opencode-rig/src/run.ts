@@ -325,10 +325,16 @@ export function appendJournal(paths: RigPaths, run: RunRecord, record: Record<st
   chmodSync(path, 0o600)
 }
 
+/** Release gates certify the candidate commit as well as the scoped working-tree bytes. */
+export function gateSourceDigest(run: RunRecord): string {
+  return run.skill === "rig-release" ? sha256(JSON.stringify([run.scope.base, run.scope.digest])) : run.scope.digest
+}
+
 /** Select the latest receipt per gate that still applies to the run's source. */
 export function currentGateReceipts(run: RunRecord): GateReceipt[] {
   const latest = new Map(run.gates.map((receipt) => [receipt.id, receipt]))
-  return [...latest.values()].filter((receipt) => receipt.source_digest === run.scope.digest)
+  const digest = gateSourceDigest(run)
+  return [...latest.values()].filter((receipt) => receipt.source_digest === digest)
 }
 
 export interface SkillRequirements {

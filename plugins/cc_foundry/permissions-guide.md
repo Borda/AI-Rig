@@ -41,11 +41,11 @@ Pre-authorize `Read`, `Glob`, `Grep`, `Write` on dirs skills and teammates acces
 
 ### Known limitation — sensitive-file gate on `.claude/`
 
-Claude Code applies an additional, undocumented "sensitive file" classifier to tool-call writes/edits under project `.claude/` — confirmed on `.claude/state/skill-contract.md` and independently corroborated on `.claude/calibrate/runs/`.
+Claude Code applies an additional, undocumented "sensitive file" classifier to tool-call writes/edits under project `.claude/`. This was confirmed when `skill-contract.md` still lived at `.claude/state/skill-contract.md` and independently corroborated on `.claude/calibrate/runs/`.
 
 - This is separate from the `permissions.allow`/`deny`/`ask` arrays above: matching `Edit`/`Bash` allow entries suppress the *ordinary* permission prompt, but the sensitive-file gate still fires on top of that — no settings.json field pre-authorizes it.
 - The dialog's own "Yes, and always allow access to `<dir>` from this project" option is the only permanent grant, and it must be clicked live, once per project; it cannot be scripted into `permissions-allow.json` or merged by `/foundry:setup`.
-- Hook-side writes (Node `fs`, e.g. `task-log.js`'s PreCompact write of `session-context.md`) are not tool-calls and bypass this gate entirely — prefer that pattern for new regenerable-state writes where feasible, before adding another Bash/Edit tool-call under `.claude/`.
+- Hook-side writes use Node `fs` directly, outside the tool-call permission gate. For example, on PreCompact `task-log.js` writes `session-context.md` to the checkout’s state directory under `<Claude config home>/state/projects/`, using `CLAUDE_CONFIG_DIR` when set and `~/.claude` otherwise. Prefer this pattern for new regenerable-state writes where feasible before adding another Bash/Edit tool call under project `.claude/`.
 - **`skill-contract.md` has since been relocated to `.temp/state/skill-contract.md`**, and calibrations/session-archive/audit-errors logs relocated to `.notes/logs/`, specifically to route around this gate (`.temp/` and `.notes/` are not sensitive-file-gated); the audit-errors.jsonl append exposure is resolved by that relocation — the only remaining known exposure under `.claude/` is the one-shot `.claude/permissions-guide.md` setup copy.
 
 ### Known limitation — "Contains expansion" gate on `$(...)`
@@ -138,7 +138,7 @@ Both hooks were validated against *committed text* — the share of shipped blue
 | `Bash(mkdir -p .reports/audit/*)` | Create `.reports/audit/` skill run subdirs | `/audit` creates timestamped run dir before spawning curator agents |
 | `Bash(mkdir -p .reports/review/*)` | Create `.reports/review/` final report subdirs | `/oss:review` creates `pr-<N>/run-<NNN>/`, `/develop:review` creates its per-run dir, for the consolidated final report |
 | `Bash(mkdir -p .temp/review/*)` | Create `.temp/review/` intermediate handover subdirs | `/oss:review`, `/develop:review` create per-run dir for subagent handover files |
-| `Bash(rm -f .temp/state/*)` | Delete regenerable skill-contract.md under `.temp/state/` | Compaction lifecycle clears skill-contract.md on skill completion — `.temp/` is not sensitive-file-gated, so this entry works (unlike the old `.claude/state/` location) |
+| `Bash(rm -f .temp/state/*)` | Delete regenerable skill-contract.md under `.temp/state/` | The skill clears its contract on completion, and `.temp/` is outside the sensitive-file gate |
 | `Bash(mkdir -p .reports/analyse/*)` | Create `.reports/analyse/` skill run subdirs | `/analyse` creates subdirs for thread, ecosystem, health modes |
 | `Bash(mkdir -p .experiments/*)` | Create `.experiments/` skill run subdirs | `/optimize` creates run dir for run mode artifacts |
 | `Bash(mkdir -p .developments/*)` | Create `.developments/` skill run subdirs | `/develop` creates run dir for review-cycle artifacts |

@@ -6,7 +6,7 @@
     },
     "00ebe0c1918776969ebf358ef98a4b7ae0f7471bdd4c3e23580245763070f858": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:547"
+      "src": "skills/fortify/SKILL.md:605"
     },
     "01cc3dbc5de742b78c84e5976b344f88e438a7367a020d112c3c2f4d33c3b257": {
       "kind": "command",
@@ -47,7 +47,7 @@
     },
     "05e2c4f8b5aa16d8460bc689a7b12be4f4aac69b5aa5fc81a9b6e168b9bee4b3": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "06466ddd08303d44fb77efe90647a66966f9048f76caea39b8249823be292dec": {
       "kind": "command",
@@ -70,6 +70,10 @@
       "kind": "command",
       "src": "skills/_shared/agent-resolution.md:41"
     },
+    "093160bc663fb8afc33ff0ac367e46eb164d0506b3b1d3668b2da46cf351d0c0": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:532"
+    },
     "099da3de51068c46c695b290385826faf9112d8c96cdf25be94f667b598f67fa": {
       "kind": "block",
       "src": "agents/data-steward.md:265",
@@ -77,7 +81,7 @@
     },
     "09c8e2e99abc51944c726ec044bd2a3b9c308b84563f6d8fc897f93fdc72be49": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:717"
+      "src": "skills/fortify/SKILL.md:773"
     },
     "0a51b2a572231936d57d31836fabfdef51e5e2a3395939148dc014fc30548b5b": {
       "kind": "command",
@@ -90,7 +94,7 @@
     },
     "0a6ff88380eb8a44466bb434e799bbf77d21017bcb0eecb7a40032ce4a0938af": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "0aab8e6c6b826a384e50ddbbb76729d60cf0e285d4d5a8fb4d828a29af357268": {
       "kind": "command",
@@ -127,7 +131,7 @@
     },
     "0d733689b0a3d4c1adce978054cbf68f28915ec92128b0a934b62bc4fc8f3eb4": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:415",
+      "src": "skills/fortify/SKILL.md:429",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r ORIG_DIR < \"${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}\" 2>/dev/null || ORIG_DIR=\"\"\nIFS= read -r _FDIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || _FDIR=\"\"\nIFS= read -r VARIANT_NAME < \"${TMPDIR:-/tmp}/fortify-variant-name-${CSID}\" 2>/dev/null || VARIANT_NAME=\"\"\n[ -n \"$ORIG_DIR\" ] && [ -n \"$_FDIR\" ] && [ -n \"$VARIANT_NAME\" ] || { echo \"! BLOCKED \u2014 metric checkout sentinels missing\"; exit 1; }\ncase \"$_FDIR\" in /*) ;; *) _FDIR=\"$ORIG_DIR/$_FDIR\";; esac\n: > \"$_FDIR/metric-checkout.json\" || exit 1\n: > \"$_FDIR/metric-checkout-verified.json\" || exit 1\n[ . -ef \"$_FDIR/worktrees/$VARIANT_NAME\" ] || { echo \"! BLOCKED \u2014 metric cwd does not match variant checkout\"; exit 1; }\n\n_CHECKOUT_CWD=$(python -c 'import sys; from pathlib import Path; sys.stdout.buffer.write(Path.cwd().resolve().as_posix().encode(\"utf-8\"))') || exit $?\n_CHECKOUT_HEAD=$(git rev-parse --verify HEAD) || exit 1\nIFS= read -r _BEST < \"${TMPDIR:-/tmp}/fortify-best-commit-${CSID}\" 2>/dev/null || _BEST=\"\"\nIFS= read -r _REVERTS < \"${TMPDIR:-/tmp}/fortify-revert-sorted-${CSID}\" 2>/dev/null || _REVERTS=\"\"\ncase \"$VARIANT_NAME\" in variant-full) _REVERTS=\"\";; *) [ -n \"$_REVERTS\" ] || { echo \"! BLOCKED \u2014 variant checkout is not best_commit plus its reverts\"; exit 1; };; esac\n[ -n \"$_BEST\" ] && git merge-base --is-ancestor \"$_BEST\" HEAD && [ \"$(git rev-list --count \"$_BEST..HEAD\")\" -eq \"$(printf '%s' \"$_REVERTS\" | wc -w)\" ] || { echo \"! BLOCKED \u2014 variant checkout is not best_commit plus its reverts\"; exit 1; }\njq -b -cn --arg variant \"$VARIANT_NAME\" --arg cwd \"$_CHECKOUT_CWD\" --arg head \"$_CHECKOUT_HEAD\" '{variant:$variant,cwd:$cwd,head:$head}' > \"$_FDIR/metric-checkout.json\" || exit 1\njq -b -c . \"$_FDIR/metric-checkout.json\" >> \"$_FDIR/checkouts.jsonl\" || exit 1\nIFS= read -r METRIC_CMD < \"${TMPDIR:-/tmp}/fortify-metric-cmd-${CSID}\" 2>/dev/null || METRIC_CMD=\"\"\n[ -z \"$METRIC_CMD\" ] && { echo \"fortify: BLOCKED \u2014 metric_cmd not initialized in F1\"; exit 1; }\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/fortify-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\n_STATE_BASE=\"${STATE_DIR_BASE:-.experiments/state}\"; case \"$_STATE_BASE\" in /*) ;; *) _STATE_BASE=\"$ORIG_DIR/$_STATE_BASE\";; esac\npython -I \"$PLUGIN_ROOT/bin/run_config_command.py\" --state-json \"$_STATE_BASE/$_RUN_ID/state.json\" --kind metric --command-override \"$METRIC_CMD\"; METRIC_EXIT=$?\n[ . -ef \"$_CHECKOUT_CWD\" ] && [ \"$(git rev-parse --verify HEAD)\" = \"$_CHECKOUT_HEAD\" ] || { echo \"! BLOCKED \u2014 metric changed variant checkout\"; exit 1; }\njq -b --argjson exit \"$METRIC_EXIT\" '. + {exit:$exit,verified:true}' \"$_FDIR/metric-checkout.json\" > \"$_FDIR/metric-checkout-verified.json\" || exit 1\necho \"METRIC_EXIT=$METRIC_EXIT\"\nexit \"$METRIC_EXIT\""
     },
     "0dc78e949b648cc51e475c2d5c9b052830be1610862b711a474f7cc8d217c963": {
@@ -199,7 +203,12 @@
     },
     "131109339e239ef6a0b682ebf557a62e55d16ab7707ae62fa33cbb21b3d60505": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
+    },
+    "138dbaa641793b69dd9b7254c74abce28db2d65d819f6c978c5be00abb267762": {
+      "kind": "block",
+      "src": "skills/fortify/SKILL.md:626",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _FDIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || _FDIR=\"\"\nif [ -n \"$_FDIR\" ]; then\n    _SWEEP=(worktrees --root \"$_FDIR/worktrees\" --managed-prefix 'variant-' --include-orphans --min-age-days 1)\n    _STATUS=0\n    _IDS=$(python -I \"$PLUGIN_ROOT/bin/heal_git_artifacts.py\" \"${_SWEEP[@]}\" --fortify-identities) || _STATUS=$?\n    if [ \"$_STATUS\" -eq 1 ] && [ -n \"$_IDS\" ]; then\n        _ONLY=()\n        while IFS= read -r _ID; do\n            _ONLY+=(\"--only=$_ID\")\n        done <<< \"$_IDS\"\n        python -I \"$PLUGIN_ROOT/bin/heal_git_artifacts.py\" \"${_SWEEP[@]}\" --apply \"${_ONLY[@]}\"\n    fi\nfi\n\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/fortify-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\nIFS= read -r _FORTIFY_DIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || _FORTIFY_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel fortify-keep-items \"research:fortify\" \"post-ablation (after F4 worktrees complete)\" \"${_FORTIFY_DIR}\" \"run-id=${_RUN_ID}, fortify-dir=${_FORTIFY_DIR}, results=${_FORTIFY_DIR}/results.jsonl, metric-runs=${_FORTIFY_DIR}/metric-runs.jsonl, deltas=${_FORTIFY_DIR}/results-deltas.jsonl (post-loop)\" \"F5 rank importance \u2192 F6 reviewer Q&A \u2192 F7 report\" -- calls_ahead=12 \"drop=per-variant worktree, metric and guard output\"\npython -I \"$PLUGIN_ROOT/bin/compaction_boundary.py\""
     },
     "13c8fde51de6328f8d12c9d978705e6887bd4b316294e4e96e448e003879022a": {
       "kind": "block",
@@ -265,7 +274,7 @@
     },
     "1a60cc00ef1aab889c521b645bc1bf7051682301ab3d01ec5adacaef7a533993": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:490"
+      "src": "skills/fortify/SKILL.md:504"
     },
     "1ac92bfe6135571fd0808d858323dd2b5299c4c497d094e14910ed1bc9936193": {
       "kind": "command",
@@ -364,6 +373,10 @@
       "src": "skills/sweep/SKILL.md:200",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r _OUT < \"${TMPDIR:-/tmp}/sweep-out-path-${CSID}\" 2>/dev/null || _OUT=\"program.md\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel sweep-keep-items \"research:sweep\" \"judge-gate (after S2 plan written)\" \"n/a\" \"program-path=${_OUT}\" \"S3 judge+refinement loop against ${_OUT}\" -- calls_ahead=60 \"drop=S1 probe output and S2 plan drafting\"\npython -I \"$PLUGIN_ROOT/bin/compaction_boundary.py\"\nIFS= read -r _RESEARCH_SHARED < \"${TMPDIR:-/tmp}/research-shared-${CSID}\" 2>/dev/null || _RESEARCH_SHARED=\"\"\n_RESEARCH_SKILLS=\"${_RESEARCH_SHARED%/_shared}\"\n[ -z \"$_RESEARCH_SKILLS\" ] && _RESEARCH_SKILLS=\"$PLUGIN_ROOT/skills\"\nset -o pipefail\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_RESEARCH_SKILLS/judge/SKILL.md\" | sed -n '/^## Judge Mode/,$p' || exit $?"
     },
+    "2201e64662c9ec44bc373d3750efb3d8d4ac72425e63db0689d8e3d6f15ca04f": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:410"
+    },
     "22162241dba784854bdbb3af031192880529c1af99696d0499e4c8cd22fc60e8": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:153"
@@ -387,7 +400,7 @@
     },
     "22b6f78e2892044d41cb09da048c2f019d2a83fab15a09c7b3653162d087961e": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "22dc5f73a3318ae5497daed371e055a0066c0cf21238f92ba457f40663e00b3c": {
       "kind": "command",
@@ -413,10 +426,6 @@
     "265f1fce854bb0c28972b394b4c634162413b76767587001f1954fd71bcc3cc1": {
       "kind": "command",
       "src": "skills/_shared/codemap-context.md:7"
-    },
-    "26badbbec5835bbadfb2f12b781d458b591f98f049fca658d5f23988dee5f3b8": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:295"
     },
     "26f6d739ea32a63fe4258e79949600091fd097258d7e1272e18228a04bb1546f": {
       "kind": "command",
@@ -553,7 +562,7 @@
     },
     "31f06a2de41c288e64ec9fce55eeeb79690a706e766ab20ec467b870fc31b351": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:490"
+      "src": "skills/fortify/SKILL.md:504"
     },
     "31f7ab904a536f895716b1cc6d95179ab5f04b921b02b9c1eaddc8d646f6d441": {
       "kind": "block",
@@ -582,7 +591,7 @@
     },
     "34d310bdde6b5e37e19d09fb22b33c00e4200252097c183482fadb380863345f": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:547"
+      "src": "skills/fortify/SKILL.md:605"
     },
     "34f621b49091df6447f36668c0fe18b9cc647753e54bdf3bd05c66dceb4b1b77": {
       "kind": "command",
@@ -610,13 +619,17 @@
       "kind": "command",
       "src": "skills/run/modes/phase5-metric.md:9"
     },
+    "370542718cefcdc44137a051c31aab14a26e71f77d68f71c1ebce1138a5d0774": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:532"
+    },
     "3724b1dc5335810e9882a9148e1668870f7c859d7d75077a3996a6bfb70804d8": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:119"
     },
     "375a2a64c969204700bd72b81ac1cef2f1b78d3f8dbe5aeb51fb1e5a153ee038": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:356"
+      "src": "skills/fortify/SKILL.md:364"
     },
     "3883752a04f3cd6d2502109fee485b24799cd9677cc741e2dd851a7202b291e4": {
       "kind": "command",
@@ -632,19 +645,23 @@
     },
     "38e7b777257993f03f0de7afccfd8861408f6bafc88134aa0afe23dca386cfed": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:490"
+      "src": "skills/fortify/SKILL.md:504"
     },
     "3939d3deb9843e3a4aa559dba40876912b7ed7f176a0a051159b530b825ae9e1": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
+    },
+    "395bf1ccfae6cc07743cd722db123d69c188cd606f9212a94c457ce0ce23c353": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:410"
     },
     "397781c0b0aeee3e360a71b280c6ae4f3bec072a35c7d698dfed3806569bf892": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:381"
+      "src": "skills/fortify/SKILL.md:389"
     },
     "39cbc7084370e65d9c4d06889532a89c6f39aa25f07a8a5b1d87e905b664c9ad": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:490",
+      "src": "skills/fortify/SKILL.md:504",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r GUARD_CMD < \"${TMPDIR:-/tmp}/fortify-guard-cmd-${CSID}\" 2>/dev/null || GUARD_CMD=\"\"\n[ -z \"$GUARD_CMD\" ] && { echo \"fortify: BLOCKED \u2014 guard_cmd not initialized in F1\"; exit 1; }\nIFS= read -r ORIG_DIR < \"${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}\" 2>/dev/null || ORIG_DIR=\"\"\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/fortify-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\n[ -n \"$ORIG_DIR\" ] && [ -n \"$_RUN_ID\" ] || { echo \"! BLOCKED \u2014 guard state sentinels missing\"; exit 1; }\n_STATE_BASE=\"${STATE_DIR_BASE:-.experiments/state}\"; case \"$_STATE_BASE\" in /*) ;; *) _STATE_BASE=\"$ORIG_DIR/$_STATE_BASE\";; esac\npython -I \"$PLUGIN_ROOT/bin/run_config_command.py\" --state-json \"$_STATE_BASE/$_RUN_ID/state.json\" --kind guard --command-override \"$GUARD_CMD\"; GUARD_EXIT=$?\necho \"GUARD_EXIT=$GUARD_EXIT\"\nexit \"$GUARD_EXIT\""
     },
     "3a3786c2d08ff957619fd5111702d444ef47948048f5a99d667983bd054284c6": {
@@ -653,7 +670,7 @@
     },
     "3a9dd6b886449aedac8a2b42dcc95a8d15241745a2dc007e11c9d47e9bc7185f": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:533",
+      "src": "skills/fortify/SKILL.md:591",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _FDIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || _FDIR=\"\"\nIFS= read -r ORIG_DIR < \"${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}\" 2>/dev/null || ORIG_DIR=\"\"\n[ -n \"$_FDIR\" ] && [ -n \"$ORIG_DIR\" ] || { echo \"! fortify: BLOCKED \u2014 orig-dir/fortify-dir sentinel missing; results.jsonl.rec left in place\"; exit 1; }\ncase \"$_FDIR\" in /*) ;; *) _FDIR=\"$ORIG_DIR/$_FDIR\";; esac\npython -I \"$PLUGIN_ROOT/bin/append_ledger.py\" \"$_FDIR/results.jsonl\""
     },
     "3b1cf18990af2980bf4316ea26b1acc4583331fb01886113c971d7498a1b9e88": {
@@ -688,7 +705,7 @@
     },
     "3de75e4c62cdd23d7b18d1bf9eeff791fcdc8be6131785ad9fcfc38326c80288": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:547"
+      "src": "skills/fortify/SKILL.md:605"
     },
     "3dee2f1e22d53b264c0da0d22495534d948e6af766e1396f6a0922a564d03166": {
       "kind": "command",
@@ -746,7 +763,7 @@
     },
     "449a1f70844ed7aeb1e457c742b016e2fd71cb918db9af0ae29dfeb7372d57a0": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "45c89948ae21fb297f2767603139aec7c4f6727771f48dc99e6089ec25349526": {
       "kind": "block",
@@ -782,7 +799,7 @@
     },
     "48e0a0bba49af820fbafcc7d10f8260bd55e7d0877fb038ae6dc7d48a3b6dc2c": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:356"
+      "src": "skills/fortify/SKILL.md:364"
     },
     "4948993f1ee5b469347998e01762390265d56ebf3f615eece2fd9c4eda81101e": {
       "kind": "command",
@@ -821,7 +838,7 @@
     },
     "4cbb5eb04526c3a4846a7d0241c60e3746ee331f360332adfcdb6a39dca3c1dd": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:381"
+      "src": "skills/fortify/SKILL.md:389"
     },
     "4d388624e88a10a363f6cff5526da74422b41b06ba4040f5da8a26c49173eaba": {
       "kind": "command",
@@ -898,7 +915,7 @@
     },
     "542ba0d2e618b98425959f1990f5eeb1cfde1475792c2ceb2ba78280cd1ff16a": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:381"
+      "src": "skills/fortify/SKILL.md:389"
     },
     "546cc3559e64c896cfad3816c55f87b2e88ee523e9e76f774f8384331d1d85be": {
       "kind": "command",
@@ -918,7 +935,7 @@
     },
     "553d3b6cc0253ca88e64a031b67f7c3e40eb2268e1662fc917a4ecf05c6ffa0d": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "55415aa92c6fc38838053310af7223da33b88b743cc17039398132ac9ffab86d": {
       "kind": "command",
@@ -947,6 +964,10 @@
     "571ee5391895d1d09a009f18926648203529e4624cba3000555d12bf8eb4d81a": {
       "kind": "command",
       "src": "skills/plan/SKILL.md:96"
+    },
+    "57617acfa3dfa4f22b5a9d69222217d50005a1fd36d3f0e31493b4b1b1a45bbb": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:336"
     },
     "5768d8b896bbe0ea675c2c9a11ea261a19f9cab3148cf248979b6407955b91ef": {
       "kind": "command",
@@ -1023,7 +1044,7 @@
     },
     "5c037ae1c3c4d1ad7d79f4c36950f36bcefec0d1b35322d38fc2fbe12df1a602": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:356"
+      "src": "skills/fortify/SKILL.md:364"
     },
     "5c8f9fb956409023737e2fe267bb80db8cc482087f60bd70497a79d14f9c38b4": {
       "kind": "command",
@@ -1051,7 +1072,7 @@
     },
     "5fe5899742203692df614356da3b5364836dfc8eab9635dd123f2b7920279fe0": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:510"
+      "src": "skills/fortify/SKILL.md:524"
     },
     "600375f6168a1fd0f7abd10b407f167bfb043a468916ca09d503ee3d4075b3b3": {
       "kind": "command",
@@ -1144,7 +1165,7 @@
     },
     "6b22bf4c2fdfaaaf3f74bd93162a5443156da927349b3a611dc0f74e13afd48b": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "6b23c7af4f3e39a5697023749388087bc85fcb18b80d5af21f583eb448735158": {
       "kind": "command",
@@ -1152,7 +1173,7 @@
     },
     "6b2c6f4e9b809b822caf1e14a125ebb900745067bd799efe614a99d4dee263b2": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:717",
+      "src": "skills/fortify/SKILL.md:773",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nmkdir -p .reports/research\nBRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')\nOUT=$(python -I \"$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py\" .reports/research \"fortify-$BRANCH-$(date +%Y-%m-%d)\")\necho \"OUT=$OUT\""
     },
     "6bd167a2d62a6f33bd869c7119f8569132bb4af2600b1f7239305b29c9cdee08": {
@@ -1209,7 +1230,7 @@
     },
     "70ebc0cc633fae0b27abfff67524cbcf291e3dc59260c1610e85b59a3da4aa67": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "70facc8f6602a439267a5d146e8d990fd21c74c6d0570b59d23946a4170cfee7": {
       "kind": "block",
@@ -1234,7 +1255,7 @@
     },
     "73090d46606f5e33219fcf1434295c80371d85b7f74c9ceee2d8bf2646d8307f": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "730e41559136ae9ee7e5dd431b8af211e0f43604596f925ba988c8776890400a": {
       "kind": "command",
@@ -1272,6 +1293,10 @@
       "kind": "command",
       "src": "skills/run/SKILL.md:118"
     },
+    "77c74189d80079caf2a667acfbb5ba9002354b9a45dbbddfab055e07ccab15e6": {
+      "kind": "block",
+      "src": "skills/fortify/SKILL.md:295"
+    },
     "7822639f401879999af0b9b14839edb28e3d3887368d61ffe0a599301557a12e": {
       "kind": "command",
       "src": "skills/judge/SKILL.md:268"
@@ -1299,7 +1324,7 @@
     },
     "7bb5147bafbf458dfba927badd9e4464ec3597988f769691c4835611af851be2": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "7cb700b511eaf89bbf528565de52d57b2e0f24f956bda4020300a8ea6c744e8b": {
       "kind": "command",
@@ -1315,7 +1340,7 @@
     },
     "7e5f8122f26da10f21c1abd3d8535b1a31b016336cf7f97f94a9af2ec7606753": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "7e8026a10898a22fd5fa2b24c6c63aee45f16daf2640394d32de9f315062b0af": {
       "kind": "command",
@@ -1323,7 +1348,7 @@
     },
     "7e8090a5118f6f014f3bc74d1b7694bf13e742408bd146731505e5617790aa8c": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:349"
+      "src": "skills/fortify/SKILL.md:357"
     },
     "7ec9d2cc53ab14be19797ff6e2c34a75844ffc590d4805c670eb1bc8c631e190": {
       "kind": "command",
@@ -1339,11 +1364,15 @@
     },
     "7f56b29ca831d1e5a464f007179b9d0a8e956c22d7edb861321e24987ba8fe07": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:381"
+      "src": "skills/fortify/SKILL.md:389"
     },
     "7fca53e1972cac971539384fe5a70aef106fe62cdb2a6b3fa13a00f0105f2b7e": {
       "kind": "command",
       "src": "skills/run/SKILL.md:986"
+    },
+    "801650540b57a7003540e4539048cb8c4aa6a219b9a38cc5393667f560466f0c": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:336"
     },
     "80359dfc1a337479c22063576ae07ccd9bfc9b6ef2487ef3f79c2aaddcf8a0ad": {
       "kind": "command",
@@ -1365,7 +1394,7 @@
     },
     "83088a3aa9580bb1a5ea8113427a2bed96d513b6542dcabb32b448ad9f86b8f5": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "83cc7b8913ca19db6575078addc521ef4895fb21a67a0b501b7785ddb9cfc5eb": {
       "kind": "block",
@@ -1395,7 +1424,7 @@
     },
     "84be5535e6240152b5bf3edf937a8456b40bfeb4848532a24da168c37aec4f61": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:327",
+      "src": "skills/fortify/SKILL.md:325",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r FORTIFY_DIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || FORTIFY_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/fortify_next_variant.py\" -- \"$FORTIFY_DIR\""
     },
     "85e5be30b499b1c0379f54e208139a861b690b04b1bd0b50528279b3d0b1dbab": {
@@ -1410,6 +1439,10 @@
       "kind": "command",
       "src": "skills/run/SKILL.md:118"
     },
+    "87296465e0cfe9abb02346b9248af2720fc38a7683917cf4ca7e2515460b881d": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:532"
+    },
     "87cee81c01e50b8db6e9cb63201a383150f02d2a1639cc7a71c6fc97a8247410": {
       "kind": "command",
       "src": "skills/judge/SKILL.md:85"
@@ -1417,6 +1450,10 @@
     "87e84894c622393e8c49bf9cc4c6f465e5eb3cad83336f4ff4d46ba7aee14949": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:429"
+    },
+    "884a3e4b438d16e963b2e1bffc09fdde4d222c95675c88bcdedaba2743bdeb01": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:532"
     },
     "8906c2b45e6b36b8684b0d37e36e26289dff7774c4bf98b368dc324452223ddd": {
       "kind": "block",
@@ -1459,7 +1496,7 @@
     },
     "8aa302230ebdb85bb1c1bf54def9c6c010b37ff00adc5f0f93238ee7f7df6cb4": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:356"
+      "src": "skills/fortify/SKILL.md:364"
     },
     "8ac4fc33900a592e40b0955ab695fa4c983b055f0ad4c4a75369327a991b12ce": {
       "kind": "block",
@@ -1499,7 +1536,7 @@
     },
     "8ff8078bb860658aa811eb4bc86ceaeb0573448d479d6cee828b11d3caec4605": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:605",
+      "src": "skills/fortify/SKILL.md:661",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _FDIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || _FDIR=\"\"\nIFS= read -r FORTIFY_RUNS < \"${TMPDIR:-/tmp}/fortify-runs-${CSID}\" 2>/dev/null || FORTIFY_RUNS=3\nIFS= read -r PROGRAM_FILE < \"${TMPDIR:-/tmp}/fortify-program-file-${CSID}\" 2>/dev/null || PROGRAM_FILE=\"\"\n[ -n \"$_FDIR\" ] || { echo \"! fortify: BLOCKED \u2014 FORTIFY_DIR sentinel missing; cannot rank ablations\"; exit 1; }\n_WORKTREE_ROOT=$(python -c 'import sys; from pathlib import Path; sys.stdout.buffer.write((Path(sys.argv[1]).resolve().as_posix()+\"/worktrees/\").encode(\"utf-8\"))' \"$_FDIR\") || exit $?\njq -b -e -s --arg root \"$_WORKTREE_ROOT\" --slurpfile checkouts \"$_FDIR/checkouts.jsonl\" '\n  length>0 and all(.[]; (.) as $run | .checkout.verified==true and .checkout.variant==.variant and .checkout.cwd==($root+.variant) and .checkout.exit==.exit and any($checkouts[]; .==($run.checkout|del(.exit,.verified))))\n' \"$_FDIR/metric-runs.jsonl\" >/dev/null || { echo \"! BLOCKED \u2014 metric checkout evidence missing or mismatched; cannot rank ablations\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/fortify_metric_stats.py\" rank \"$_FDIR\" --runs \"$FORTIFY_RUNS\" --program-file \"$PROGRAM_FILE\" --noise-floor-pct \"${NOISE_FLOOR_PCT:-2.0}\""
     },
     "901500641a2cddb1e42409d9b5c411c37ade836a603cf20479f886e151e8ad67": {
@@ -1530,7 +1567,7 @@
     },
     "92e3dffccf5c2612084ec33ca38d87244fd74774e4cbd74eba65859d9ee709ff": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:381"
+      "src": "skills/fortify/SKILL.md:389"
     },
     "93050d2d7bfc8fd3891344b69145a81b6bb436be7503e6c293dd14415aaac173": {
       "kind": "command",
@@ -1538,7 +1575,7 @@
     },
     "9359952975588e73754bb3c19da0531c3c04a894f6419de9e2a6e3b229d2aafd": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:717"
+      "src": "skills/fortify/SKILL.md:773"
     },
     "93a0eea5f2ac56c56385c99b90e4414565d45c630211fc0b8a5753dc760de36b": {
       "kind": "command",
@@ -1564,6 +1601,10 @@
     "95327c7676d2a5c3fc91ec03d009814adaaea2d0214c4353113c2578a2bb0b7b": {
       "kind": "command",
       "src": "skills/topic/SKILL.md:313"
+    },
+    "963f6122ffb05efd6edec240bc2b41874a4de94450460aee488adf72036b35a5": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:532"
     },
     "9653a23bf666fe94ebac8c81d5cad9f1ef0d2a72e01a433f154edc87608fdfd8": {
       "kind": "block",
@@ -1593,6 +1634,10 @@
     "99e0461be49cfe728b363002f9106fd2dc2577faa06641867ed186028694543d": {
       "kind": "command",
       "src": "skills/run/SKILL.md:371"
+    },
+    "9a5999448d0bbcbe21929cfeb9ee32bf1631bf7214336c67487214495b756817": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:336"
     },
     "9ac6d6842fd64b59bd256b81447f6fe59effdcf6b97f8d286d0d2747937b4f74": {
       "kind": "command",
@@ -1626,6 +1671,10 @@
     "9cffa8e8ceaf946b1578d3107da68d47be9435d580ce30aa428a7a3eb4bbc89b": {
       "kind": "command",
       "src": "skills/verify/SKILL.md:87"
+    },
+    "9d73adfb1984ef0263b55f8b8616236b3923e7e3532b84cccdafd01f6a47d2b0": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:410"
     },
     "9dd8c6c5da182d00d154beccc8901a778669c5c56b938d1fd98ede84b2e4ced9": {
       "kind": "command",
@@ -1663,6 +1712,10 @@
     "a12c085a52ff773ca07dc01ebec29e63b59acbbd0027dc1b7296bd1749546a80": {
       "kind": "command",
       "src": "skills/retro/SKILL.md:105"
+    },
+    "a13fa7b377637d179dc9c36169855a789e3d3c19fb8b0cb8c9f0e4ebf9b1ebf3": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:336"
     },
     "a152d8f687339027266d5f2682fc0b3c44306c2fc6ad62459e0f9f6573ab48ac": {
       "kind": "command",
@@ -1738,6 +1791,10 @@
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:278"
     },
+    "a64153fbb1734303a4b37db4aec5f6e526fd00eddcbca1c031df61f4d4c1d5f0": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:336"
+    },
     "a685df4070014111a8874a94fcf62672e8358e03d625be09dbc05b6fc81ca1e3": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:191"
@@ -1745,10 +1802,6 @@
     "a697d893331ba74a6835d80e50286b5de5e636532a85f3eadfd4746ffa6c7460": {
       "kind": "block",
       "src": "skills/run/SKILL.md:800"
-    },
-    "a69d7e4b46693f114c40e4d212acb1883883302fc8d254ab13da44dc0eada293": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:295"
     },
     "a720df320f5e8c5c804ca237f11c4650faa62bebf43b7ac545f8aef7be519135": {
       "kind": "command",
@@ -1760,7 +1813,7 @@
     },
     "a8cb03c34984e60e79f2b860c47220e379e39a9532ced9e52becd4669d7942f6": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:381"
+      "src": "skills/fortify/SKILL.md:389"
     },
     "a962bb4b22b59f10cc2013e1c00579feb3549105f3885ce2c275c789d78c3d2c": {
       "kind": "command",
@@ -1778,9 +1831,17 @@
       "kind": "block",
       "src": "skills/run/SKILL.md:1036"
     },
+    "ab5e53925096dfd3f3adc97bc7f1af624393d9bd032bbce25b0a7c71cd06992f": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:410"
+    },
     "ab7e5e1be50246bb5893d1bba56e4fd4bed9af199d0057d21645a1f455907fb4": {
       "kind": "command",
       "src": "skills/topic/SKILL.md:174"
+    },
+    "abd2fc86d3f7ca8e0dcf3fc5d641bd2944aec04d959c6a19c9eb186bd8574096": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:532"
     },
     "abe80c84f562526278078b3e75ae7ce5ee33825de88f044eaa574fa744067a0e": {
       "kind": "command",
@@ -1790,13 +1851,17 @@
       "kind": "command",
       "src": "skills/plan/SKILL.md:230"
     },
+    "ac3337885dfc9590566a7eac2c441b886b86c44c857823fc0062d338363add09": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:336"
+    },
     "ac3970035101b3056c2c1fd3dee6e2e7d1e61d3297787e10802a78d43f3b5b26": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:278"
     },
     "ac768e2497f5331b71affb1dc898d4165369470963642e7efba3dda5d06d526e": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:490"
+      "src": "skills/fortify/SKILL.md:504"
     },
     "ac8a6010efc97a86e905d0671bb50fa664e0eaa16a1cf8e3f132199c7a6f57e3": {
       "kind": "command",
@@ -1818,7 +1883,7 @@
     },
     "aed16e5f74c00fe1399fd85496863ff3ce15cd42da957921013d670fd121c0f0": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "aeebaae716c46ec563d0ca174aeedcf7344717901710113fa8fe451fcee4100d": {
       "kind": "command",
@@ -1853,6 +1918,10 @@
       "kind": "command",
       "src": "skills/judge/SKILL.md:268"
     },
+    "b2087406584e3f2c372cdc4c68165b153e7eba0e30306a871612e1baf653a0d8": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:532"
+    },
     "b2091379d2aa2d88b6420cafd5011a80d3b2415cc6d383265911e2ca174f4547": {
       "kind": "command",
       "src": "skills/run/SKILL.md:800"
@@ -1875,6 +1944,10 @@
       "src": "skills/retro/SKILL.md:195",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/retro-run-dir-${CSID}\" 2>/dev/null || RUN_DIR=\"\"\nIFS= read -r RUN_ID_ARG < \"${TMPDIR:-/tmp}/retro-run-id-${CSID}\" 2>/dev/null || RUN_ID_ARG=\"\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/retro-run-id-resolved-${CSID}\" 2>/dev/null || RUN_ID=\"\"\nIFS= read -r RETRO_JSONL < \"${TMPDIR:-/tmp}/retro-jsonl-path-${CSID}\" 2>/dev/null || RETRO_JSONL=\"$RUN_DIR/experiments-clean.jsonl\"\n\npython -I \"$PLUGIN_ROOT/bin/require-vars.py\" \"$RUN_DIR\" \"retro T3: RUN_DIR missing \u2014 T1 must run first\" \"$RUN_ID\" \"retro T3: RUN_ID missing \u2014 T1 must run first\" || exit 1\nIFS= read -r THRESHOLD < \"${TMPDIR:-/tmp}/retro-threshold-${CSID}\" 2>/dev/null || THRESHOLD=\"\"\nMETRIC_DIRECTION=$(python -I \"$PLUGIN_ROOT/bin/read_state_field.py\" \".experiments/state/$RUN_ID/state.json\" \"config.metric.direction\" --default \"higher\") || exit 1\n[ -f \"$RETRO_JSONL\" ] || { echo \"! BLOCKED \u2014 retro T3: sanitized copy missing \u2014 run T1 first\"; exit 1; }\nif [ -n \"$THRESHOLD\" ]; then\n  python -I \"$PLUGIN_ROOT/bin/retro_scan.py\" --jsonl \"$RETRO_JSONL\" --out-dir \"$RUN_DIR\" --direction \"$METRIC_DIRECTION\" --threshold \"$THRESHOLD\" || exit 1\nelse\n  python -I \"$PLUGIN_ROOT/bin/retro_scan.py\" --jsonl \"$RETRO_JSONL\" --out-dir \"$RUN_DIR\" --direction \"$METRIC_DIRECTION\" || exit 1\nfi"
     },
+    "b47bf542ac726a21a188e786ee8f2cb6f4c39be27fdeab6b3483d4c391cba694": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:336"
+    },
     "b498f56da0d646f41e16b2dffc0af55c7f12a0419340f810ff07a4b5e745dae4": {
       "kind": "block",
       "src": "skills/retro/SKILL.md:24",
@@ -1894,9 +1967,9 @@
       "src": "skills/_shared/codemap-gates.md:5",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\ncommand -v codemap-py >/dev/null 2>&1 && _CODEMAP_SHARED=$(python -I \"$PLUGIN_ROOT/bin/resolve_shared_path.py\" codemap-py claude-skills/_shared 2>/dev/null) && cat \"$_CODEMAP_SHARED/codemap-gates.md\" 2>/dev/null || echo \"codemap gates contract absent \u2014 use fallback below\""
     },
-    "b5d22f1df9577be5c600682bc53ddb0e3d6e79fa88aef6b538d0b14e860ab955": {
-      "kind": "block",
-      "src": "skills/fortify/SKILL.md:338"
+    "b6293e94d09833e2d1c934f0465246fce59431b53aa9a17162669abb3ba5885a": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:532"
     },
     "b669896c3e58d16f709e012f4120859407e8bd5456ab7f5afba28ab041977dff": {
       "kind": "command",
@@ -1928,11 +2001,7 @@
     },
     "babc73f540fd999cc74ab3010374b579d1d60c948ce3c2819882e8b63f82e20c": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
-    },
-    "bac46151b9b1e76a5ac6d9ce47ae7d3f5524fc8deed94a35794f61fc6b5f53f7": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:559"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "badd567df785a90498977366c17693cc18fcc060bf840b4691e5705f7cf6d5b4": {
       "kind": "command",
@@ -1955,9 +2024,13 @@
       "src": "skills/setup/SKILL.md:94",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/sync_rules.py\" --plugin-name research --plugin-root \"$PLUGIN_ROOT\" --approve --replace-user-files"
     },
+    "bbca593e9adf418e0723c3564cbda41ab7501fa8409bc1fba5b78fc56bb25353": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:336"
+    },
     "bbdff66572daa8dea2a80599777da69e5e001518d61db7f9dc757b0ebbe6ad51": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "bc4fa4c2c078761ed491f3bb4216166a2e19024d0ed4b9d04027370f95d070c7": {
       "kind": "command",
@@ -1990,10 +2063,6 @@
     "bda3ea5a27b5476f7df26bf630cc03e793fe70a7e881507678131a1afb480d4c": {
       "kind": "command",
       "src": "skills/run/modes/resume.md:16"
-    },
-    "bdd0cc68c85a344132bd1038c0a7d53a98c2af3064edc5216f91f753a58110c7": {
-      "kind": "block",
-      "src": "skills/fortify/SKILL.md:295"
     },
     "bdd2bc1a981a04b7eed528f2fa19770be7ae3f057af1fe9b1414c3f3ff2caf5d": {
       "kind": "block",
@@ -2038,7 +2107,7 @@
     },
     "c2769235b7ef28576d90fb11de0b8e74ae6de443695487422964a4cd6bfa31b9": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:381"
+      "src": "skills/fortify/SKILL.md:389"
     },
     "c3610776a7a9229d276a68759da72c8fbf13e5aaa7baea0b24766eacfcf752e0": {
       "kind": "command",
@@ -2103,7 +2172,7 @@
     },
     "c8ec739c10ef6d56000ba8adde4cec25a72f10ecc9ee5803d8a618eeecb89a20": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "c937057a7349e5943a6189afc1ff0bd60b5cd74bae3a1bda34e5040945e66932": {
       "kind": "command",
@@ -2125,6 +2194,10 @@
       "kind": "command",
       "src": "skills/run/SKILL.md:144"
     },
+    "cb31b937e22d53499a249e75dcc92651b955f8f88a8959e2e7bb4409032958c2": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:532"
+    },
     "cb36ae25b6a7a9f973a9cda86a668ebd96b434f8ba365feddab0e46f4c33e384": {
       "kind": "command",
       "src": "skills/run/SKILL.md:371"
@@ -2137,10 +2210,6 @@
       "kind": "command",
       "src": "skills/judge/SKILL.md:47"
     },
-    "cd2e3e543c2c19462ba06bcbb077477e1f024c8c3c7ce91b639a2a41dcd9ef23": {
-      "kind": "block",
-      "src": "skills/fortify/SKILL.md:573"
-    },
     "cd3d2f67da84e13705466b7e24b9db8ef21d2961d6e1f0e5772351785d9eb108": {
       "kind": "command",
       "src": "skills/judge/SKILL.md:146"
@@ -2152,6 +2221,10 @@
     "cd78fd39268620a16bd6bca7750e76e5d68f4cc3aae64462d28c6804f8c84f88": {
       "kind": "command",
       "src": "skills/topic/modes/team.md:46"
+    },
+    "cd9f535785f465efb3328fe049a13066d04aa44ebd2db4b5d28e619f72b4a656": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:336"
     },
     "cdb2df94089c310da601c28f5117b5d092fd3737d9bd21caf13a1c53c65d0338": {
       "kind": "command",
@@ -2200,7 +2273,7 @@
     },
     "d2ecf85de7b59b5aff293a31ff15104c2c3ee282586e72f1e196273e49d1ca3d": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:454",
+      "src": "skills/fortify/SKILL.md:468",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r ORIG_DIR < \"${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}\" 2>/dev/null || ORIG_DIR=\"\"\nIFS= read -r _FDIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || _FDIR=\"\"\nIFS= read -r VARIANT_NAME < \"${TMPDIR:-/tmp}/fortify-variant-name-${CSID}\" 2>/dev/null || VARIANT_NAME=\"\"\nIFS= read -r FORTIFY_RUNS < \"${TMPDIR:-/tmp}/fortify-runs-${CSID}\" 2>/dev/null || FORTIFY_RUNS=3\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/fortify-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\n[ -n \"$ORIG_DIR\" ] && [ -n \"$_FDIR\" ] && [ -n \"$VARIANT_NAME\" ] || { echo \"! fortify: BLOCKED \u2014 orig-dir/fortify-dir/variant-name sentinel missing; metric-runs.jsonl.rec left in place\"; exit 1; }\n\ncase \"$_FDIR\" in /*) ;; *) _FDIR=\"$ORIG_DIR/$_FDIR\";; esac\n_STATE_BASE=\"${STATE_DIR_BASE:-.experiments/state}\"; case \"$_STATE_BASE\" in /*) ;; *) _STATE_BASE=\"$ORIG_DIR/$_STATE_BASE\";; esac\n_CHECKOUT_CWD=$(python -c 'import sys; from pathlib import Path; sys.stdout.buffer.write(Path.cwd().resolve().as_posix().encode(\"utf-8\"))') || exit $?\njq -b -e -s --arg variant \"$VARIANT_NAME\" --arg cwd \"$_CHECKOUT_CWD\" --arg head \"$(git rev-parse --verify HEAD)\" '\n  if length==2 and .[0].variant==$variant and .[1].variant==$variant and .[1].cwd==$cwd and .[1].head==$head and .[1].verified==true and .[0].exit==.[1].exit\n  then .[0] + {checkout:.[1]} else error(\"metric checkout evidence missing or mismatched\") end\n' \"$_FDIR/metric-runs.jsonl.rec\" \"$_FDIR/metric-checkout-verified.json\" > \"$_FDIR/metric-run-bound.json\" || { echo \"! BLOCKED \u2014 metric checkout evidence missing or mismatched\"; exit 1; }\njq -b -c . \"$_FDIR/metric-run-bound.json\" > \"$_FDIR/metric-runs.jsonl.rec\" || exit 1\npython -I \"$PLUGIN_ROOT/bin/append_ledger.py\" \"$_FDIR/metric-runs.jsonl\" || exit 1\n: > \"$_FDIR/metric-checkout-verified.json\" || exit 1\npython -I \"$PLUGIN_ROOT/bin/fortify_metric_stats.py\" status \"$_FDIR\" --variant \"$VARIANT_NAME\" --runs \"$FORTIFY_RUNS\" --state-json \"$_STATE_BASE/$_RUN_ID/state.json\" --divergence-pct \"${SANITY_DIVERGENCE_PCT:-2.0}\""
     },
     "d31600dcee5dfd288604737b19ac51c1d2da197835856d3a91801406221fa694": {
@@ -2264,6 +2337,14 @@
       "src": "skills/fortify/SKILL.md:91",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/extract-keep-flag.py\" fortify \"$ARGUMENTS\" --venue-choices CVPR,NeurIPS,ICML,workshop || exit $?\nIFS= read -r _RESEARCH_SHARED < \"${TMPDIR:-/tmp}/research-shared-${CSID}\" 2>/dev/null || _RESEARCH_SHARED=\"\"\ncat \"$_RESEARCH_SHARED/unsupported-flag-protocol.md\""
     },
+    "d85e7651ed3069d16b8fe2dc4945ff6fc7792e24e82da79168c9f62659d26cb8": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:532"
+    },
+    "d8f8d5695e907fcbbae5a9b183d506d7f930b6909d9d50b632e3cab4421fbdc7": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:336"
+    },
     "d90bd7abfd248cf74acdb20d16a6955f8452e03a4e26fe5a56e14ee18f9ffd3b": {
       "kind": "block",
       "src": "skills/plan/SKILL.md:26",
@@ -2302,13 +2383,17 @@
       "kind": "command",
       "src": "agents/scientist.md:89"
     },
+    "db75df559de21c1bd6a48649b275555bb5382dcbe9bf38700bd5a4efba7191a0": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:532"
+    },
     "dcb40afb95987bdfa90fc1bbc9dd3e30986e31074cc3a988d7c5abec58a6a3af": {
       "kind": "command",
       "src": "skills/topic/SKILL.md:74"
     },
     "dcbc0f42af5e32cb8ff287cecd342ee965fd368a28822d6245258883b6f1ea1f": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:381"
+      "src": "skills/fortify/SKILL.md:389"
     },
     "dcdc62287116f40aa22cb766679a4f85964f1d103fd4953d276e3b8c140cc9b4": {
       "kind": "block",
@@ -2359,7 +2444,7 @@
     },
     "e1a26c0054c134699091b6e71a9f8a41a269468d3c6926d0758f991894d07bf3": {
       "kind": "block",
-      "src": "skills/fortify/SKILL.md:681"
+      "src": "skills/fortify/SKILL.md:737"
     },
     "e1f73054268eac314f07865938ae69392a8fca8ad1fae13d7081d5e3fe71e23f": {
       "kind": "command",
@@ -2387,7 +2472,7 @@
     },
     "e3793a89cc25081afa2d6f9a983ec627857c4379c7ef9f9708909003c2248b06": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:356"
+      "src": "skills/fortify/SKILL.md:364"
     },
     "e3e43ca1dc62a11c37c44616b78557de1466bcc9b7c4fbd28addff4562cd6178": {
       "kind": "command",
@@ -2422,11 +2507,6 @@
       "kind": "command",
       "src": "skills/retro/SKILL.md:195"
     },
-    "e5c420beadfc2549c5d10f6bf4d8e1687f8ff7d38620a915afe43d98328e962a": {
-      "kind": "block",
-      "src": "skills/fortify/SKILL.md:581",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _FDIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || _FDIR=\"\"\n[ -n \"$_FDIR\" ] && python -I \"$PLUGIN_ROOT/bin/heal_git_artifacts.py\" worktrees --root \"$_FDIR/worktrees\" --managed-prefix 'variant-' --include-orphans --min-age-days 1 --apply\n\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/fortify-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\nIFS= read -r _FORTIFY_DIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || _FORTIFY_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel fortify-keep-items \"research:fortify\" \"post-ablation (after F4 worktrees complete)\" \"${_FORTIFY_DIR}\" \"run-id=${_RUN_ID}, fortify-dir=${_FORTIFY_DIR}, results=${_FORTIFY_DIR}/results.jsonl, metric-runs=${_FORTIFY_DIR}/metric-runs.jsonl, deltas=${_FORTIFY_DIR}/results-deltas.jsonl (post-loop)\" \"F5 rank importance \u2192 F6 reviewer Q&A \u2192 F7 report\" -- calls_ahead=12 \"drop=per-variant worktree, metric and guard output\"\npython -I \"$PLUGIN_ROOT/bin/compaction_boundary.py\""
-    },
     "e68f28eb295c82a68268d830924b08f8ab9ae11187f2ea2228263c71c7cb34db": {
       "kind": "command",
       "src": "skills/retro/SKILL.md:195"
@@ -2446,11 +2526,11 @@
     },
     "e87a4599c68b4ee88c20a31ab1262e2339b21ee87d3f4eecdffb77241f59fcbe": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "e9c20905e91e1c6444466590af62171c3c8c3ca0cc43c02af842582d60ea5b12": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:490"
+      "src": "skills/fortify/SKILL.md:504"
     },
     "ea18279cd6e6fe26582d36e62fd00a2d21a1b1c589d8853bc52e8e462af5ce95": {
       "kind": "command",
@@ -2501,7 +2581,7 @@
     },
     "ed4f99de71a0f587ac8a63352eb9104bca119740736322dcb42abc69860869ec": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "ee13f00026195b315df2d59f34ded1d47104053b3a358a07f803c837f1fc4349": {
       "kind": "command",
@@ -2511,6 +2591,10 @@
       "kind": "block",
       "src": "skills/verify/SKILL.md:159",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _VTAG < \"${TMPDIR:-/tmp}/verify-latest-tag-${CSID}\" 2>/dev/null || _VTAG=\"\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/verify-${_VTAG}-run-dir-${CSID}\" 2>/dev/null || RUN_DIR=\"\"\nIFS= read -r OUT < \"${TMPDIR:-/tmp}/verify-${_VTAG}-out-${CSID}\" 2>/dev/null || OUT=\"\"\n\npython -I \"$PLUGIN_ROOT/bin/require-vars.py\" \"$RUN_DIR\" \"verify: state files missing \u2014 V1 must run first\" \"$OUT\" \"verify: state files missing \u2014 V1 must run first\" || exit 1\necho \"RUN_DIR=$RUN_DIR\""
+    },
+    "ee98bae651f6a2a3a6c5994e1be6914c38d91c79b701213f19c17cb1ea6c9111": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:295"
     },
     "ef54515cc11b734824a097fb548edeb1da772c0f7bf7e96e6b8ef9bcd06e8be9": {
       "kind": "command",
@@ -2599,7 +2683,7 @@
     },
     "f815400c3bb5f5ac64e7a5549acfa9d5be67a8c2a950f2cfd78ad70639929428": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "f8f202dbcff078a86899e6acb122cefc3feb271d4e44a16246a782030f3d6dd5": {
       "kind": "command",
@@ -2611,7 +2695,7 @@
     },
     "f92dbc6e609030934d6f6d92693d610f2382c45549b51910c91bf1da4cc67658": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:533"
+      "src": "skills/fortify/SKILL.md:591"
     },
     "f936ff10839e22aa0420854e5fe9ac73b7b261f5f5808902755116223156f9df": {
       "kind": "command",
@@ -2691,7 +2775,7 @@
     },
     "fe8a13a68a3be3760dc0b2603174d8638104b7d8629e22000da3c4895c8d7b81": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:717"
+      "src": "skills/fortify/SKILL.md:773"
     },
     "feb28ebe9025ce5f63f8d3bc72e3009a712400250f0af9cc0b640229c5eabfe2": {
       "kind": "command",
@@ -2711,7 +2795,7 @@
     },
     "fee94c841c5190e13d0d33d1e306fac1c353f4bb6d6821c5b1b555c1ce8b0584": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:415"
+      "src": "skills/fortify/SKILL.md:429"
     },
     "feef04d2ecbefdb59498a1d96bc801a1ee7536764c6133a7e51e1265e34c2b88": {
       "kind": "command",
@@ -2747,6 +2831,6 @@
       "src": "skills/verify/SKILL.md:87"
     }
   },
-  "plugin": "cc_research@0.37.0",
+  "plugin": "cc_research@0.38.0",
   "schema": 2
 }

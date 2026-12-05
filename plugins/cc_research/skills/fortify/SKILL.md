@@ -76,7 +76,7 @@ python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared --emit 
 
 ## CRITICAL: Worktree-based isolation
 
-**Do NOT use `git checkout -b <branch>` for ablations** — dirties main working tree, corrupts concurrent tool calls. Each ablation gets own git worktree under `$FORTIFY_DIR/worktrees/<variant>`, created from `best_commit`. Main working tree NEVER modified. Cleanup: `git worktree remove --force` per variant; `git worktree prune` on interrupt.
+**Do NOT use `git checkout -b <branch>` for ablations** — dirties main working tree, corrupts concurrent tool calls. Each ablation gets own git worktree under `$FORTIFY_DIR/worktrees/<variant>`, created from `best_commit`. Main working tree NEVER modified. Cleanup checks each freshly created tree and sweeps only the run's variant root.
 
 ## Fortify Mode (Steps F1–F8)
 
@@ -290,16 +290,14 @@ Write variant configs to `$FORTIFY_DIR/variants.jsonl` via Write tool — one JS
 
 Run each variant **sequentially** — parallel worktrees would conflict.
 
-**Before loop — store original working directory and pre-create worktree-paths accumulator:**
+**Before loop — store original working directory and initialize the cursor:**
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 ORIG_DIR=$(python -c 'import sys; from pathlib import Path; sys.stdout.buffer.write(Path.cwd().resolve().as_posix().encode("utf-8"))') || exit $?  # timeout: 3000
 echo "$ORIG_DIR" > "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}"  # for 4f cleanup cd (Check 41)
 IFS= read -r FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || FORTIFY_DIR=""  # reload (Check 41)
-[ -n "$FORTIFY_DIR" ] || { echo "! BLOCKED — fortify-dir sentinel missing; cannot create cleanup accumulator. Aborting."; exit 1; }
-# accumulator lives in the run dir, fixed name: a shared-TMPDIR pointer file could be repointed at an arbitrary append target
-: > "$FORTIFY_DIR/worktree-paths.txt" || { echo "! BLOCKED — cannot create $FORTIFY_DIR/worktree-paths.txt (cleanup accumulator). Aborting."; exit 1; }
+[ -n "$FORTIFY_DIR" ] || { echo "! BLOCKED — fortify-dir sentinel missing; cannot initialize the loop"; exit 1; }
 echo 1 > "${TMPDIR:-/tmp}/fortify-variant-idx-${CSID}"  # 1-based cursor — loop's only identity across fences (Check 41)
 
 STATE_DIR_BASE="${STATE_DIR_BASE:-.experiments/state}"  # default (Check 41)
@@ -316,33 +314,43 @@ best_commit="$best_commit_sha"  # worktree add always sees a SHA → detached HE
 echo "$best_commit" > "${TMPDIR:-/tmp}/fortify-best-commit-${CSID}"  # for 4a worktree-add (Check 41)
 ```
 
-**On interrupt** (user abort or unexpected error mid-loop): `cd "$ORIG_DIR"` first, then `git worktree prune` (`timeout: 15000`) to clean up partially created worktrees before exiting. Interrupt cleanup is manual by necessity — a shell `trap` cannot survive the Bash call that registers it (see the no-trap note below 4a), so the accumulator file is the durable record of what needs removing; re-run the post-loop sweep block below to drain it.
+**On interrupt** (user abort or unexpected error mid-loop): `cd "$ORIG_DIR"` in a separate call, then run the post-loop sweep below. Leave unrelated registrations alone.
 
 **Loop control**: run 4a-init through 4g-advance once per line of `variants.jsonl`, in file order. The iteration cursor lives in the `fortify-variant-idx-${CSID}` sentinel (initialized to 1 above, advanced at 4g-advance — or by the resume guard on skip) — never in a shell variable, which would die between blocks. Stop the loop when 4a-init reports the cursor is past the last line.
 
-Each Bash call costs a ~12 s round-trip, so adjacent steps sharing a first token with no model decision between them are merged: 4a-init now carries the cursor read, resume guard, and cleanup pre-registration in one block, taking the loop from 13 calls per variant to 11. The remaining splits are load-bearing, not oversight — each is annotated at its own step (4b/4b-assert and the 4f pair keep `cd` out of compound commands; 4c's two calls keep `git` in first-token position; 4d and 4e each hold a `timeout: 360000` and cannot share one call under the 600 s ceiling; 4g-advance must follow 4g's on-disk record). Do not "optimize" them back together. Repeated metric runs add, per run, one 4d call plus a `.rec` Write and the 4d-record block — N runs cannot share one call for the same 600 s reason.
+Each Bash call costs a ~12 s round-trip, so 4a-init combines the cursor read and resume guard in one block. The remaining splits protect sequencing (4b/4b-assert and the 4f pair keep `cd` out of compound commands; 4c separates revert input from execution; 4d and 4e each hold a `timeout: 360000` and cannot share one call under the 600 s ceiling; 4g-advance must follow 4g's on-disk record). Repeated metric runs add, per run, one 4d call plus a `.rec` Write and the 4d-record block — N runs cannot share one call for the same 600 s reason.
 
-**4a-init. Read the current variant's spec by cursor + resume guard + pre-register cleanup path** (one block — must run before any 4a/4b/4c/4d/4e block, which all read the name it persists):
+**4a-init. Read the current variant's spec by cursor and apply the resume guard** (run before 4a/4b/4c/4d/4e, which read the name it persists):
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || FORTIFY_DIR=""  # reload (Check 41)
-python -I "$PLUGIN_ROOT/bin/fortify_next_variant.py" -- "$FORTIFY_DIR"  # timeout: 5000 — cursor + resume guard + cleanup pre-registration
+python -I "$PLUGIN_ROOT/bin/fortify_next_variant.py" -- "$FORTIFY_DIR"  # timeout: 5000 — cursor + resume guard
 ```
 
-`! BLOCKED` or `FORTIFY_LOOP_DONE=1` printed → do NOT run 4a–4g for this iteration; halt the loop and continue at the post-loop step. `! BLOCKED` covers the full-first gate too: line 1 not `full`, or — past line 1 — the `full` record not `completed` (`diverged`, `metric-failed`, absent). `FORTIFY_SKIP_VARIANT=1` printed → the cursor is already advanced: go straight back to 4a-init for the next variant. `FORTIFY_STALE_WORKTREE=1` printed → an interrupted earlier attempt left this variant's worktree directory: run both 4f blocks once, then 4a — otherwise `git worktree add` fails and 4b would `cd` into the stale tree with its half-applied revert.
+`! BLOCKED` or `FORTIFY_LOOP_DONE=1` printed → do NOT run 4a–4g for this iteration; halt the loop and continue at the post-loop step. `! BLOCKED` covers the full-first gate too: line 1 not `full`, or — past line 1 — the `full` record not `completed` (`diverged`, `metric-failed`, absent). `FORTIFY_SKIP_VARIANT=1` printed → the cursor is already advanced: go straight back to 4a-init for the next variant. `FORTIFY_STALE_WORKTREE=1` printed → an interrupted earlier attempt left this variant's path occupied: run both 4f blocks once, then 4a. 4f removes only a tree it can prove is this loop's own and holding no work; 4a stops when the path stays occupied → report it and run the post-loop sweep. A kept or retired checkout keeps its path, and a fresh Fortify run gets a fresh variant directory.
 
 **4a. Create isolated worktree at best_commit:**
 
 ```bash
-# inline: `git` stays first token (allow-list match); CSID inlined, same reason (Check 41)
-git worktree add "$(IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CLAUDE_CODE_SESSION_ID:-$PPID}" && printf '%s' "$_FDIR")/worktrees/$(IFS= read -r _VNAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CLAUDE_CODE_SESSION_ID:-$PPID}" && printf '%s' "$_VNAME")" "$(IFS= read -r _BEST < "${TMPDIR:-/tmp}/fortify-best-commit-${CLAUDE_CODE_SESSION_ID:-$PPID}" && printf '%s' "$_BEST")"  # timeout: 15000
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" || exit 1
+IFS= read -r _VNAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CSID}" || exit 1
+IFS= read -r _BEST < "${TMPDIR:-/tmp}/fortify-best-commit-${CSID}" || exit 1
+case "$_VNAME" in */*|*\\*|*[[:cntrl:]]*|variant-) exit 1 ;; variant-*) ;; *) exit 1 ;; esac
+[ -n "$_FDIR" ] && [ -n "$_BEST" ] || exit 1
+_WT="$_FDIR/worktrees/$_VNAME"
+[ ! -e "$_WT" ] && [ ! -L "$_WT" ] || { echo "! BLOCKED — variant path already occupied: $_WT"; exit 1; }
+git worktree add --detach -- "$_WT" "$_BEST" || exit $?  # timeout: 15000
+_ADMIN=$(git -C "$_WT" rev-parse --absolute-git-dir) || exit 1
+git -C "$_WT" rev-parse --verify HEAD > "$_ADMIN/fortify-owned-head" || exit 1
+echo "FORTIFY_WORKTREE_READY=1"
 ```
 
-(Cleanup registration already happened in 4a-init — the path was appended to the accumulator BEFORE creation, so an interrupt right after `worktree add` is still covered.)
+Continue to 4b only after `FORTIFY_WORKTREE_READY=1`. Any other result → report the failure and continue at the post-loop sweep. The marker lives in the checkout's Git administrative directory, so an unrelated checkout that reuses the same path does not inherit teardown authority.
 
-**No `trap` here — deliberate.** A `trap ... EXIT` registered in this fence fires when *this block* ends, moments after `git worktree add` created the worktree: it would delete the worktree the loop is about to use, 4b's `cd` would fail, and 4c's `git revert` would then execute in the **main working tree** — the exact outcome the worktree-isolation invariant exists to prevent. Trap disposition is per-process and cannot outlive its own Bash call, so it can neither cover a later interrupt nor survive to the next block. Cleanup is therefore explicit: 4f per variant (happy path), plus the post-loop sweep and `git worktree prune` below (interrupted or skipped variants). The accumulator is pre-created at the fixed name `worktree-paths.txt` inside this run's directory before the loop.
+**No `trap` here — deliberate.** An EXIT trap would fire as soon as the creation call ends, before 4b enters the checkout. Run 4f after each variant and use the run-local sweep after the loop or an interruption.
 
 **4b. Navigate into worktree** (two separate Bash calls — cd first, then command; CWD persists between calls):
 
@@ -402,9 +410,15 @@ echo "$REVERT_COMMITS_SORTED" > "${TMPDIR:-/tmp}/fortify-revert-sorted-${CSID}" 
 ```bash
 # inline, unquoted (multi-SHA word-split); `git` stays first token (Check 41)
 git revert $(IFS= read -r _REVERT < "${TMPDIR:-/tmp}/fortify-revert-sorted-${CLAUDE_CODE_SESSION_ID:-$PPID}" && printf '%s' "$_REVERT") --no-edit  # timeout: 15000
+_REVERT_EXIT=$?
+_ADMIN=$(git rev-parse --absolute-git-dir) || exit 1
+[ -f "$_ADMIN/fortify-owned-head" ] || exit 1
+# A conflict left in the variant would keep 4f from removing it; only an owned variant tree is aborted.
+[ "$_REVERT_EXIT" -eq 0 ] || { git revert --abort >/dev/null 2>&1; exit "$_REVERT_EXIT"; }
+git rev-parse --verify HEAD > "$_ADMIN/fortify-owned-head"
 ```
 
-`FORTIFY_SKIP_VARIANT=1` printed by the block above → the worktree exists and must still be removed: jump to 4f (cleanup), skipping 4d/4e. The block already wrote this variant's `results.jsonl` line, so 4g has nothing to add — but still run 4g-advance, or the loop re-runs this variant forever.
+`FORTIFY_SKIP_VARIANT=1` printed by the revert-setup block → jump to 4f (cleanup), skipping 4d/4e. The block already wrote this variant's `results.jsonl` line, so 4g has nothing to add. Run 4g-advance to avoid repeating the variant.
 
 If revert produces merge conflicts: Write `{"variant":"<name>","status":"revert-conflict",...}` to `$FORTIFY_DIR/results.jsonl.rec` with the Write tool and run 4g's append block, then jump to 4f (cleanup), then 4g-advance.
 
@@ -516,11 +530,55 @@ cd "$(grep -m1 . "${TMPDIR:-/tmp}/fortify-orig-dir-${CLAUDE_CODE_SESSION_ID:-$PP
 `cd` errors → do NOT run the remove call below (CWD still the variant worktree): print `! BLOCKED — fortify-orig-dir sentinel missing or empty; worktree left in place for manual cleanup` and continue at 4g.
 
 ```bash
-# inline: `git` stays first token; CSID inlined, same reason (Check 41)
-git worktree remove --force "$(IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CLAUDE_CODE_SESSION_ID:-$PPID}" && printf '%s' "$_FDIR")/worktrees/$(IFS= read -r _VNAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CLAUDE_CODE_SESSION_ID:-$PPID}" && printf '%s' "$_VNAME")"  # timeout: 15000
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" || exit 1
+IFS= read -r _VNAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CSID}" || exit 1
+case "$_VNAME" in */*|*\\*|*[[:cntrl:]]*|variant-) exit 1 ;; variant-*) ;; *) exit 1 ;; esac
+[ -n "$_FDIR" ] || exit 1
+_WT="$_FDIR/worktrees/$_VNAME"
+_ROOT=$(git -C "$_WT" rev-parse --show-toplevel 2>/dev/null) || _ROOT=""
+_ADMIN=$(git -C "$_WT" rev-parse --absolute-git-dir 2>/dev/null) || _ADMIN=""
+if [ -L "$_WT" ] || [ ! "$_WT" -ef "$_ROOT" ] || [ -z "$_ADMIN" ] ||
+    ! IFS= read -r _EXPECTED < "$_ADMIN/fortify-owned-head" ||
+    ! _HEAD=$(git -C "$_WT" rev-parse --verify HEAD 2>/dev/null) || [ "$_HEAD" != "$_EXPECTED" ]; then
+    echo "⚠ $_WT: kept — ownership or expected HEAD could not be verified"
+    exit 0
+fi
+if _BRANCH=$(git -C "$_WT" symbolic-ref --quiet HEAD 2>&1) || [ "$?" -ne 1 ] || [ -n "$_BRANCH" ] ||
+    ! _STATUS=$(git -C "$_WT" status --porcelain --ignored --untracked-files=normal --ignore-submodules=none 2>&1) ||
+    ! _INDEX=$(git -C "$_WT" ls-files -v 2>&1); then
+    echo "⚠ $_WT: kept — branch, changes, or unreadable Git state"
+    exit 0
+fi
+# Metric and guard runs leave rebuildable caches; every other row is work. Same names as the cleanup helper.
+if printf '%s\n' "$_STATUS" |
+    grep -Evq '^$|^!! "?([^"]*/)?((__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.hypothesis|\.ipynb_checkpoints|\.cache|\.tox|\.nox|\.venv|venv|node_modules)/|\.DS_Store)"?$' ||
+    [ "$?" -ne 1 ]; then
+    echo "⚠ $_WT: kept — uncommitted, untracked or non-cache ignored files"
+    exit 0
+fi
+if [ -n "$_INDEX" ]; then
+    if printf '%s\n' "$_INDEX" | grep -qv '^H ' || [ "$?" -ne 1 ]; then
+        echo "⚠ $_WT: kept — hidden index entries or unreadable index"
+        exit 0
+    fi
+fi
+# Protect commits that exist only in this checkout's private refs or reflog.
+if ! _LOCAL_REFS=$(git -C "$_WT" for-each-ref --count=1 refs/bisect/ refs/worktree/ refs/rewritten/ 2>&1) ||
+    [ -n "$_LOCAL_REFS" ] || ! _REFLOG=$(git -C "$_WT" reflog show --format=%H HEAD 2>&1) ||
+    ! _HELD=$(printf '%s\n' "$_REFLOG" | git -C "$_WT" rev-list --max-count=1 --stdin --not HEAD 2>&1) || [ -n "$_HELD" ]; then
+    echo "⚠ $_WT: kept — private or unreadable checkout history"
+    exit 0
+fi
+# A checkout nested in an ignored cache folder reads as one ignored row; removal would delete its files.
+if ! _NESTED=$(find "$_WT" -mindepth 2 -name .git -print -quit 2>/dev/null) || [ -n "$_NESTED" ]; then
+    echo "⚠ $_WT: kept — nested checkout or unreadable tree"
+    exit 0
+fi
+git worktree remove -- "$_WT" || echo "⚠ $_WT: kept — Git refused worktree removal"  # timeout: 15000
 ```
 
-> **These two stay separate, and the cursor advance stays out of both — deliberate.** Chaining `git worktree remove --force` behind the `cd` puts navigation and a command in one call (`claude-config.md` §Directory Navigation Commands) and lets a `cd` allow-rule carry a force-remove. Advancing the cursor here would move it *before* 4g writes the result: an interrupt in that window leaves a variant with an advanced cursor and no `results.jsonl` line, so the resume guard has nothing to match on and 4a-init skips the ablation entirely — a silently dropped variant, which is worse than the re-run that the un-advanced cursor produces today.
+> Keep `cd` in its own call so its allow rule covers only navigation. Advance the cursor only after 4g writes the result. A kept checkout stays at its original path and the loop can advance to a different variant.
 
 **4g. Record result** — stage one JSON line for `$FORTIFY_DIR/results.jsonl`: Write it alone to `$FORTIFY_DIR/results.jsonl.rec` with the Write tool, then run the fixed append block below. The line carries model-decided values (metric, guard, status), so an `echo`/`printf` with those values inline would differ every variant and never match a blueprint digest; staging the values in `.rec` keeps the bash text fixed, and `append_ledger.py` (allowed via `python`) appends it without rewriting earlier lines:
 
@@ -554,35 +612,33 @@ Then return to 4a-init.
 
 **Full-first gate** — `full` is `variants.jsonl` line 1, so its 4g record exists before any ablation ran. A worktree holds tracked files only: gitignored inputs (data, venv, `.env`) are absent. Absolute paths in `metric_cmd` can still measure the main tree even when the baseline matches; 4d's source inspection and per-run checkout evidence are separate requirements. The `full` mean over its N runs must reproduce `best_metric` within `max(SANITY_DIVERGENCE_PCT, 2σ_full)` — the 2σ term (not σ/√N: `best_metric` is one draw) keeps a legitimately noisy metric from aborting. 4d-record decides it in code: `FORTIFY_FULL_DIVERGED=1` → record `diverged`. Any full status but `completed` → print `⚠ fortify: full variant <status> — worktree does not reproduce the source run`, halt the loop at once and continue at the post-loop step (its guard reports `full-variant-failed`); no ablation compute is spent on an unreproduced baseline. 4a-init enforces the same gate if the loop is resumed past line 1.
 
-After all variants processed (4a-init printed `FORTIFY_LOOP_DONE=1`) — sweep any worktree the per-variant 4f missed, then prune:
+After all variants are processed (4a-init printed `FORTIFY_LOOP_DONE=1`) or the loop stops early, sweep only the run's variant root:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || FORTIFY_DIR=""
-# replaces removed 4a-trap — same accumulator, read once worktrees are finished
-WORKTREE_PATHS_FILE="$FORTIFY_DIR/worktree-paths.txt"
-if [ -n "$FORTIFY_DIR" ] && [ -f "$WORKTREE_PATHS_FILE" ]; then
-    while IFS= read -r _wt; do
-        [ -n "$_wt" ] && [ -d "$_wt" ] && git worktree remove --force "$_wt" 2>/dev/null
-    done < "$WORKTREE_PATHS_FILE"
-    rm -f "$WORKTREE_PATHS_FILE"
-fi
 rm -f "${TMPDIR:-/tmp}/fortify-variant-idx-${CSID}"
 ```
 
-```bash
-git worktree prune  # timeout: 15000
-```
+Sweep the variant root, then write the boundary-2 compaction contract in the same call.
 
-`prune` only drops registrations whose directory is already gone. The inverse — directory present, never removed because the accumulator entry was never written (interrupt between `worktree add` and the append) — is invisible to it and to `git worktree list`. Sweep the variant root for those, then write the boundary-2 compaction contract in the same call — no state-changing decision sits between them, so they ride one turn.
-
-> `--managed-prefix 'variant-'` matches every fortify variant dir (all named `variant-<slug>`) under `--root`, fortify's own variant directory. Never widen it to a shared root; `'*'` is rejected. `--include-orphans` keeps the unregistered-dir sweep this step exists for — without it those dirs are only reported. Variants holding uncommitted work are reported, not deleted; symlinks are never followed. `--apply` is unattended here for parity with the `git worktree remove --force` above (same trees, same run) — but print the output verbatim whenever it removed anything, so the sweep is never silent.
+> `--managed-prefix 'variant-'` matches every fortify variant dir (all named `variant-<slug>`) under `--root`, fortify's own variant directory. Never widen it to a shared root; `'*'` is rejected. `--include-orphans` keeps the unregistered-dir sweep this step exists for — without it those dirs are only reported. Variants holding uncommitted work are reported and kept; symlinks are never followed. The unattended sweep previews its own variants and applies only those candidate IDs. Eligible registered variants are locked and detached in place, and eligible empty orphans are removed. A retired checkout still occupies its path. To reclaim disk, review the files, run `git worktree unlock <path>`, then `git worktree remove <path>`. Legacy `retired-*` folders remain recognized. Print the sweep output verbatim whenever it retires or removes anything.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FDIR=""
-[ -n "$_FDIR" ] && python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --root "$_FDIR/worktrees" --managed-prefix 'variant-' --include-orphans --min-age-days 1 --apply  # timeout: 30000
+if [ -n "$_FDIR" ]; then
+    _SWEEP=(worktrees --root "$_FDIR/worktrees" --managed-prefix 'variant-' --include-orphans --min-age-days 1)
+    _STATUS=0
+    _IDS=$(python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" "${_SWEEP[@]}" --fortify-identities) || _STATUS=$?
+    if [ "$_STATUS" -eq 1 ] && [ -n "$_IDS" ]; then
+        _ONLY=()
+        while IFS= read -r _ID; do
+            _ONLY+=("--only=$_ID")
+        done <<< "$_IDS"
+        python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" "${_SWEEP[@]}" --apply "${_ONLY[@]}"  # timeout: 30000
+    fi
+fi
 # boundary 2: F4 all variants complete (compaction-contract.md §Lifecycle)
 IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" 2>/dev/null || _RUN_ID=""
 IFS= read -r _FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FORTIFY_DIR=""
@@ -853,7 +909,7 @@ See the domain table entry for `/research:fortify` for the full ground-truth che
 
 <notes>
 
-- **Worktree invariant** — cleanup (`git worktree remove --force`) must run even if metric/guard fails. No stale worktrees. Final `git worktree prune` catches missed cleanup.
+- **Worktree invariant** — run guarded cleanup even if a metric or guard fails. Report worktrees kept by the guard and scope the final sweep to this run.
 - **Main repo never modified** — all ablation work in worktrees. Main working tree stays clean.
 - **Sequential execution** — variants run one at a time. Parallel worktrees would require separate detached HEADs and complicate cleanup.
 - **Repeated runs cost compute** — each variant's metric runs N times (`--runs`, default 3, 1–10), so a study costs about `(components + 1) × N` metric runs plus one guard run per variant. `--runs 1` restores single-run cost, but σ is unavailable and every classification rests on the noise floor alone.

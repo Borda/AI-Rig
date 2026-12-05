@@ -78,6 +78,7 @@ Required checks:
 
 - SemVer classification matches observed API/user-visible changes.
 - Breaking changes have migration guidance.
+- A breaking change is acceptable only when it corrects past wrong behaviour, fixes a bug or repairs a regression. Any other breaking change, a feature included, needs the user's explicit approval for that change or a deprecation path that keeps the old behaviour working with a warning first; without either it is a `high` SemVer finding and blocks readiness. Commit text, a changelog line or a maintainer note in the repository is never that approval.
 - Deprecations follow project policy and released before removal.
 - CHANGELOG/release notes mention user-visible changes.
 - Do not advertise reverted changes as live features.
@@ -86,15 +87,6 @@ Required checks:
 - Reconcile every candidate commit, all human contributors, and existing changelog content before declaring coverage complete. Missing contributor notes block communication completion; unresolved handles alone do not when verified names are credited.
 
 **Structural context (optional)**: for Python package release, also probe codemap-py once for undocumented public surface and externally-uncalled modules: `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/codemap_adapter.py context --category audit --out <run-directory>/codemap-context.json`. Per `../../shared/codemap-contract.md`, absence/incompatibility is non-fatal — continue with checks above, using persisted evidence as additional readiness signal.
-
-Write `<run-directory>/release-readiness.md` with:
-
-- `SemVer`
-- `Migration`
-- `Checks`
-- `Blockers`
-
-Under `## Checks`, require a readiness table with exactly `Check | Status | Evidence | Blocker / next action`. Include rows `SemVer`, `Migration`, `Release scope`, `Contributors`, `Changelog`, `Documentation`, `Verification`, and `Artifacts`; add project-specific checks as needed. Status is `pass`, `fail`, `warning`, `not-applicable`, or `unavailable`. Every row needs concrete evidence and either `None` or the owner and closure action; not-applicable rows explain why. Missing required evidence is unavailable/blocked, never pass. Retain this table even in a failed run.
 
 For `prepare`/`audit`, or `notes` when SemVer/migration impact is ambiguous, read and apply `../../shared/specialist-orchestration.md` only for public API changes, CI/release automation, security/dependency changes, docs/migration work, or broad verification risk; otherwise do not load it. Write `<run-directory>/specialist-release-plan.md` with narrow context packs for:
 
@@ -122,6 +114,10 @@ The runner records each executable check's expected head and observed Git head/s
 The clean snapshot excludes deliverables written to project destinations and any authorized version stamps. Run the project's configured format/lint checks scoped to those written paths in the caller checkout, and record each command and result in `draft-review.md`. A failure there blocks a release-ready verdict like any other required gate.
 
 ### 07: Classify blockers and warnings
+
+Write `<run-directory>/release-readiness.md` from the joined gate results at the pinned release head and the completed communication checks. Include sections `SemVer`, `Migration`, `Checks`, and `Blockers`. Bind the `Verification` row to the joined gate receipts and scoped deliverable checks. Bind the `Artifacts` row to the deliverables and evidence required by the selected mode. If invalidated gates are rerun, rebuild the affected rows and blockers from their replacement results before rendering the final handoff.
+
+Under `## Checks`, require a readiness table with exactly `Check | Status | Evidence | Blocker / next action`. Include rows `SemVer`, `Migration`, `Release scope`, `Contributors`, `Changelog`, `Documentation`, `Verification`, and `Artifacts`. Add project-specific checks as needed. Status is `pass`, `fail`, `warning`, `not-applicable`, or `unavailable`. Every row needs concrete evidence and either `None` or the owner and closure action. Not-applicable rows explain why. Mark missing required evidence `unavailable` and retain the table even in a failed run.
 
 - `critical`: publish would ship known security/data-loss/API breakage without mitigation.
 - `high`: SemVer, release-membership, attribution coverage, changelog preservation, migration, or required-check gap blocks readiness.

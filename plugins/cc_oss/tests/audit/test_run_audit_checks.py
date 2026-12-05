@@ -1,14 +1,15 @@
 """Tests for ``bin/run_audit_checks.py``.
 
-``subprocess.run`` and ``which`` are patched, so no real tool is invoked; the ``audit`` fixture also moves the working
-directory into ``tmp_path`` so the filesystem scans (version and code-signal grep) only see fixture files. Covers
-argument parsing, the tag-injection guard, the gh preflight, check-banner emission, the grep helpers and the range
-resolution.
+The ``audit`` fixture patches subprocess calls and moves the working directory into ``tmp_path`` so filesystem scans
+only see fixture files. Dependency attribution also runs against real Git in a temporary repository. Covers argument
+parsing, the tag-injection guard, the gh preflight, check-banner emission, the grep helpers and the range resolution.
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,6 +40,8 @@ def _dispatch(responses: dict[str, tuple[int, str]]) -> Callable[..., subprocess
     def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         """Return the canned response for one command."""
         key = f"{Path(cmd[0]).name} {cmd[1] if len(cmd) > 1 else ''}".strip()
+        if key == "git rev-parse" and cmd[2:] == ["--show-toplevel"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{Path.cwd().as_posix()}\n", stderr="")
         for pattern, (rc, out) in responses.items():
             if pattern in key:
                 return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
@@ -57,8 +60,9 @@ def _happy_dispatch() -> Callable[..., subprocess.CompletedProcess[str]]:
             "git rev-parse": (0, "main"),
             "git diff": (0, ""),
             "git describe": (0, "v1.0.0"),
-            "git remote": (0, "HEAD branch: main\n"),
+            "git remote": (0, "origin\n"),
             "gh run": (0, "[]"),
+            "gh repo": (0, "main\n"),
             "gh issue": (0, "[]"),
             "gh pr": (0, "[]"),
         }
@@ -128,7 +132,7 @@ class TestMainArgs:
 
 
 class TestGhPreflight:
-    """Main: the audit cannot proceed without an installed, authenticated ``gh``."""
+    """Main: with a configured remote, the audit cannot proceed without an installed, authenticated ``gh``."""
 
     @pytest.mark.parametrize(
         ("which_side_effect", "responses"),
@@ -144,13 +148,14 @@ class TestGhPreflight:
         which_side_effect: Callable[[str], str | None],
         responses: dict[str, tuple[int, str]],
     ) -> None:
-        """``gh`` missing from PATH, or present but not logged in → exit 2.
+        """``gh`` missing from PATH, or present but not logged in, in a repository with a remote → exit 2.
 
-        Every later check reads GitHub, so continuing without a working ``gh`` would report empty results as clean.
+        The later checks of such a repository read GitHub, so continuing without a working ``gh`` would report empty
+        results as clean.
         """
         monkeypatch.setenv("LAST_TAG", "v1.0.0")
         audit.which.side_effect = which_side_effect
-        audit.run.side_effect = _dispatch(responses)
+        audit.run.side_effect = _dispatch({"git remote": (0, "origin\n"), **responses})
         assert rac.main(["--range", "v1.0.0..HEAD"]) == 2
 
 
@@ -172,6 +177,70 @@ class TestOutput:
         """The requested tag appears in the version-consistency output."""
         rac.main(["--range", "v1.0.0..HEAD", "--tag", "v2.0.0"])
         assert "v2.0.0" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        "repo", [pytest.param([], id="implicit"), pytest.param(["--repo", "team/project"], id="explicit")]
+    )
+    def test_open_prs_use_default_branch_from_gh_without_origin(
+        self, audit: SimpleNamespace, capsys: pytest.CaptureFixture[str], repo: list[str]
+    ) -> None:
+        """An upstream-only checkout uses the branch from the same GitHub scope as the open PR listing."""
+        github = _dispatch({"gh repo": (0, "develop\n"), "gh pr": (0, '[{"number": 19}]')})
+        happy = _happy_dispatch()
+
+        def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            """Model an upstream remote and independently successful GitHub queries."""
+            if cmd[1:] == ["remote"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="upstream\n", stderr="")
+            if cmd[1:] == ["remote", "show", "origin"]:
+                return subprocess.CompletedProcess(cmd, 2, stdout="", stderr="no such remote")
+            if Path(cmd[0]).name == "gh" and cmd[1] in {"repo", "pr"}:
+                return github(cmd, **kwargs)
+            return happy(cmd, **kwargs)
+
+        audit.run.side_effect = run
+        assert rac.main(["--range", "v1.0.0..HEAD", *repo]) == 0
+
+        out = capsys.readouterr().out
+        assert '## open PRs targeting develop:\n[{"number": 19}]' in out
+        assert "check-incomplete: default branch" not in out
+        repo_call = next(call.args[0] for call in audit.run.call_args_list if call.args[0][1:3] == ["repo", "view"])
+        pr_call = next(call.args[0] for call in audit.run.call_args_list if call.args[0][1:3] == ["pr", "list"])
+        ci_call = next(call.args[0] for call in audit.run.call_args_list if call.args[0][1:3] == ["run", "list"])
+        assert pr_call[pr_call.index("--base") + 1] == "develop"
+        assert ("team/project" in repo_call, "--repo=team/project" in pr_call) == (bool(repo), bool(repo))
+        assert ("--repo=team/project" in ci_call) == bool(repo)
+
+    def test_source_scans_start_at_repo_root_from_subdirectory(
+        self,
+        audit: SimpleNamespace,
+        repo_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """A root-level version and release marker are found even when the caller starts deeper in the checkout."""
+        (repo_dir / "root_module.py").write_text(
+            '__version__ = "9.2"\n# FIXME root release blocker\n', encoding="utf-8"
+        )
+        subdir = repo_dir / "nested"
+        subdir.mkdir()
+        monkeypatch.chdir(subdir)
+        happy = _happy_dispatch()
+
+        def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            """Provide Git's checkout root independently of the caller's working directory."""
+            if cmd[1:] == ["rev-parse", "--show-toplevel"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"{repo_dir.as_posix()}\r\n", stderr="")
+            return happy(cmd, **kwargs)
+
+        audit.run.side_effect = run
+        audit.which.side_effect = _which_without("pip-audit")
+        assert rac.main(["--range", "v1.0.0..HEAD"]) == 0
+
+        out = capsys.readouterr().out
+        assert 'root_module.py:1:__version__ = "9.2"' in out
+        assert "root_module.py:2:# FIXME root release blocker" in out
+        assert Path.cwd().resolve() == subdir.resolve()
 
     def test_reports_missing_pip_audit_with_greppable_signal(
         self, audit: SimpleNamespace, capsys: pytest.CaptureFixture[str]
@@ -223,20 +292,26 @@ class TestRangeResolution:
         assert (rc, "deadbeef" in capsys.readouterr().out) == (0, True)
 
     @pytest.mark.parametrize(
-        ("remote_response", "expected"),
+        ("repo_response", "expected"),
         [
-            pytest.param((0, "  HEAD branch: develop\n"), "develop", id="parses-head-branch"),
-            pytest.param(
-                (0, "  origin  https://example.com (fetch)\n"), "main", id="no-head-branch-line-falls-back-to-main"
-            ),
-            pytest.param((1, ""), "main", id="remote-failure-falls-back-to-main"),
+            pytest.param((0, "develop\r\n"), "develop", id="parses-default-branch"),
+            pytest.param((0, ""), None, id="missing-default-branch"),
+            pytest.param((0, "develop\nmain\n"), None, id="multiple-lines-are-incomplete"),
+            pytest.param((1, "main\n"), None, id="failed-lookup-with-stdout"),
         ],
     )
     @mock.patch("run_audit_checks.subprocess.run", autospec=True)
-    def test_detect_trunk(self, run: mock.MagicMock, remote_response: tuple[int, str], expected: str) -> None:
-        """'HEAD branch: develop' in remote output → 'develop'; no such line, or a failing remote show → 'main'."""
-        run.side_effect = _dispatch({"git remote": remote_response})
-        assert rac._detect_trunk("/fake/git") == expected
+    def test_detect_trunk(
+        self,
+        run: mock.MagicMock,
+        repo_response: tuple[int, str],
+        expected: str | None,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Only a successful lookup with a named default branch supplies a PR base."""
+        run.side_effect = _dispatch({"gh repo": repo_response})
+        assert rac._detect_trunk("/fake/gh", "") == expected
+        assert ("check-incomplete:" in capsys.readouterr().out) == (expected is None)
 
 
 class TestGrepScans:
@@ -293,6 +368,33 @@ class TestGrepScans:
         assert not any(needle in result for result in scan())
 
     @pytest.mark.parametrize(
+        ("scan", "content"),
+        [
+            pytest.param(rac._grep_version_files, '__version__ = "1"\r\n', id="version"),
+            pytest.param(rac._grep_code_signals, "# FIXME before release\r\n", id="code-signals"),
+        ],
+    )
+    def test_scans_current_checkout_without_nested_worktree_noise(
+        self,
+        repo_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        scan: Any,
+        content: str,
+    ) -> None:
+        """The root worktree container cannot exhaust the cap or hide a same-named source directory."""
+        other_checkout = repo_dir / ".worktrees" / "other checkout"
+        source = repo_dir / "src" / ".worktrees"
+        other_checkout.mkdir(parents=True)
+        source.mkdir(parents=True)
+        (other_checkout / "other.py").write_bytes(content.encode())
+        (source / "own.py").write_bytes(content.encode())
+        monkeypatch.setattr(rac, "_MAX_SCAN_FILES", 1)
+
+        assert [line.split(":", 1)[0] for line in scan()] == [str(Path("src", ".worktrees", "own.py"))]
+        assert "scan-partial:" not in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
         ("scan", "limit_name", "prefix", "content"),
         [
             pytest.param(
@@ -301,11 +403,14 @@ class TestGrepScans:
             pytest.param(rac._grep_code_signals, "_MAX_SIGNAL_LINES", "s", "# FIXME item {i}\n", id="signal-lines"),
         ],
     )
-    def test_caps_result_lines(self, repo_dir: Path, scan: Any, limit_name: str, prefix: str, content: str) -> None:
-        """Results are capped at ``_MAX_VERSION_LINES`` / ``_MAX_SIGNAL_LINES``."""
+    def test_reports_match_cap(
+        self, repo_dir: Path, capsys: pytest.CaptureFixture[str], scan: Any, limit_name: str, prefix: str, content: str
+    ) -> None:
+        """A result cap retains the reported matches and discloses omitted matches."""
         limit = getattr(rac, limit_name)
         _write_numbered_files(repo_dir, prefix, content, limit + 5)
-        assert len(scan()) <= limit
+        assert len(scan()) == limit
+        assert f"scan-partial: match limit {limit} reached" in capsys.readouterr().out
 
     @pytest.mark.parametrize("scan", [rac._grep_version_files, rac._grep_code_signals])
     def test_returns_empty_list_without_matches(self, repo_dir: Path, scan: Any) -> None:
@@ -348,17 +453,23 @@ class TestGrepScans:
             pytest.param(rac._grep_code_signals, "# FIXME padding beyond the size cap\n", id="code-signals"),
         ],
     )
-    def test_skips_oversized_file(
-        self, monkeypatch: pytest.MonkeyPatch, repo_dir: Path, scan: Any, content: str
+    def test_reports_oversized_file_as_partial(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        repo_dir: Path,
+        capsys: pytest.CaptureFixture[str],
+        scan: Any,
+        content: str,
     ) -> None:
-        """A file above ``_MAX_SCAN_FILE_SIZE`` is never read, even if it would otherwise match."""
+        """An oversized source file is omitted and leaves a partial-scan diagnostic."""
         monkeypatch.setattr(rac, "_MAX_SCAN_FILE_SIZE", 10)
         (repo_dir / "huge.py").write_text(content)
         assert scan() == []
+        assert "scan-partial: 'huge.py' exceeds 10 bytes" in capsys.readouterr().out
 
 
 class TestIntroducedDependencies:
-    """_introduced_dependencies: which dependencies the release range touched."""
+    """Which dependencies the release range touched."""
 
     @pytest.mark.parametrize(
         ("diff", "expected"),
@@ -386,14 +497,204 @@ class TestIntroducedDependencies:
         The release audit treats a vulnerable package in this set as a red flag and any other as a warning, so a missed
         addition would silently downgrade a regression and a false hit would block a clean release.
         """
-        assert rac._introduced_dependencies(diff) == expected
+        assert rac._dependency_changes(diff) == (expected, False)
 
 
 _REAL_RUN = subprocess.run
 _VULN_JSON = '{"dependencies": [{"name": "requests", "version": "2.19.0", "vulns": [{"id": "PYSEC-2018-28"}]}]}'
+_LOCKED_REQUESTS = '[[packages]]\nname = "requests"\nversion = "2.19.0"\n'
 _SHIPPED_PYPROJECT = '[project]\nname = "demo"\nversion = "1"\ndependencies = ["requests==2.19.0"]\n'
 _EXTRAS_PYPROJECT = _SHIPPED_PYPROJECT + '[project.optional-dependencies]\nextra1 = ["pyyaml==5.3"]\ndev = ["pytest"]\n'
 _DYNAMIC_PYPROJECT = '[project]\nname = "demo"\nversion = "1"\ndynamic = ["dependencies"]\n'
+
+
+@pytest.fixture
+def local_git(monkeypatch: pytest.MonkeyPatch, repo_dir: Path) -> Callable[..., bytes]:
+    """Run Git against an isolated throwaway checkout without user configuration."""
+    git = rac._resolve("git")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    def run(*args: str, expected: int = 0) -> bytes:
+        """Capture raw output so diff line endings reach the scanner."""
+        result = _REAL_RUN([git, *args], cwd=repo_dir, capture_output=True, timeout=30, check=False)
+        assert result.returncode == expected, result.stderr
+        return result.stdout
+
+    run("init", "--quiet", "--template=")
+    return run
+
+
+def _real_dependency_diff(repo_dir: Path, local_git: Callable[..., bytes], name: str, before: str, after: str) -> str:
+    """Diff the snapshots with the same two context lines as the release audit."""
+    for folder, contents in (("before", before), ("after", after)):
+        snapshot = repo_dir / folder
+        snapshot.mkdir()
+        if contents:
+            (snapshot / name).write_bytes(contents.encode())
+    return local_git("diff", "-U2", "--no-index", "--no-ext-diff", "before", "after", expected=1).decode("utf-8")
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(rac.which("git") is None, reason="Git is required for a real manifest diff")
+class TestDependencyDiffAttribution:
+    """Classify release CVEs using actual Git hunks and the production summary parser."""
+
+    @pytest.mark.parametrize(
+        ("name", "template", "classification"),
+        [
+            pytest.param("requirements.txt", " " * 16_384 + "requests=={}\r\n", "new", id="leading-padding-crlf"),
+            pytest.param("requirements.txt", "requests=={}  # " + "x" * 16_384 + "\n", "new", id="pip-comment"),
+            pytest.param("pyproject.toml", '\n    "requests=={}", # ' + "x" * 16_384 + "\n", "new", id="toml-comment"),
+            pytest.param(
+                "uv.lock",
+                '[[package]]\nname = "requests"\nversion = "{}" # ' + "x" * 16_384 + "\n",
+                "new",
+                id="lock-comment",
+            ),
+            pytest.param(
+                "requirements.txt",
+                "requests @ https://example.invalid/pkg#{}" + "x" * 16_384 + "\n",
+                "unclassified",
+                id="url-fragment-keeps-oversized-line",
+            ),
+            pytest.param(
+                "pyproject.toml", '    "requests=={}' + "1" * 16_384 + '",\n', "unclassified", id="oversized-toml"
+            ),
+            pytest.param(
+                "uv.lock",
+                '[[package]]\nname = "requests"\nversion = "{}' + "1" * 16_384 + '"\n',
+                "unclassified",
+                id="oversized-lock-version",
+            ),
+            pytest.param(
+                "pyproject.toml",
+                'description = """\n{}' + '\\"' * 40_000 + ' # prose\n"""\n',
+                "unclassified",
+                id="oversized-escaped-quotes",
+                marks=pytest.mark.timeout(10),
+            ),
+        ],
+    )
+    def test_dependency_line_budget_preserves_attribution(
+        self,
+        local_git: Callable[..., bytes],
+        audit: SimpleNamespace,
+        repo_dir: Path,
+        capsys: pytest.CaptureFixture[str],
+        name: str,
+        template: str,
+        classification: str,
+    ) -> None:
+        """Trim ignorable content and disclose changed lines that still exceed the scan limit."""
+        diff = _real_dependency_diff(repo_dir, local_git, name, template.format("1"), template.format("2"))
+        (repo_dir / "pyproject.toml").write_text(_SHIPPED_PYPROJECT, encoding="utf-8")
+        audit.run.side_effect = _cve_dispatch([], diff=diff)
+
+        rac._check_code_signals("git", "v1.0.0..HEAD")
+
+        out = capsys.readouterr().out
+        assert f"{classification}: 1 [requests]" in out
+        assert ("scan-partial:" in out) == (classification == "unclassified")
+        assert "resolver options changed" not in out
+
+    def test_oversized_hunk_content_cannot_look_like_a_file_header(
+        self, local_git: Callable[..., bytes], repo_dir: Path
+    ) -> None:
+        """Report an oversized added line even when Git prints it with three leading plus signs."""
+        before = 'description = """\nunchanged\n"""\n'
+        after = before.replace("unchanged\n", "unchanged\n++ " + "x" * 16_384 + "\n")
+        diff = _real_dependency_diff(repo_dir, local_git, "pyproject.toml", before, after)
+        diagnostics: list[str] = []
+
+        assert rac._dependency_changes(diff, diagnostics=diagnostics) == (set(), False)
+        assert diagnostics == ["changed dependency line exceeds 16,384 characters"]
+
+    @pytest.mark.parametrize(
+        ("before", "after", "expected"),
+        [
+            pytest.param("--find-links 'a  b'\n", "--find-links 'a b'\n", (set(), True), id="changed-find-links"),
+            pytest.param("", "--no-index\n", (set(), True), id="added-index-option"),
+            pytest.param("-r base.txt\n", "", (set(), True), id="deleted-requirements-include"),
+            pytest.param("--hash=sha256:abc\n", "--hash=sha256:def\n", (set(), False), id="hash-option"),
+            pytest.param(
+                "--index=https://a.invalid/\n", "--index=https://b.invalid/\n", (set(), True), id="abbreviated"
+            ),
+            pytest.param(
+                "--pypi-url=https://a.invalid/\n", "--pypi-url=https://b.invalid/\n", (set(), True), id="alias"
+            ),
+            pytest.param(
+                "requests==1 \\\r\n    --hash=sha256:abc\r\n",
+                "requests==2 \\\r\n    --hash=sha256:def\r\n",
+                ({"requests"}, False),
+                id="hash-pinned-bump-crlf",
+            ),
+            pytest.param(
+                "requests==1 \\\n    --config-settings \\\n    --global-option=old\n",
+                "requests==2 \\\n    --config-settings \\\n    --global-option=new\n",
+                ({"requests"}, False),
+                id="requirement-option-continuation",
+            ),
+            pytest.param(
+                "requests @ https://example.invalid/pkg\\\nfirst\\\nsecond\\\n--no-index\\\n.whl\n",
+                "requests @ https://example.invalid/pkg\\\nfirst\\\nsecond\\\n--require-hashes\\\n.whl\n",
+                (set(), False),
+                id="continued-url-outside-hunk-context",
+            ),
+            pytest.param(
+                "requests @ https://example.invalid/pkg\\ # note\n--no-index\n",
+                "requests @ https://example.invalid/pkg\\ # note\n--require-hashes\n",
+                (set(), True),
+                id="comment-after-backslash-does-not-continue",
+            ),
+            pytest.param(
+                "requests==1 \\\n    --hash=sha256:abc\n",
+                "requests==2\n--no-index\n",
+                ({"requests"}, True),
+                id="global-option-after-removed-continuation",
+            ),
+        ],
+    )
+    def test_only_global_resolver_options_open_an_attribution_gap(
+        self, local_git: Callable[..., bytes], repo_dir: Path, before: str, after: str, expected: tuple[set[str], bool]
+    ) -> None:
+        """Keep requirement continuations local to the respective sides of the diff."""
+        diff = _real_dependency_diff(repo_dir, local_git, "requirements.txt", before, after)
+        assert rac._dependency_changes(diff) == expected
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(rac.which("git") is None, reason="Git is required for nested checkout markers")
+@pytest.mark.parametrize(
+    ("scan", "content"),
+    [
+        pytest.param(rac._grep_version_files, '__version__ = "1"\r\n', id="version"),
+        pytest.param(rac._grep_code_signals, "# FIXME before release\r\n", id="code-signals"),
+    ],
+)
+def test_source_scan_excludes_other_git_checkouts(
+    local_git: Callable[..., bytes],
+    repo_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    scan: Callable[[], list[str]],
+    content: str,
+) -> None:
+    """Skip foreign checkouts and root worktree containers before applying the candidate cap."""
+    admin = repo_dir / ".git" / "nested-admin"
+    linked = repo_dir / ".claude" / "worktrees" / "agent-a"
+    nested = repo_dir / "copies" / "nested"
+    root_container = repo_dir / ".WORKTREES"
+    for folder in (linked, nested, root_container):
+        folder.mkdir(parents=True)
+        (folder / "foreign.py").write_bytes(content.encode())
+    local_git("-C", str(linked), "init", "--quiet", "--template=", f"--separate-git-dir={admin}")
+    local_git("-C", str(nested), "init", "--quiet", "--template=")
+    (repo_dir / "own.py").write_bytes(content.encode())
+    monkeypatch.setattr(rac, "_MAX_SCAN_FILES", 1)
+
+    assert [line.split(":", 1)[0] for line in scan()] == ["own.py"]
+    assert "scan-partial:" not in capsys.readouterr().out
 
 
 def _cve_dispatch(
@@ -404,7 +705,8 @@ def _cve_dispatch(
     audit_out: str = _VULN_JSON,
     timeout_on: str = "",
     requirements: list[str] | None = None,
-    lock_text: str = "[[packages]]\n",
+    lock_text: str = _LOCKED_REQUESTS,
+    diff: str = "",
 ) -> Callable[..., subprocess.CompletedProcess[str]]:
     """Build a ``subprocess.run`` stub for the CVE scan that records every command in ``calls``.
 
@@ -427,7 +729,7 @@ def _cve_dispatch(
         canned = {
             "uv": (uv_rc, ""),
             "pip-audit": (audit_rc, audit_out),
-            "git": (0, ""),
+            "git": (0, diff),
         }.get(name)
         return (
             subprocess.CompletedProcess(cmd, *canned, stderr=f"{name} failed") if canned else _REAL_RUN(cmd, **kwargs)
@@ -438,6 +740,54 @@ def _cve_dispatch(
 
 class TestDependencyCveScan:
     """_check_code_signals: the CVE scan covers the dependency set the release ships, never the host environment."""
+
+    @pytest.mark.integration
+    @pytest.mark.skipif(rac.which("git") is None, reason="Git is required for a real manifest diff")
+    @pytest.mark.parametrize(
+        "driver_config",
+        [
+            pytest.param("diff.external", id="external-diff"),
+            pytest.param("diff.audit.textconv", id="textconv"),
+        ],
+    )
+    def test_attributes_changes_without_running_diff_drivers(
+        self, repo_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], driver_config: str
+    ) -> None:
+        """The audit attributes changed requirements without running configured diff programs."""
+        git = rac._resolve("git")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        monkeypatch.setenv("GIT_NO_LAZY_FETCH", "0")
+        monkeypatch.delenv("GIT_EXTERNAL_DIFF", raising=False)
+
+        def git_fixture(*args: str) -> None:
+            """Prepare Git state inside the temporary repository."""
+            _REAL_RUN([git, *args], cwd=repo_dir, check=True, capture_output=True, timeout=30)
+
+        git_fixture("init", "--quiet", "--template=")
+        git_fixture("config", "core.attributesFile", os.devnull)
+        (repo_dir / ".gitattributes").write_text("requirements.txt diff=audit\n", encoding="utf-8")
+        requirements = repo_dir / "requirements.txt"
+        for version in ("2.18.0", "2.19.0"):
+            requirements.write_text(f"requests=={version}\n", encoding="utf-8")
+            git_fixture("add", ".gitattributes", requirements.name)
+            git_fixture("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", version)
+
+        marker = repo_dir / "diff-driver-ran"
+        driver = repo_dir / "diff driver.py"
+        driver.write_text(f"from pathlib import Path\nPath({marker.as_posix()!r}).touch()\n", encoding="utf-8")
+        git_fixture("config", driver_config, f'"{Path(sys.executable).as_posix()}" "{driver.as_posix()}"')
+
+        monkeypatch.setattr(rac, "which", _which_without(""))
+        audit_result = subprocess.CompletedProcess(["pip-audit"], 1, stdout=_VULN_JSON, stderr="")
+        monkeypatch.setattr(rac, "_run_pip_audit", lambda *_: (audit_result, "test requirements", None))
+        with mock.patch.object(rac.subprocess, "run", wraps=_REAL_RUN) as run:
+            rac._check_code_signals(git, "HEAD^..HEAD")
+
+        assert not marker.exists(), f"Git ran {driver_config} during dependency attribution"
+        assert "new: 1 [requests]" in capsys.readouterr().out
+        diff_call = next(call for call in run.call_args_list if call.args[0][:2] == [git, "diff"])
+        assert diff_call.kwargs["env"]["GIT_NO_LAZY_FETCH"] == "1"
 
     def test_scans_locked_export_and_keeps_findings_on_exit_one(
         self, audit: SimpleNamespace, repo_dir: Path, capsys: pytest.CaptureFixture[str]
@@ -460,6 +810,113 @@ class TestDependencyCveScan:
             True,
             False,
         )
+
+    @pytest.mark.parametrize(
+        ("diff", "payload", "split"),
+        [
+            pytest.param(
+                "+++ b/requirements.txt\r\n+requests==2.19.0" + " " * 16_384 + "\r\n+other==1\r\n",
+                _VULN_JSON,
+                "new: 1 [requests] | pre-existing: 0 []",
+                id="padded-requirement-before-another-line",
+            ),
+            pytest.param(
+                '+++ b/uv.lock\n+name = "vendor,requests"\n+version = "1"\n',
+                '{"dependencies": [{"name": "vendor,requests", "vulns": [{}]}, {"name": "requests", "vulns": [{}, {}]}]}',
+                "new: 1 [vendor,requests] | pre-existing: 2 [requests]",
+                id="comma-in-lock-name",
+            ),
+            pytest.param(
+                "--- a/deps/base.txt\n+++ b/requirements/runtime.txt\n@@ -1 +1 @@\n-requests==2.18.0\n+requests==2.19.0\n",
+                _VULN_JSON,
+                "new: 1 [requests] | pre-existing: 0 []",
+                id="renamed-requirements-manifest",
+            ),
+        ],
+    )
+    def test_dependency_changes_preserve_package_attribution(
+        self,
+        audit: SimpleNamespace,
+        repo_dir: Path,
+        capsys: pytest.CaptureFixture[str],
+        diff: str,
+        payload: str,
+        split: str,
+    ) -> None:
+        """Transport line-derived package names to the parser without changing their identities."""
+        (repo_dir / "pyproject.toml").write_text(_SHIPPED_PYPROJECT, encoding="utf-8")
+        audit.run.side_effect = _cve_dispatch([], diff=diff, audit_out=payload)
+        rac._check_code_signals("git", "v1.0.0..HEAD")
+        assert split in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        "options_diff",
+        [
+            pytest.param(
+                '+++ b/requirements.txt\r\n@@ -1,2 +1,2 @@\r\n---find-links "a  b"\r\n+--find-links "a b"\r\n',
+                id="quoted-path-whitespace",
+            ),
+            pytest.param(
+                "--- a/requirements.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n--r base.txt\n",
+                id="deleted-requirements-include",
+            ),
+            pytest.param("+++ b/requirements.txt\n@@ -0,0 +1 @@\n+--no-index\n", id="added-index-option"),
+        ],
+    )
+    def test_resolver_option_change_preserves_known_and_unclassified_vulnerabilities(
+        self, audit: SimpleNamespace, repo_dir: Path, capsys: pytest.CaptureFixture[str], options_diff: str
+    ) -> None:
+        """A changed or deleted resolver option leaves unmatched CVEs unclassified."""
+        (repo_dir / "pyproject.toml").write_text(_EXTRAS_PYPROJECT, encoding="utf-8")
+        diff = (
+            options_diff + "diff --git a/requirements/runtime.txt b/requirements/runtime.txt\n"
+            "+++ b/requirements/runtime.txt\n@@ -1 +1 @@\n-requests==2.18.0\n+requests==2.19.0\n"
+        )
+        payload = '{"dependencies": [{"name": "requests", "vulns": [{}]}, {"name": "pyyaml", "vulns": [{}]}]}'
+        audit.run.side_effect = _cve_dispatch([], diff=diff, audit_out=payload)
+
+        rac._check_code_signals("git", "v1.0.0..HEAD")
+
+        out = capsys.readouterr().out
+        assert "scan-partial: resolver options changed in requirements files" in out
+        assert "new: 1 [requests] | pre-existing: 0 [] | unclassified: 1 [pyyaml]" in out
+        assert "check-incomplete:" not in out
+
+    def test_rejects_empty_audit_payload_for_nonempty_lock(
+        self, audit: SimpleNamespace, repo_dir: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A successful process with no package records does not establish a clean nonempty lock."""
+        (repo_dir / "pyproject.toml").write_text(_SHIPPED_PYPROJECT, encoding="utf-8")
+        (repo_dir / "uv.lock").touch()
+        audit.run.side_effect = _cve_dispatch([], audit_rc=0, audit_out='{"dependencies": []}')
+        rac._check_code_signals("git", "v1.0.0..HEAD")
+
+        out = capsys.readouterr().out
+        assert "JSON parsing failed" in out
+        assert "0 deps, 0 vulns" not in out
+
+    @pytest.mark.parametrize(
+        ("package", "version"),
+        [
+            pytest.param("Other_Pkg", "1", id="missing-package"),
+            pytest.param("requests", "2.18.0", id="missing-version"),
+        ],
+    )
+    def test_partial_locked_payload_flags_gap_and_retains_known_vulnerabilities(
+        self, audit: SimpleNamespace, repo_dir: Path, capsys: pytest.CaptureFixture[str], package: str, version: str
+    ) -> None:
+        """A returned vulnerability remains visible alongside the gap for a missing lock entry."""
+        (repo_dir / "pyproject.toml").write_text(_SHIPPED_PYPROJECT, encoding="utf-8")
+        (repo_dir / "uv.lock").touch()
+        lock = _LOCKED_REQUESTS + f'[[packages]]\nname = "{package}"\nversion = "{version}"\n'
+        diff = '+++ b/uv.lock\n+name = "requests"\n+version = "2.19.0"\n'
+        audit.run.side_effect = _cve_dispatch([], lock_text=lock, diff=diff)
+        rac._check_code_signals("git", "v1.0.0..HEAD")
+
+        out = capsys.readouterr().out
+        name = package.lower().replace("_", "-")
+        assert f"scan-partial: pip-audit returned no record for {name}=={version}" in out
+        assert "new: 1 [requests]" in out
 
     def test_reports_clean_for_a_lock_without_runtime_packages(
         self, audit: SimpleNamespace, repo_dir: Path, capsys: pytest.CaptureFixture[str]

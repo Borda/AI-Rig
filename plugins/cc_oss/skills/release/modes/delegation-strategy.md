@@ -65,6 +65,7 @@ mkdir -p .temp  # timeout: 5000
 GATHER_DIR=$(mktemp -d ".temp/release-gather-$BRANCH-$DATE-XXXXXXXX") || exit 1  # timeout: 5000
 GATHER_FILE="$GATHER_DIR/gather.md"
 printf '%s\n' "$GATHER_FILE" > "${TMPDIR:-/tmp}/release-gather-file-${CSID}"
+printf 'GATHER_FILE=%s\n' "$GATHER_FILE"
 : > "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}"  # set by this gather's envelope validation only
 WAIVED_FILE=$(mktemp ".temp/release-waived-$BRANCH-$DATE-XXXXXXXX") || exit 1  # one atomic, distinct ledger per invocation; preserve earlier runs
 echo "$WAIVED_FILE" > "${TMPDIR:-/tmp}/release-waived-${CSID}"  # persist for Gather changes' cross-cycle detection + Truth check (Check 41)

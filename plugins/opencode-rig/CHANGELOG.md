@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.19.1
+
+- `remove` reverses only what setup recorded: it restores your bytes, deletes a global instructions file only when setup created it and its identity and exact bytes are unchanged, and for a block written by an earlier release removes the block alone. A role card you edited, replaced, copied or saved while the command runs is kept and reported, and one refused entry no longer stops the rest. A last-moment swap or edit after the final filesystem check can still race the write.
+- Setup, update, removal and the permission merge always replace a file with a complete new copy and never create one over an existing file, which needs a filesystem with hard links; they refuse a symlinked target and a hard-linked file they would split. The permission merge keeps your comments and formatting and accepts a configuration starting with a byte-order mark; adopting Claude instructions refuses text that is not valid UTF-8 or carries the block markers, and the installed block holds no source-repository notes or extra blank lines. Adopted Claude instructions stay on their own lines, so a closing code fence at the end of the source keeps closing its fence.
+- `check` says that it writes nothing, reports what a write would refuse, and gives the repair command for the scope you chose.
+- The release skill pins both ends of the range before collecting evidence, and release gates refuse a different commit during approval or execution, including a switch away and back; receipts name the pinned commit.
+- Evidence collection skips linked worktree copies by their Git registration instead of every folder named `.worktrees`, and the worktree rule says to ask instead of creating a tree when Git names no primary checkout. A changed tracked symlink stays in scope, and a scan of more than 5,000 files reports itself incomplete instead of passing.
+
 ## 0.19.0
 
 - Setup's global instructions block now also installs OpenCode's commit attribution: where setup installs that block, every commit an OpenCode session writes ends with `Co-authored-by: OpenCode <219766164+opencode-agent[bot]@users.noreply.github.com>`, the bot account's ID address so GitHub can link it, and commit message lines are never hard-wrapped. When setup skips the block, ad-hoc commits carry no trailer and the skip warning says so. The `rig-implement` and `code-remediate` commit handoff carries the same trailer and rule on every install. A repository's own commit rules take priority over these attribution and formatting rules where they conflict, without widening commit, push or approval authority.

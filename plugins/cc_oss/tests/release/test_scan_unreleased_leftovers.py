@@ -47,6 +47,31 @@ def test_clean_repository_exits_zero(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert _run(tmp_path, capsys, "--version", "1.2.0") == (0, [])
 
 
+@pytest.mark.parametrize("failure", ["oversized", "unreadable"])
+def test_unread_document_reports_incomplete_and_preserves_hits(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """An omitted candidate keeps exit 2 even when another document produces a hit."""
+    _write(tmp_path, {"docs/omitted.md": "x" * 100, "docs/guide.md": "Coming soon.\n"})
+    original_open = Path.open
+
+    def open_document(path: Path, *args: object, **kwargs: object):
+        """Deny only the candidate read under test."""
+        if failure == "unreadable" and path.name == "omitted.md":
+            raise PermissionError("document read denied")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_document)
+    monkeypatch.setattr(sul, "_MAX_BYTES", 60 if failure == "oversized" else 200)
+    code = sul.main(["--repo-root", str(tmp_path)])
+    result = capsys.readouterr()
+
+    assert code == 2
+    assert result.out.splitlines() == ["docs/guide.md:1: coming soon"]
+    assert "scan-partial:" in result.err
+    assert "omitted.md" in result.err
+
+
 @pytest.mark.parametrize(
     ("text", "marker"),
     [
@@ -132,13 +157,20 @@ def test_fallback_walk_never_enters_excluded_trees(tmp_path: Path) -> None:
             "node_modules/pkg/README.md": "x\n",
             "releases/1.2.0/notes.md": "x\n",
             ".claude/skills/notes.md": "x\n",
+            "docs/.claude/worktrees/notes.md": "x\n",
+            "docs/.worktrees/notes.md": "x\n",
             "docs/releases/notes.md": "x\n",
         },
     )
 
     walked = sorted(path.as_posix() for path in sul._walked(tmp_path))
 
-    assert walked == [".claude/skills/notes.md", "docs/releases/notes.md"]
+    assert walked == [
+        ".claude/skills/notes.md",
+        "docs/.claude/worktrees/notes.md",
+        "docs/.worktrees/notes.md",
+        "docs/releases/notes.md",
+    ]
 
 
 def test_claude_config_docs_are_scanned(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -176,6 +208,25 @@ def test_git_ignored_docs_are_skipped(tmp_path: Path, capsys: pytest.CaptureFixt
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     _write(tmp_path, {".gitignore": "site/\n", "site/index.md": "unreleased\n", "docs/new.md": "coming soon\n"})
     assert _run(tmp_path, capsys) == (1, ["docs/new.md:1: coming soon"])
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+@pytest.mark.parametrize("renamed", [False, True])
+def test_unstaged_document_deletion_leaves_checkout_scan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], renamed: bool
+) -> None:
+    """Scan renamed content at its new path and omit its deleted index entry."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _write(tmp_path, {"docs/old.md": "coming soon\n", "docs/kept.md": "Already shipped.\n"})
+    subprocess.run(["git", "-C", str(tmp_path), "add", "--", "docs"], check=True)
+    original = tmp_path / "docs/old.md"
+    if renamed:
+        original.rename(tmp_path / "docs/new.md")
+    else:
+        original.unlink()
+
+    expected = (1, ["docs/new.md:1: coming soon"]) if renamed else (0, [])
+    assert _run(tmp_path, capsys) == expected
 
 
 _LEFTOVER = "changelog Unreleased section holds entries after the target release heading"

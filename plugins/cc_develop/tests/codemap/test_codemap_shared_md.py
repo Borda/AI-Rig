@@ -25,11 +25,21 @@ from _develop_text import flat, load_module
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _DEVELOP = _REPO_ROOT / "plugins" / "cc_develop"
 _GATES = _DEVELOP / "skills" / "_shared" / "codemap-gates.md"
+_WORKTREE = _DEVELOP / "skills" / "_shared" / "worktree-isolation.md"
 
 # The CWD-relative default this finding removes; matched literally so a re-introduction fails.
 _CWD_RELATIVE_DEFAULT = "${CODEMAP_INDEX_DIR:-.cache/codemap}"
 _INDEX_DIR_DEFAULT_RE = re.compile(r"\$\{CODEMAP_INDEX_DIR:-([^}]*)\}")
 _RETIRED_PREFIX_RE = re.compile(r"(?<![\w-])codemap:[a-z]")
+
+
+def test_worktree_isolation_explains_in_place_retirement() -> None:
+    """The cleanup and codemap worktree guide keeps the original retirement path usable for recovery."""
+    lines = _WORKTREE.read_text(encoding="utf-8").splitlines()
+    assert any(
+        "eligible to retire in place" in line and "original directory remains occupied" in line for line in lines
+    )
+    assert any("`git worktree unlock <path>`, then `git worktree remove <path>`" in line for line in lines)
 
 
 def _tracked_text_files(root: Path) -> list[Path]:

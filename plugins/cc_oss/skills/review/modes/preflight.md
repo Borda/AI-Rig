@@ -85,6 +85,8 @@ fi
 # run-dir sentinel likewise: Agent 0's gather reads it, a stale one points at a previous review's run dir
 # CI dir, held CI gate and initial-observation grant likewise: a previous review's failure must never block this run's report
 rm -f "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" "${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}" "${TMPDIR:-/tmp}/oss-review-ci-gate-${CSID}" "${TMPDIR:-/tmp}/oss-review-ci-initial-${CSID}"  # timeout: 5000
+# A saved-report path skips Step 1, so it must not inherit another invocation's worktree routing.
+rm -f "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" "${TMPDIR:-/tmp}/oss-review-wt-${CSID}" || exit 1  # timeout: 5000
 
 # flags sentinel; CHALLENGE_ENABLED kept in its own sentinel so the challenge-skip fence can rewrite it alone
 {

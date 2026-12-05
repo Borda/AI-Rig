@@ -604,12 +604,12 @@ class TestPrepareWaiverGate:
         not back must fail closed; only a typed count equal to the ledger lets the artifact phase start.
         """
         blocks = bash_blocks(_raw("modes/delegation.md"))
-        validate = next(block for block in blocks if "delegation validation failed" in block)
+        validate = next(block for block in blocks if "--envelope-gather" in block)
         reconcile = next(block for block in blocks if "gather waiver count disagrees" in block)
         (tmp_path / "gather.md").write_text("gathered\n", encoding="utf-8", newline="\n")
         (tmp_path / "ledger").write_text(ledger_text, encoding="utf-8", newline="\n")
         (tmp_path / "release-waived-mismatch").write_text("ledger\n", encoding="utf-8", newline="\n")
-        env = _session_env(tmp_path, "mismatch", ENVELOPE=json.dumps(envelope))
+        env = _session_env(tmp_path, "mismatch", ENVELOPE=json.dumps(envelope), EXPECTED_GATHER_FILE="gather.md")
 
         completed = _bash(validate + reconcile, tmp_path, env)
 

@@ -14,6 +14,7 @@ from unittest import mock
 
 import pytest
 from _modules import load_module
+from _platform import DIRECTORY_SYMLINKS_AVAILABLE
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 
@@ -54,6 +55,21 @@ def test_heuristics_pick_named_and_importing_tests_and_report_unmapped(project: 
     assert report["pytest_args"] == ["-p", "no:xdist", "--", "tests/test_mod.py", "tests/test_usage.py"]
 
 
+def _register_copy(project: Path, copy_root: str) -> Path:
+    """Create the reciprocal Git metadata and a test inside the registered copy."""
+    copy = project / copy_root
+    admin = project / ".git" / "worktrees" / "copy"
+    admin.mkdir(parents=True)
+    (copy / "tests").mkdir(parents=True)
+    pointer = copy / ".git"
+    pointer.write_text(f"gitdir: {admin.as_posix()}\n", encoding="utf-8")
+    (admin / "commondir").write_text("../..\n", encoding="utf-8")
+    (admin / "gitdir").write_text(f"{pointer.as_posix()}\n", encoding="utf-8")
+    test = copy / "tests" / "test_mod.py"
+    test.touch()
+    return test
+
+
 @pytest.mark.parametrize(
     "copy_root",
     [
@@ -61,15 +77,66 @@ def test_heuristics_pick_named_and_importing_tests_and_report_unmapped(project: 
         pytest.param(".claude/worktrees/agent-x", id="host-worktree"),
     ],
 )
-def test_heuristics_skip_test_copies_in_nested_worktrees(project: Path, copy_root: str) -> None:
-    """Never select a worktree's copy of a test: it is stale, and a review snapshot holds untrusted PR code."""
-    copy = project / copy_root / "tests"
-    copy.mkdir(parents=True)
-    (copy / "test_mod.py").write_text("def test_value():\n    assert True\n", encoding="utf-8")
+def test_heuristics_skip_root_worktrees_and_select_nested_tests(project: Path, copy_root: str) -> None:
+    """Skip root worktree copies while retaining project tests in similarly named nested directories."""
+    _register_copy(project, copy_root)
+    nested = project / "support" / copy_root / "tests"
+    nested.mkdir(parents=True)
+    (nested / "test_mod.py").write_text("def test_value():\n    assert True\n", encoding="utf-8")
 
     report = HELPER.choose(project, ["src/pkg/mod.py"], "HEAD", False, None)
 
+    assert report["targets"] == [f"support/{copy_root}/tests/test_mod.py", "tests/test_mod.py", "tests/test_usage.py"]
+
+
+@pytest.mark.parametrize("use_codemap", [False, True])
+def test_target_inputs_skip_registered_copies_and_keep_ordinary_tests(project: Path, use_codemap: bool) -> None:
+    """Changed-file and provider inputs honor the same checkout boundary as discovery."""
+    copy = _register_copy(project, ".worktrees/copy").relative_to(project).as_posix()
+    ordinary = ".worktrees/project/test_mod.py"
+    (project / ordinary).parent.mkdir()
+    (project / ordinary).touch()
+    changed = ["src/pkg/mod.py"] if use_codemap else [copy, ordinary]
+
+    with mock.patch.object(HELPER, "codemap_targets", return_value=([copy, ordinary], "available")):
+        report = HELPER.choose(project, changed, "HEAD", use_codemap, None)
+
+    assert report["targets"] == [ordinary]
+    assert report["pytest_args"][-1:] == [ordinary]
+
+
+@pytest.mark.skipif(not DIRECTORY_SYMLINKS_AVAILABLE, reason="Directory symlinks are unavailable on this host")
+def test_target_selection_skips_copy_with_symlinked_git_worktrees_directory(project: Path) -> None:
+    """Keep both changed-file and heuristic selection out of a copy with relocated Git administration."""
+    copy = _register_copy(project, "copies/topic").relative_to(project).as_posix()
+    common = project / ".git"
+    worktrees = common / "worktrees"
+    relocated = worktrees.rename(project / "administration")
+    (relocated / "copy" / "commondir").write_text(f"{common.as_posix()}\n", encoding="utf-8")
+    worktrees.symlink_to(relocated, target_is_directory=True)
+
+    report = HELPER.choose(project, ["src/pkg/mod.py", copy], "HEAD", False, None)
+
     assert report["targets"] == ["tests/test_mod.py", "tests/test_usage.py"]
+
+
+@pytest.mark.integration
+def test_target_selection_skips_worktree_with_unicode_separator(project: Path) -> None:
+    """Treat a Unicode line separator in a Git backlink as part of the checkout path."""
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    git = ["git", "-C", str(project)]
+    subprocess.run([*git, "add", "src", "tests"], check=True)
+    subprocess.run(
+        [*git, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "Initial"], check=True
+    )
+    copy = "copies/topic\u2028copy"
+    subprocess.run([*git, "worktree", "add", "--quiet", "--detach", copy, "HEAD"], check=True)
+
+    discovered = HELPER.choose(project, ["src/pkg/mod.py"], "HEAD", False, None)
+    explicit = HELPER.choose(project, ["tests/test_mod.py", f"{copy}/tests/test_mod.py"], "HEAD", False, None)
+
+    assert discovered["targets"] == ["tests/test_mod.py", "tests/test_usage.py"]
+    assert explicit["targets"] == ["tests/test_mod.py"]
 
 
 def test_heuristics_select_project_tests_kept_under_dot_claude(project: Path) -> None:

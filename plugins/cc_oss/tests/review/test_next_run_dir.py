@@ -6,7 +6,7 @@ race, since the whole point of the module is atomic filesystem behavior.
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import next_run_dir as nrd
 import pytest
@@ -120,7 +120,18 @@ class TestMain:
         """
         pr_dir = tmp_path / "pr-1481"
         assert nrd.main(["--pr-dir", str(pr_dir)]) == 0
-        assert capsys.readouterr().out.strip() == str(pr_dir / "run-001")
+        assert capsys.readouterr().out.strip() == (pr_dir / "run-001").as_posix()
+
+    def test_prints_windows_run_directory_with_forward_slashes(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A Windows path is printed in the form the shell recipes match.
+
+        The review recipes record this line and later require ``.reports/review/pr-<N>/run-<NNN>`` with forward slashes.
+        """
+        monkeypatch.setattr(nrd, "allocate_run_dir", lambda _pr_dir: PureWindowsPath("C:\\repo\\pr-7\\run-001"))
+        assert nrd.main(["--pr-dir", "pr-7"]) == 0
+        assert capsys.readouterr().out.strip() == "C:/repo/pr-7/run-001"
 
     def test_returns_one_on_allocation_failure(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
