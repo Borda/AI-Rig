@@ -94,7 +94,7 @@ class TestTierAndCost:
             pytest.param("claude-opus-6", "claude-opus-5-5", id="opus"),
             pytest.param("claude-sonnet-6-1", "claude-sonnet-5-5", id="sonnet"),
             pytest.param("claude-haiku-6", "claude-haiku-5-5", id="haiku"),
-            pytest.param("claude-fable-6", "claude-fable-5-1", id="fable"),
+            pytest.param("claude-fable-6", "claude-fable-5-2", id="fable"),
         ],
     )
     def test_future_model_prices_as_newest_of_its_family(self, future_id: str, newest_known_id: str):
@@ -881,3 +881,213 @@ class TestMainCli:
         assert err.count("warning: no list price for model 'claude-opus-6'") == 1
         assert "newest known opus (opus-5.5)" in err
         assert "| main | opus | 0 | 2,000 |" in out.read_text(encoding="utf-8")
+
+
+def _advisor_row(message_id: str, *, ts: str = "2030-01-01T00:00:00Z", sidechain: bool = False) -> dict:
+    """Build a row whose call consulted the advisor: two own passes around one advisor pass.
+
+    Examples:
+        >>> len(_advisor_row("m1")["message"]["usage"]["iterations"])
+        3
+    """
+    own = {"type": "message", "cache_read_input_tokens": 100_000}
+    advisor = {"type": "advisor_message", "model": "claude-fable-5-1", "input_tokens": 100_000, "output_tokens": 1_000}
+    return _usage_row(
+        message_id,
+        ts=ts,
+        sidechain=sidechain,
+        model="claude-sonnet-5-5",
+        cache_read_input_tokens=200_000,
+        iterations=[own, advisor, own],
+    )
+
+
+class TestAdvisorIterations:
+    """An advisor pass is billed spend that top-level usage omits, and top-level prompt counters sum both own passes."""
+
+    def test_advisor_pass_is_priced_at_its_own_model(self, tmp_path: Path):
+        """Session cost adds the advisor tokens at the advisor model's rate."""
+        session = ca.load_session(_write_jsonl(tmp_path / "s1.jsonl", [_advisor_row("m1")]))
+        # sonnet-5.5 reads 200k at $0.10/M; fable-5.1 takes 100k input at $10/M and 1k output at $50/M
+        assert session.total_cost == pytest.approx(0.02 + 1.0 + 0.05)
+
+    def test_context_is_the_last_own_pass_not_the_sum(self, tmp_path: Path):
+        """The conversation held 100k tokens, although top-level counters say 200k."""
+        calls, _, _, _ = ca._parse_rows(_write_jsonl(tmp_path / "s1.jsonl", [_advisor_row("m1")]))
+        assert ca.context_tokens(calls["m1"].usage) == 100_000
+
+    def test_next_call_is_not_read_as_a_compaction(self, tmp_path: Path):
+        """A rebuild after an advisor call at unchanged size is not attributed to compaction."""
+        rebuilt = _usage_row("m2", model="claude-sonnet-5-5", cache_creation_input_tokens=101_000)
+        calls, _, _, _ = ca._parse_rows(_write_jsonl(tmp_path / "s1.jsonl", [_advisor_row("m1"), rebuilt]))
+        assert ca.rebuild_cause(calls["m1"], calls["m2"]) == "other"
+
+    def test_agent_spend_includes_advisor_cost_but_keeps_agent_model(self, tmp_path: Path):
+        """The dearer advisor pass raises the agent's cost without relabelling its model or call count."""
+        main = _write_jsonl(tmp_path / "s1.jsonl", [_usage_row("m0", output_tokens=1)])
+        _write_jsonl(tmp_path / "s1" / "subagents" / "agent-a.jsonl", [_advisor_row("a1", sidechain=True)])
+        (spend,) = ca.load_session(main).agent_spends
+        assert (spend.model, spend.calls, spend.cost_usd) == ("claude-sonnet-5-5", 1, pytest.approx(1.07))
+
+    def test_session_report_names_advisor_spend(self, tmp_path: Path):
+        """The session report states advisor calls and cost on their own line."""
+        session = ca.load_session(_write_jsonl(tmp_path / "s1.jsonl", [_advisor_row("m1")]))
+        report = "\n".join(ca.render_session_detail(session, top_n=3))
+        assert "Advisor: 1 call(s), $1.05" in report
+
+    def test_malformed_iteration_counter_rejects_the_row(self):
+        """A non-integer advisor counter is a malformed row, like any other counter."""
+        row = {"message": {"usage": {"iterations": [{"type": "advisor_message", "input_tokens": "1"}]}}}
+        assert ca.row_shape_error(row) == "usage counters must be non-negative integers"
+
+
+def _passes_usage(first: dict, last: dict) -> dict:
+    """Build the usage of an advisor-consulting call from its two own passes; top-level counters are their sum.
+
+    Examples:
+        >>> _passes_usage({"output_tokens": 1}, {"output_tokens": 2})["output_tokens"]
+        3
+    """
+    total = {key: first.get(key, 0) + last.get(key, 0) for key in {*first, *last}}
+    passes = [{"type": "message", **first}, {"type": "advisor_message"}, {"type": "message", **last}]
+    return {**total, "iterations": passes}
+
+
+class TestAdvisorTwoPassFacts:
+    """Per-request facts come from one pass, never from the two-pass sum."""
+
+    def test_cold_first_pass_is_still_a_cold_start_and_a_rebuild(self):
+        """The second pass reading the fresh cache must not hide that the call began cold."""
+        warm = ca.Call("a", "claude-sonnet-5-5", {"cache_read_input_tokens": 100_000}, ts=0.0)
+        usage = _passes_usage({"cache_creation_input_tokens": 100_000}, {"cache_read_input_tokens": 101_000})
+        cold = ca.Call("b", "claude-sonnet-5-5", usage, ts=7_200.0)
+        assert (ca.cold_start_share([cold]), ca.rebuild_cause(warm, cold)) == (1.0, "idle over 1h")
+
+    def test_post_call_size_counts_the_last_pass_only(self):
+        """The first pass's output already sits in the last pass's prompt."""
+        first = {"cache_read_input_tokens": 100, "output_tokens": 10}
+        last = {"cache_read_input_tokens": 150, "output_tokens": 5}
+        assert ca.post_call_tokens(_passes_usage(first, last)) == 155
+
+    def test_haiku_price_band_follows_one_request_not_the_sum(self):
+        """Two 60k passes stay in the short-prompt band."""
+        usage = _passes_usage({"input_tokens": 60_000}, {"input_tokens": 60_000})
+        assert ca.cost(usage, "claude-haiku-5-5") == pytest.approx(0.012)
+        assert sum(ca.cost_parts(usage, "claude-haiku-5-5").values()) == pytest.approx(0.012)
+
+    def test_session_report_counts_and_ranks_conversation_calls_only(self, tmp_path: Path):
+        """Advisor passes are neither extra calls nor rows in the rebuild ranking."""
+        session = ca.load_session(_write_jsonl(tmp_path / "s1.jsonl", [_advisor_row("m1")]))
+        report = ca.render_session_detail(session, top_n=5)
+        assert any("across 1 deduplicated calls" in line for line in report)
+        start = report.index("| cache_write | cache_read | output | tools |")
+        assert sum(line.startswith("| ") for line in report[start + 2 :]) == 1
+
+
+class TestPassNormalisationAndAttribution:
+    """Passes are cleaned leaf data; price band and rebuild size belong to one request."""
+
+    def test_each_pass_is_priced_in_its_own_haiku_band(self):
+        """A 90k pass stays in the short band although the other pass is long."""
+        usage = _passes_usage({"input_tokens": 90_000}, {"input_tokens": 110_000})
+        assert ca.cost(usage, "claude-haiku-5-5") == pytest.approx(0.009 + 0.055)
+
+    @pytest.mark.parametrize(
+        "iterations",
+        [
+            pytest.param([{"type": "message", "cache_read_input_tokens": None}], id="null-own-counter"),
+            pytest.param(
+                [{"type": "message", "input_tokens": 1}, {"type": "advisor_message", "iterations": [None]}],
+                id="nested-advisor-iterations",
+            ),
+        ],
+    )
+    def test_accepted_pass_fields_never_crash_a_report(self, tmp_path: Path, iterations: list):
+        """Whatever validation accepts inside a pass, the report renders."""
+        path = _write_jsonl(tmp_path / "s1.jsonl", [_usage_row("m1", input_tokens=1, iterations=iterations)])
+        assert ca.render_session_detail(ca.load_session(path), top_n=3)
+
+    def test_rebuild_size_and_dollars_ignore_the_later_pass_write(self):
+        """Only the opening request rebuilt the cache; the later write is ordinary growth."""
+        usage = _passes_usage({"cache_creation_input_tokens": 100_000}, {"cache_creation_input_tokens": 15_000})
+        warm = ca.Call("a", "claude-sonnet-5-5", {"cache_read_input_tokens": 100_000}, ts=1.0)
+        cold = ca.Call("b", "claude-sonnet-5-5", usage, ts=7_200.0)
+        rows, _ = ca.rebuild_breakdown([ca.Session(Path("s"), [warm, cold], {}, [], 1.0, 7_200.0)])
+        assert rows["idle over 1h"].write_usd == pytest.approx(0.25)
+        assert ca.cold_start_share([cold]) == pytest.approx(100 / 115)
+
+    def test_message_id_shaped_like_an_advisor_key_keeps_both_calls(self, tmp_path: Path):
+        """A transcript id can never replace, or be replaced by, a synthetic advisor entry."""
+        rows = [_advisor_row("m1"), _usage_row("m1#advisor1", output_tokens=7)]
+        calls, _, _, _ = ca._parse_rows(_write_jsonl(tmp_path / "s1.jsonl", rows))
+        assert sorted((c.advisor, c.output) for c in calls.values()) == [(False, 0), (False, 7), (True, 1_000)]
+
+    @pytest.mark.parametrize(
+        "other",
+        [
+            pytest.param([], id="advisor-only"),
+            pytest.param([{"type": []}], id="unreadable-type"),
+            pytest.param([{"input_tokens": 1}], id="no-type"),
+        ],
+    )
+    def test_advisor_pass_without_a_message_pass_is_rejected(self, other: list):
+        """No request of this conversation is recorded, so the row never reaches a reader as a turn."""
+        passes = [{"type": "advisor_message", "input_tokens": 5}, *other]
+        row = {"message": {"usage": {"iterations": passes}}}
+        assert ca.row_shape_error(row) == "usage.iterations holds an advisor pass without a message pass"
+
+    def test_lone_pass_never_disagrees_with_the_billed_counters(self):
+        """With one request there is one source: the top-level counters, for price and for rebuild facts."""
+        usage = {"input_tokens": 110_000, "iterations": [{"type": "message", "input_tokens": 90_000}]}
+        assert ca.cost(ca.opening_usage(usage), "claude-haiku-5-5") == ca.cost(usage, "claude-haiku-5-5")
+        assert ca.context_tokens(usage) == 110_000
+
+    def test_pass_without_a_prompt_never_reads_as_an_empty_conversation(self):
+        """An incomplete breakdown falls back to the top-level counters."""
+        passes = [{"type": "message", "input_tokens": 200_000}, {"type": "message", "output_tokens": 5}]
+        assert ca.context_tokens({"input_tokens": 200_000, "iterations": passes}) == 200_000
+
+    def test_passes_that_do_not_add_up_to_the_billed_counters_are_not_used(self):
+        """Price and token columns must come from one source."""
+        passes = [{"type": "message", "input_tokens": 10_000}, {"type": "message", "input_tokens": 10_000}]
+        usage = {"input_tokens": 20_000, "cache_read_input_tokens": 160_000, "iterations": passes}
+        assert ca.context_tokens(usage) == 180_000
+
+    @pytest.mark.parametrize(
+        ("billed", "first_pass"),
+        [
+            pytest.param({"cache_creation": {"ephemeral_1h_input_tokens": 100}}, {}, id="split-only-on-the-bill"),
+            pytest.param({}, {"cache_creation": {"ephemeral_1h_input_tokens": 100}}, id="split-only-on-a-pass"),
+        ],
+    )
+    def test_passes_that_disagree_on_cache_lifetime_are_not_used(self, billed: dict, first_pass: dict):
+        """Every priced quantity must match the bill, or the bill alone is priced."""
+        top = {"input_tokens": 2, "cache_creation_input_tokens": 100, **billed}
+        own = {"type": "message", "input_tokens": 1, "cache_creation_input_tokens": 100, **first_pass}
+        usage = {**top, "iterations": [own, {"type": "message", "input_tokens": 1}]}
+        assert ca.cost(usage, "claude-opus-5-5") == ca.cost(top, "claude-opus-5-5")
+
+    def test_cost_without_iterations_keeps_its_exact_value(self):
+        """Dividing once keeps half-cent amounts printing as they did."""
+        assert ca.cost({"input_tokens": 30, "output_tokens": 744}, "claude-opus-5-5") == 0.015
+
+    def test_rebuild_ranking_row_describes_one_request(self, tmp_path: Path):
+        """Write, read and output in the row all come from the opening request."""
+        usage = _passes_usage(
+            {"cache_creation_input_tokens": 100, "output_tokens": 7},
+            {"cache_read_input_tokens": 100, "output_tokens": 9},
+        )
+        session = ca.load_session(_write_jsonl(tmp_path / "s1.jsonl", [_usage_row("m1", **usage)]))
+        assert "| 100 | 0 | 7 | - |" in ca.render_session_detail(session, top_n=3)
+
+    def test_fable_5_2_has_its_own_list_price(self):
+        """The advisor model is priced from its own entry, not the dearer 5.1 one."""
+        usage = {"input_tokens": 1_000_000, "output_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000}
+        assert ca.price_key("claude-fable-5-2") == "fable-5.2"
+        assert ca.cost(usage, "claude-fable-5-2") == pytest.approx(8.0 + 40.0 + 0.20)
+
+    def test_totals_line_leaves_advisor_tokens_to_the_advisor_line(self, tmp_path: Path):
+        """The totals printed beside the call count cover those calls."""
+        session = ca.load_session(_write_jsonl(tmp_path / "s1.jsonl", [_advisor_row("m1")]))
+        report = "\n".join(ca.render_session_detail(session, top_n=3))
+        assert "output 0 tok across 1 deduplicated calls" in report

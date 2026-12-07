@@ -124,6 +124,8 @@ After required fields, add skill-specific fields relevant to the report type (e.
 
 A request to repeat review and fix until a reviewer reports no findings or no security findings, or to resolve all findings; a second independent review round about to be dispatched for the same change; or a skill workflow repeating its review then fix cycle counts as an explicitly invoked loop from that moment: before the next reviewer dispatch, start ledger; follow `_full/adversarial-loop.md` (helper output, stop/plateau rules, user's round budget).
 
+<!-- policy-sibling: plugins/cc_foundry/rules/quality-gates.md (canonical), plugins/cc_develop/rules/quality-gates.md, plugins/cc_oss/rules/quality-gates.md, plugins/cc_research/rules/quality-gates.md, plugins/cc_develop/bin/sync_rules.py (anchors), plugins/cc_oss/bin/sync_rules.py (anchors), plugins/cc_research/bin/sync_rules.py (anchors), AGENTS.md -->
+
 The mandatory procedure is `_full/adversarial-loop.md`. This example demonstrates continued strictly decreasing scores beyond three reviews.
 
 ### Worked example

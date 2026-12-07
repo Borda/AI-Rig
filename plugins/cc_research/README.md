@@ -770,8 +770,9 @@ Progress tables come only from the ledger helper and include reconciliation of p
 
 `/research:setup` installs one variant at `research-quality-gates.md`:
 
-- When a foundry-owned `foundry-quality-gates.md` is already delivered, it links `rules/quality-gates-delta.md` — this plugin's scope and output-routing sections only.
+- When a foundry-owned `foundry-quality-gates.md` carrying the loop trigger and Codex quota stop is already delivered, it links `rules/quality-gates-delta.md` — this plugin's scope and output-routing sections only.
 - Otherwise it links the complete `rules/quality-gates.md`, so a standalone install loses no rule.
+- The form is chosen on each run: after foundry's rules are first delivered, upgraded, removed or downgraded, re-run `/research:setup` so the link switches form.
 
 Before changing rule links, setup validates every source rule: a non-empty regular UTF-8 Markdown file of at most 1 MiB, with a heading, no control characters except tabs and line endings, and closed optional frontmatter. Invalid content aborts before any link is installed or removed.
 

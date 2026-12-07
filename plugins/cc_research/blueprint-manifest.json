@@ -2831,6 +2831,6 @@
       "src": "skills/verify/SKILL.md:87"
     }
   },
-  "plugin": "cc_research@0.38.0",
+  "plugin": "cc_research@0.38.1",
   "schema": 2
 }

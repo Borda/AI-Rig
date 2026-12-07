@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.57.1
+
+- Quality-gate rules: beside foundry's rules, `develop-quality-gates.md` no longer repeats the adversarial-loop trigger and the Codex quota stop that foundry's copy already carries, cutting about 2K characters from every session's startup context. `/develop:setup` installs that shorter form only when foundry's rule actually contains both blocks, and keeps the complete rule beside an older foundry release, so no omitted rule is lost at install time; after foundry's rules are later upgraded, removed or downgraded, re-run `/develop:setup` so the link switches to the matching form. (unmeasured) Setup judges foundry's rule through the installed link itself, and the complete rule grows by about 190 characters of maintainer comments naming the installer copies that repeat the loop text. (unmeasured)
+
 ## 0.57.0
 
 - The bundled project state helper refuses a Claude config home under a `.git` folder, like Foundry's.

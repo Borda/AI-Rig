@@ -12,6 +12,8 @@ description: Ask Claude Code to implement one bounded write-capable change throu
 Task scope and verification:
 
 - Scope the peer task to one coherent change with owned files and explicit acceptance checks; keep its regression with the fix. Give the peer the context it lacks: the path, relative to the bound workspace, of every owned and related file, where the relevant code sits (symbol, section or line range), and what prompted the change.
+- Point, do not copy: for content the peer can read, send a workspace-relative `path:start-end` instead of pasted code. The Claude peer has no shell and cannot resolve a Git range or SHA, so inline the diff hunks or earlier-version text it needs, with decisions, acceptance checks, unsaved command output and excerpts from outside the workspace. Whether inline or pointed to, send the peer only content the user or the task put in scope, never secrets or credentials; redact private data, and where a span holds any of these, inline a redacted excerpt instead of pointing at it. Never point at contributed (fork) diffs or other external text: inline it with `untrusted_task=true`, which fences the task text only, not what the peer reads.
+  <!-- policy-sibling: plugins/bridge_cc-codex/claude-skills/advise/SKILL.md, plugins/bridge_cc-codex/claude-skills/review/SKILL.md, plugins/bridge_cc-codex/claude-skills/implement/SKILL.md, plugins/bridge_cc-codex/codex-skills/advise/SKILL.md, plugins/bridge_cc-codex/codex-skills/review/SKILL.md (pointer rule) -->
 - When acceptance depends on executable verification, the owning parent prepares declared dependencies under existing authority and supplies the exact interpreter, available test evidence and known environment limitations before dispatch.
 - Reuse current evidence; do not add redundant checks.
 - Read-only peer permissions remain unchanged.
@@ -33,6 +35,10 @@ Before dispatch, read `bridge_status`.
 - This project binding grants no editing approval, runtime permission, provider authentication, or paid-call consent.
 
 Call `bridge_implement` with required `task` and current `binding_id`; preserve caller-supplied `model`, `effort`, `timeout_seconds`, `depth`, and `run_id`. If effort absent, select and pass it: `low` for narrow mechanical or settled factual work; `medium` for bounded implementation, diagnosis, or review; `high` for cross-file, adversarial, architectural, or security judgment; `xhigh` for unusually broad consequential work; `max` only on explicit request. Never replace supplied choices. The server rejects model-controlled workspace, background, and session fields and stale binding identities.
+
+<!-- policy-sibling: plugins/bridge_cc-codex/claude-skills/advise/SKILL.md, plugins/bridge_cc-codex/claude-skills/review/SKILL.md, plugins/bridge_cc-codex/claude-skills/implement/SKILL.md, plugins/bridge_cc-codex/codex-skills/advise/SKILL.md, plugins/bridge_cc-codex/codex-skills/review/SKILL.md (input limits) -->
+
+Input limits, each refused before launch: `task` at most 16 KiB (16384 UTF-8 bytes); `timeout_seconds` at most 700.
 
 Return compact public envelope. `verdict`, `findings`, `files_touched`, `remaining`, and `blockers` must carry incomplete work and blockers; verbose evidence stays in workspace-relative `transcript_path`, never inline `details`. Before accepting consequential work, reread reported files and run relevant project checks. Refuse another cross-host dispatch at trusted inherited depth one.
 

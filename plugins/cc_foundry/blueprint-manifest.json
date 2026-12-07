@@ -5115,6 +5115,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/list_audit_files.py\" $( [ \"$LOCAL_MODE\" = \"true\" ] && echo \"--local\" )"
     }
   },
-  "plugin": "cc_foundry@0.90.0",
+  "plugin": "cc_foundry@0.90.1",
   "schema": 2
 }

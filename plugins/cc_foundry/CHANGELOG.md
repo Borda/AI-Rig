@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.90.1
+
+- Cost and context reports now handle `advisor` calls: `/foundry:profile` counts advisor spend, which it left out entirely, and the cost report names it on its own line; a cold or rewritten cache and the Haiku price band are judged per request, not on the sum of both passes around the advisor; Claude Fable 5.2 is priced at its own list rate instead of the dearer 5.1 rate; context size on such a call is no longer read as double, which could be reported as a compaction that never happened or push the compaction hint early.
+- Quality-gate rule: the policy markers under the adversarial-loop trigger and the Codex quota stop now name the installer copies in develop, oss and research that repeat those lines, so editing either block leads the author to the setup check that withholds the shorter sibling rule, and a sibling plugin installed beside foundry no longer repeats both blocks. This adds about 190 characters of comments to the always-loaded rule. (unmeasured)
+
 ## 0.90.0
 
 - Worktree cleanup:

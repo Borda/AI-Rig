@@ -209,11 +209,8 @@ def test_dispatch_site_records_challenger_failure(relative: str) -> None:
 _QUOTA_LOOP_SITES = [
     "cc_foundry/rules/quality-gates.md",
     "cc_develop/rules/quality-gates.md",
-    "cc_develop/rules/quality-gates-delta.md",
     "cc_research/rules/quality-gates.md",
-    "cc_research/rules/quality-gates-delta.md",
     "cc_oss/rules/quality-gates.md",
-    "cc_oss/rules/quality-gates-delta.md",
 ]
 
 
@@ -280,9 +277,11 @@ def _quota_loop_slice(relative: str) -> str:
 def test_loop_quota_rule_copies_are_byte_identical(relative: str) -> None:
     """Every plugin's copy of the loop quota stop matches foundry's canonical copy byte for byte.
 
-    Seven rule files carry the same paragraph so each plugin's standalone install keeps it; needle checks alone let a
-    copy drift in wording the needles do not cover. Comparing the raw lead-through-last-bullet slice, blank lines and
-    line endings included, names the drifted file and shows the differing line.
+    Four rule files carry the same paragraph, one complete rule per plugin, so each plugin's standalone install keeps
+    it; the sibling deltas leave it out because they are installed only beside foundry's copy (see
+    ``tests/rules/test_delta_dedupe_contract.py``). Needle checks alone let a copy drift in wording the needles do not
+    cover. Comparing the raw lead-through-last-bullet slice, blank lines and line endings included, names the drifted
+    file and shows the differing line.
     """
     assert _quota_loop_slice(relative) == _quota_loop_slice(_QUOTA_LOOP_SITES[0])
 
@@ -297,15 +296,18 @@ def _quota_loop_marker(relative: str) -> str:
 
 @pytest.mark.parametrize("relative", _QUOTA_LOOP_SITES)
 def test_loop_quota_rule_marker_lists_every_copy(relative: str) -> None:
-    """Each copy's policy-sibling marker names all seven copies, so an edit to one leads its author to the others.
+    """Each copy's policy-sibling marker names all four rule copies and the installer's anchors copies.
 
-    The delta rule files carry the paragraph too; a marker that omits them lets a policy change skip three copies.
+    The sibling delta files do not carry the paragraph, so a marker that listed them would send an author to a file with
+    nothing to change. The installer's ``VARIANTS`` anchors repeat the block line for line in three byte-identical
+    ``sync_rules.py`` copies, so an edit to the block must lead its author there too.
     """
     marker = _quota_loop_marker(relative)
     listed = marker.removeprefix("<!-- policy-sibling: ").split(" — ", 1)[0]
-    paths = sorted(path.removesuffix(" (canonical)") for path in listed.split(", "))
+    paths = sorted(path.removesuffix(" (canonical)").removesuffix(" (anchors)") for path in listed.split(", "))
+    anchors_copies = [f"plugins/cc_{plugin}/bin/sync_rules.py" for plugin in ("develop", "oss", "research")]
     assert marker.startswith("<!-- policy-sibling: ")
-    assert paths == sorted(f"plugins/{site}" for site in _QUOTA_LOOP_SITES)
+    assert paths == sorted([f"plugins/{site}" for site in _QUOTA_LOOP_SITES] + anchors_copies)
 
 
 @pytest.mark.parametrize(
@@ -488,14 +490,11 @@ def test_claude_loop_checker_reconciles_from_identical_copy(plugin: str, loop_le
         "cc_foundry/rules/quality-gates.md",
         "cc_foundry/rules/_full/quality-gates.md",
         "cc_develop/rules/quality-gates.md",
-        "cc_develop/rules/quality-gates-delta.md",
         "cc_develop/skills/fix/SKILL.md",
         "cc_develop/skills/feature/SKILL.md",
         "cc_develop/skills/refactor/SKILL.md",
         "cc_oss/rules/quality-gates.md",
-        "cc_oss/rules/quality-gates-delta.md",
         "cc_research/rules/quality-gates.md",
-        "cc_research/rules/quality-gates-delta.md",
         "codex-rig/assets/AGENTS.md",
         "codex-rig/shared/native-skill-contract.md",
         "codex-rig/shared/global-baseline-details.md",

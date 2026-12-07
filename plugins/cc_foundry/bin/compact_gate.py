@@ -138,12 +138,12 @@ def _transcript_decision(row: dict[str, Any], home: Path) -> str:
     if transcript is None:
         return "transcript missing"
     calls_by_id, _, _, _ = cost_analyzer._parse_rows(transcript)
-    calls = list(calls_by_id.values())
+    calls = [call for call in calls_by_id.values() if not call.advisor]
     if not calls:
         return "no usage"
     latest = calls[-1]
-    prompt = cost_analyzer.prompt_tokens(latest.usage)
-    row.update(ctx=prompt + latest.output, model=latest.model)
+    prompt = cost_analyzer.context_tokens(latest.usage)
+    row.update(ctx=cost_analyzer.post_call_tokens(latest.usage), model=latest.model)
     key = cost_analyzer.price_key(latest.model)
     if key is None:
         return "unknown model"

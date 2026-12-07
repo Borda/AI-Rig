@@ -10071,6 +10071,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/changelog-contributors.md\""
     }
   },
-  "plugin": "cc_oss@0.74.0",
+  "plugin": "cc_oss@0.74.1",
   "schema": 2
 }

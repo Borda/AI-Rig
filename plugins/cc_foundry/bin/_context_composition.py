@@ -312,7 +312,7 @@ def _observe_call(row: dict, state: TranscriptState, analyzer: ModuleType, expli
     if call is None:
         return
     state.calls[call.message_id] = call
-    context = analyzer.prompt_tokens(call.usage) + call.output
+    context = analyzer.post_call_tokens(call.usage)
     if not explicit and state.previous and context < state.previous.context * CONTEXT_DROP_RATIO:
         _new_window(state, "70% context drop")
     write_5m, write_1h = analyzer.cache_write_split(call.usage)
@@ -321,9 +321,9 @@ def _observe_call(row: dict, state: TranscriptState, analyzer: ModuleType, expli
     current = ObservedCall(call, _timestamp(row, analyzer), context, state.cache_ttl)
     window = state.windows[-1]
     window.calls.append(current)
-    if call.cache_write > LARGE_WRITE_TOKENS:
+    if call.rewrite > LARGE_WRITE_TOKENS:
         window.large_writes.append(
-            (len(state.calls), call.cache_write, _write_trigger(state.previous, current, state.compacted))
+            (len(state.calls), call.rewrite, _write_trigger(state.previous, current, state.compacted))
         )
     state.previous = current
     state.compacted = False

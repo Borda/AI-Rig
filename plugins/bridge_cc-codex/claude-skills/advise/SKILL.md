@@ -13,6 +13,8 @@ effort: medium
 Task scope and verification:
 
 - Scope the peer task to named files or symbols and a concrete question. Give the peer the context it lacks: the path, relative to the bound workspace, of every file involved, where the relevant part sits (symbol, section or line range), and what changed or prompted the request. Preserve unavailable verification as an explicit limitation.
+- Point, do not copy: for content the peer can read, send a workspace-relative `path:start-end`, a Git range `A..B` or `SHA:path` instead of pasted code or diffs. Name the commit SHA that line numbers refer to; for an uncommitted file give its `git hash-object` value. Inline what the peer cannot read: decisions, acceptance checks, unsaved command output and excerpts from outside the workspace. Whether inline or pointed to, send the peer only content the user or the task put in scope, never secrets or credentials; redact private data, and where a span holds any of these, inline a redacted excerpt instead of pointing at it. Never point at contributed (fork) diffs or other external text: inline it with `--untrusted-task`, which fences the task text only, not what the peer reads.
+  <!-- policy-sibling: plugins/bridge_cc-codex/claude-skills/review/SKILL.md, plugins/bridge_cc-codex/claude-skills/implement/SKILL.md, plugins/bridge_cc-codex/codex-skills/advise/SKILL.md, plugins/bridge_cc-codex/codex-skills/review/SKILL.md, plugins/bridge_cc-codex/codex-skills/implement/SKILL.md (pointer rule) -->
 - When acceptance depends on executable verification, the owning parent prepares declared dependencies under existing authority and supplies the exact interpreter, available test evidence and known environment limitations before dispatch.
 - Reuse current evidence; do not add redundant checks.
 - Read-only peer permissions remain unchanged.
@@ -63,6 +65,10 @@ python -I "${CLAUDE_PLUGIN_ROOT}/bin/bridge_task_path.py" --cleanup "<printed sc
 ```
 
 Bridge uses read-only ephemeral Codex run; default soft budget 120 seconds. Never resume advice. Follow up with fresh request containing prior `remaining` items.
+
+<!-- policy-sibling: plugins/bridge_cc-codex/claude-skills/review/SKILL.md, plugins/bridge_cc-codex/claude-skills/implement/SKILL.md, plugins/bridge_cc-codex/codex-skills/advise/SKILL.md, plugins/bridge_cc-codex/codex-skills/review/SKILL.md, plugins/bridge_cc-codex/codex-skills/implement/SKILL.md (input limits) -->
+
+Input limits, each refused with `status=error` before launch: task text at most 64 KiB (65536 UTF-8 bytes); `--timeout-seconds` at most 350; `--task-file` inside the workspace or at the path `bridge_task_path.py` prints.
 
 <!-- policy-sibling: plugins/bridge_cc-codex/claude-skills/review/SKILL.md (read-only wall time and background Bash completion) -->
 

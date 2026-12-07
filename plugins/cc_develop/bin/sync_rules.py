@@ -125,12 +125,18 @@ class RuleVariant:
         delta: Source basename stating only what is specific to this plugin.
         canonical: Delivered filename that, when proven genuine, supplies the shared body.
         owner: Manifest name the plugin providing ``canonical`` must declare.
+        anchors: Complete lines the owner's rule must each contain verbatim. They are the blocks
+            the delta leaves out, so an owner release that predates one of them or words one
+            differently — and still declares the right manifest name — keeps the full rule
+            installed instead. Changing the block in the owner's rule therefore means changing
+            this tuple in the same commit; a contract test fails when the two drift.
     """
 
     full: str
     delta: str
     canonical: str
     owner: str
+    anchors: tuple[str, ...] = ()
 
 
 #: Rules that have a delta form. A plugin shipping no delta file is unaffected by every entry.
@@ -140,6 +146,28 @@ VARIANTS: tuple[RuleVariant, ...] = (
         delta="quality-gates-delta.md",
         canonical="foundry-quality-gates.md",
         owner="foundry",
+        # The loop trigger paragraph, then the Codex quota stop's lead line and every bullet under it.
+        anchors=(
+            "A request to repeat review and fix until a reviewer reports no findings or no security findings, "
+            "or to resolve all findings; a second independent review round about to be dispatched for the same "
+            "change; or a skill workflow repeating its review then fix cycle counts as an explicitly invoked loop "
+            "from that moment: before the next reviewer dispatch, start ledger; follow `_full/adversarial-loop.md` "
+            "(helper output, stop/plateau rules, user's round budget).",
+            'Codex quota stop: a challenger reply whose envelope carries `"codex_blocked": "quota"` means its Codex '
+            "cross-check stopped on a harness-classified `quota-exhausted` bridge fault; for the rest of that loop:",
+            "- Pass `--no-codex` to every later `foundry:challenger` dispatch, and never switch the loop to a "
+            "`bridge:review` route: the peer is out of credits, so another Codex call cannot succeed.",
+            "- Dispatch no later security-filter review: the challenger ignores `--no-codex` for one, so it would "
+            "spend a doomed Codex call. Report that review `blocked` with the quota cause and the options (wait for "
+            "the quota reset, or the user decides), never PASS.",
+            "- A `blocked` envelope carrying the key is not re-dispatched, since no brief removes a quota stop.",
+            "- Record the quota stop under the reviewer route limits in `loop-report.md`.",
+            '- An envelope, when present, decides alone through its top-level `"codex_blocked": "quota"` key. The '
+            "`⚠ codex-blocked:quota` line counts only when the dispatch demanded no envelope, and only as the first "
+            "non-blank line under `## Codex Cross-Check`, read at the first such heading outside any code fence; "
+            "other report text never counts.",
+            "- Field absent and no such line → the loop rules apply unchanged.",
+        ),
     ),
 )
 
@@ -489,10 +517,14 @@ def canonical_is_delivered(rules_dest: Path, variant: RuleVariant) -> bool:
     :func:`validate_source` already trusts for this plugin's own root, so an owner installed from
     a source checkout counts and a foreign entry does not. Ownership cannot be settled with
     :func:`owns` here: that proves a target belongs to a root the caller already holds, and this
-    plugin never learns the owner's root. Every unprovable case answers False, which installs the
-    full rule — redundant, never incomplete.
+    plugin never learns the owner's root. Provenance names the author, not the release: an owner
+    from before the omitted blocks shipped declares the same manifest name, so the rule must also
+    contain every ``variant.anchors`` line verbatim. Every unprovable case answers False, which
+    installs the full rule — redundant, never incomplete.
 
     The target is resolved without ``realpath``, for the reason given in :func:`resolve_target`.
+    The anchors are read through the link itself, the file Claude loads, so a target whose ``..``
+    follows a symlinked parent cannot show setup one file while a session loads another.
 
     Args:
         rules_dest: ``<home>/.claude/rules``.
@@ -500,7 +532,7 @@ def canonical_is_delivered(rules_dest: Path, variant: RuleVariant) -> bool:
 
     Returns:
         True iff the canonical is a symlink to an existing ``<root>/rules/<variant.full>`` whose
-        ``<root>`` declares ``variant.owner``.
+        ``<root>`` declares ``variant.owner`` and which carries every anchor of ``variant``.
 
     Examples:
         >>> canonical_is_delivered(Path("/nonexistent/rules"), VARIANTS[0])
@@ -514,9 +546,46 @@ def canonical_is_delivered(rules_dest: Path, variant: RuleVariant) -> bool:
     if resolved.name != variant.full or resolved.parent.name != "rules" or not resolved.is_file():
         return False
     try:
-        return _manifest_name(resolved.parent.parent) == variant.owner
+        if _manifest_name(resolved.parent.parent) != variant.owner:
+            return False
     except SourceError:
         return False
+    return _carries_anchors(link, variant.anchors)
+
+
+def _carries_anchors(rule: Path, anchors: tuple[str, ...]) -> bool:
+    """Whether every anchor is a complete line of ``rule``.
+
+    Only a whole line counts: a prefix, a quotation inside a longer line, or a reworded bullet
+    proves nothing about the block it names. Trailing whitespace and line-ending style are
+    ignored, and an unreadable file carries nothing. The probe reads lines, not document
+    structure, on purpose: Markdown and front matter are not modelled here, because a hand-written
+    parser for them grew a new bypass in every review. A foundry rule hand-edited so that the
+    block sits in a code fence or an HTML comment, under another heading, or in a rule whose
+    ``paths:`` no longer loads everywhere, is therefore still taken for the shipped one: an
+    accepted limit that needs a deliberate edit of the installed plugin file, which the next
+    upgrade overwrites.
+
+    Args:
+        rule: Owner's rule file.
+        anchors: Lines that must each be present verbatim; none means nothing is required.
+
+    Returns:
+        True iff ``anchors`` is empty or each one equals a line of ``rule``.
+
+    Examples:
+        >>> _carries_anchors(Path("/nonexistent/rule.md"), ())
+        True
+        >>> _carries_anchors(Path("/nonexistent/rule.md"), ("x",))
+        False
+    """
+    if not anchors:
+        return True
+    try:
+        present = {line.rstrip() for line in rule.read_text(encoding="utf-8").splitlines()}
+    except (OSError, UnicodeDecodeError):
+        return False
+    return all(anchor in present for anchor in anchors)
 
 
 def select_variant_source(variant: RuleVariant, sources: dict[str, Path], rules_dest: Path) -> Path:

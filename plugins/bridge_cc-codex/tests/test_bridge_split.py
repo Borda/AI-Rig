@@ -9,12 +9,14 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 from textwrap import indent
+from types import SimpleNamespace
 
 import pytest
 
@@ -78,7 +80,7 @@ def split(tmp_path: Path) -> Path:
     shutil.copy(_BIN / "bridge_call.py", bin_dir / "bridge_call_runtime.py")
     imports = (
         "CONFIDENCE_FIELDS, FINAL_STATUSES, ConfidenceNullReason, _GAP_LINE, "
-        "unscored_scope_gap, validate_confidence_fields"
+        "exact_number, require_within, unscored_scope_gap, validate_confidence_fields"
     )
     child = f"if __name__ != '__main__':\n    from bridge_call_runtime import {imports}\nelse:\n"
     (bin_dir / "bridge_call.py").write_text(child + indent(_STUB, "    "), encoding="utf-8")
@@ -168,9 +170,11 @@ class TestPlan:
 
     def test_the_soft_budget_cannot_exceed_a_synchronous_callers_limit(self, split: Path, tmp_path: Path) -> None:
         """A split is for a caller that must wait in turn, so a budget above 230 seconds is refused."""
-        code, output, _ = _run(split, tmp_path, ["a"], "--timeout-seconds", "300")
+        code, output, _ = _run(split, tmp_path, ["a"], "--timeout-seconds", "230.0001")
         assert code == 2
-        assert "at most 230" in str(output["error"])
+        assert "exceeds the split limit: 230.0001 seconds, limit 230" in str(output["error"])
+        code, output, _ = _run(split, tmp_path, ["a"], "--timeout-seconds", "230")
+        assert code == 0, output
 
 
 class TestRun:
@@ -406,6 +410,63 @@ class TestAnchoredPlanRead:
         plan.write_text(" " * (module.MAX_PLAN_BYTES + 1), encoding="utf-8")
         with pytest.raises(ValueError, match="larger than"):
             module._read_anchored(plan)
+
+    def test_a_plan_that_grew_after_its_size_was_taken_is_refused(
+        self, split: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The bytes actually read are bounded too, and the refusal names their count and the limit."""
+        module = _load(split)
+        plan = tmp_path / "plan.json"
+        plan.write_text(" " * (module.MAX_PLAN_BYTES + 1), encoding="utf-8")
+        real_fstat = os.fstat
+
+        def stale_size(descriptor: int) -> SimpleNamespace:
+            seen = real_fstat(descriptor)
+            fields = {name: getattr(seen, name) for name in dir(seen) if name.startswith("st_")}
+            return SimpleNamespace(**{**fields, "st_size": 1})
+
+        monkeypatch.setattr(module.os, "fstat", stale_size)
+        with pytest.raises(ValueError, match=f"{module.MAX_PLAN_BYTES + 1} bytes, limit {module.MAX_PLAN_BYTES}"):
+            module._read_anchored(plan)
+
+    def test_a_plan_at_the_exact_limit_is_read(self, split: Path, tmp_path: Path) -> None:
+        """The plan cap is inclusive."""
+        module = _load(split)
+        plan = tmp_path / "plan.json"
+        plan.write_text(" " * module.MAX_PLAN_BYTES, encoding="utf-8")
+        assert len(module._read_anchored(plan, "--plan-file")) == module.MAX_PLAN_BYTES
+
+    @pytest.mark.parametrize(
+        "scope",
+        [
+            pytest.param('"' * 65536, id="quotes"),
+            pytest.param("\x01" * 65536, id="control-characters"),
+            pytest.param("漢" * 21845, id="escaped-non-ascii"),
+        ],
+    )
+    def test_escaped_scopes_at_the_task_cap_fit_in_a_plan(self, split: Path, tmp_path: Path, scope: str) -> None:
+        """Three cap-sized scopes are read whatever JSON escaping the writer applied."""
+        module = _load(split)
+        plan = tmp_path / "plan.json"
+        plan.write_text(json.dumps([scope] * module.MAX_SPLITS), encoding="utf-8")
+        assert module.read_plan(plan, tmp_path.resolve()) == [scope] * module.MAX_SPLITS
+
+    def test_a_scope_over_the_task_cap_is_refused_with_its_size(self, split: Path, tmp_path: Path) -> None:
+        """An oversize scope is refused by its own size, before any child runs."""
+        module = _load(split)
+        plan = tmp_path / "plan.json"
+        plan.write_text(json.dumps(["a", "b" * (module.TASK_BYTE_LIMIT + 1)]), encoding="utf-8")
+        expected = f"^--plan-file scope 2 is too long: {module.TASK_BYTE_LIMIT + 1} bytes, limit 65536$"
+        with pytest.raises(ValueError, match=expected):
+            module.read_plan(plan, tmp_path.resolve())
+
+    def test_an_escaped_partition_task_fits_through_the_same_reader(self, split: Path, tmp_path: Path) -> None:
+        """A partition file is read under the same cap, so an escaped task beside a long file list is accepted."""
+        module = _load(split)
+        written = {"task": '"' * module.TASK_BYTE_LIMIT, "paths": [f"src/module_{n:05d}.py" for n in range(2000)]}
+        plan = tmp_path / "partition.json"
+        plan.write_text(json.dumps(written, indent=4), encoding="utf-8")
+        assert module._read_json_file(plan, tmp_path.resolve(), "--partition-file") == written
 
 
 class TestPartialScope:
@@ -963,14 +1024,14 @@ class TestPartition:
         assert [row["index"] for row in last["splits"]] == [31]
 
     def test_no_child_task_exceeds_the_child_size_limit(self, split: Path, tmp_path: Path) -> None:
-        """Long names are packed by their bytes, so every group's task fits the 16 KiB a review child accepts."""
+        """Long names are packed by their bytes, so every group's task fits the 64 KiB a review child accepts."""
         module = _load(split)
         source = (_BIN / "bridge_call.py").read_text(encoding="utf-8")
         assert f"MAX_TASK_UTF8_BYTES = {module.TASK_BYTE_LIMIT // 1024} * 1024" in source
         names = [f"{'n' * 150}{number:02d}.py" for number in range(60)]
         for name in names:
             (tmp_path / name).write_text("x\n", encoding="utf-8")
-        spec = {"task": "T" * 14000, "paths": names}
+        spec = {"task": "T" * 63000, "paths": names}
         code, first = _partition(split, tmp_path, spec, "--max-weight", "1000", "--max-files", "1000")
         assert code == 0
         assert first["waves"] > 1
@@ -991,11 +1052,19 @@ class TestPartition:
         assert sorted(name for call in _calls(tmp_path) for name in _files_in(call["task"])) == sorted(names)
 
     def test_a_shared_task_that_leaves_no_room_for_file_names_is_refused(self, split: Path, tmp_path: Path) -> None:
-        """A 16 KiB question cannot be repeated per part, so the partition is refused before any child runs."""
+        """A question over 64 KiB cannot be repeated per part, so the partition is refused before any child runs."""
         (tmp_path / "a.py").write_text("x\n", encoding="utf-8")
-        code, output = _partition(split, tmp_path, {"task": "T" * 17000, "paths": ["a.py"]})
+        code, output = _partition(split, tmp_path, {"task": "T" * 66000, "paths": ["a.py"]})
         assert code == 2
         assert "too long to share" in str(output["error"])
+        found = re.search(
+            r": (\d+) bytes \((\d+) task and header \+ 16 reserved for part numbering \+ (\d+) longest file "
+            r"name\), limit 65536$",
+            str(output["error"]),
+        )
+        assert found, output["error"]
+        total, shared, longest = map(int, found.groups())
+        assert total == shared + 16 + longest > 65536
 
     def test_a_non_final_wave_report_is_the_only_one_that_names_later_groups(self, split: Path) -> None:
         """The helper marks only an envelope that still has waves ahead of it."""

@@ -27,13 +27,13 @@ Codex quota stop: a challenger reply whose envelope carries `"codex_blocked": "q
 - An envelope, when present, decides alone through its top-level `"codex_blocked": "quota"` key. The `⚠ codex-blocked:quota` line counts only when the dispatch demanded no envelope, and only as the first non-blank line under `## Codex Cross-Check`, read at the first such heading outside any code fence; other report text never counts.
 - Field absent and no such line → the loop rules apply unchanged.
 
-<!-- policy-sibling: plugins/cc_foundry/rules/quality-gates.md (canonical), plugins/cc_develop/rules/quality-gates.md, plugins/cc_develop/rules/quality-gates-delta.md, plugins/cc_oss/rules/quality-gates.md, plugins/cc_oss/rules/quality-gates-delta.md, plugins/cc_research/rules/quality-gates.md, plugins/cc_research/rules/quality-gates-delta.md — Codex quota stop, byte-identical -->
+<!-- policy-sibling: plugins/cc_foundry/rules/quality-gates.md (canonical), plugins/cc_develop/rules/quality-gates.md, plugins/cc_oss/rules/quality-gates.md, plugins/cc_research/rules/quality-gates.md, plugins/cc_develop/bin/sync_rules.py (anchors), plugins/cc_oss/bin/sync_rules.py (anchors), plugins/cc_research/bin/sync_rules.py (anchors) — Codex quota stop, byte-identical -->
 
 ## Adversarial Convergence Loop (explicitly invoked)
 
 A request to repeat review and fix until a reviewer reports no findings or no security findings, or to resolve all findings; a second independent review round about to be dispatched for the same change; or a skill workflow repeating its review then fix cycle counts as an explicitly invoked loop from that moment: before the next reviewer dispatch, start ledger; follow `_full/adversarial-loop.md` (helper output, stop/plateau rules, user's round budget).
 
-<!-- policy-sibling: plugins/cc_foundry/rules/quality-gates.md (canonical), plugins/cc_oss/rules/quality-gates.md, plugins/cc_develop/rules/quality-gates.md, plugins/cc_research/rules/quality-gates.md, AGENTS.md -->
+<!-- policy-sibling: plugins/cc_foundry/rules/quality-gates.md (canonical), plugins/cc_oss/rules/quality-gates.md, plugins/cc_develop/rules/quality-gates.md, plugins/cc_research/rules/quality-gates.md, plugins/cc_develop/bin/sync_rules.py (anchors), plugins/cc_oss/bin/sync_rules.py (anchors), plugins/cc_research/bin/sync_rules.py (anchors), plugins/cc_foundry/rules/_full/quality-gates.md, AGENTS.md -->
 
 An explicitly invoked iterative convergence workflow retains all its existing rules. Read `_full/adversarial-loop.md` before that loop: scope, evidence ledger, strictly decreasing nonnegative integer score after baseline `W_0`, independent final snapshot, score weights (`20/10/6/4/2/1`), trend, remediation rules — all mandatory.
 

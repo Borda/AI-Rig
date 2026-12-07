@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 from unittest import mock
@@ -321,10 +322,18 @@ class TestPruning:
 # filename. Anything unproven must fall back to the full rule — redundant beats incomplete.
 
 
-def _canonical_source(home: Path, owner: str = VARIANT.owner, version: str = "0.60.0") -> Path:
-    """Install the plugin that owns the canonical shared body and return its rule file."""
+def _canonical_source(
+    home: Path, owner: str = VARIANT.owner, version: str = "0.60.0", anchors: tuple[str, ...] | None = None
+) -> Path:
+    """Install the plugin that owns the canonical shared body and return its rule file.
+
+    The body carries one line per anchor the delta relies on, so by default it is a canonical that really supplies what
+    the delta leaves out; pass a shorter ``anchors`` tuple to install an older owner release.
+    """
     root = home / ".claude" / "plugins" / "cache" / MARKETPLACE / owner / version
-    _make_plugin(root, name=owner, rules={VARIANT.full: "# shared body\n"})
+    carried = VARIANT.anchors if anchors is None else anchors
+    body = "# shared body\n" + "".join(f"{anchor}\n" for anchor in carried)
+    _make_plugin(root, name=owner, rules={VARIANT.full: body})
     return root / "rules" / VARIANT.full
 
 
@@ -475,6 +484,113 @@ class TestVariantSelection:
         with pytest.raises(SourceError, match="ships without its full counterpart"):
             sync(PLUGIN, root, home)
         assert list((home / ".claude" / "rules").iterdir()) == []
+
+
+class TestCanonicalAnchors:
+    """The delta is delivered only beside a canonical that carries the text the delta leaves out.
+
+    Ownership proves who wrote the canonical, not which release it is: an owner from before the quota stop shipped would
+    otherwise sit beside a delta that no longer repeats it, and the loop would lose the rule.
+    """
+
+    def test_variant_declares_the_blocks_its_delta_omits(self) -> None:
+        """The variant names at least the loop trigger and the Codex quota stop as anchors, each a complete line."""
+        assert any(anchor.startswith("Codex quota stop:") for anchor in VARIANT.anchors)
+        assert any(anchor.startswith("A request to repeat review and fix") for anchor in VARIANT.anchors)
+
+    def test_canonical_carrying_every_anchor_counts_as_delivered(self, home: Path) -> None:
+        """An owner release that carries every anchor line supplies the shared body."""
+        _deliver_canonical(home, _canonical_source(home))
+        assert sync_rules.canonical_is_delivered(home / ".claude" / "rules", VARIANT)
+
+    @pytest.mark.parametrize("missing", range(len(VARIANT.anchors)))
+    def test_canonical_missing_one_anchor_keeps_full_rule(self, home: Path, missing: int) -> None:
+        """An owner release lacking any single anchor leaves the full rule installed, never the delta."""
+        carried = tuple(anchor for index, anchor in enumerate(VARIANT.anchors) if index != missing)
+        root = _installed_root(home, rules=BOTH_VARIANTS)
+        _deliver_canonical(home, _canonical_source(home, anchors=carried))
+        sync(PLUGIN, root, home)
+        assert not sync_rules.canonical_is_delivered(home / ".claude" / "rules", VARIANT)
+        assert Path(read_link_target(_dest(home))) == root / "rules" / VARIANT.full
+
+    @pytest.mark.parametrize("anchor_index", range(len(VARIANT.anchors)))
+    @pytest.mark.parametrize(
+        "edit",
+        [
+            pytest.param(lambda line: f"see: {line}", id="quoted-after-a-lead-in"),
+            pytest.param(lambda line: line[:40], id="truncated-to-a-prefix"),
+            pytest.param(lambda line: f"{line} Extra clause.", id="extended-with-more-text"),
+            pytest.param(lambda line: f"  {line}", id="indented"),
+            pytest.param(lambda line: line.replace(" the ", " a ", 1), id="one-word-reworded"),
+        ],
+    )
+    def test_any_changed_anchor_line_keeps_full_rule(
+        self, home: Path, anchor_index: int, edit: Callable[[str], str]
+    ) -> None:
+        """A rule whose block differs from an anchor line in any way does not supply that block.
+
+        The rest of the block is intact, so only the one altered line can be the reason the delta is withheld: a prefix
+        match, a quotation or a reworded bullet would otherwise pass the probe against content the delta never carried.
+        """
+        altered = edit(VARIANT.anchors[anchor_index])
+        assert altered != VARIANT.anchors[anchor_index]
+        lines = [altered if index == anchor_index else line for index, line in enumerate(VARIANT.anchors)]
+        owner_rule = _canonical_source(home, anchors=())
+        owner_rule.write_text("# shared body\n" + "".join(f"{line}\n" for line in lines), encoding="utf-8")
+        _deliver_canonical(home, owner_rule)
+        assert not sync_rules.canonical_is_delivered(home / ".claude" / "rules", VARIANT)
+
+    @pytest.mark.parametrize("newline", ["\n", "\r\n"])
+    def test_line_endings_and_trailing_spaces_do_not_hide_the_block(self, home: Path, newline: str) -> None:
+        """A rule file saved with Windows line endings or trailing spaces still supplies the shared body."""
+        owner_rule = _canonical_source(home, anchors=())
+        owner_rule.write_bytes(
+            ("# shared body" + newline + "".join(f"{a} {newline}" for a in VARIANT.anchors)).encode()
+        )
+        _deliver_canonical(home, owner_rule)
+        assert sync_rules.canonical_is_delivered(home / ".claude" / "rules", VARIANT)
+
+    def test_undecodable_canonical_keeps_full_rule(self, home: Path) -> None:
+        """A canonical rule that is not valid UTF-8 never crashes setup and leaves the full rule installed."""
+        root = _installed_root(home, rules=BOTH_VARIANTS)
+        owner_rule = _canonical_source(home, anchors=())
+        owner_rule.write_bytes(b"\xff\xfe# shared body\n")
+        _deliver_canonical(home, owner_rule)
+        sync(PLUGIN, root, home)
+        assert not sync_rules.canonical_is_delivered(home / ".claude" / "rules", VARIANT)
+        assert Path(read_link_target(_dest(home))) == root / "rules" / VARIANT.full
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows collapses '..' lexically before following a symlink")
+    def test_anchors_are_read_from_the_file_the_link_opens(self, home: Path) -> None:
+        """A target whose '..' follows a symlinked parent is judged by the file a session loads, not its text path.
+
+        By text the target names an up-to-date owner; the kernel opens the owner release that lacks the blocks.
+        """
+        shown = home / "shown"
+        _make_plugin(
+            shown / "new", name=VARIANT.owner, rules={VARIANT.full: "".join(f"{a}\n" for a in VARIANT.anchors)}
+        )
+        loaded = home / "deep"
+        _make_plugin(loaded / "new", name=VARIANT.owner, rules={VARIANT.full: "# older release\n"})
+        (loaded / "sub2").mkdir()
+        (shown / "sub").symlink_to(loaded / "sub2")
+        link = home / ".claude" / "rules" / VARIANT.canonical
+        link.symlink_to(f"{shown}/sub/../new/rules/{VARIANT.full}")
+        assert "older release" in link.read_text(encoding="utf-8")
+        assert not sync_rules.canonical_is_delivered(home / ".claude" / "rules", VARIANT)
+
+    def test_upgrading_the_owner_switches_to_the_delta(self, home: Path) -> None:
+        """A run after the owner gains the anchors swaps the full rule for the delta, leaving one link."""
+        root = _installed_root(home, rules=BOTH_VARIANTS)
+        link = _deliver_canonical(home, _canonical_source(home, version="0.59.0", anchors=()))
+        sync(PLUGIN, root, home)
+        assert Path(read_link_target(_dest(home))) == root / "rules" / VARIANT.full
+        link.unlink()
+        _deliver_canonical(home, _canonical_source(home, version="0.60.0"))
+        result = sync(PLUGIN, root, home)
+        assert result.linked == [_DEST_NAME]
+        assert _plugin_rule_links(home) == [_DEST_NAME]
+        assert Path(read_link_target(_dest(home))) == root / "rules" / VARIANT.delta
 
 
 # --- source validation -------------------------------------------------------

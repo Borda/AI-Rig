@@ -68,6 +68,8 @@ from bridge_call import (
     CONFIDENCE_FIELDS,
     FINAL_STATUSES,
     ConfidenceNullReason,
+    exact_number,
+    require_within,
     unscored_scope_gap,
     validate_confidence_fields,
 )
@@ -87,9 +89,12 @@ RANGE_END_PATTERN = re.compile(r"[A-Za-z0-9._/~^@{}:+][A-Za-z0-9._/~^@{}:+-]*")
 #: the helper finishes inside the 595 second Bash timeout the review skill gives a synchronous caller.
 LISTING_BUDGET_SECONDS = 15.0
 #: Largest task text one review child accepts, in UTF-8 bytes; mirrors ``MAX_TASK_UTF8_BYTES`` in ``bridge_call.py``.
-TASK_BYTE_LIMIT = 16 * 1024
-#: Largest plan file read, in bytes; each scope's own size is bounded again by the child's task limit.
-MAX_PLAN_BYTES = 65536
+TASK_BYTE_LIMIT = 64 * 1024
+#: Bytes kept free in each group's task for its part numbering.
+PART_RESERVE_BYTES = 16
+#: Largest plan or partition file read, in bytes as written: every split scope at the task cap with each byte
+#: escaped to six characters, plus 4 KiB for the JSON around them.
+MAX_PLAN_BYTES = 6 * MAX_SPLITS * TASK_BYTE_LIMIT + 4096
 #: Soft budget per scope when the caller names none, matching a synchronous caller's limit.
 DEFAULT_SOFT_SECONDS = 230.0
 #: Child hard cutoff multiple and per-attempt termination overhead, as documented for one bridge call.
@@ -143,9 +148,9 @@ def _read_anchored(path: Path, flag: str = "--plan-file") -> str:
             raise ValueError(f"{flag} changed while it was opened")
         if hasattr(os, "geteuid") and opened.st_uid != os.geteuid():
             raise ValueError(f"{flag} must be owned by the current user")
-        if opened.st_size > MAX_PLAN_BYTES:
-            raise ValueError(f"{flag} is larger than {MAX_PLAN_BYTES} bytes")
-        return stream.read(MAX_PLAN_BYTES + 1).decode("utf-8")
+        data = b"" if opened.st_size > MAX_PLAN_BYTES else stream.read(MAX_PLAN_BYTES + 1)
+        require_within(max(opened.st_size, len(data)), MAX_PLAN_BYTES, "bytes", f"{flag} is larger than allowed")
+        return data.decode("utf-8")
 
 
 def _read_json_file(path: Path, workspace: Path, flag: str) -> object:
@@ -183,13 +188,17 @@ def read_plan(path: Path, workspace: Path) -> list[str]:
         One to :data:`MAX_SPLITS` non-empty task strings.
 
     Raises:
-        ValueError: The file is unsafe, oversized, not a JSON array of strings, or has the wrong number of scopes.
+        ValueError: The file is unsafe or oversized, is not a JSON array of strings, has the wrong number of scopes,
+            or holds a scope over :data:`TASK_BYTE_LIMIT`.
     """
     tasks = _read_json_file(path, workspace, "--plan-file")
     if not isinstance(tasks, list) or not tasks or not all(isinstance(task, str) and task.strip() for task in tasks):
         raise ValueError("--plan-file must be a JSON array of non-empty task strings")
     if len(tasks) > MAX_SPLITS:
         raise ValueError(f"--plan-file lists {len(tasks)} scopes; at most {MAX_SPLITS} run in one split")
+    for number, task in enumerate(tasks, start=1):
+        subject = f"--plan-file scope {number} is too long"
+        require_within(len(task.encode("utf-8")), TASK_BYTE_LIMIT, "bytes", subject)
     return tasks
 
 
@@ -569,9 +578,17 @@ def read_partition(path: Path, workspace: Path, max_weight: int, max_files: int)
     if not weights and not skipped:
         raise ValueError("--partition-file names no files to review")
     empty = Partition(spec["task"].strip(), scope, pin, [[]], skipped, paths is None)
-    budget = TASK_BYTE_LIMIT - len(group_task(empty, 1).encode("utf-8")) - 16
-    if weights and (budget < 1 or any(_name_cost(name) > budget for name in weights)):
-        raise ValueError("--partition-file task is too long to share across parts with these file names")
+    shared = len(group_task(empty, 1).encode("utf-8"))
+    if weights:
+        longest = max(_name_cost(name) for name in weights)
+        require_within(
+            shared + PART_RESERVE_BYTES + longest,
+            TASK_BYTE_LIMIT,
+            f"bytes ({shared} task and header + {PART_RESERVE_BYTES} reserved for part numbering + {longest} longest "
+            "file name)",
+            "--partition-file task is too long to share across parts with these file names",
+        )
+    budget = TASK_BYTE_LIMIT - shared - PART_RESERVE_BYTES
     return empty._replace(groups=pack_groups(weights, max_weight, max_files, budget))
 
 
@@ -938,8 +955,12 @@ def main(argv: list[str] | None = None) -> int:
     options = _parser().parse_args(argv)
     try:
         options.workspace = options.workspace.resolve()
-        if not (0 < options.timeout_seconds <= DEFAULT_SOFT_SECONDS):
-            raise ValueError(f"--timeout-seconds must be above 0 and at most {DEFAULT_SOFT_SECONDS:g} for a split")
+        if not options.timeout_seconds > 0:
+            shown = exact_number(options.timeout_seconds)
+            raise ValueError(f"--timeout-seconds must be above 0; got {shown}")
+        require_within(
+            options.timeout_seconds, DEFAULT_SOFT_SECONDS, "seconds", "--timeout-seconds exceeds the split limit"
+        )
         options.run_id = options.run_id or f"split-{uuid4().hex[:12]}"
         indexed, extra = _select_scopes(options)
         with ThreadPoolExecutor(max_workers=max(1, len(indexed))) as pool:

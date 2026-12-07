@@ -55,8 +55,8 @@ DEFAULT_MODEL: str | None = None
 DEFAULT_EFFORT = "medium"
 #: Per-verb default wall-clock budget in seconds; its keys are also the set of valid bridge verbs.
 DEFAULT_TIMEOUTS = {"implement": 600.0, "advise": 120.0, "review": 300.0}
-#: Largest per-verb request budgets, matching the MCP host's bounded execution contract.
-MAX_TIMEOUT_SECONDS_BY_VERB = {"implement": 700.0, "advise": 350.0, "review": 350.0}
+#: Largest per-verb budgets for command-line calls. The MCP server keeps its own, host-deadline-bound table.
+MAX_TIMEOUT_SECONDS_BY_VERB = {"implement": 1200.0, "advise": 350.0, "review": 350.0}
 #: Maximum unresolved detached jobs admitted in one workspace, including stalled supervisors.
 MAX_BACKGROUND_JOBS = 4
 #: Maximum wait for another process to finish its optional health-ledger write.
@@ -93,12 +93,14 @@ CLEANUP_GRACE_SECONDS = 2.0
 CLEANUP_POLL_SECONDS = 0.01
 #: Seconds allowed for all child output-reader threads to finish during one join attempt.
 OUTPUT_READER_JOIN_SECONDS = 2.0
-# This leaves substantial headroom below the smallest audited process argument
-# limit after the Bridge prompt, schema, environment, and executable arguments.
+# The prompt reaches the peer on stdin, so no process argument limit applies to it. These caps bound what one call
+# sends to the provider and stores in a job record.
 #: Largest task text, in UTF-8 bytes, a request may carry before it is rejected as over the transport budget.
-MAX_TASK_UTF8_BYTES = 16 * 1024
+MAX_TASK_UTF8_BYTES = 64 * 1024
+#: Leading text of every task, prompt and command-line size refusal.
+TRANSPORT_REFUSAL = "task exceeds Bridge's encoded transport budget"
 #: Largest assembled prompt, in UTF-8 bytes, accepted by the peer transport.
-MAX_PROMPT_UTF8_BYTES = 20 * 1024
+MAX_PROMPT_UTF8_BYTES = 68 * 1024
 #: Windows CreateProcess command-line limit, in UTF-16 code units, that a child command must stay within.
 MAX_WINDOWS_COMMAND_UTF16_UNITS = 32_767
 #: Stricter command-line limit, in UTF-16 code units, applied when the child runs through a Windows .cmd or .bat shim.
@@ -162,8 +164,9 @@ _ENVIRONMENT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: The leading alphanumeric keeps a value from being parsed as a child CLI option.
 _CALLER_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 #: Largest job record or cancellation marker, in bytes, read back from the artifact store; a record holds the task text,
-#: bounded by the transport budget, plus one envelope, bounded by the child capture limit.
-MAX_JOB_RECORD_BYTES = 1024 * 1024
+#: bounded by the transport budget, plus one envelope, bounded by the child capture limit. JSON escaping turns one
+#: UTF-8 byte into at most six, and the last term covers the remaining fields.
+MAX_JOB_RECORD_BYTES = 6 * (MAX_TASK_UTF8_BYTES + MAX_CHILD_OUTPUT_BYTES) + 64 * 1024
 #: Permission bits for bridge artifact directories, which hold task text and model output.
 _ARTIFACT_DIRECTORY_MODE = 0o700
 #: Permission bits for bridge artifact files: job records, transcripts and incident records.
@@ -323,25 +326,71 @@ def validate_caller_identifier(name: str, value: str | None) -> None:
         raise ValueError(f"{name} must match {_CALLER_IDENTIFIER.pattern}")
 
 
+def exact_number(value: float) -> str:
+    """Render a compared number exactly, so a value just past a limit never prints as the limit.
+
+    Args:
+        value: A size or time budget, as an integer or a float, finite or not.
+
+    Returns:
+        Every digit of an integer, whole floats without a decimal point, and other floats at full precision. An integer
+        is never converted, so no size of it can be replaced or rounded.
+
+    Examples:
+        >>> exact_number(1200.0001), exact_number(351.0)
+        ('1200.0001', '351')
+    """
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def require_within(measured: float, limit: float, unit: str, subject: str) -> None:
+    """Refuse a measured size or time over its limit, reporting exactly the two numbers compared.
+
+    Every limit refusal goes through here, so its message cannot differ from the comparison that raised it.
+
+    Args:
+        measured: The value that was measured.
+        limit: The largest accepted value, inclusive.
+        unit: What both numbers count.
+        subject: What was refused, as the start of the message.
+
+    Raises:
+        ValueError: ``measured`` is larger than ``limit``.
+
+    Examples:
+        >>> require_within(5, 5, "bytes", "task")
+        >>> require_within(6, 5, "bytes", "task")
+        Traceback (most recent call last):
+        ...
+        ValueError: task: 6 bytes, limit 5
+    """
+    if measured > limit:
+        raise ValueError(f"{subject}: {exact_number(measured)} {unit}, limit {exact_number(limit)}")
+
+
 def validate_request_transport_budget(request: Request) -> None:
-    """Reject task text whose encoded prompt cannot safely fit the local CLI transport."""
-    if len(request.task.encode("utf-8")) > MAX_TASK_UTF8_BYTES:
-        raise ValueError("task exceeds Bridge's encoded transport budget")
-    if len(_prompt_with_budget(request).encode("utf-8")) > MAX_PROMPT_UTF8_BYTES:
-        raise ValueError("task exceeds Bridge's encoded transport budget")
+    """Reject an oversized task, prompt or Windows command line before anything launches."""
+    require_within(len(request.task.encode("utf-8")), MAX_TASK_UTF8_BYTES, "bytes", TRANSPORT_REFUSAL)
+    prompt_bytes = len(_prompt_with_budget(request).encode("utf-8"))
+    require_within(prompt_bytes, MAX_PROMPT_UTF8_BYTES, "prompt bytes", TRANSPORT_REFUSAL)
     schema_path = Path(__file__).resolve().parents[1] / "schemas" / "envelope.schema.json"
     command = (
         build_claude_argv(request, schema_path)
         if request.direction == "codex_to_claude"
         else build_codex_argv(request, schema_path)
     )
-    # Missing peers still reach the spawn error path; this lookup only measures transport size.
-    resolved_command = [_resolve_executable(command[0]) or command[0], *command[1:]]
+    # Measure the command as spawned: the prompt moves to stdin. Missing peers still reach the spawn error path.
+    child_command, _ = _peer_stdin_command(command)
+    resolved_command = [_resolve_executable(child_command[0]) or child_command[0], *child_command[1:]]
     units = _windows_command_utf16_units(resolved_command)
-    if units > MAX_WINDOWS_COMMAND_UTF16_UNITS or (
-        _is_windows_batch_shim(resolved_command[0]) and units > MAX_WINDOWS_BATCH_COMMAND_UTF16_UNITS
-    ):
-        raise ValueError("task exceeds Bridge's encoded transport budget")
+    limit = (
+        MAX_WINDOWS_BATCH_COMMAND_UTF16_UNITS
+        if _is_windows_batch_shim(resolved_command[0])
+        else MAX_WINDOWS_COMMAND_UTF16_UNITS
+    )
+    require_within(units, limit, "command-line UTF-16 units including the terminator", TRANSPORT_REFUSAL)
 
 
 def _windows_command_utf16_units(command: list[str]) -> int:
@@ -3840,7 +3889,10 @@ def _read_task_file(path: Path, workspace: Path) -> str:
         if not canonical.is_relative_to(workspace):
             temporary = Path(os.environ.get("TMPDIR") or tempfile.gettempdir()).resolve(strict=True)
             if canonical.parent != temporary or re.fullmatch(SCRATCH_PATTERN, canonical.name) is None:
-                raise ValueError("--task-file must be inside the workspace or use a generated scratch path")
+                raise ValueError(
+                    "--task-file must be inside the workspace or use a generated scratch path; "
+                    "create one with bin/bridge_task_path.py --workspace <workspace>"
+                )
         if os.name != "nt" and any(canonical.is_relative_to(root) for root in (Path("/proc"), Path("/dev"))):
             raise ValueError("--task-file cannot use a device or process filesystem")
         with os.fdopen(_open_task_descriptor(canonical), "rb") as stream:
@@ -3855,8 +3907,7 @@ def _read_task_file(path: Path, workspace: Path) -> str:
             data = stream.read(MAX_TASK_UTF8_BYTES + 1)
     except OSError as error:
         raise ValueError(f"--task-file could not be read: {error}") from error
-    if len(data) > MAX_TASK_UTF8_BYTES:
-        raise ValueError("task exceeds Bridge's encoded transport budget")
+    require_within(max(observed.st_size, len(data)), MAX_TASK_UTF8_BYTES, "bytes", TRANSPORT_REFUSAL)
     return data.decode("utf-8")
 
 
@@ -3969,8 +4020,7 @@ def _request_from_args(args: argparse.Namespace) -> Request:
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("--timeout-seconds must be a finite positive number")
     maximum = MAX_TIMEOUT_SECONDS_BY_VERB[args.verb]
-    if timeout > maximum:
-        raise ValueError(f"--timeout-seconds must not exceed {maximum:g} seconds for {args.verb}")
+    require_within(timeout, maximum, "seconds", f"--timeout-seconds exceeds the {args.verb} limit")
     if args.effort is not None:
         normalize_effort(args.effort, "codex")
     if _is_write_verb(args.verb):

@@ -645,9 +645,9 @@ Invoke `/develop:setup` explicitly: it is a user-only maintenance command, never
 
 Each rule installs as a symlink at `~/.claude/rules/develop-<source-name>.md`. The `develop-` prefix keeps the flat rule namespace collision-free — four plugins ship a `rules/quality-gates.md`. Because all four then load into every session, setup installs only one variant at `develop-quality-gates.md`:
 
-- When a foundry-owned `foundry-quality-gates.md` is already delivered, it links `rules/quality-gates-delta.md` — this plugin's review-loop scope and output-routing sections only, with every shared obligation read from foundry's copy.
+- When a foundry-owned `foundry-quality-gates.md` carrying the loop trigger and Codex quota stop is already delivered, it links `rules/quality-gates-delta.md` — this plugin's review-loop scope and output-routing sections only, with every shared obligation read from foundry's copy.
 - Otherwise it links the complete `rules/quality-gates.md`, so a standalone install loses no rule.
-- The form is chosen on each run: after `/foundry:setup` (requires `foundry` plugin) first delivers its rules, or after foundry is removed, re-run `/develop:setup` so the link switches form.
+- The form is chosen on each run: after foundry's rules are first delivered, upgraded, removed or downgraded, re-run `/develop:setup` so the link switches form.
 
 A filename prefix does not change how Claude loads a rule or how its `paths:` frontmatter matches (verified against Claude Code 2.1.220).
 

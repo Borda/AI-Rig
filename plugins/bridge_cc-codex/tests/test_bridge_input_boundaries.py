@@ -20,6 +20,7 @@ BIN = Path(__file__).resolve().parents[1] / "bin"
 sys.path.insert(0, str(BIN))
 
 import bridge_call  # noqa: E402
+import bridge_mcp  # noqa: E402
 from _bridge_link_probes import directory_symlinks_supported, hardlinks_supported  # noqa: E402
 
 
@@ -217,7 +218,7 @@ def test_cli_implement_refuses_nonproject_workspaces(
 @pytest.mark.parametrize(
     ("verb", "cap"),
     [
-        pytest.param("implement", 700, id="implement"),
+        pytest.param("implement", 1200, id="implement"),
         pytest.param("advise", 350, id="advise"),
         pytest.param("review", 350, id="review"),
     ],
@@ -227,7 +228,7 @@ def test_cli_timeout_cap_is_enforced(tmp_path: Path, verb: str, cap: int) -> Non
     (tmp_path / ".git").mkdir()
     base = [verb, "--task", "bounded", "--workspace", str(tmp_path), "--timeout-seconds"]
     assert bridge_call._request_from_args(bridge_call._parser().parse_args([*base, str(cap)])).timeout_seconds == cap
-    with pytest.raises(ValueError, match="must not exceed"):
+    with pytest.raises(ValueError, match=f"exceeds the {verb} limit: {cap + 1} seconds, limit {cap}"):
         bridge_call._request_from_args(bridge_call._parser().parse_args([*base, str(cap + 1)]))
 
 
@@ -389,3 +390,187 @@ def test_windows_task_handle_checks_final_path(monkeypatch: pytest.MonkeyPatch, 
     assert closed == ([123] if changed else [])
     assert opened[0][1] == 0x80000000
     assert opened[0][4:6] == (3, 0x00200000)
+
+
+@pytest.mark.parametrize(
+    ("host", "cap_by_verb", "task_cap", "option"),
+    [
+        pytest.param(
+            "claude",
+            bridge_call.MAX_TIMEOUT_SECONDS_BY_VERB,
+            bridge_call.MAX_TASK_UTF8_BYTES,
+            "`--timeout-seconds`",
+            id="command-line",
+        ),
+        pytest.param(
+            "codex",
+            bridge_mcp.MAX_MCP_TIMEOUT_SECONDS_BY_VERB,
+            bridge_mcp.MAX_MCP_TASK_UTF8_BYTES,
+            "`timeout_seconds`",
+            id="mcp",
+        ),
+    ],
+)
+@pytest.mark.parametrize("verb", ["implement", "advise", "review"])
+def test_skill_states_enforced_input_limits(
+    verb: str, host: str, cap_by_verb: dict[str, float], task_cap: int, option: str
+) -> None:
+    """Each verb skill quotes the task and timeout caps its transport enforces."""
+    skill = BIN.parent / f"{host}-skills" / verb / "SKILL.md"
+    lines = [line for line in skill.read_text(encoding="utf-8").splitlines() if "Input limits, each refused" in line]
+
+    assert len(lines) == 1
+    assert f"({task_cap} UTF-8 bytes)" in lines[0]
+    assert f"{option} at most {cap_by_verb[verb]:g}" in lines[0]
+
+
+def test_mcp_accepts_task_at_exact_byte_cap() -> None:
+    """The MCP task cap is inclusive."""
+    task = "a" * bridge_mcp.MAX_MCP_TASK_UTF8_BYTES
+
+    assert bridge_mcp._task_from_arguments({"task": task}) == (task, False)
+
+
+def test_mcp_timeout_refusal_names_requested_value(tmp_path: Path) -> None:
+    """An over-cap MCP timeout is refused with both the cap and the requested value."""
+    response = bridge_mcp.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "bridge_advise", "arguments": {"task": "t", "timeout_seconds": 351}},
+        },
+        trusted_workspace=tmp_path,
+    )
+
+    assert response["error"]["message"] == "timeout_seconds exceeds the advise limit: 351 seconds, limit 350"
+
+
+def test_task_file_refusal_reports_bytes_read_when_file_grew(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file that grew after its size was taken is not reported as smaller than the cap it broke."""
+    task_file = tmp_path / "task.txt"
+    task_file.write_bytes(b"x" * (bridge_call.MAX_TASK_UTF8_BYTES + 1))
+    real_fstat = os.fstat
+
+    def stale_size(descriptor: int) -> SimpleNamespace:
+        seen = real_fstat(descriptor)
+        fields = {name: getattr(seen, name) for name in dir(seen) if name.startswith("st_")}
+        return SimpleNamespace(**{**fields, "st_size": 1})
+
+    monkeypatch.setattr(bridge_call.os, "fstat", stale_size)
+
+    with pytest.raises(ValueError, match="65537 bytes, limit 65536"):
+        bridge_call._read_task_file(task_file, tmp_path.resolve())
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        pytest.param("a" * (bridge_call.MAX_TASK_UTF8_BYTES + 1), id="ascii"),
+        pytest.param("🙂" * (bridge_call.MAX_TASK_UTF8_BYTES // 4) + "a", id="multibyte"),
+    ],
+)
+def test_command_line_task_over_cap_is_refused(tmp_path: Path, task: str) -> None:
+    """One byte past the task cap is refused by the validator every command-line route calls."""
+    with pytest.raises(ValueError, match="65537 bytes, limit 65536"):
+        bridge_call.validate_request_transport_budget(replace(_request(tmp_path), task=task))
+
+
+def test_task_file_at_exact_cap_is_read(tmp_path: Path) -> None:
+    """The task-file cap is inclusive."""
+    task_file = tmp_path / "task.txt"
+    task_file.write_bytes(b"x" * bridge_call.MAX_TASK_UTF8_BYTES)
+
+    assert len(bridge_call._read_task_file(task_file, tmp_path.resolve())) == bridge_call.MAX_TASK_UTF8_BYTES
+
+
+def test_prompt_cap_is_inclusive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A prompt at the cap passes and one byte over it is refused."""
+    request = _request(tmp_path)
+    size = len(bridge_call._prompt_with_budget(request).encode("utf-8"))
+    monkeypatch.setattr(bridge_call, "MAX_PROMPT_UTF8_BYTES", size)
+    bridge_call.validate_request_transport_budget(request)
+    monkeypatch.setattr(bridge_call, "MAX_PROMPT_UTF8_BYTES", size - 1)
+
+    with pytest.raises(ValueError, match=f"{size} prompt bytes, limit {size - 1}"):
+        bridge_call.validate_request_transport_budget(request)
+
+
+@pytest.mark.parametrize(
+    ("executable", "cap"),
+    [
+        pytest.param("C:\\Bridge\\peer.exe", "MAX_WINDOWS_COMMAND_UTF16_UNITS", id="native"),
+        pytest.param("C:\\Bridge\\peer.cmd", "MAX_WINDOWS_BATCH_COMMAND_UTF16_UNITS", id="batch-shim"),
+    ],
+)
+def test_windows_command_cap_is_inclusive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, executable: str, cap: str
+) -> None:
+    """A command line at the cap passes and one unit over it is refused."""
+    monkeypatch.setattr(bridge_call, "_resolve_executable", lambda name: executable)
+    measured: list[int] = []
+    count = bridge_call._windows_command_utf16_units
+    monkeypatch.setattr(
+        bridge_call, "_windows_command_utf16_units", lambda command: measured.append(count(command)) or measured[-1]
+    )
+    bridge_call.validate_request_transport_budget(_request(tmp_path))
+    monkeypatch.setattr(bridge_call, cap, measured[-1])
+    bridge_call.validate_request_transport_budget(_request(tmp_path))
+    monkeypatch.setattr(bridge_call, cap, measured[-1] - 1)
+
+    with pytest.raises(ValueError, match="command-line UTF-16 units including the terminator"):
+        bridge_call.validate_request_transport_budget(_request(tmp_path))
+
+
+@pytest.mark.parametrize("verb", ["implement", "advise", "review"])
+def test_mcp_timeout_cap_is_inclusive(tmp_path: Path, verb: str) -> None:
+    """Each MCP verb accepts its exact timeout cap and refuses one second more."""
+    (tmp_path / ".git").mkdir()
+    cap = bridge_mcp.MAX_MCP_TIMEOUT_SECONDS_BY_VERB[verb]
+    accepted = bridge_mcp._request_from_arguments(verb, {"task": "t", "timeout_seconds": cap}, tmp_path)
+
+    assert accepted.timeout_seconds == cap
+    with pytest.raises(ValueError, match=f"exceeds the {verb} limit: {cap + 1:g} seconds, limit {cap:g}"):
+        bridge_mcp._request_from_arguments(verb, {"task": "t", "timeout_seconds": cap + 1}, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        pytest.param(1201.0, "1201", id="whole-float"),
+        pytest.param(1200.0001, "1200.0001", id="just-over-cap"),
+        pytest.param(351, "351", id="integer"),
+        pytest.param(float("inf"), "inf", id="infinity"),
+        pytest.param(float("-inf"), "-inf", id="negative-infinity"),
+        pytest.param(float("nan"), "nan", id="not-a-number"),
+        pytest.param(10**400, "1" + "0" * 400, id="past-float-range"),
+    ],
+)
+def test_refusal_numbers_are_shown_exactly(value: float, shown: str) -> None:
+    """A refusal never rounds a requested budget onto the cap it broke."""
+    assert bridge_call.exact_number(value) == shown
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+@pytest.mark.parametrize("verb", ["implement", "advise", "review"])
+def test_skill_scopes_peer_content_whatever_delivers_it(verb: str, host: str) -> None:
+    """The scope and secrets rule covers pointers and inline text alike, and contributed diffs are never pointed at."""
+    skill = BIN.parent / f"{host}-skills" / verb / "SKILL.md"
+    rules = [line for line in skill.read_text(encoding="utf-8").splitlines() if line.startswith("- Point, do not copy")]
+
+    assert len(rules) == 1
+    assert "Whether inline or pointed to, send the peer only content the user or the task put in scope" in rules[0]
+    assert "never secrets or credentials" in rules[0]
+    assert "Never point at contributed (fork) diffs" in rules[0]
+
+
+@pytest.mark.parametrize(
+    ("measured", "shown"),
+    [pytest.param(11, "11", id="integer"), pytest.param(10.5, "10.5", id="fraction")],
+)
+def test_refusal_reports_compared_numbers(measured: float, shown: str) -> None:
+    """The refusal names exactly the measured value and limit that were compared."""
+    bridge_call.require_within(10, 10, "units", "subject")
+
+    with pytest.raises(ValueError, match=f"^subject: {shown} units, limit 10$"):
+        bridge_call.require_within(measured, 10, "units", "subject")

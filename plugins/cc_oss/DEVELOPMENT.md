@@ -425,7 +425,7 @@ Plain `notes` and `notes --append` freeze both range endpoints at Gather. A vali
 Each rule installs as a symlink at `~/.claude/rules/oss-<source-name>.md`.
 
 - The `oss-` prefix keeps the flat rule namespace collision-free — four plugins ship a `rules/quality-gates.md`.
-- Because all four then load into every session, setup installs only one variant at `oss-quality-gates.md`: when a foundry-owned `foundry-quality-gates.md` is already delivered it links `rules/quality-gates-delta.md` — this plugin's review-loop scope and output-routing sections only, with every shared obligation read from foundry's copy — and otherwise it links the complete `rules/quality-gates.md`, so a standalone install loses no rule.
+- Because all four then load into every session, setup installs only one variant at `oss-quality-gates.md`: when a foundry-owned `foundry-quality-gates.md` carrying the loop trigger and Codex quota stop is already delivered it links `rules/quality-gates-delta.md` — this plugin's review-loop scope and output-routing sections only, with every shared obligation read from foundry's copy — and otherwise it links the complete `rules/quality-gates.md`, so a standalone install loses no rule.
 - A filename prefix does not change how Claude loads a rule or how its `paths:` frontmatter matches.
 - The quality-gates rule requires the local `_full/adversarial-loop.md` procedure for independent review/fix cycles, including first-pass coverage, invariant and sibling-route closure checks, and separate carried/new finding weight.
 - Confidence describes the correctness of the delivered result and how it was produced and checked within scope. Report completion separately; a high score does not pass an unmet gate.

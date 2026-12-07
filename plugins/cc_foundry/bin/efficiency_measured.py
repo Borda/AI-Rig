@@ -160,8 +160,8 @@ class MCall:
 
     @property
     def cost_usd(self) -> float:
-        """List-price cost of this call."""
-        return ca.cost(self.usage, self.model)
+        """List-price cost of this call, advisor passes included."""
+        return ca.cost(self.usage, self.model) + ca.advisor_cost(self.usage)
 
     @property
     def cache_write(self) -> int:
@@ -176,7 +176,17 @@ class MCall:
     @property
     def context(self) -> int:
         """Prompt size of this call."""
-        return ca.prompt_tokens(self.usage)
+        return ca.context_tokens(self.usage)
+
+    @property
+    def rewrite(self) -> int:
+        """Cache tokens the opening request wrote."""
+        return ca.opening_usage(self.usage).get("cache_creation_input_tokens", 0)
+
+    @property
+    def opening_context(self) -> int:
+        """Prompt size of the opening request."""
+        return ca.prompt_tokens(ca.opening_usage(self.usage))
 
     @property
     def write_cost_usd(self) -> float:
@@ -191,8 +201,8 @@ class MCall:
             >>> round(MCall("m", 0.0, "claude-opus-5-5", hour).write_cost_usd, 2)
             8.0
         """
-        rate = ca.rate_for(self.model, self.context)
-        write_5m, write_1h = ca.cache_write_split(self.usage)
+        rate = ca.rate_for(self.model, self.opening_context)
+        write_5m, write_1h = ca.cache_write_split(ca.opening_usage(self.usage))
         weighted = write_5m * ca.CACHE_WRITE_5M_MULTIPLIER + write_1h * ca.CACHE_WRITE_1H_MULTIPLIER
         return weighted * rate.input / 1_000_000
 
@@ -279,13 +289,8 @@ class SessionMetrics:
 
 
 def _clean_usage(raw: object) -> dict:
-    """Drop null counters, keeping the nested cache-write split clean too."""
-    if not isinstance(raw, dict):
-        return {}
-    usage = {key: value for key, value in raw.items() if value is not None}
-    if isinstance(usage.get("cache_creation"), dict):
-        usage["cache_creation"] = {key: value for key, value in usage["cache_creation"].items() if value is not None}
-    return usage
+    """Clean a usage object as the cost analyzer does; anything but an object is no usage."""
+    return ca.clean_usage(raw) if isinstance(raw, dict) else {}
 
 
 def _row_ts(row: dict) -> float:
@@ -406,14 +411,14 @@ def parse_transcript(path: Path) -> Transcript:
     commands: Counter = Counter()
     command_rows: list[tuple[float, str]] = []
     with path.open(encoding="utf-8", errors="replace") as handle:
-        for line in handle:
+        for number, line in enumerate(handle, 1):
             row = _parse_line(line)
             if row is None:
                 continue
             for name in _command_names(row):
                 commands[name] += 1
                 command_rows.append((_row_ts(row), name))
-            if ca.row_shape_error(row) is None:
+            if ca.usable_row(row, path, number):
                 _fold_row(row, by_id, order)
     return Transcript([by_id[key] for key in order if by_id[key].usage], commands, command_rows)
 
@@ -468,7 +473,7 @@ def model_switches(
     rewrites = [
         (previous, call)
         for previous, call in pairwise(calls)
-        if call.model != previous.model and call.cache_write >= min_write
+        if call.model != previous.model and call.rewrite >= min_write
     ]
     inside = [
         (position[id(call)], previous, call, False)
@@ -483,10 +488,10 @@ def model_switches(
         and calls[first - 1].model != calls[first].model
         and calls[last + 1].model == calls[first - 1].model
         and calls[last + 1].model != calls[last].model
-        and calls[last + 1].cache_write >= min_write
+        and calls[last + 1].rewrite >= min_write
     ]
     return [
-        Switch(index, previous.model, call.model, call.cache_write, call.write_cost_usd, leaves)
+        Switch(index, previous.model, call.model, call.rewrite, call.write_cost_usd, leaves)
         for index, previous, call, leaves in sorted(inside + after, key=lambda row: row[0])
     ]
 
@@ -512,13 +517,14 @@ def idle_losses(
         if not (previous.ts and call.ts) or call.model != previous.model:
             continue
         gap = call.ts - previous.ts
-        if gap <= gap_s or call.cache_write < min_write:
+        if gap <= gap_s or call.rewrite < min_write:
             continue
         if previous.context and (
-            call.cache_read >= previous.context * READ_SHARE or call.context < previous.context * COMPACTION_SHARE
+            ca.opening_usage(call.usage).get("cache_read_input_tokens", 0) >= previous.context * READ_SHARE
+            or call.opening_context < previous.context * COMPACTION_SHARE
         ):
             continue
-        found.append(IdleLoss(index, gap, call.cache_write, call.write_cost_usd, where))
+        found.append(IdleLoss(index, gap, call.rewrite, call.write_cost_usd, where))
     return found
 
 
@@ -607,7 +613,7 @@ def agent_stats(path: Path, spans: Spans = WHOLE_SESSION) -> tuple[AgentStats, l
     stats = AgentStats(
         agent_type=_agent_type(path),
         calls=len(calls),
-        start_context=calls[0].context if calls else 0,
+        start_context=calls[0].opening_context if calls else 0,
         end_context=calls[-1].context if calls else 0,
         cost_usd=sum(call.cost_usd for call in calls),
         literal_prefix=literal_prefix(calls),
@@ -656,8 +662,8 @@ def analyse_session(
         session=path.stem,
         calls=len(calls),
         gate_found=gate is not None,
-        cold_write=calls[0].cache_write,
-        cold_cost_usd=calls[0].cost_usd,
+        cold_write=calls[0].rewrite,
+        cold_cost_usd=ca.cost(ca.opening_usage(calls[0].usage), calls[0].model),
         pre_gate_main_usd=sum(call.cost_usd for call in window),
         pre_gate_sub_usd=sub_before_gate,
         switches=model_switches(transcript.calls, span=calls, edges=edges),

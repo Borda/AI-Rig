@@ -42,7 +42,9 @@ from bridge_call import (  # noqa: E402
     DEFAULT_EFFORT,
     DEFAULT_MODEL,
     DEFAULT_TIMEOUTS,
+    TRANSPORT_REFUSAL,
     Request,
+    require_within,
     run_request,
     validate_caller_identifier,
     validate_request_transport_budget,
@@ -64,6 +66,8 @@ MAX_MCP_TIMEOUT_SECONDS_BY_VERB = {
     "advise": 350.0,
     "review": 350.0,
 }
+#: Largest task text, in UTF-8 bytes, a tool call may carry; below the command-line cap.
+MAX_MCP_TASK_UTF8_BYTES = 16 * 1024
 #: Most attempts made per verb; the retry-capable verbs get two, implement gets one.
 _MAX_ATTEMPTS_BY_VERB = {"implement": 1, "advise": 2, "review": 2}
 for _verb, _cap in MAX_MCP_TIMEOUT_SECONDS_BY_VERB.items():
@@ -290,6 +294,7 @@ def _task_from_arguments(arguments: dict[str, Any]) -> tuple[str, bool]:
     task = arguments.get("task")
     if not isinstance(task, str) or not task.strip():
         raise ValueError("task must be a non-empty string")
+    require_within(len(task.encode("utf-8")), MAX_MCP_TASK_UTF8_BYTES, "bytes", TRANSPORT_REFUSAL)
     untrusted_task = arguments.get("untrusted_task", False)
     if not isinstance(untrusted_task, bool):
         raise ValueError("untrusted_task must be a boolean")
@@ -310,8 +315,7 @@ def _request_from_arguments(verb: str, arguments: dict[str, Any], trusted_worksp
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout < math.inf:
         raise ValueError("timeout_seconds must be a finite positive number")
     maximum_timeout = MAX_MCP_TIMEOUT_SECONDS_BY_VERB[verb]
-    if timeout > maximum_timeout:
-        raise ValueError(f"timeout_seconds must not exceed {maximum_timeout:g} seconds for {verb}")
+    require_within(timeout, maximum_timeout, "seconds", f"timeout_seconds exceeds the {verb} limit")
     for name in ("model", "effort", "run_id"):
         value = arguments.get(name)
         if value is not None and (not isinstance(value, str) or not value):

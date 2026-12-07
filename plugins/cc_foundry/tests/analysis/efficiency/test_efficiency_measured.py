@@ -1443,3 +1443,49 @@ class TestMain:
         subprocess.run([*git, "worktree", "add", "-q", str(tree), "-b", "wt"], check=True)
         monkeypatch.chdir(tree)
         assert em._repo_root().resolve() == main.resolve()
+
+
+def test_skipped_row_is_named_on_stderr(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """A row the validator rejects takes its spend with it, so the report says which row went."""
+    rows = _row("m1", ts="2030-01-01T00:00:00Z", output_tokens=1)
+    rows[0]["message"]["usage"]["iterations"] = [{"type": "advisor_message", "model": OPUS}]
+    path = _write(tmp_path / "s.jsonl", [rows])
+    assert em.parse_transcript(path).calls == []
+    assert f"{path}:1; skipped" in capsys.readouterr().err
+
+
+def test_advisor_passes_are_priced_in_measured_calls():
+    """A measured call adds its advisor pass at the advisor model's rate."""
+    own = {"type": "message", "cache_read_input_tokens": 100_000}
+    advisor = {"type": "advisor_message", "model": "claude-fable-5-1", "input_tokens": 100_000, "output_tokens": None}
+    usage = {"cache_read_input_tokens": 200_000, "iterations": [own, advisor, own]}
+    assert em.MCall("m", 0.0, "claude-sonnet-5-5", usage).cost_usd == pytest.approx(0.02 + 1.0)
+
+
+def test_cold_first_pass_after_idle_is_an_idle_loss():
+    """The second pass reading the fresh cache must not hide an idle rewrite."""
+    usage = {
+        "cache_creation_input_tokens": 100_000,
+        "cache_read_input_tokens": 101_000,
+        "iterations": [
+            {"type": "message", "cache_creation_input_tokens": 100_000},
+            {"type": "message", "cache_read_input_tokens": 101_000},
+        ],
+    }
+    warm = em.MCall("a", 1.0, "claude-sonnet-5-5", {"cache_read_input_tokens": 100_000})
+    cold = em.MCall("b", 90_000.0, "claude-sonnet-5-5", usage)
+    assert [loss.cache_write for loss in em.idle_losses([warm, cold])] == [100_000]
+
+
+def test_later_pass_write_does_not_make_an_idle_loss():
+    """40k opening write is below the 50k minimum even though both passes together exceed it."""
+    usage = {
+        "cache_creation_input_tokens": 55_000,
+        "cache_read_input_tokens": 40_000,
+        "iterations": [
+            {"type": "message", "cache_creation_input_tokens": 40_000},
+            {"type": "message", "cache_creation_input_tokens": 15_000, "cache_read_input_tokens": 40_000},
+        ],
+    }
+    warm = em.MCall("a", 1.0, "claude-sonnet-5-5", {"cache_read_input_tokens": 40_000})
+    assert em.idle_losses([warm, em.MCall("b", 90_000.0, "claude-sonnet-5-5", usage)]) == []

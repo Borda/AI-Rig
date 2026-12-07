@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -623,7 +624,21 @@ def test_task_file_over_budget_is_refused_before_full_read(tmp_path: Path, capsy
     response = json.loads(capsys.readouterr().out)
 
     assert exit_code == 2
-    assert response["error"] == "task exceeds Bridge's encoded transport budget"
+    assert response["error"] == "task exceeds Bridge's encoded transport budget: 65537 bytes, limit 65536"
+
+
+def test_task_file_path_refusal_names_scratch_path_helper(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A refused task file location tells the caller which helper creates an accepted one."""
+    workspace = tmp_path / "workspace"
+    (workspace / ".git").mkdir(parents=True)
+    task_file = tmp_path / "task.txt"
+    task_file.write_text("bounded", encoding="utf-8")
+
+    exit_code = bridge_call.main(["advise", "--task-file", str(task_file), "--workspace", str(workspace)])
+    response = json.loads(capsys.readouterr().out)
+
+    assert exit_code == 2
+    assert "bridge_task_path.py --workspace" in response["error"]
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires FIFO creation capability")
@@ -4324,14 +4339,21 @@ def test_mcp_rejects_nonfinite_timeout_before_provider_dispatch(
     assert response["error"]["code"] == -32602
 
 
-@pytest.mark.parametrize("task", [pytest.param("a" * 70000, id="ascii"), pytest.param("🙂" * 20000, id="multibyte")])
+@pytest.mark.parametrize(
+    "task",
+    [
+        pytest.param("a" * 70000, id="ascii"),
+        pytest.param("🙂" * 20000, id="multibyte"),
+        pytest.param("a" * (16 * 1024 + 1), id="over-mcp-limit-only"),
+    ],
+)
 def test_mcp_rejects_an_encoded_task_over_the_transport_budget_before_artifacts_or_dispatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, task: str
 ) -> None:
-    """Prevent an unlaunchable argv task from creating Bridge state or reaching a peer.
+    """Prevent an oversized MCP task from creating Bridge state or reaching a peer.
 
-    A 70,000-character ASCII task or a 20,000-emoji task exceeds the encoded budget. The exact invalid-params response
-    returns, no peer is called and no .temp/bridge directory is created.
+    MCP keeps a 16 KiB task limit, below the command-line one. The exact invalid-params response returns, no peer is
+    called and no .temp/bridge directory is created.
     """
     monkeypatch.setattr(bridge_mcp, "run_request", lambda *args, **kwargs: pytest.fail("oversize task dispatched"))
 
@@ -4348,20 +4370,23 @@ def test_mcp_rejects_an_encoded_task_over_the_transport_budget_before_artifacts_
     assert response == {
         "jsonrpc": "2.0",
         "id": 1,
-        "error": {"code": -32602, "message": "task exceeds Bridge's encoded transport budget"},
+        "error": {
+            "code": -32602,
+            "message": f"task exceeds Bridge's encoded transport budget: {len(task.encode())} bytes, limit 16384",
+        },
     }
     assert not (tmp_path / ".temp" / "bridge").exists()
 
 
 @pytest.mark.parametrize(
     "task",
-    [pytest.param("a" * (16 * 1024), id="ascii-boundary"), pytest.param("🙂" * (4 * 1024), id="multibyte-boundary")],
+    [pytest.param("a" * (64 * 1024), id="ascii-boundary"), pytest.param("🙂" * (16 * 1024), id="multibyte-boundary")],
 )
 def test_transport_budget_accepts_all_host_safe_utf8_boundaries(tmp_path: Path, task: str) -> None:
     """Keep accepted task text below the portable byte ceiling for both single- and multibyte input.
 
-    A task of exactly 16 KiB ASCII and one of 4 Ki four-byte characters, both at the byte ceiling, validate without
-    error. Accepted tasks therefore fit every host's argv limit whatever their encoding width.
+    A task of exactly 64 KiB ASCII and one of 16 Ki four-byte characters, both at the byte ceiling, validate without
+    error.
     """
     request = _request(tmp_path, task=task)
 
@@ -4379,15 +4404,26 @@ def test_windows_command_measurement_uses_list2cmdline_utf16_units() -> None:
     assert bridge_call._windows_command_utf16_units(command) > bridge_call.MAX_WINDOWS_COMMAND_UTF16_UNITS
 
 
+@pytest.mark.parametrize("direction", ["claude_to_codex", "codex_to_claude"])
+def test_windows_budget_ignores_task_sent_over_stdin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, direction: str
+) -> None:
+    """A long task passes the .cmd shim check because the peer receives it on stdin, not on the command line."""
+    monkeypatch.setattr(bridge_call, "_resolve_executable", lambda name: "C:\\Bridge\\peer.cmd")
+    request = replace(_request(tmp_path, task="a" * 40_000), direction=direction)
+
+    bridge_call.validate_request_transport_budget(request)
+
+
 @pytest.mark.parametrize(
     ("executable", "expectation"),
     [
         pytest.param(
-            "C:\\\\Bridge\\\\codex.cmd",
+            "C:\\" + "b" * 8_000 + "\\codex.cmd",
             lambda: pytest.raises(ValueError, match="encoded transport budget"),
             id="batch-shim",
         ),
-        pytest.param("C:\\\\Bridge\\\\codex.exe", contextlib.nullcontext, id="native-executable"),
+        pytest.param("C:\\" + "b" * 8_000 + "\\codex.exe", contextlib.nullcontext, id="native-executable"),
     ],
 )
 def test_windows_batch_shim_uses_a_stricter_resolved_command_budget(
@@ -4395,14 +4431,69 @@ def test_windows_batch_shim_uses_a_stricter_resolved_command_budget(
 ) -> None:
     """Prevent a safe CreateProcess argv from exceeding Cmd.exe through an npm batch shim.
 
-    A 7,800-character task is validated with the executable resolved to a .cmd shim or a native .exe. The shim is
-    rejected for exceeding the encoded budget (Cmd.exe limit) while the native executable accepts it.
+    The resolved executable alone passes 8,000 characters. A .cmd shim is rejected for exceeding the Cmd.exe limit while
+    a native executable accepts it.
     """
     monkeypatch.setattr(bridge_call, "_resolve_executable", lambda name: executable)
-    request = _request(tmp_path, task="a" * 7_800)
 
     with expectation():
-        bridge_call.validate_request_transport_budget(request)
+        bridge_call.validate_request_transport_budget(_request(tmp_path))
+
+
+@pytest.mark.parametrize("direction", ["claude_to_codex", "codex_to_claude"])
+def test_windows_budget_measures_argv_handed_to_process_creation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, direction: str
+) -> None:
+    """The length check and the spawn see the same command line for a native peer executable."""
+    monkeypatch.setattr(bridge_call, "_resolve_executable", lambda name: "C:\\Bridge\\peer.exe")
+    request = replace(_request(tmp_path), direction=direction)
+    measured: list[list[str]] = []
+    spawned: list[list[str]] = []
+    count = bridge_call._windows_command_utf16_units
+    monkeypatch.setattr(
+        bridge_call, "_windows_command_utf16_units", lambda command: measured.append(command) or count(command)
+    )
+
+    def record_spawn(command: list[str], **kwargs: object) -> None:
+        spawned.append(command)
+        raise OSError("not started")
+
+    bridge_call.validate_request_transport_budget(request)
+    monkeypatch.setattr(bridge_call.subprocess, "Popen", record_spawn)
+    build = bridge_call.build_claude_argv if direction == "codex_to_claude" else bridge_call.build_codex_argv
+    schema = Path(bridge_call.__file__).resolve().parents[1] / "schemas" / "envelope.schema.json"
+    bridge_call._spawn_child(build(request, schema), tmp_path, 1.0)
+
+    assert measured == spawned
+
+
+def test_windows_budget_counts_arguments_not_only_executable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A short executable path with arguments past the limit is refused."""
+    executable = "C:\\Bridge\\peer.exe"
+    monkeypatch.setattr(bridge_call, "_resolve_executable", lambda name: executable)
+    monkeypatch.setattr(bridge_call, "MAX_WINDOWS_COMMAND_UTF16_UNITS", len(executable) + 20)
+
+    with pytest.raises(ValueError, match="command-line UTF-16 units including the terminator"):
+        bridge_call.validate_request_transport_budget(_request(tmp_path))
+
+
+def test_job_record_holds_largest_task_and_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The record the launcher writes stays readable with a maximal task and result at the worst JSON escaping."""
+    worst = "\x7f"
+    request = _request(tmp_path, task=worst * bridge_call.MAX_TASK_UTF8_BYTES)
+    core = _core(verdict=worst * bridge_call.MAX_CHILD_OUTPUT_BYTES)
+    monkeypatch.setattr(bridge_call, "_run_child", lambda *args: _outcome(core=core))
+    envelope = bridge_call.run_request(request)
+    monkeypatch.setattr(bridge_call.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(pid=1))
+    monkeypatch.setattr(bridge_call, "_reap_in_background", lambda process: None)
+    job_id = bridge_call.start_background(request)["job_id"]
+    record_path = bridge_call._job_record_path(tmp_path, job_id)
+    record = bridge_call._read_job(tmp_path, job_id)
+    record.update(status="complete", result=envelope, pid=1)
+    bridge_call._write_json(record_path, record)
+
+    assert envelope["verdict"] == core["verdict"]
+    assert bridge_call._read_job(tmp_path, job_id)["result"] == envelope
 
 
 @pytest.mark.parametrize(

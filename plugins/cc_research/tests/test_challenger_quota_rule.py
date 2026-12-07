@@ -5,20 +5,32 @@ from pathlib import Path
 import pytest
 
 _PLUGIN = Path(__file__).resolve().parents[1]
-_RULES = [
-    pytest.param(_PLUGIN / "rules/quality-gates.md", id="full-rule"),
-    pytest.param(_PLUGIN / "rules/quality-gates-delta.md", id="delta-rule"),
-]
+# The delta leaves this rule to foundry's copy; foundry's ``test_delta_dedupe_contract.py`` guards the split.
+_RULES = [pytest.param(_PLUGIN / "rules/quality-gates.md", id="full-rule")]
 
 
-@pytest.mark.parametrize("path", _RULES)
-def test_loop_rounds_require_the_dual_engine_reviewer_with_foundry(path: Path) -> None:
-    """Require full challenger coverage each round and reserve direct bridge review for standalone installs."""
+@pytest.mark.parametrize(
+    ("path", "quota_reference"),
+    [
+        pytest.param(_PLUGIN / "rules/quality-gates.md", "subject to the Codex quota stop below", id="complete-rule"),
+        pytest.param(
+            _PLUGIN / "rules/quality-gates-delta.md",
+            "subject to the Codex quota stop in `foundry-quality-gates.md`",
+            id="delta",
+        ),
+    ],
+)
+def test_loop_rounds_require_the_dual_engine_reviewer_with_foundry(path: Path, quota_reference: str) -> None:
+    """Require full challenger coverage each round and reserve direct bridge review for standalone installs.
+
+    The complete rule holds the quota stop below its route sentence; the delta, installed beside foundry's rule, points
+    at the file that holds it.
+    """
     lines = path.read_text(encoding="utf-8").splitlines()
     route = next(line for line in lines if line.startswith("For permitted independent review"))
 
     assert "`foundry:challenger --codex-full` for every loop round" in route
-    assert "subject to the Codex quota stop below" in route
+    assert quota_reference in route
     assert "`bridge:review` only on installs without `foundry`" in route
 
 

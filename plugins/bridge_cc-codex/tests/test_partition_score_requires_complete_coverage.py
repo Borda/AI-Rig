@@ -33,7 +33,7 @@ def split(tmp_path: Path) -> Path:
         f"if __name__ == '__main__':\n    print({json.dumps(envelope)!r})\n"
         "else:\n    from bridge_call_runtime import (\n"
         "        CONFIDENCE_FIELDS, FINAL_STATUSES, ConfidenceNullReason, _GAP_LINE,\n"
-        "        unscored_scope_gap, validate_confidence_fields,\n    )\n",
+        "        exact_number, require_within, unscored_scope_gap, validate_confidence_fields,\n    )\n",
         encoding="utf-8",
     )
     return bin_dir / "bridge_split.py"

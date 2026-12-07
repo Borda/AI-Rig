@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.0
+
+- Larger and longer command-line calls: task text up to 64 KiB (was 16 KiB), and `implement` accepts `--timeout-seconds` up to 1200 (was 700). Split and partition reviews pack to the same 64 KiB, and a plan file may be 1156 KiB as written, so three full scopes fit however the JSON escapes them. MCP calls keep 16 KiB, 700 seconds for `implement` and 350 for `advise` and `review`.
+- Refused calls are easier to fix. Size and timeout errors name the measured value and the limit, a refused `--task-file` path names the helper that creates an accepted one, and the `advise`, `review` and `implement` skills state the limits up front.
+- Smaller task briefs: the `advise`, `review` and `implement` skills now send pointers (`path:start-end`, and for the Codex peer a Git range or SHA) instead of pasted code, and inline only what the peer cannot read (unmeasured). Inline or pointed to, only in-scope content goes to the peer and never secrets; contributed (fork) diffs stay inline in the untrusted fence.
+- A finished background job stays readable when its task and result are both at their largest.
+- On Windows, a long task is no longer refused for command-line length: the check measures the command as launched, with the task on stdin.
+
 ## 0.18.1
 
 - Claude bridge skills run Python helpers in isolated mode (`python -I`), keeping modules in the reviewed checkout from shadowing the standard library. Bridge setup still loads its bundled helpers, and scratch paths with non-ASCII characters are emitted as UTF-8.

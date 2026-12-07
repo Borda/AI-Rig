@@ -21,14 +21,26 @@ _QUALITY_STACK = "_shared/foundry--quality-stack.md"
 _REVIEW = "review/SKILL.md"
 
 
-@pytest.mark.parametrize("name", ["quality-gates.md", "quality-gates-delta.md"])
-def test_loop_rounds_require_the_dual_engine_reviewer_with_foundry(name: str) -> None:
-    """Require full challenger coverage each round and reserve direct bridge review for standalone installs."""
+@pytest.mark.parametrize(
+    ("name", "quota_reference"),
+    [
+        pytest.param("quality-gates.md", "subject to the Codex quota stop below", id="complete-rule"),
+        pytest.param(
+            "quality-gates-delta.md", "subject to the Codex quota stop in `foundry-quality-gates.md`", id="delta"
+        ),
+    ],
+)
+def test_loop_rounds_require_the_dual_engine_reviewer_with_foundry(name: str, quota_reference: str) -> None:
+    """Require full challenger coverage each round and reserve direct bridge review for standalone installs.
+
+    The complete rule holds the quota stop below its route sentence; the delta, installed beside foundry's rule, points
+    at the file that holds it.
+    """
     lines = (_RULES / name).read_text(encoding="utf-8").splitlines()
     route = next(line for line in lines if line.startswith("For permitted independent review"))
 
     assert "`foundry:challenger --codex-full` for every loop round" in route
-    assert "subject to the Codex quota stop below" in route
+    assert quota_reference in route
     assert "`bridge:review` only on installs without `foundry`" in route
 
 

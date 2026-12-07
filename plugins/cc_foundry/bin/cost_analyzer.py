@@ -132,6 +132,7 @@ HAIKU_5_5_LONG_PROMPT_TOKENS = 100_000
 
 #: List price per model, keyed ``<family>-<major>[.<minor>]`` (see :func:`price_key`).
 PRICES: dict[str, ModelPrice] = {
+    "fable-5.2": ModelPrice(Rate(8.0, 40.0, 0.20)),
     "fable-5.1": ModelPrice(Rate(10.0, 50.0, 0.25)),
     "fable-5": ModelPrice(Rate(10.0, 50.0, 1.00)),
     "opus-5.5": ModelPrice(Rate(4.0, 20.0, 0.20)),
@@ -381,6 +382,82 @@ def prompt_tokens(usage: dict) -> int:
     )
 
 
+def billed_tokens(usage: dict) -> dict[str, int]:
+    """Count one request's tokens by the class each is billed in.
+
+    Pricing and the pass cross-check both read this, so no priced quantity can go unchecked.
+
+    Examples:
+        >>> billed_tokens({"input_tokens": 2, "cache_creation_input_tokens": 5})
+        {'input': 2, 'output': 0, 'cache_read': 0, 'write_5m': 5, 'write_1h': 0}
+    """
+    write_5m, write_1h = cache_write_split(usage)
+    return {
+        "input": usage.get("input_tokens", 0),
+        "output": usage.get("output_tokens", 0),
+        "cache_read": usage.get("cache_read_input_tokens", 0),
+        "write_5m": write_5m,
+        "write_1h": write_1h,
+    }
+
+
+def own_passes(usage: dict) -> list[dict]:
+    """Return the usage of each request this conversation's model made for one call.
+
+    A call that consulted the advisor makes a request before it and one after, and the top-level counters add them up.
+    Facts about a single request — its size, price band, whether it began cold — come from one pass; billing sums them.
+
+    The breakdown is used only when it is needed, complete and agrees with the bill: two or more passes, each with a
+    prompt, adding up to the top-level counters in every billed class. Otherwise the top-level counters are the one
+    source for every fact.
+
+    Examples:
+        >>> own_passes({"input_tokens": 1, "iterations": [{"type": "message", "input_tokens": 9}]})[0]["input_tokens"]
+        1
+    """
+    passes = [item for item in usage.get("iterations") or [] if item.get("type") == "message"]
+    if len(passes) < 2 or not all(map(prompt_tokens, passes)):
+        return [usage]
+    bills = [billed_tokens(item) for item in passes]
+    agrees = all(sum(bill[name] for bill in bills) == total for name, total in billed_tokens(usage).items())
+    return passes if agrees else [usage]
+
+
+def opening_usage(usage: dict) -> dict:
+    """Return the first request of a call: the one that found the cache warm, cold or in need of a rewrite.
+
+    Examples:
+        >>> opening_usage({"input_tokens": 1})
+        {'input_tokens': 1}
+    """
+    return own_passes(usage)[0]
+
+
+def context_tokens(usage: dict) -> int:
+    """Return how many prompt tokens the conversation held on this call: the prompt of its last pass.
+
+    Examples:
+        >>> own = {"type": "message", "cache_read_input_tokens": 100}
+        >>> context_tokens({"cache_read_input_tokens": 200, "iterations": [own, {"type": "advisor_message"}, own]})
+        100
+        >>> context_tokens({"cache_read_input_tokens": 200})
+        200
+    """
+    return prompt_tokens(own_passes(usage)[-1])
+
+
+def post_call_tokens(usage: dict) -> int:
+    """Return the conversation size once this call's reply is in it.
+
+    Earlier passes' output already sits in the last pass's prompt, so only the last pass's output is added.
+
+    Examples:
+        >>> post_call_tokens({"input_tokens": 100, "output_tokens": 5})
+        105
+    """
+    return context_tokens(usage) + own_passes(usage)[-1].get("output_tokens", 0)
+
+
 def cache_write_split(usage: dict) -> tuple[int, int]:
     """Split cache-write tokens into ``(5-minute, 1-hour)`` counts.
 
@@ -409,7 +486,8 @@ COST_CLASSES = ("input", "output", "cache_read", "write_5m", "write_1h")
 def cost_parts(usage: dict, model: str) -> dict[str, float]:
     """Split one usage object's USD cost by token class (see :data:`COST_CLASSES`).
 
-    The parts sum to :func:`cost`; each is already in dollars.
+    The parts sum to :func:`cost`; each is already in dollars. A call with two passes of its own is priced one request
+    at a time, because the price band depends on each request's prompt.
 
     Examples:
         >>> usage = {"input_tokens": 1_000_000, "output_tokens": 1_000_000}
@@ -419,16 +497,21 @@ def cost_parts(usage: dict, model: str) -> dict[str, float]:
         >>> parts["input"] + parts["output"] == cost(usage, "claude-opus-5-5")
         True
     """
+    requests = [_request_terms(item, model) for item in own_passes(usage)]
+    return {name: sum(terms[name] for terms in requests) / 1_000_000 for name in COST_CLASSES}
+
+
+def _request_terms(usage: dict, model: str) -> dict[str, float]:
+    """Price one request's counters in millionths of a dollar, in the band its own prompt falls in."""
     rate = rate_for(model, prompt_tokens(usage))
-    write_5m, write_1h = cache_write_split(usage)
-    terms = {
-        "input": usage.get("input_tokens", 0) * rate.input,
-        "output": usage.get("output_tokens", 0) * rate.output,
-        "write_5m": write_5m * rate.input * CACHE_WRITE_5M_MULTIPLIER,
-        "write_1h": write_1h * rate.input * CACHE_WRITE_1H_MULTIPLIER,
-        "cache_read": usage.get("cache_read_input_tokens", 0) * rate.cache_read,
+    tokens = billed_tokens(usage)
+    return {
+        "input": tokens["input"] * rate.input,
+        "output": tokens["output"] * rate.output,
+        "write_5m": tokens["write_5m"] * rate.input * CACHE_WRITE_5M_MULTIPLIER,
+        "write_1h": tokens["write_1h"] * rate.input * CACHE_WRITE_1H_MULTIPLIER,
+        "cache_read": tokens["cache_read"] * rate.cache_read,
     }
-    return {name: terms[name] / 1_000_000 for name in COST_CLASSES}
 
 
 def cost(usage: dict, model: str) -> float:
@@ -447,15 +530,13 @@ def cost(usage: dict, model: str) -> float:
         >>> cost({}, "claude-opus-5-5")
         0.0
     """
-    rate = rate_for(model, prompt_tokens(usage))
-    write_5m, write_1h = cache_write_split(usage)
-    return (
-        usage.get("input_tokens", 0) * rate.input
-        + usage.get("output_tokens", 0) * rate.output
-        + write_5m * rate.input * CACHE_WRITE_5M_MULTIPLIER
-        + write_1h * rate.input * CACHE_WRITE_1H_MULTIPLIER
-        + usage.get("cache_read_input_tokens", 0) * rate.cache_read
-    ) / 1_000_000
+    total = 0.0
+    for item in own_passes(usage):
+        terms = _request_terms(item, model)
+        # One division per request: dividing term by term moves half-cent amounts.
+        summed = terms["input"] + terms["output"] + terms["write_5m"] + terms["write_1h"] + terms["cache_read"]
+        total += summed / 1_000_000
+    return total
 
 
 @dataclass
@@ -469,6 +550,8 @@ class Call:
     sidechain: bool = False
     #: Epoch seconds of the row that first carried this message; ``0.0`` when the row has no valid timestamp.
     ts: float = 0.0
+    #: An advisor pass recorded inside another call's ``usage.iterations``: spend, but not a turn of the conversation.
+    advisor: bool = False
 
     @property
     def cache_read(self) -> int:
@@ -477,6 +560,11 @@ class Call:
     @property
     def cache_write(self) -> int:
         return self.usage.get("cache_creation_input_tokens", 0)
+
+    @property
+    def rewrite(self) -> int:
+        """Cache tokens the opening request wrote: the size of a rebuild, without later growth."""
+        return opening_usage(self.usage).get("cache_creation_input_tokens", 0)
 
     @property
     def output(self) -> int:
@@ -498,7 +586,7 @@ class AgentSpend:
     cost_usd: float
     #: Sidecar ``name`` the spawner gave the agent (``challenge-alpha-retry-3``, ``impl-alpha``); empty when absent.
     name: str = ""
-    #: Model that carried most of this agent's cost; empty when the transcript has no usage row.
+    #: Conversation model that carried most of this agent's own cost, advisor passes aside; empty without a usage row.
     model: str = ""
     #: Distinct ``tool_use`` blocks, counted by block id across every row of the message; an API call can hold several.
     tool_calls: int = 0
@@ -619,6 +707,35 @@ def row_shape_error(row: object) -> str | None:
         return None
     if not isinstance(usage, dict):
         return "message.usage must be an object"
+    iterations = usage.get("iterations")
+    if iterations is None:
+        return _usage_error(usage)
+    if not isinstance(iterations, list) or not all(isinstance(item, dict) for item in iterations):
+        return "usage.iterations must be a list of objects"
+    if any(item.get("model") is not None and not isinstance(item["model"], str) for item in iterations):
+        return "usage.iterations model must be a string"
+    error = next(filter(None, map(_usage_error, [usage, *iterations])), None)
+    kinds = [item.get("type") for item in iterations]
+    if error is None and "advisor_message" in kinds and "message" not in kinds:
+        return "usage.iterations holds an advisor pass without a message pass"
+    return error
+
+
+def usable_row(row: object, path: Path, number: int) -> bool:
+    """Say whether a transcript row can be read, naming on stderr each row that is skipped.
+
+    Examples:
+        >>> usable_row({"message": {"usage": {"input_tokens": 1}}}, Path("s.jsonl"), 1)
+        True
+    """
+    error = row_shape_error(row)
+    if error:
+        sys.stderr.write(f"warning: malformed row at {path}:{number}; skipped ({error})\n")
+    return not error
+
+
+def _usage_error(usage: dict) -> str | None:
+    """Name the first malformed counter of one usage object, top-level or iteration."""
     # Null counters are valid in the Messages API schema and mean "none recorded".
     if any(usage.get(key) is not None and not _is_count(usage[key]) for key in USAGE_COUNTERS):
         return "usage counters must be non-negative integers"
@@ -631,13 +748,70 @@ def row_shape_error(row: object) -> str | None:
     return None
 
 
+def clean_usage(raw: dict) -> dict:
+    """Drop null counters, in the object and in every pass, so each ``usage.get(key, 0)`` sum treats them as zero.
+
+    A pass is a leaf: an ``iterations`` key inside one is dropped, so nothing walks into unvalidated data.
+
+    Examples:
+        >>> clean_usage({"iterations": [{"type": "message", "input_tokens": None, "iterations": [None]}]})
+        {'iterations': [{'type': 'message'}]}
+    """
+    usage = _drop_nulls(raw)
+    if isinstance(usage.get("iterations"), list):
+        usage["iterations"] = [
+            {key: value for key, value in _drop_nulls(item).items() if key != "iterations"}
+            for item in usage["iterations"]
+            if isinstance(item, dict)
+        ]
+    return usage
+
+
+def _drop_nulls(raw: dict) -> dict:
+    """Drop null values from a usage object and its nested cache-write split."""
+    usage = {key: value for key, value in raw.items() if value is not None}
+    if isinstance(usage.get("cache_creation"), dict):
+        usage["cache_creation"] = {key: value for key, value in usage["cache_creation"].items() if value is not None}
+    return usage
+
+
+def _advisor_calls(parent: Call) -> list[Call]:
+    """Turn each advisor pass of *parent* into its own call, priced at the advisor model.
+
+    Top-level usage leaves these passes out, so without them the advisor's spend never reaches a report.
+    """
+    return [
+        Call(
+            message_id=f"{parent.message_id}#advisor{index}",
+            model=item.get("model") or "unknown",
+            usage=item,
+            sidechain=parent.sidechain,
+            ts=parent.ts,
+            advisor=True,
+        )
+        for index, item in enumerate(parent.usage.get("iterations") or [])
+        if item.get("type") == "advisor_message"
+    ]
+
+
+def advisor_cost(usage: dict) -> float:
+    """Price the advisor passes recorded inside one usage object, each at its own model; top-level usage omits them.
+
+    Examples:
+        >>> extra = {"type": "advisor_message", "model": "claude-fable-5-1", "output_tokens": 20}
+        >>> advisor_cost({"iterations": [extra]})
+        0.001
+        >>> advisor_cost({})
+        0.0
+    """
+    parent = Call("", "", clean_usage(usage))
+    return sum((cost(extra.usage, extra.model) for extra in _advisor_calls(parent)), 0.0)
+
+
 def _row_to_call(row: dict, existing: dict[str, Call]) -> Call | None:
     """Build a :class:`Call` from one JSONL row, or ``None`` if it carries no new usage."""
     message = row.get("message") or {}
-    # Drop null counters so every ``usage.get(key, 0)`` sum treats them as zero.
-    usage = {key: value for key, value in (message.get("usage") or {}).items() if value is not None}
-    if isinstance(usage.get("cache_creation"), dict):
-        usage["cache_creation"] = {key: value for key, value in usage["cache_creation"].items() if value is not None}
+    usage = clean_usage(message.get("usage") or {})
     if not usage:
         return None
     message_id = message.get("id") or f"anon-{len(existing)}"
@@ -689,9 +863,7 @@ def _parse_rows(
             # ValueError also covers integers past the interpreter's digit limit; RecursionError covers deep nesting.
             except (ValueError, RecursionError):
                 continue
-            error = row_shape_error(row)
-            if error:
-                sys.stderr.write(f"warning: malformed row at {path}:{number}; skipped ({error})\n")
+            if not usable_row(row, path, number):
                 continue
             ts_first, ts_last = _extract_timestamp(row, ts_first, ts_last)
             if tool_use_ids is not None:
@@ -699,6 +871,8 @@ def _parse_rows(
             call = _row_to_call(row, calls)
             if call is not None:
                 calls[call.message_id] = call
+                # A tuple key can never equal a transcript message id, so neither can replace the other.
+                calls.update(((call.message_id, index), extra) for index, extra in enumerate(_advisor_calls(call)))
     return calls, commands, ts_first, ts_last
 
 
@@ -722,22 +896,23 @@ def _load_agent_spend(jf: Path, sub_calls: dict[str, Call], tool_calls: int = 0)
     meta = _read_agent_meta(jf)
     cost_by_model: dict[str, float] = {}
     write_5m_usd = first_write_5m_usd = 0.0
-    for index, c in enumerate(sub_calls.values()):
+    own = [c for c in sub_calls.values() if not c.advisor]
+    advisor_usd = sum(cost(c.usage, c.model) for c in sub_calls.values() if c.advisor)
+    for index, c in enumerate(own):
         cost_by_model[c.model] = cost_by_model.get(c.model, 0.0) + cost(c.usage, c.model)
-        write_5m = cost_parts(c.usage, c.model)["write_5m"]
-        write_5m_usd += write_5m
+        write_5m_usd += cost_parts(c.usage, c.model)["write_5m"]
         if index == 0:
-            first_write_5m_usd = write_5m
+            first_write_5m_usd = cost_parts(opening_usage(c.usage), c.model)["write_5m"]
     return AgentSpend(
         # A named teammate spawn records the teammate's name as ``agentType``; ``spawnedAgentType`` holds the real type.
         agent_type=meta.get("spawnedAgentType") or meta.get("agentType") or "?",
         description=meta.get("description", ""),
-        calls=len(sub_calls),
-        cost_usd=sum(cost_by_model.values()),
+        calls=len(own),
+        cost_usd=sum(cost_by_model.values()) + advisor_usd,
         name=meta.get("name", ""),
         model=max(cost_by_model, key=lambda m: cost_by_model[m]) if cost_by_model else "",
         tool_calls=tool_calls,
-        cache_read=sum(c.cache_read for c in sub_calls.values()),
+        cache_read=sum(c.cache_read for c in own),
         effort=meta.get("effort", ""),
         write_5m_usd=write_5m_usd,
         first_write_5m_usd=first_write_5m_usd,
@@ -775,7 +950,11 @@ def load_session(main_path: Path, cutoff: float = 0.0, *, end: float = float("in
     """
     calls_by_id, commands, ts_first, ts_last = _parse_rows(main_path)
     calls = list(_in_window(calls_by_id, cutoff, end).values())
-    older = (c for c in calls_by_id.values() if 0.0 < c.ts < cutoff and not c.sidechain and prompt_tokens(c.usage))
+    older = (
+        c
+        for c in calls_by_id.values()
+        if 0.0 < c.ts < cutoff and not (c.sidechain or c.advisor) and prompt_tokens(c.usage)
+    )
     lead = max(older, key=lambda c: c.ts, default=None)
 
     agent_spends: list[AgentSpend] = []
@@ -856,7 +1035,8 @@ def cold_start_share(calls: list[Call]) -> float:
     written = sum(c.cache_write for c in calls)
     if not written:
         return 0.0
-    return sum(c.cache_write for c in calls if c.cache_read == 0) / written
+    cold = (c for c in calls if opening_usage(c.usage).get("cache_read_input_tokens", 0) == 0)
+    return sum(c.rewrite for c in cold) / written
 
 
 def rebuild_cause(prev: Call, call: Call) -> str | None:
@@ -875,10 +1055,10 @@ def rebuild_cause(prev: Call, call: Call) -> str | None:
         >>> rebuild_cause(warm, Call("c", "opus", {"cache_read_input_tokens": 300_000}, ts=1.0)) is None
         True
     """
-    prompt = prompt_tokens(call.usage)
-    if prompt <= REBUILD_MIN_PROMPT or call.cache_write <= REBUILD_WRITE_SHARE * prompt:
+    prompt = prompt_tokens(opening_usage(call.usage))
+    if prompt <= REBUILD_MIN_PROMPT or call.rewrite <= REBUILD_WRITE_SHARE * prompt:
         return None
-    if prompt < COMPACTION_DROP * prompt_tokens(prev.usage):
+    if prompt < COMPACTION_DROP * context_tokens(prev.usage):
         return "compaction"
     if call.model != prev.model:
         return "model switch"
@@ -912,11 +1092,11 @@ def rebuild_breakdown(sessions: list[Session]) -> tuple[dict[str, RebuildRow], f
         main_spend += sum(cost(c.usage, c.model) for c in main)
         prev = session.lead
         for call in main:
-            if not prompt_tokens(call.usage):
+            if call.advisor or not prompt_tokens(call.usage):
                 continue
             cause = rebuild_cause(prev, call) if prev else None
             if cause:
-                parts = cost_parts(call.usage, call.model)
+                parts = cost_parts(opening_usage(call.usage), call.model)
                 rows[cause].rebuilds += 1
                 rows[cause].write_usd += parts["write_5m"] + parts["write_1h"]
             prev = call
@@ -1023,6 +1203,21 @@ def render_cost_classes(calls: list[Call]) -> list[str]:
         )
     lines.append("")
     return lines
+
+
+def render_advisor_spend(calls: list[Call]) -> list[str]:
+    """State advisor calls and dollars on one line; nothing when the advisor was never consulted.
+
+    Examples:
+        >>> render_advisor_spend([])
+        []
+    """
+    advisor = [c for c in calls if c.advisor]
+    if not advisor:
+        return []
+    usd = sum(cost(c.usage, c.model) for c in advisor)
+    tokens = sum(prompt_tokens(c.usage) for c in advisor)
+    return [f"Advisor: {len(advisor)} call(s), {_fmt_usd(usd)}, {tokens:,} prompt tokens (included above).", ""]
 
 
 def render_subagent_writes(spends: list[AgentSpend]) -> list[str]:
@@ -1233,6 +1428,7 @@ def render_session_detail(session: Session, *, top_n: int, every: int = 10) -> l
     tokens = sum(call.total_tokens for call in session.calls)
     lines += [f"| **total** | | | | | | **{_fmt_usd(total)}** |", "", f"**Total tokens: {tokens:,}**", ""]
     lines += render_cost_classes(session.calls)
+    lines += render_advisor_spend(session.calls)
 
     if session.agent_spends:
         lines += ["### Agent roster", "", "| agent type | files | cost |", "|---|---:|---:|"]
@@ -1245,7 +1441,8 @@ def render_session_detail(session: Session, *, top_n: int, every: int = 10) -> l
         lines += render_subagent_writes(session.agent_spends)
         lines += render_agent_detail(session.agent_spends)
 
-    calls = session.calls
+    # Advisor passes are spend, counted above; they are not calls of the conversation and never rewrite its cache.
+    calls = [c for c in session.calls if not c.advisor]
     if calls:
         cr, cw, out = totals(calls)
         lines += [
@@ -1257,10 +1454,12 @@ def render_session_detail(session: Session, *, top_n: int, every: int = 10) -> l
             "| cache_write | cache_read | output | tools |",
             "|---:|---:|---:|---|",
         ]
-        ranked = sorted(calls, key=lambda c: -c.cache_write)[:top_n]
+        ranked = sorted(calls, key=lambda c: -c.rewrite)[:top_n]
         for c in ranked:
             tools = ",".join(c.tools)[:44] or "-"
-            lines.append(f"| {c.cache_write:,} | {c.cache_read:,} | {c.output:,} | {tools} |")
+            opening = opening_usage(c.usage)
+            read, output = (opening.get(key, 0) for key in ("cache_read_input_tokens", "output_tokens"))
+            lines.append(f"| {c.rewrite:,} | {read:,} | {output:,} | {tools} |")
         if cw:
             share = cold_start_share(calls)
             lines.append("")
@@ -1300,6 +1499,7 @@ def render_window(
         "",
     ]
     lines += render_cost_classes(all_calls)
+    lines += render_advisor_spend(all_calls)
     lines += render_subagent_writes([a for s in sessions for a in s.agent_spends])
     lines += render_rebuild_causes(sessions)
 

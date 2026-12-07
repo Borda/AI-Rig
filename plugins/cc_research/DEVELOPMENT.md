@@ -206,7 +206,7 @@ Records follow the twelve mandatory fields of ["Agent Audit Trail: A Standard Lo
 - `rules/quality-gates.md` requires confidence blocks on analysis output, defines report-file and terminal-header formatting, and requires its local `_full/adversarial-loop.md` procedure for independent review/fix cycles, including first-pass coverage, invariant and sibling-route closure checks, and separate carried/new finding weight.
 - Confidence describes the correctness of the delivered result and how it was produced and checked within scope. Report completion separately; a high score does not pass an unmet gate.
 - `/research:setup` delivers it as a namespaced user rule instead of editing global configuration, as one variant at `research-quality-gates.md`:
-  - when a foundry-owned `foundry-quality-gates.md` is already delivered, it links `rules/quality-gates-delta.md` — this plugin's scope and output-routing sections only, with every shared obligation read from foundry's copy;
+  - when a foundry-owned `foundry-quality-gates.md` carrying the loop trigger and Codex quota stop is already delivered, it links `rules/quality-gates-delta.md` — this plugin's scope and output-routing sections only, with every shared obligation read from foundry's copy;
   - otherwise it links the complete `rules/quality-gates.md`, so a standalone install loses no rule.
 
 ## Permissions files
