@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -720,6 +721,103 @@ class TestPrepare:
         assert _git(c.worktree, "rev-parse", "HEAD") == changed
         assert (c.worktree / "notes.txt").read_text(encoding="utf-8") == "keep user notes\n"
         assert not receipt.exists()
+
+    def test_retained_receipt_checks_delivered_tip_with_unstaged_fix(
+        self, tmp_path: Path, repository_template: RepositoryTemplate
+    ) -> None:
+        """Admit an identified local successor via the retained receipt and reject the stale collected tip."""
+        c = _collected(tmp_path, repository_template)
+        receipt = tmp_path / "branch.json"
+        _prepared(c, receipt)
+        receipt_bytes = receipt.read_bytes()
+        _git(c.worktree, "commit", "--allow-empty", "-m", "integrate target" + CO_AUTHOR)
+        delivered_head = _git(c.worktree, "rev-parse", "HEAD")
+        (c.worktree / "module.py").write_text("FIX = True\n", encoding="utf-8")
+        before = _snapshot(c.worktree)
+
+        fresh = _prepare(c, tmp_path / "new-branch.json")
+        stale = _check(c.worktree, receipt, c.head)
+        retained = _check(c.worktree, receipt, delivered_head)
+
+        assert fresh.returncode == stale.returncode == 2
+        assert "head-mismatch" in fresh.stderr
+        assert "head-mismatch" in stale.stderr
+        assert retained.returncode == 0, retained.stderr
+        assert _snapshot(c.worktree) == before
+        assert receipt.read_bytes() == receipt_bytes
+        assert (c.worktree / "module.py").read_text(encoding="utf-8") == "FIX = True\n"
+
+    def test_retained_receipt_admits_transferred_unstaged_fix(
+        self, tmp_path: Path, repository_template: RepositoryTemplate
+    ) -> None:
+        """Check the attached destination after a verified transfer without rewriting the source receipt."""
+        c = _collected(tmp_path, repository_template)
+        receipt = tmp_path / "remediation-branch.json"
+        _prepared(c, receipt)
+        receipt_bytes = receipt.read_bytes()
+        _git(c.worktree, "commit", "--allow-empty", "-m", "integrate target" + CO_AUTHOR)
+        delivered_head = _git(c.worktree, "rev-parse", "HEAD")
+        _git(c.worktree, "checkout", "--detach")
+        destination = tmp_path / "delivered checkout"
+        _git(c.worktree, "worktree", "add", str(destination), "topic")
+        (destination / "module.py").write_text("FIX = True\n", encoding="utf-8")
+        common_dir = Path(_git(destination, "rev-parse", "--path-format=absolute", "--git-common-dir")).as_posix()
+        delivery_path = tmp_path / "worktree-delivery.md"
+        delivery = (
+            f"Status: delivered\nLocal destination: {destination.as_posix()}, branch topic, head {delivered_head}\n"
+            f"Git common directory: {common_dir}\n"
+        )
+        delivery_path.write_text(delivery, encoding="utf-8")
+        handoff = json.dumps(
+            {
+                "skill": "code-remediate",
+                "commit_disposition": {"status": "blocked"},
+                "artifacts": [{"label": "Delivery checkout", "path": destination.as_posix()}],
+            }
+        ).encode()
+        (tmp_path / "final-handoff.json").write_bytes(handoff)
+        (tmp_path / "result.json").write_text(
+            json.dumps(
+                {"metadata": {"mode": "pr", "final_handoff": {"handoff_sha256": hashlib.sha256(handoff).hexdigest()}}}
+            ),
+            encoding="utf-8",
+        )
+        before = _snapshot(destination)
+
+        arguments = ("check", "--receipt", str(receipt), "--expected-head", delivered_head)
+        direct = _run_helper(destination, *arguments)
+        retained = _run_helper(destination, *arguments, "--delivered-run", str(tmp_path))
+        delivery_path.write_text(
+            delivery.replace(common_dir, (tmp_path / "wrong git dir").as_posix()), encoding="utf-8"
+        )
+        wrong_repository = _run_helper(destination, *arguments, "--delivered-run", str(tmp_path))
+
+        assert direct.returncode == 2
+        assert "worktree-mismatch" in direct.stderr
+        assert retained.returncode == 0, retained.stderr
+        assert wrong_repository.returncode == 2
+        assert "transferred-branch-destination-mismatch" in wrong_repository.stderr
+        assert _snapshot(destination) == before
+        assert receipt.read_bytes() == receipt_bytes
+        assert (destination / "module.py").read_text(encoding="utf-8") == "FIX = True\n"
+
+        delivery_path.write_text(delivery, encoding="utf-8")
+        _git(destination, "add", "--", "module.py")
+        _git(destination, "commit", "-m", "snapshot verified fix" + CO_AUTHOR)
+        committed_head = _git(destination, "rev-parse", "HEAD")
+        committed = _run_helper(
+            destination,
+            "check",
+            "--receipt",
+            str(receipt),
+            "--expected-head",
+            committed_head,
+            "--delivered-run",
+            str(tmp_path),
+        )
+
+        assert committed.returncode == 0, committed.stderr
+        assert receipt.read_bytes() == receipt_bytes
 
     @staticmethod
     def _review_mode(worktree: Path, pr_dir: Path) -> None:

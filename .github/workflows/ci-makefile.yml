@@ -1,17 +1,13 @@
 name: CI Makefile
 
+# `CI executables` already runs tests/test_makefile_sync.py in its `shared` scope, on every push to main and on pull
+# requests touching plugins, scripts, tests, workflows or pyproject.toml. This workflow covers only the pull requests that
+# one does not start for.
 on:
-  push:
-    branches: [main]
   pull_request:
     paths:
       - ".github/workflows/ci-makefile.yml"
-      - "pyproject.toml"
       - "Makefile"
-      - "scripts/run_with_timeout.py"
-      - "scripts/sync_*.py"
-      - "plugins/codex-rig/scripts/sync_*.py"
-      - "tests/test_*sync*.py"
       - ".codex/config.toml"
       - ".codex/global-session-policy.md"
 

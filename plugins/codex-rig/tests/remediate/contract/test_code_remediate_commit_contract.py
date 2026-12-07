@@ -409,6 +409,42 @@ class TestCommitDisposition:
         assert "records `blocked` with the missing authorization" in offer
         assert "A local snapshot does not change publication eligibility" in offer
 
+    def test_explicit_push_resumes_uncommitted_snapshot_before_publication(
+        self, skill: str, commit_step: str, native_contract: str
+    ) -> None:
+        """Keep unstaged fixes on the explicit publication path while requiring both decisions."""
+        intake = next(line for line in skill.splitlines() if line.startswith("If an explicit push request reaches"))
+        assert "reopen the commit checkpoint" in intake
+        assert "ordinary PR intake and current-source checks" in intake
+        assert "Before verified delivery, resume the active run" in intake
+        assert "start a new normal remediation run rooted in the delivered checkout" in intake
+        assert "Preserve the prior handoff and never recollect over the fixes" in intake
+        assert "Do not offer the older tip" in intake
+        successor = _between(skill, "#### Continue a push request after unstaged delivery", "### 01:")
+        assert "acquire the writer and PR target claims" in successor
+        assert "`remediation_branch.py check`" in successor
+        assert "recorded delivery HEAD" in successor
+        assert "original pre-edit `commit-baseline.json`" in successor
+        assert "compare the retained postimages" in successor
+        assert "`--delivered-run" in successor
+        assert "`transferred-source.json`" in successor
+        assert "Skip fresh checkout, branch preparation and finding selection" in successor
+        snapshot = next(line for line in commit_step.splitlines() if line.startswith("When a push request is pending"))
+        assert "Ask for snapshot consent" in snapshot
+        assert "honor a recorded hold or denial" in snapshot
+        assert "promote the incomplete local result" in snapshot
+        assert "without asking the user to request the push again" in snapshot
+        recovery = next(line for line in commit_step.splitlines() if line.startswith("Reuse retained gate evidence"))
+        assert "exact committed snapshot" in recovery
+        assert "against the clean snapshot before promoting" in recovery
+        assert "import-bound pytest mode for the configured full suite" in recovery
+        gate = next(
+            line for line in native_contract.splitlines() if line.startswith("An explicit request to push from")
+        )
+        assert "intact source and import verification record" in gate
+        assert "match the recorded source HEAD for every executed check to the exact commit being offered" in gate
+        assert "Open the standard **Approve** / **Deny** question" in gate
+
     def test_explicit_commit_overrides_verification_readiness_and_discloses_failures(
         self, result_step: str, commit_step: str, handoff: str, native_contract: str
     ) -> None:

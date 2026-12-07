@@ -405,6 +405,25 @@ def failed_quality_checkout(gates: dict[str, Any]) -> str:
     return source["worktree"] if isinstance(source, dict) else gates["execution_cwd"]
 
 
+def _offer_source_matches(check: dict[str, Any], offer: dict[str, str], *, require_imports: bool) -> bool:
+    """Require stable, clean source observations from the exact offered commit and checkout."""
+    source = check.get("source")
+    if not isinstance(source, dict) or source.get("guard_error"):
+        return False
+    before = source.get("before")
+    imports = check.get("python_imports")
+    return (
+        source.get("expected_head") == offer["source_oid"]
+        and source.get("worktree", offer["checkout"]) == offer["checkout"]
+        and isinstance(before, dict)
+        and before.get("head") == offer["source_oid"]
+        and before.get("status") == ""
+        and "error" not in before
+        and before == source.get("after")
+        and (not require_imports or (isinstance(imports, dict) and imports.get("status") == "pass"))
+    )
+
+
 def _failed_quality_request_eligible(run: Path, result: dict, offer: dict[str, str]) -> bool:
     """Admit disclosed ordinary check failures on a verified delivery, preserving integrity stops."""
     try:
@@ -442,22 +461,22 @@ def _failed_quality_request_eligible(run: Path, result: dict, offer: dict[str, s
         for check in checks:
             if type(check["exit_code"]) is not int:
                 return False
-            if check["status"] in {"pass", "fail"}:
-                # An executed check needs an intact source record; a missing one is not evidence of integrity.
-                source, imports = check.get("source"), check.get("python_imports")
-                if (
-                    not isinstance(source, dict)
-                    or source.get("guard_error")
-                    or source.get("before") is None
-                    or source["before"] != source.get("after")
-                    or (check["id"] == "tests" and (not isinstance(imports, dict) or imports.get("status") != "pass"))
-                ):
-                    return False
+            if check["status"] in {"pass", "fail"} and not _offer_source_matches(
+                check, offer, require_imports=check["id"] == "tests"
+            ):
+                return False
             if check["id"] in failed:
                 if check["status"] != "fail" or not 0 < check["exit_code"] < 124:
                     return False
             elif check["status"] not in {"pass", "not-applicable"} or check["exit_code"] != 0:
                 return False
+        # A representative passing source observation does not attest to the other pytest shards.
+        shards = checks[3].get("shards", [])
+        if not isinstance(shards, list) or not all(
+            shard["status"] in {"pass", "fail"} and _offer_source_matches(shard, offer, require_imports=True)
+            for shard in shards
+        ):
+            return False
         return True
     except (KeyError, TypeError, ValueError, AttributeError, OSError, SystemExit):
         return False

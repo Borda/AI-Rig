@@ -2478,12 +2478,15 @@ def _publication_resume_action(arguments: argparse.Namespace) -> dict[str, Any]:
                 # Before an offer exists there is no authorization to reconstruct. Recognize the retained quality-gate
                 # failure only to report the otherwise valid empty checkpoint as skipped.
                 try:
-                    gates, gates_digest = _publication_record(run.parent, "gates.json")
+                    _, gates_digest = _publication_record(run.parent, "gates.json")
+                    handoff, _ = _publication_record(run.parent, "final-handoff.json")
+                    recorded = worktree_publication.handoff_destination(run.parent, handoff["artifacts"])
                     worktree_publication._committed_result(
                         run.parent,
                         "result.json",
                         failed_quality_offer={
-                            "checkout": worktree_publication.failed_quality_checkout(gates),
+                            "checkout": recorded["checkout"],
+                            "source_oid": recorded["head"],
                             worktree_publication.FAILED_QUALITY_GATES_FIELD: gates_digest,
                         },
                     )

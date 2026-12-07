@@ -213,6 +213,7 @@ No plugin dependency system in Claude Code — never propose "install `foo` as p
 - **Test-tree layout** — past 15 test files, `tests/` groups into topic subfolders of 4 or more files; helpers and the tree-wide `conftest.py` stay at the plugin's `tests/` root. Full rule: `python-testing.md` §File Layout.
 - **Shipped executables stay self-contained** — `bin/` and hooks never import a test helper; byte-identical propagated copies stay identical, never diverged for a test's convenience.
 - **Real-tool tests stay real** — `integration`, `packaging`, `installed_plugin`, `live`, end-to-end hook runs. Mock only boundaries the test does not cover, never for speed.
+- **CI speed, Windows first** — profile from CI `--durations` output before changing tests, and confirm a suspected cause on a Windows runner (a local process count is only a lead). Remove duplicate execution first, and never gain speed by dropping a case from an OS. Codex CI legs leave `installed_plugin` out of the source-checkout run (the coverage leg excepted) because the installed-package gate runs the same selection from the copied payload; that child run must keep the source run's warning and timeout strictness.
 - **Markdown contract tests parse line by line** (`python-testing.md` §Tests Reading Markdown or Prose). Never reflow or edit instruction Markdown to make a test pass.
 - Codex counterpart: same rules, `plugins/AGENTS.md` §Plugin Tests.
 

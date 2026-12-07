@@ -1563,7 +1563,9 @@ def test_explicit_linked_push_with_disclosed_failed_tests(
     original = (request.parent / "result.json").read_bytes()
     finalize = load_module("failed_test_publication_finalize", PLUGIN_ROOT / "shared" / "remediation_finalize.py")
     assert finalize.main(["publication-resume", "--run", str(request)]) == 0
-    assert json.loads(capsys.readouterr().out)["publication"]["status"] == "skipped"
+    resumed = json.loads(capsys.readouterr().out)
+    assert resumed["publication"]["status"] == "skipped"
+    assert resumed["delivery"] is None
     assert not (request / "publication.json").exists()
     ordinary_offer = {key: value for key, value in offer.items() if key != "failed_quality_gates_sha256"}
     with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
@@ -1683,6 +1685,41 @@ def test_explicit_linked_push_refuses_unproven_gate_evidence(
     result = json.loads(result_path.read_bytes())
     result["checks_failed"] = failed_checks
     result_path.write_text(json.dumps(result), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+@pytest.mark.parametrize("gate_index", [0, 3])
+def test_explicit_linked_push_rejects_gate_from_earlier_commit(
+    failed_test_delivery: tuple[Path, dict[str, str], Path], gate_index: int
+) -> None:
+    """Reject intact checks at a prior revision even when the offer pins the exact gate bytes."""
+    request, offer, _ = failed_test_delivery
+    gate_path = request.parent / "gates.json"
+    gates = json.loads(gate_path.read_bytes())
+    stale = gates["checks"][gate_index]["source"]
+    stale["before"]["head"] = stale["after"]["head"] = offer["expected_oid"]
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
+
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+def test_explicit_linked_push_rejects_nonrepresentative_stale_shard(
+    failed_test_delivery: tuple[Path, dict[str, str], Path],
+) -> None:
+    """A matching aggregate and representative shard cannot hide a different tested commit."""
+    request, offer, _ = failed_test_delivery
+    gate_path = request.parent / "gates.json"
+    gates = json.loads(gate_path.read_bytes())
+    tests = gates["checks"][3]
+    earlier = {"head": offer["expected_oid"], "status": ""}
+    stale = {**tests["source"], "before": earlier, "after": earlier}
+    tests["shards"] = [{**tests, "id": "tests-shard-001"}, {**tests, "id": "tests-shard-002", "source": stale}]
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
 
     with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
         PUBLICATION.requested_delivery(request, offer)

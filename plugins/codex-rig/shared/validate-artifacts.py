@@ -3966,6 +3966,44 @@ def _grouped_pr_delivery(
     return lifecycle["source"]["applied_head"], lifecycle["source_branch"]
 
 
+def _transferred_pr_source(pr_dir: Path, checkout: dict[str, Any]) -> dict[str, str] | None:
+    """Use a promoted transfer to identify the successor's actual source for target and gate checks."""
+    out_dir = pr_dir.parent
+    name = "transferred-source.json"
+    if not os.path.lexists(out_dir / name):
+        return None
+    error = "code-remediate-target-integration-transfer-invalid"
+    proof = _load_json(_code_remediate_run_path(out_dir, name, error))
+    if (
+        set(proof) != {"schema_version", "prior_run", "prior_result_sha256"}
+        or type(proof["schema_version"]) is not int
+        or proof["schema_version"] != 1
+        or not isinstance(proof["prior_run"], str)
+        or not isinstance(proof["prior_result_sha256"], str)
+        or not worktree_publication.DIGEST.fullmatch(proof["prior_result_sha256"])
+    ):
+        raise SystemExit(error)
+    prior = Path(proof["prior_run"])
+    if not prior.is_absolute() or prior.is_symlink() or prior.resolve() == out_dir.resolve():
+        raise SystemExit(error)
+
+    # Keep the branch and collector execution dependencies off ordinary artifact-validation paths.
+    from remediation_branch import _transferred_delivery
+
+    try:
+        receipt = "remediation-branch-recovered.json"
+        if not os.path.lexists(out_dir / receipt):
+            receipt = "remediation-branch.json"
+        record = _load_json(_code_remediate_run_path(out_dir, receipt, error))
+        delivery = _transferred_delivery(prior, record, prior_result_sha256=proof["prior_result_sha256"])
+        original = json.loads(worktree_publication._read_record(prior / "pr", "local-checkout.json"))
+        if original != checkout or delivery["checkout"] == checkout["worktree"]:
+            raise ValueError(error)
+    except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as exc:
+        raise SystemExit(error) from exc
+    return delivery
+
+
 def _validate_code_remediate_target_integration(
     pr_dir: Path, resolution: dict[str, Any], *, current_checkout: bool, workplan: dict[str, Any] | None = None
 ) -> None:
@@ -3974,6 +4012,9 @@ def _validate_code_remediate_target_integration(
     worktree = checkout.get("worktree")
     if not isinstance(worktree, str) or not Path(worktree).is_absolute():
         raise SystemExit("code-remediate-target-integration-worktree-invalid")
+    transferred = _transferred_pr_source(pr_dir, checkout)
+    if transferred is not None:
+        worktree = transferred["checkout"]
     target, pre, post = (resolution.get(key) for key in ("target_oid", "pre_merge_head", "post_merge_head"))
     if any(not isinstance(oid, str) or re.fullmatch(r"[0-9a-f]{40}", oid) is None for oid in (target, pre, post)):
         raise SystemExit("code-remediate-merge-resolution-execution-head-invalid")
@@ -3981,7 +4022,8 @@ def _validate_code_remediate_target_integration(
     delivery = None
     if gates_path.is_file():
         gates = _load_json(gates_path)
-        delivery = _grouped_pr_delivery(pr_dir.parent, workplan, checkout, post)
+        if transferred is None:
+            delivery = _grouped_pr_delivery(pr_dir.parent, workplan, checkout, post)
         if "execution_cwd" in gates and (delivery is not None or gates["execution_cwd"] != worktree):
             raise SystemExit("code-remediate-target-integration-source-mismatch")
         if delivery is None and "source" in gates:
@@ -4032,6 +4074,10 @@ def _validate_code_remediate_target_integration(
     if current_checkout:
         head = delivery[0] if delivery else post
         commands.extend([("merge-base", "--is-ancestor", head, "HEAD"), ("ls-files", "--unmerged")])
+        if transferred is not None:
+            commands.extend(
+                [("merge-base", "--is-ancestor", transferred["head"], "HEAD"), ("branch", "--show-current")]
+            )
         commands.extend(
             ("rev-parse", "--git-path", marker)
             for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
@@ -4062,6 +4108,8 @@ def _validate_code_remediate_target_integration(
             raise SystemExit("code-remediate-target-merge-parents-invalid")
         if args[0] == "ls-files" and result.stdout.strip():
             raise SystemExit("code-remediate-target-integration-unmerged-paths")
+        if args[0] == "branch" and transferred is not None and result.stdout.strip() != transferred["branch"]:
+            raise SystemExit("code-remediate-target-integration-transfer-invalid")
         if args[1] == "--show-toplevel":
             if Path(result.stdout.strip()).as_posix() != worktree:
                 raise SystemExit("code-remediate-target-integration-worktree-invalid")

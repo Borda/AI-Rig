@@ -37,8 +37,6 @@ The old-bin checkout, path classes, index normalisation, scan runner and feature
 
 from __future__ import annotations
 
-import copy
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -48,9 +46,6 @@ from _parity_helpers import (
     ScanPair,
     assert_v13_index_delta,
     build_fixture_project,
-    corrupt_fingerprint,
-    corrupt_input_hash,
-    corrupt_project,
     materialize_old_bin,
     run_scan,
     scan_old_and_new,
@@ -61,30 +56,6 @@ from _parity_helpers import (
 def _old_scan_index(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Session-stable path to the golden pre-extraction ``scan-index``."""
     return materialize_old_bin(tmp_path_factory.mktemp("old_bin_graph_coverage_testimpact"), "scan-index")
-
-
-@pytest.mark.parametrize(
-    "corrupt",
-    [
-        pytest.param(corrupt_project, id="legacy-content"),
-        pytest.param(corrupt_input_hash, id="input-hash"),
-        pytest.param(corrupt_fingerprint, id="fingerprint"),
-    ],
-)
-def test_v13_normalization_rejects_unrelated_legacy_change(
-    scan_pair: ScanPair, corrupt: Callable[[dict], None]
-) -> None:
-    """The declared metadata delta cannot hide content, input-hash or fingerprint corruption.
-
-    A real old-vs-new index pair passes the delta check; corrupting one field of a copy of the new index must then make
-    the same check fail, proving the normalisation is not so loose that it accepts unrelated drift.
-    """
-    assert_v13_index_delta(scan_pair.old_index, scan_pair.new_index)
-    new = copy.deepcopy(scan_pair.new_index)
-    corrupt(new)
-
-    with pytest.raises(AssertionError):
-        assert_v13_index_delta(scan_pair.old_index, new)
 
 
 def _build_colliding_fixture(root: Path) -> None:

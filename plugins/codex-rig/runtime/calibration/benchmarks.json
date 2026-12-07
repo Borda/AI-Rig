@@ -521,6 +521,8 @@
       "Verified without code changes:",
       "Blocked:",
       "Explicit local snapshot exception",
+      "start a new normal remediation run rooted in the delivered checkout",
+      "ordinary failure with valid receipts still routes to the disclosed push question",
       "## Explicit Commit Request",
       "## Remaining Verification",
       "controlling rule",

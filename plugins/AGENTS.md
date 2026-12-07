@@ -26,6 +26,7 @@ Root `AGENTS.md` and the shipped Codex Rig global template (`plugins/codex-rig/a
 - Past 15 test files, a plugin's `tests/` groups into topic subfolders of 4 or more files; helpers and the tree-wide `conftest.py` stay at the plugin's `tests/` root. Full rule: foundry `rules/python-testing.md` §File Layout and Codex Rig `shared/global-baseline-details.md` §"Testing details".
 - Shipped executables (`bin/`, hooks) stay independent, self-contained scripts and never import a test helper. Byte-identical propagated copies stay identical; a test's convenience never justifies diverging one.
 - Real-tool tests — `integration`, `packaging`, `installed_plugin`, `live`, and end-to-end hook runs — stay real. Mock only boundaries the test does not cover, never for speed.
+- CI speed (Windows first): profile from CI `--durations` output before changing tests, and confirm a suspected cause on a Windows runner (a local process count is only a lead). Remove duplicate execution first, and never gain speed by dropping a case from an OS. Codex CI legs leave `installed_plugin` out of the source-checkout run (the coverage leg excepted) because the installed-package gate runs the same selection from the copied payload; that child run must keep the source run's warning and timeout strictness.
 - Contract tests over shipped Markdown (skills, rules, agents) parse it line by line, per foundry `rules/python-testing.md` §Tests Reading Markdown or Prose. Never reflow or edit instruction Markdown to make a test pass.
 
 ## Change Consistency

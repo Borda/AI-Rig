@@ -78,6 +78,10 @@ def _run_package_safe_selection(installed_root: Path, shard: int) -> subprocess.
                 "--dist",
                 "loadgroup",
                 "--strict-markers",
+                # Most CI legs run these cases only here, so keep the source run's strictness.
+                "-W",
+                "error::DeprecationWarning",
+                "--timeout=120",
                 "--durations=20",
                 "-m",
                 PACKAGE_SAFE_TEST_MARKER,
@@ -119,6 +123,9 @@ def test_installed_package_runs_the_explicit_package_safe_selection(tmp_path: Pa
     the denial protocol/client, all seven network approval briefs, both PR collector boundaries, and calibration
     scoring. The complete worktree module carries the marker because the shipped lifecycle contract requires it. A
     separate source-checkout suite retains the valid sync, CI-harness, and Git metadata contracts.
+
+    CI leaves this selection out of the source-checkout run on every leg except the coverage one, so on the other legs
+    this gate is the only execution of these cases.
 
     Twelve deterministic partitions cover every selected node exactly once. Each runs with two child workers; explicit
     fixture groups stay on one shard and worker so expensive lifecycle setup is shared by its receipt checks. Each child
@@ -192,6 +199,8 @@ def test_installed_package_timeout_prints_partial_streams_and_preserves_exceptio
     command = mock_run.call_args.args[0]
     assert command[command.index("-n") + 1] == "2"
     assert command[command.index("--dist") + 1] == "loadgroup"
+    assert command[command.index("-W") + 1] == "error::DeprecationWarning"
+    assert "--timeout=120" in command
     assert mock_run.call_args.kwargs["timeout"] == INSTALLED_PACKAGE_SELECTION_TIMEOUT_SECONDS
     assert raised.value is error
     output = capsys.readouterr().out

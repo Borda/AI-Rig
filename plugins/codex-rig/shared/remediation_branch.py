@@ -29,6 +29,9 @@
     For a legacy run already on its original PR branch, use ``recover --legacy-receipt
     <old.json> --pr-dir <retained-pr-directory> --receipt <new.json> --expected-head
     <last-authorized-revision>`` before continuing with ordinary checks.
+    After verified delivery to a different checkout, run ``check`` with the historical receipt and
+    ``--delivered-run <promoted-run>`` from the delivered checkout. The check binds the recorded transfer
+    to the live worktree and original collector evidence without rewriting either.
 ## Outputs
 
     The worktree action records the invoking and new checkout paths before calling Git,
@@ -78,6 +81,7 @@ from collect_pr import (  # noqa: E402
     verify_pr_tracking,
 )
 from review_workspace import _checkout_directories, workspace_namespace  # noqa: E402
+from worktree_publication import REPORT_LIMIT, _read_record, handoff_destination  # noqa: E402
 
 
 def _git(*arguments: str, optional: bool = False, cwd: Path | None = None) -> str:
@@ -340,6 +344,7 @@ def _destination(
     allow_pull_ref: bool = False,
     pr_dir: Path | None = None,
     initial_head: str = "",
+    collected_worktree: str | None = None,
 ) -> None:
     """Verify source tracking or the exact original native branch on its selected same-repository remote."""
     try:
@@ -375,7 +380,8 @@ def _destination(
         or checkout.get("verified_same_repository") is not True
         or checkout.get("pr_head_fetch_artifact") != "pr-head-fetch.json"
         or checkout.get("local_branch") != branch
-        or checkout.get("worktree") != Path(_git("rev-parse", "--show-toplevel")).resolve().as_posix()
+        or checkout.get("worktree")
+        != (collected_worktree or Path(_git("rev-parse", "--show-toplevel")).resolve().as_posix())
     ):
         raise ValueError("unverified-native-same-repository-source")
     selection = _read(pr_dir / "remote-selection.json")
@@ -420,19 +426,92 @@ def _destination(
         raise ValueError("unverified-native-pr-remote-tracking-ref")
 
 
-def check(receipt: Path, expected_head: str, pr_dir: Path | None = None) -> dict[str, Any]:
+def _transferred_delivery(
+    run: Path, record: dict[str, Any], *, prior_result_sha256: str | None = None
+) -> dict[str, str]:
+    """Bind a historical branch receipt to the transfer recorded in its promoted result."""
+    if run.is_symlink() or (run / "pr").is_symlink():
+        raise ValueError("invalid-delivered-run")
+    receipt_name = "remediation-branch-recovered.json"
+    if not (run / receipt_name).exists() and not (run / receipt_name).is_symlink():
+        receipt_name = "remediation-branch.json"
+    original = json.loads(_read_record(run, receipt_name))
+    handoff_bytes = _read_record(run, "final-handoff.json", limit=REPORT_LIMIT)
+    handoff = json.loads(handoff_bytes)
+    result_bytes = _read_record(run, "result.json", limit=REPORT_LIMIT)
+    result = json.loads(result_bytes)
+    if (
+        record != original
+        or type(record.get("schema_version")) is not int
+        or record["schema_version"] != 2
+        or record.get("status") != "prepared"
+        or handoff["skill"] != "code-remediate"
+        or result["metadata"]["mode"] != "pr"
+        or result["metadata"]["final_handoff"]["handoff_sha256"] != hashlib.sha256(handoff_bytes).hexdigest()
+        or (prior_result_sha256 is not None and hashlib.sha256(result_bytes).hexdigest() != prior_result_sha256)
+    ):
+        raise ValueError("unverified-transferred-branch-receipt")
+    pr = json.loads(_read_record(run / "pr", "pr.json", limit=REPORT_LIMIT))
+    checkout = json.loads(_read_record(run / "pr", "local-checkout.json"))
+    if (
+        _collected_revision(pr, checkout) != (record["pr_number"], record["initial_head"], record["pr_url"])
+        or checkout.get("checkout_mode") != "remediate"
+        or checkout.get("worktree") != record["worktree"]
+        or pr.get("headRefName") != record["head_ref"]
+        or _head_repository(pr) != record["head_repository"]
+    ):
+        raise ValueError("unverified-transferred-pr-source")
+    delivery = handoff_destination(run, handoff["artifacts"])
+    destination = Path(delivery["checkout"])
+    if not destination.is_absolute() or destination.as_posix() != delivery["checkout"]:
+        raise ValueError("transferred-branch-destination-mismatch")
+    # The original checkout may be gone. The validated delivery binds the shared repository to the live destination.
+    try:
+        _, common = _checkout_directories(destination)
+    except subprocess.CalledProcessError as error:
+        raise ValueError("transferred-branch-destination-mismatch") from error
+    if (
+        delivery["branch"] != record["branch"]
+        or delivery.get("common_dir") != common.as_posix()
+        or not re.fullmatch(r"[0-9a-f]{40}", delivery["head"])
+    ):
+        raise ValueError("transferred-branch-destination-mismatch")
+    return delivery
+
+
+def _delivered_worktree(run: Path, record: dict[str, Any], expected_head: str) -> str:
+    """Verify the live transferred checkout before continuing a local commit."""
+    delivery = _transferred_delivery(run, record)
+    if delivery["checkout"] != Path(_git("rev-parse", "--show-toplevel")).resolve().as_posix():
+        raise ValueError("transferred-branch-destination-mismatch")
+    # The first mutation uses the delivered tip. Later commit units must still descend from that tip.
+    _head(expected_head)
+    _git("merge-base", "--is-ancestor", delivery["head"], expected_head)
+    _require_idle_checkout()
+    return delivery["checkout"]
+
+
+def check(
+    receipt: Path, expected_head: str, pr_dir: Path | None = None, *, delivered_run: Path | None = None
+) -> dict[str, Any]:
     """Verify the recorded worktree and destination without switching or repairing it."""
     record = _read(receipt)
-    _verify_record(record, expected_head, pr_dir or receipt.parent / "pr")
+    if delivered_run is None:
+        _verify_record(record, expected_head, pr_dir or receipt.parent / "pr")
+    else:
+        delivery = _delivered_worktree(delivered_run, record, expected_head)
+        _verify_record(record, expected_head, delivered_run / "pr", delivered_checkout=delivery)
     return record
 
 
-def _verify_record(record: dict[str, Any], expected_head: str, pr_dir: Path | None = None) -> None:
+def _verify_record(
+    record: dict[str, Any], expected_head: str, pr_dir: Path | None = None, *, delivered_checkout: str | None = None
+) -> None:
     """Check live branch identity and ancestry for prepared or recovered evidence."""
     if record.get("schema_version") != 2 or record.get("status") != "prepared":
         raise ValueError("invalid-branch-receipt:preserve-local-work-and-use-recover-for-schema-1")
     worktree = Path(_git("rev-parse", "--show-toplevel")).resolve()
-    if record.get("worktree") != worktree.as_posix():
+    if (delivered_checkout or record.get("worktree")) != worktree.as_posix():
         raise ValueError("worktree-mismatch")
     if not pr_worktree_index_unmasked(worktree):
         raise ValueError("remediation-worktree-index-masks-local-state")
@@ -456,7 +535,17 @@ def _verify_record(record: dict[str, Any], expected_head: str, pr_dir: Path | No
         allow_pull_ref="recovery" not in record,
         pr_dir=pr_dir if "recovery" not in record else None,
         initial_head=initial,
+        collected_worktree=record.get("worktree"),
     )
+
+
+def _require_idle_checkout() -> None:
+    """Refuse to admit a checkout that has unresolved index entries or an active Git operation."""
+    if _git("ls-files", "--unmerged"):
+        raise ValueError("unresolved-index")
+    for operation in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"):
+        if Path(_git("rev-parse", "--git-path", operation)).exists():
+            raise ValueError(f"operation-in-progress:{operation}")
 
 
 def recover(legacy_receipt: Path, pr_dir: Path, receipt: Path, expected_head: str) -> dict[str, Any]:
@@ -515,11 +604,7 @@ def recover(legacy_receipt: Path, pr_dir: Path, receipt: Path, expected_head: st
         },
     }
     _verify_record(record, expected_head)
-    if _git("ls-files", "--unmerged"):
-        raise ValueError("unresolved-index")
-    for operation in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"):
-        if Path(_git("rev-parse", "--git-path", operation)).exists():
-            raise ValueError(f"operation-in-progress:{operation}")
+    _require_idle_checkout()
     receipt.parent.mkdir(parents=True, exist_ok=True)
     with receipt.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps(record, indent=2) + "\n")
@@ -594,11 +679,7 @@ def prepare(pr_dir: Path, receipt: Path) -> dict[str, Any]:
             common = _git("-C", directory, "rev-parse", "--path-format=absolute", "--git-common-dir")
             if Path(common).resolve().as_posix() != selected.get("git_common_dir"):
                 raise ValueError("remediation-worktree-mismatch")
-    if _git("ls-files", "--unmerged"):
-        raise ValueError("unresolved-index")
-    for operation in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"):
-        if Path(_git("rev-parse", "--git-path", operation)).exists():
-            raise ValueError(f"operation-in-progress:{operation}")
+    _require_idle_checkout()
     branch = _git("branch", "--show-current")
     if not branch or branch != checkout.get("local_branch"):
         raise ValueError("branch-mismatch-after-pr-checkout")
@@ -639,8 +720,13 @@ def main() -> int:
     )
     parser.add_argument("--expected-head")
     parser.add_argument("--legacy-receipt", type=Path)
+    parser.add_argument(
+        "--delivered-run", type=Path, help="Prior promoted run for a transferred checkout (check only)."
+    )
     args = parser.parse_args()
     try:
+        if args.delivered_run is not None and (args.action != "check" or args.pr_dir is not None):
+            raise ValueError("delivered-run-requires-check-without-pr-dir")
         if args.action == "locate-owner":
             if args.pr_dir is None or args.expected_head is not None or args.legacy_receipt is not None:
                 raise ValueError("locate-owner-requires-pr-dir")
@@ -662,7 +748,7 @@ def main() -> int:
         else:
             if args.expected_head is None or args.legacy_receipt is not None:
                 raise ValueError("check-requires-expected-head")
-            record = check(args.receipt, args.expected_head, args.pr_dir)
+            record = check(args.receipt, args.expected_head, args.pr_dir, delivered_run=args.delivered_run)
     except (CollectionError, KeyError, OSError, TypeError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"remediation-branch: {error}", file=sys.stderr)
         return 2

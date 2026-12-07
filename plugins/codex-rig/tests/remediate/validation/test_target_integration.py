@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -127,6 +128,128 @@ def _write_receipt(
 @pytest.mark.installed_plugin
 class TestTargetIntegration:
     """Clean conflict evidence cannot substitute for the actual fetched target in remediation source."""
+
+    def test_promotion_validates_target_in_transferred_checkout(
+        self, validator: ModuleType, integration_repository: IntegrationRepository, tmp_path: Path
+    ) -> None:
+        """Bind target validation to the delivered branch without rewriting the historical collector checkout."""
+        source = integration_repository
+        _git(source.root, "checkout", "--detach")
+        historical = tmp_path / "historical checkout"
+        _git(source.root, "worktree", "add", str(historical), "topic")
+        _git(historical, "merge", "--no-edit", source.target)
+        delivered_head = _git(historical, "rev-parse", "HEAD")
+        _git(historical, "checkout", "--detach")
+        destination = tmp_path / "delivery checkout"
+        _git(source.root, "worktree", "add", str(destination), "topic")
+        common_dir = Path(_git(destination, "rev-parse", "--path-format=absolute", "--git-common-dir")).as_posix()
+        prior = source.pr_dir.parent
+        checkout_path = source.pr_dir / "local-checkout.json"
+        checkout = json.loads(checkout_path.read_bytes())
+        url = "https://github.com/example/project/pull/42"
+        checkout.update(
+            worktree=historical.as_posix(),
+            pr_number=42,
+            pr_url=url,
+            local_head=source.pre_head,
+            expected_head=source.pre_head,
+            head_matches_pr=True,
+            diff_source="verified-local-checkout",
+            checkout_mode="remediate",
+        )
+        original_checkout = json.dumps(checkout).encode()
+        checkout_path.write_bytes(original_checkout)
+        (source.pr_dir / "pr.json").write_text(
+            json.dumps(
+                {
+                    "number": 42,
+                    "url": url,
+                    "headRefOid": source.pre_head,
+                    "headRefName": "topic",
+                    "headRepository": {"nameWithOwner": "example/project"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        receipt = json.dumps(
+            {
+                "schema_version": 2,
+                "status": "prepared",
+                "pr_number": 42,
+                "pr_url": url,
+                "initial_head": source.pre_head,
+                "branch": "topic",
+                "worktree": historical.as_posix(),
+                "head_ref": "topic",
+                "head_repository": "example/project",
+            }
+        ).encode()
+        (prior / "remediation-branch.json").write_bytes(receipt)
+        handoff = json.dumps(
+            {
+                "skill": "code-remediate",
+                "artifacts": [
+                    {"label": "Delivery checkout", "path": destination.as_posix()},
+                ],
+            }
+        ).encode()
+        (prior / "final-handoff.json").write_bytes(handoff)
+        prior_result = json.dumps(
+            {
+                "metadata": {
+                    "mode": "pr",
+                    "final_handoff": {
+                        "handoff_sha256": hashlib.sha256(handoff).hexdigest(),
+                    },
+                }
+            }
+        ).encode()
+        (prior / "result.json").write_bytes(prior_result)
+        (prior / "worktree-delivery.md").write_text(
+            f"Status: delivered\nLocal destination: {destination.as_posix()}, branch topic, head {delivered_head}\n"
+            f"Git common directory: {common_dir}\n",
+            encoding="utf-8",
+        )
+        successor = tmp_path / "successor"
+        pr_dir = successor / "pr"
+        pr_dir.mkdir(parents=True)
+        (pr_dir / "local-checkout.json").write_bytes(original_checkout)
+        (successor / "remediation-branch.json").write_bytes(receipt)
+        (successor / "transferred-source.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "prior_run": prior.as_posix(),
+                    "prior_result_sha256": hashlib.sha256(prior_result).hexdigest(),
+                }
+            ),
+            encoding="utf-8",
+        )
+        gates = successor / "gates.json"
+        gates.write_text(json.dumps({"source": {"worktree": destination.as_posix()}}), encoding="utf-8")
+        metadata, target = _write_receipt(
+            IntegrationRepository(destination, pr_dir, source.pre_head, source.target),
+            status="completed",
+            post_head=delivered_head,
+        )
+        _git(source.root, "worktree", "remove", str(historical))
+
+        validator._validate_code_remediate_merge_resolution(
+            metadata, pr_dir, target, source.pre_head, require_integrated=True
+        )
+
+        gates.write_text(json.dumps({"source": {"worktree": historical.as_posix()}}), encoding="utf-8")
+        with pytest.raises(SystemExit, match="code-remediate-target-integration-source-mismatch"):
+            validator._validate_code_remediate_merge_resolution(
+                metadata, pr_dir, target, source.pre_head, require_integrated=True
+            )
+        (prior / "result.json").write_bytes(prior_result + b"\n")
+        with pytest.raises(SystemExit, match="code-remediate-target-integration-transfer-invalid"):
+            validator._validate_code_remediate_merge_resolution(
+                metadata, pr_dir, target, source.pre_head, require_integrated=True
+            )
+        assert checkout_path.read_bytes() == original_checkout
+        assert (pr_dir / "local-checkout.json").read_bytes() == original_checkout
 
     @pytest.mark.parametrize("followup", [False, True])
     def test_removed_published_checkout_replays_against_the_delivered_commit(

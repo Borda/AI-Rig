@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/**"
+      - ".github/scripts/**"
       - "plugins/**"
       - "benchmarks/**"
       - "pyproject.toml"
@@ -84,8 +85,10 @@ jobs:
           uv run --no-project python plugins/codex-rig/scripts/validate_package.py
           uv run --no-project python plugins/codex-rig/shared/collect_pr.py --help
 
-      # Pre-commit regenerates these manifests; check byte-identical hashes once per OS.
+      # Pre-commit regenerates these manifests; check byte-identical hashes once per OS. `CI pre-commit` already does it
+      # on Linux, so only macOS and Windows run this step.
       - name: 🧾 Verify blueprint manifest freshness
+        if: runner.os != 'Linux'
         run: |
           uv run --no-project \
             python plugins/cc_foundry/bin/build_blueprint_manifest.py \
@@ -102,7 +105,7 @@ jobs:
         python-version: ["3.11", "3.14"]
         # The Codex suite is the longest leg on every OS (Windows 57 min, macOS 31 min, Ubuntu 14 min), so it runs as two
         # complementary selections, `integration` and `not integration`, on separate runners. Together they select every
-        # test exactly once; no xdist_group spans both, so no shared fixture is rebuilt by the second runner.
+        # test exactly once (`installed_plugin` cases run only inside the package gate, except on the coverage leg); no xdist_group spans both, so no shared fixture is rebuilt by the second runner.
         scope: ["codex-integration", "codex-unit", "claude", "shared"]
         include:
           # Python 3.10 (the repository minimum) runs on the fastest OS, pinned to one Ubuntu image instead of ubuntu-latest, so a runner migration never changes it.
@@ -166,48 +169,21 @@ jobs:
       # its sources stay out of pyproject's [tool.coverage], which would also configure tests that start their own
       # coverage run. The XML report feeds the informational Codecov upload below.
       # Slow-test durations help identify scopes that need further balancing.
-      - name: 🧪 Run Codex tests
-        if: startsWith(matrix.scope, 'codex')
+      # Temporary diagnostic, see the script's docstring.
+      - name: 🔬 Time the gate PowerShell launch
+        if: runner.os == 'Windows' && matrix.scope == 'codex-unit'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: uv run --only-group test python .github/scripts/time_gate_launch.py
+
+      # Four workers run each scope, including Node, coverage, and subprocess tests. The script picks the paths, markers
+      # and coverage sources per scope. Coverage is opt-in so local runs stay untraced, and its sources stay out of
+      # pyproject's [tool.coverage], which would also configure tests that start their own coverage run. The XML report
+      # feeds the informational Codecov upload below. Slow-test durations help identify scopes that need balancing.
+      - name: 🧪 Run ${{ matrix.scope }} tests
         env:
           SCOPE: ${{ matrix.scope }}
-        run: |
-          read -r -a pytest_args <<< "$PYTEST_ARGS"
-          pytest_args+=(--dist loadgroup)
-          # `integration` and `not integration` partition the suite; see the matrix comment above.
-          if [ "$SCOPE" = codex-integration ]; then
-            pytest_args+=(-m integration)
-          else
-            pytest_args+=(-m "not integration")
-          fi
-          if [ "$COVERAGE" = true ]; then
-            pytest_args+=(--cov=plugins/codex-rig/bin --cov=plugins/codex-rig/shared \
-              --cov=plugins/codex-rig/runtime --cov=plugins/codex-rig/scripts)
-          fi
-          uv run --only-group test pytest plugins/codex-rig "${pytest_args[@]}"
-
-      - name: 🧪 Run Claude tests
-        if: matrix.scope == 'claude'
-        run: |
-          read -r -a pytest_args <<< "$PYTEST_ARGS"
-          if [ "$COVERAGE" = true ]; then
-            pytest_args+=(--cov=plugins/cc_develop/bin --cov=plugins/cc_foundry/bin \
-              --cov=plugins/cc_oss/bin --cov=plugins/cc_research/bin)
-          fi
-          uv run --only-group test pytest --dist worksteal \
-            plugins/cc_develop plugins/cc_foundry plugins/cc_oss plugins/cc_research \
-            "${pytest_args[@]}"
-
-      - name: 🧪 Run shared tests
-        if: matrix.scope == 'shared'
-        run: |
-          read -r -a pytest_args <<< "$PYTEST_ARGS"
-          if [ "$COVERAGE" = true ]; then
-            pytest_args+=(--cov=plugins/codemap-py/bin --cov=plugins/codemap-py/src \
-              --cov=plugins/bridge_cc-codex/bin)
-          fi
-          uv run --only-group test pytest --dist worksteal \
-            plugins/codemap-py plugins/bridge_cc-codex benchmarks tests \
-            "${pytest_args[@]}"
+        run: uv run --no-project python .github/scripts/run_tests.py "$SCOPE"
 
       # Coverage is informational only: an upload failure never fails the job, and codecov.yml
       # marks every status as informational so coverage changes never block a merge.

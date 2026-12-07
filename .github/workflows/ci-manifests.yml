@@ -16,13 +16,12 @@ defaults:
 
 jobs:
   manifests:
-    name: manifest ${{ matrix.manifest }} (${{ matrix.os }})
+    name: manifests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "macos-latest", "windows-latest"]
-        manifest: ["provider-parity-methodology", "codex-integration", "codex-agentic"]
     timeout-minutes: 10
     env:
       UV_PYTHON: "3.12"
@@ -40,20 +39,26 @@ jobs:
       # Manifests are gitignored generated artifacts, so a fresh checkout has none to
       # compare against: build first, then --check that a rebuild is byte-identical.
       # The builders form a chain — codex-agentic hashes codex-integration.json, and both
-      # Codex builders read provider-parity-methodology.json — so a job builds every
-      # manifest its own target depends on before verifying that target alone.
+      # Codex builders read provider-parity-methodology.json — so one job per OS builds
+      # the chain once, then verifies each manifest.
       # Bytes are Python-version independent but embed an OS-resolved scan root, so the
       # matrix covers operating systems, not interpreter versions.
       - name: 🔨 Build provider-parity-methodology
         run: uv run --only-group test python benchmarks/build-provider-parity-methodology-manifest.py
 
       - name: 🔨 Build codex-integration
-        if: matrix.manifest != 'provider-parity-methodology'
         run: uv run --only-group test python benchmarks/build-codex-integration-manifest.py
 
       - name: 🔨 Build codex-agentic
-        if: matrix.manifest == 'codex-agentic'
         run: uv run --only-group test python benchmarks/build-codex-agentic-manifest.py
 
-      - name: 🔒 Verify ${{ matrix.manifest }} rebuilds byte-identically
-        run: uv run --only-group test python "benchmarks/build-${{ matrix.manifest }}-manifest.py" --check
+      - name: 🔒 Verify provider-parity-methodology rebuilds byte-identically
+        run: uv run --only-group test python benchmarks/build-provider-parity-methodology-manifest.py --check
+
+      - name: 🔒 Verify codex-integration rebuilds byte-identically
+        if: ${{ !cancelled() }}
+        run: uv run --only-group test python benchmarks/build-codex-integration-manifest.py --check
+
+      - name: 🔒 Verify codex-agentic rebuilds byte-identically
+        if: ${{ !cancelled() }}
+        run: uv run --only-group test python benchmarks/build-codex-agentic-manifest.py --check

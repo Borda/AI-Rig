@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.56.2
+
+- Code Remediate carries an explicit push request through snapshot approval when eligible local checks failed and the requested fixes are still unstaged, including after verified delivery to a different checkout. It asks separately to push the verified snapshot with the failures disclosed. Publication refuses gate evidence for an earlier commit, including a stale pytest shard.
+
 ## 0.56.1
 
 - The named-worktree rule says how to find the primary checkout, and to ask instead of creating a tree when Git names none (bare repository, separate git dir, `core.worktree`).
