@@ -1,6 +1,6 @@
 # opencode-rig
 
-Current version: `0.19.1`
+Current version: `0.19.2`
 
 Evidence-first delivery workflows for [OpenCode](https://opencode.ai): frozen plans, recorded gates, independent review, adversarial convergence, and Git guardrails that keep publication human-owned.
 
@@ -94,6 +94,20 @@ Every workflow follows the same envelope: classify the request, collect authorit
 ![rig-challenge execution architecture: baseline, challenger, fix, re-assessment and convergence loop (animated)](assets/images/challenge-arch.svg)
 
 A review verdict is a source judgment on one five-level scale: `APPROVE`, `MINOR_EDITS`, `MAJOR_REVISION`, `INSUFFICIENT_BUT_PROMISING` or `REJECT`, or `null` when no defensible judgment exists. An unmet required check or unavailable reviewer lowers confidence instead of producing a rejection. `investigated` and `blocked` report diagnostic and blocked runs.
+
+A `code-review` of the workspace covers every commit of the current branch since the default branch (`upstream` before `origin`) plus uncommitted changes, and stops when git cannot compare the two. A `code-review` of a pull request covers every change from its merge base to the head, never only the head commit. It stops, naming `git fetch --unshallow`, when local history does not reach that merge base.
+
+| Branch or pull-request range output                                      | When                                                               | Effect                             |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------ | ---------------------------------- |
+| `no default branch found; reviewing uncommitted changes only`            | nothing names a default branch                                     | recorded run limit                 |
+| `upstream has no readable default (git remote set-head upstream -a)`     | an `upstream` remote exists but another ref was compared           | recorded run limit naming that ref |
+| `cannot read the commits since`                                          | Git cannot list the change since the base                          | run stops                          |
+| `cannot establish the branch range`                                      | no merge base with the default branch, or a Git probe failed       | run stops                          |
+| `cannot establish the pull-request range in a shallow clone`             | `base` is not an ancestor of `commit`; run `git fetch --unshallow` | run stops                          |
+| `no merge base between`                                                  | `base` and `commit` share no history                               | run stops                          |
+| `cannot read base commit`                                                | `base` is not a commit this clone holds                            | run stops                          |
+| `base requires commit`                                                   | `base` given without `commit`                                      | call refused                       |
+| `branch scopes a working-tree run; drop commit, release or trivial_plan` | `branch` combined with one of them                                 | call refused                       |
 
 `code-review` prioritizes changes to changelogs, migration guides and CI workflows, and stated performance or memory claims within its review cap. It reports selected axes that could not run. Each improvement claim gets one disposition (`supported`, `contradicted`, `unverified`, `incomplete` or `inconclusive`) with its tested scope, evidence and any outstanding verification.
 

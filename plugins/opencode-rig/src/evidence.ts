@@ -205,7 +205,13 @@ export const GIT_BYTES_PREFIX = "\u0000git-bytes:"
 /** Hash tracked links as source entries and check containment before reading file contents. */
 function hashChangedFile(cwd: string, path: Buffer, tracked: boolean): string | undefined {
   const absolute = Buffer.concat([Buffer.from(resolve(cwd) + sep), path])
-  const entry = lstatSync(absolute, { throwIfNoEntry: false })
+  let entry
+  try {
+    entry = lstatSync(absolute, { throwIfNoEntry: false })
+  } catch (error) {
+    // A file now stands where a parent directory was, so the entry is gone.
+    if ((error as NodeJS.ErrnoException).code !== "ENOTDIR") throw error
+  }
   if (!entry) return EMPTY_SHA256
   if (tracked && entry.isSymbolicLink()) return sha256(readlinkSync(absolute, { encoding: "buffer" }))
   if (!existsSync(absolute)) return EMPTY_SHA256
@@ -265,6 +271,119 @@ function mergeEntries(...groups: ScopeEntry[][]): ScopeEntry[] {
   return [...byPath.values()].sort((left, right) => left.path.localeCompare(right.path))
 }
 
+/** List what differs between `base` and the working tree, the same net change the reviewers' patch shows. */
+function collectSinceBase(cwd: string, base: string, paths: readonly string[]): ScopeEntry[] {
+  const listing = gitBuffer(cwd, [
+    "diff",
+    "--raw",
+    "--no-abbrev",
+    "-z",
+    "--no-renames",
+    "--no-relative",
+    "--end-of-options",
+    base,
+    "--",
+  ])
+  if (listing === undefined) throw new Error(`${BRANCH_SCOPE_MESSAGES.noCommits} ${base}`)
+  const records = nulRecords(listing)
+  const entries: ScopeEntry[] = []
+  for (let index = 0; index < records.length; index += 2) {
+    const header = records[index]?.toString("ascii").split(" ")
+    const rawPath = records[index + 1]
+    if (!header || !rawPath) continue
+    const path = evidencePath(rawPath)
+    if (paths.length > 0 && !paths.some((prefix) => prefix === "." || path === prefix || path.startsWith(`${prefix}/`)))
+      continue
+    const status = header[4]!
+    const digest = status.startsWith("D")
+      ? EMPTY_SHA256
+      : header[1] === "160000" && !/^0+$/.test(header[3]!)
+        ? sha256(Buffer.from(header[3]!))
+        : (hashChangedFile(cwd, rawPath, true) ?? EMPTY_SHA256)
+    entries.push({ path, status, sha256: digest })
+  }
+  return entries
+}
+
+/** Every stop and recorded limit of a branch or pull-request range; the README table lists each one. */
+export const BRANCH_SCOPE_MESSAGES = {
+  noDefault: "no default branch found; reviewing uncommitted changes only",
+  upstreamUnreadable: "upstream has no readable default (git remote set-head upstream -a)",
+  noRange: "cannot establish the branch range",
+  noCommits: "cannot read the commits since",
+  shallow: "cannot establish the pull-request range in a shallow clone",
+  noMergeBase: "no merge base between",
+  unreadableBase: "cannot read base commit",
+  baseNeedsCommit: "base requires commit",
+  branchNeedsWorkingTree: "branch scopes a working-tree run; drop commit, release or trivial_plan",
+} as const
+
+/** Where a workspace review of the current branch starts, and what the user must be told about it. */
+export interface BranchBase {
+  readonly base?: string
+  readonly ref?: string
+  readonly note?: string
+}
+
+/** Run one discovery probe; only a command that documents exit 1 as "none" may read it that way. */
+function probe(cwd: string, args: readonly string[], exitOneMeansNone = false): string {
+  const result = runGit(cwd, args, { timeout: 10_000 })
+  if (!result.error && result.status === 0) return result.stdout?.toString("utf8").trim() ?? ""
+  if (!result.error && result.status === 1 && exitOneMeansNone) return ""
+  throw new Error(`${BRANCH_SCOPE_MESSAGES.noRange}: git ${args[0]} failed`)
+}
+
+/**
+ * Pick the default branch: remotes `upstream`, `origin`, then the rest, each by
+ * its `HEAD` and then the names `init.defaultBranch`, `main`, `master`; local
+ * branches of those names last.
+ */
+export function defaultRef(listing: string, remotes: readonly string[], configured: string): string | undefined {
+  const refs = new Map(
+    listing.split("\n").map((line) => {
+      const [name = "", target = ""] = line.replace(/^[ \r]+|[ \r]+$/g, "").split(" ")
+      return [name, target] as const
+    }),
+  )
+  const names = [configured, "main", "master"].filter(Boolean)
+  const rank = (name: string) => (name === "upstream" ? 0 : name === "origin" ? 1 : 2)
+  const ordered = [...remotes].sort(
+    (left, right) => rank(left) - rank(right) || Buffer.compare(Buffer.from(left), Buffer.from(right)),
+  )
+  for (const remote of ordered) {
+    const prefix = `refs/remotes/${remote}`
+    const found = [refs.get(`${prefix}/HEAD`), ...names.map((name) => `${prefix}/${name}`)].find(
+      (ref) => ref && refs.has(ref),
+    )
+    if (found) return found
+  }
+  return names.map((name) => `refs/heads/${name}`).find((ref) => refs.has(ref))
+}
+
+/**
+ * Resolve the merge base of `HEAD` with the default branch. Throws when a default
+ * branch exists but cannot be compared, since any range then could hide commits.
+ */
+export function branchBase(cwd: string): BranchBase {
+  if (gitBuffer(cwd, ["rev-parse", "--is-inside-work-tree"], true) === undefined) return {}
+  const head = scopeBase(cwd)
+  if (head === null) return {}
+  const listing = probe(cwd, ["for-each-ref", "--format=%(refname) %(symref)", "refs/remotes", "refs/heads"])
+  const remotes = probe(cwd, ["remote"])
+    .split("\n")
+    .map((name) => name.replace(/^[ \r]+|[ \r]+$/g, ""))
+    .filter(Boolean)
+  const ref = defaultRef(listing, remotes, probe(cwd, ["config", "--get", "init.defaultBranch"], true))
+  if (!ref) return { note: BRANCH_SCOPE_MESSAGES.noDefault }
+  const base = probe(cwd, ["merge-base", ref, head], true)
+  if (!base) throw new Error(`${BRANCH_SCOPE_MESSAGES.noRange}: no merge base with ${ref}`)
+  const note =
+    remotes.includes("upstream") && !ref.startsWith("refs/remotes/upstream/")
+      ? `${BRANCH_SCOPE_MESSAGES.upstreamUnreadable}; compared with ${ref}`
+      : undefined
+  return { ref, ...(base === head ? {} : { base }), ...(note ? { note } : {}) }
+}
+
 export function scopeBase(cwd: string): string | null {
   const value = git(cwd, ["rev-parse", "--verify", "HEAD^{commit}"])
   return value === undefined ? null : value.trim()
@@ -298,12 +417,20 @@ export function pinnedHeadCheckpoint(cwd: string, expected: string | null): stri
  * path when no filter is supplied. Explicit file paths in the selected checkout
  * are hashed even when unchanged.
  */
-export function collectScope(cwd: string, paths: readonly string[] = []): ScopeRecord {
+export function collectScope(cwd: string, paths: readonly string[] = [], base?: string): ScopeRecord {
   const normalizedPaths = normalizePaths(cwd, paths)
-  const { entries: changed, renameOrigins } = collectChanged(cwd, normalizedPaths)
+  const { entries: working, renameOrigins } = collectChanged(cwd, normalizedPaths)
+  // A branch scope lists the net change since `base` plus untracked files, matching the reviewed patch.
+  const changed = base
+    ? mergeEntries(
+        collectSinceBase(cwd, base, normalizedPaths),
+        working.filter((entry) => entry.status === "??"),
+      )
+    : working
   const entries = mergeEntries(changed, collectExplicit(cwd, normalizedPaths, changed, renameOrigins))
   return {
     base: scopeBase(cwd),
+    ...(base ? { base_commit: base } : {}),
     paths: normalizedPaths,
     dirty: entries.length > 0,
     entries,
@@ -312,10 +439,39 @@ export function collectScope(cwd: string, paths: readonly string[] = []): ScopeR
 }
 
 /**
- * Collect the inventory of a single commit. The recorded bytes come from Git,
- * not the working tree, so later edits cannot change what was reviewed.
+ * Resolve where a reviewed range starts. A base branch tip is reduced to the
+ * merge base, so commits that landed on the base branch are never in scope.
  */
-export function collectCommitScope(cwd: string, commit: string, paths: readonly string[] = []): ScopeRecord {
+function mergeBase(cwd: string, base: string, commit: string): string {
+  const unreadable = `${BRANCH_SCOPE_MESSAGES.unreadableBase} ${base}`
+  if (!/^[^-]/.test(base) || base.includes("..")) throw new Error(unreadable)
+  const oid = git(cwd, ["rev-parse", "--verify", "--end-of-options", `${base}^{commit}`])?.trim()
+  if (!oid || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid)) throw new Error(unreadable)
+  // A cut history can yield a merge base that is not the real one, so a shallow clone only accepts
+  // a base that is already an ancestor of the commit, which is then its own merge base.
+  if (probe(cwd, ["rev-parse", "--is-shallow-repository"]) === "true") {
+    if (git(cwd, ["merge-base", "--is-ancestor", oid, commit]) !== undefined) return oid
+    throw new Error(
+      `${BRANCH_SCOPE_MESSAGES.shallow}: ${base} is not an ancestor of ${commit}; ` +
+        "pass the hosted merge base or run git fetch --unshallow",
+    )
+  }
+  const found = git(cwd, ["merge-base", oid, commit])?.trim()
+  if (!found) throw new Error(`${BRANCH_SCOPE_MESSAGES.noMergeBase} ${base} and ${commit}`)
+  return found
+}
+
+/**
+ * Collect the inventory of a single commit, or of every commit since its merge
+ * base with `base` (a pull request). The recorded bytes come from Git, not the
+ * working tree, so later edits cannot change what was reviewed.
+ */
+export function collectCommitScope(
+  cwd: string,
+  commit: string,
+  paths: readonly string[] = [],
+  base?: string,
+): ScopeRecord {
   const normalizedPaths = normalizePaths(cwd, paths)
   if (commit.includes("..")) throw new Error("commit evidence requires a single commit, not a range")
   if (!/^[^-]/.test(commit)) throw new Error(`cannot read commit ${commit}`)
@@ -323,7 +479,8 @@ export function collectCommitScope(cwd: string, commit: string, paths: readonly 
   if (!oid || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid)) throw new Error(`cannot read commit ${commit}`)
   const ancestry = git(cwd, ["rev-list", "--parents", "--max-count=1", oid, "--"])
   if (ancestry === undefined) throw new Error(`cannot read commit ${commit}`)
-  const firstParent = ancestry.trim().split(/\s+/)[1]
+  const baseCommit = base === undefined ? undefined : mergeBase(cwd, base, oid)
+  const from = baseCommit ?? ancestry.trim().split(/\s+/)[1]
   const listing = gitBuffer(cwd, [
     "diff-tree",
     "--no-commit-id",
@@ -334,7 +491,7 @@ export function collectCommitScope(cwd: string, commit: string, paths: readonly 
     "-z",
     "--no-renames",
     "--end-of-options",
-    ...(firstParent ? [firstParent] : []),
+    ...(from ? [from] : []),
     oid,
     "--",
   ])
@@ -365,6 +522,7 @@ export function collectCommitScope(cwd: string, commit: string, paths: readonly 
   return {
     base: scopeBase(cwd),
     commit: oid,
+    ...(baseCommit ? { base_commit: baseCommit } : {}),
     paths: normalizedPaths,
     dirty: entries.length > 0,
     entries,
@@ -377,9 +535,9 @@ export function collectCommitScope(cwd: string, commit: string, paths: readonly 
  * run adopts post-change source; finalize compares whatever was recorded last.
  */
 export function refreshScope(cwd: string, scope: ScopeRecord): ScopeRecord {
-  if (scope.commit) return collectCommitScope(cwd, scope.commit, scope.paths)
-  const next = collectScope(cwd, scope.paths)
-  return { ...next, base: scope.base }
+  if (scope.commit) return collectCommitScope(cwd, scope.commit, scope.paths, scope.base_commit)
+  const next = collectScope(cwd, scope.paths, scope.base_commit)
+  return { ...next, base: scope.base, ...(scope.base_ref ? { base_ref: scope.base_ref } : {}) }
 }
 
 /**

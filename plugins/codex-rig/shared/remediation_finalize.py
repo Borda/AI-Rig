@@ -112,7 +112,7 @@ if str(SHARED_DIRECTORY) not in sys.path:
 import final_handoff  # noqa: E402
 import worktree_publication  # noqa: E402
 from create_run import PR_URL_PATTERN, same_pr_url  # noqa: E402
-from review_evidence_validation import closed_review_handoff, closed_review_notes  # noqa: E402
+from review_evidence_validation import closed_review_handoff, closed_review_notes, review_commit_label  # noqa: E402
 
 #: Maximum bytes accepted from the append-only remediation event ledger.
 MAX_LEDGER_BYTES = 16 * 1024 * 1024
@@ -1740,7 +1740,10 @@ def derive_handoff(
             handoff["presentation_version"] = final_handoff.ASSESSED_REVIEW_PRESENTATION
             commit = final_handoff.review_commit_sha(run, metadata.get("scope"))
             metadata["reviewed_commit_sha"] = commit
-            value = f"{commit} (working-tree base)" if metadata["scope"] in {"working-tree", "path"} else commit
+            try:
+                value = review_commit_label(run, metadata["scope"], commit)
+            except final_handoff.HandoffError as error:
+                raise DeriveError(str(error)) from error
             for table in handoff.get("tables", []):
                 if table.get("heading") in {"PR Snapshot", "Review Snapshot"}:
                     rows = table.get("rows")

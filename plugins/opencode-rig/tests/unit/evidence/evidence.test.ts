@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest"
-import { readlinkSync, rmSync, symlinkSync } from "node:fs"
+import { readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
-import { collectCommitScope, collectScope, detectDrift, refreshScope, scopeBase } from "../../../src/evidence.ts"
+import {
+  BRANCH_SCOPE_MESSAGES,
+  collectCommitScope,
+  collectScope,
+  defaultRef,
+  detectDrift,
+  refreshScope,
+  scopeBase,
+} from "../../../src/evidence.ts"
 import { scopeDigest, sha256 } from "../../../src/digest.ts"
 import { Project } from "../../helpers/harness.ts"
 
@@ -188,8 +196,96 @@ describe("collectCommitScope", () => {
     expect(detectDrift(project.root, scope)).toBe(false)
   })
 
+  it("covers every commit since the merge base, not only the last one", () => {
+    const project = Project.withCommit()
+    const forkPoint = scopeBase(project.root)!
+    project.write("src/first.ts", "1\n")
+    project.commit("first")
+    project.write("src/second.ts", "2\n")
+    const head = project.commit("second")
+    const scope = collectCommitScope(project.root, head, [], forkPoint)
+    expect(scope.base_commit).toBe(forkPoint)
+    expect(scope.entries.map((entry) => entry.path)).toEqual(["src/first.ts", "src/second.ts"])
+    expect(collectCommitScope(project.root, head).entries.map((entry) => entry.path)).toEqual(["src/second.ts"])
+    expect(refreshScope(project.root, scope).digest).toBe(scope.digest)
+  })
+
+  it("leaves out base branch commits, also when the head merged the base in", () => {
+    const project = Project.withCommit()
+    project.git("checkout", "-qb", "base")
+    project.git("checkout", "-qb", "topic")
+    project.write("src/topic.ts", "1\n")
+    project.commit("topic")
+    project.git("checkout", "-q", "base")
+    project.write("src/upstream.ts", "1\n")
+    const baseTip = project.commit("upstream")
+    project.git("checkout", "-q", "topic")
+    const paths = (head: string) => collectCommitScope(project.root, head, [], baseTip).entries.map((e) => e.path)
+    expect(paths(scopeBase(project.root)!)).toEqual(["src/topic.ts"])
+    project.git("merge", "-q", "--no-ff", "--no-edit", "base")
+    expect(paths(scopeBase(project.root)!)).toEqual(["src/topic.ts"])
+  })
+
+  it("rejects an unreadable base instead of falling back to the last commit", () => {
+    const project = Project.withCommit()
+    project.write("src/a.ts", "2\n")
+    const head = project.commit("change")
+    expect(() => collectCommitScope(project.root, head, [], "0".repeat(40))).toThrow(/cannot read base commit/)
+  })
+
   it("rejects an unknown commit", () => {
     const project = Project.withCommit()
     expect(() => collectCommitScope(project.root, "0".repeat(40), [])).toThrow(/cannot read commit/)
+  })
+})
+
+const cases = readFileSync(new URL("./default_branch_cases.jsonl", import.meta.url), "utf8")
+  .split("\n")
+  .filter(Boolean)
+  .map(
+    (line) =>
+      JSON.parse(line) as { id: string; remotes: string[]; refs: string[]; configured: string; expected: string },
+  )
+
+describe("branch range", () => {
+  it.each(cases)("picks the shared default branch: $id", ({ remotes, refs, configured, expected }) => {
+    const listing = refs.map((ref) => `${ref}\n`).join("")
+    expect(defaultRef(listing, remotes, configured) ?? "").toBe(expected)
+  })
+
+  it("keeps each registered stop and limit in the README", () => {
+    const readme = readFileSync(new URL("../../../README.md", import.meta.url), "utf8")
+    expect(Object.values(BRANCH_SCOPE_MESSAGES).filter((message) => !readme.includes(`\`${message}\``))).toEqual([])
+  })
+
+  it("lists the net change since the base, also across a file and directory swap", () => {
+    const project = Project.withCommit({ "pkg/module.ts": "1\n", "keep.ts": "1\n" })
+    const base = project.git("rev-parse", "HEAD").trim()
+    project.write("added.ts", "2\n")
+    project.commit("add a file")
+    rmSync(join(project.root, "added.ts"))
+    rmSync(join(project.root, "pkg"), { recursive: true })
+    project.write("pkg", "now a file\n")
+    const paths = collectScope(project.root, [], base).entries.map((entry) => entry.path)
+    expect(paths).toEqual(["pkg", "pkg/module.ts"])
+  })
+
+  it("trusts only an ancestor base in a shallow clone", () => {
+    const origin = Project.withCommit({ "a.ts": "1\n" })
+    const root = origin.git("rev-parse", "HEAD").trim()
+    origin.git("checkout", "-qb", "topic")
+    origin.write("b.ts", "2\n")
+    origin.commit("topic")
+    const head = origin.git("rev-parse", "HEAD").trim()
+    origin.git("checkout", "-q", "-")
+    origin.write("c.ts", "3\n")
+    origin.commit("base moved")
+    const tip = origin.git("rev-parse", "HEAD").trim()
+    // A depth-limited clone keeps both tips and the fork point, yet reports itself shallow.
+    const shallow = Project.withCommit()
+    shallow.git("fetch", "-q", "--depth=2", `file://${origin.root}`, head, tip)
+    expect(shallow.git("rev-parse", "--is-shallow-repository").trim()).toBe("true")
+    expect(collectCommitScope(shallow.root, head, [], root).base_commit).toBe(root)
+    expect(() => collectCommitScope(shallow.root, head, [], tip)).toThrow(BRANCH_SCOPE_MESSAGES.shallow)
   })
 })

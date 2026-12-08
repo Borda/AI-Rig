@@ -559,6 +559,51 @@ describe("rig_evidence", () => {
     )
   })
 
+  it("scopes every commit since the base, and refuses a base without a commit", async () => {
+    const project = changedProject()
+    const harness = await createHarness(project)
+    const base = project.git("rev-parse", "HEAD")
+    project.write("src/one.ts", "1\n")
+    project.commit("one")
+    project.write("src/two.ts", "2\n")
+    const commit = project.commit("two")
+    await expect(harness.call("rig_evidence", { action: "start", skill: "rig-investigate", base })).rejects.toThrow(
+      /base requires commit/,
+    )
+    await harness.call("rig_evidence", { action: "start", skill: "rig-investigate", commit, base })
+    const inspected = await harness.call("rig_evidence", { action: "inspect" })
+    expect(inspected.content).toContain(`"base_commit": "${base}"`)
+    expect(inspected.content).toContain("src/one.ts")
+    expect(inspected.content).toContain("src/two.ts")
+  })
+
+  it("scopes branch commits with uncommitted edits for a workspace review", async () => {
+    const project = changedProject()
+    project.git("add", "-A")
+    project.commit("settle")
+    project.git("branch", "-M", "main")
+    const forkPoint = project.git("rev-parse", "HEAD")
+    project.git("checkout", "-qb", "topic")
+    project.write("src/committed.ts", "1\n")
+    project.commit("committed")
+    project.write("src/dirty.ts", "2\n")
+    const harness = await createHarness(project)
+    await harness.call("rig_evidence", { action: "start", skill: "code-review", branch: true })
+    const inspected = await harness.call("rig_evidence", { action: "inspect" })
+    expect(inspected.content).toContain(`"base_commit": "${forkPoint}"`)
+    expect(inspected.content).toContain(`"base_ref": "refs/heads/main"`)
+    expect(inspected.content).toContain("src/committed.ts")
+    expect(inspected.content).toContain("src/dirty.ts")
+    await expect(
+      harness.call("rig_evidence", { action: "start", skill: "code-review", branch: true, commit: forkPoint }),
+    ).rejects.toThrow(/branch scopes a working-tree run/)
+    project.git("checkout", "-q", "--orphan", "alone")
+    project.commit("unrelated")
+    await expect(harness.call("rig_evidence", { action: "start", skill: "code-review", branch: true })).rejects.toThrow(
+      /no merge base with refs\/heads\/main/,
+    )
+  })
+
   const TREE = [
     "",
     "## Task tree",

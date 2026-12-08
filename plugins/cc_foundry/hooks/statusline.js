@@ -13,7 +13,7 @@
 //   3. Build Line 1: model name, project dir, billing (API key = yellow; OAuth = cyan plan name),
 //      context bar (10-char block bar; green <50% · yellow <75% · red ≥75% used), and 💬 [N]
 //      badge while Claude is processing the current turn; N shown only when >1 messages queued
-//   3a. /clear detection: remaining_percentage === 0 → wipe state/agents/ before rendering
+//   3a. /clear detection: remaining_percentage === 0 with <1000 tokens → wipe state/agents/ before rendering
 //       so agent badges reset immediately after /clear
 //   4. Build Line 2 skills segment (⚡): read state/skills/*.json; render each active skill in
 //      bright yellow; shows "none" when idle (consistent with agents/tools segments)
@@ -44,7 +44,8 @@
 //               NOT actual quota; use /status for real monthly usage)
 //   Plan name   priority: CLAUDE_PLAN env var → subscription.json cached at SessionStart
 //               by `claude auth status` → fallback "Sub"
-//   context bar 10-char block bar; color: green <50% · yellow <75% · red ≥75% used
+//   context bar 10-char block bar; color: green <50% · yellow <75% · red ≥75% used.
+//               Share of the model's full context window, not of the auto-compact window.
 //
 // LINE 2 DETAILS
 //   ⚡ skills   reads /tmp/claude-state-<session_id>/skills/*.json written by task-log.js
@@ -213,22 +214,33 @@ process.stdin.on("end", () => {
       parts.push(`\x1b[36m${stripControl(planName)} ~$${usd.toFixed(2)}\x1b[0m`); // cyan plan + tilde
     }
 
-    if (remaining !== null) {
-      // remaining_percentage === 0 means EITHER fresh/just-cleared (total_input_tokens≈0) OR genuinely full (total_input_tokens≫0).
-      // Discriminate by token count: <1000 tokens = fresh or /clear → show empty bar (0% used);
-      // ≥1000 tokens = context genuinely full → show full bar (100% used).
-      const totalTokens = context_window?.total_input_tokens || 0;
-      const pct = remaining === 0 && totalTokens < 1000 ? 0 : Math.max(0, Math.min(100, 100 - remaining)); // pct = context used (100 - remaining_pct)
+    // Bar = share of the model's FULL window. remaining_percentage is not that: since Claude Code 2.1.336
+    // it counts against the auto-compact window, so tokens / context_window_size wins when both are sent.
+    // No version gate: same result on 2.1.132–2.1.335. Older hosts sent cumulative totals (over-reads).
+    const totalTokens = context_window?.total_input_tokens;
+    const windowSize = context_window?.context_window_size;
+    let usedPct = null;
+    if (Number.isFinite(totalTokens) && windowSize > 0) {
+      usedPct = (totalTokens * 100) / windowSize;
+    } else if (remaining !== null) {
+      // Fallback for a payload without a window size. remaining === 0 means EITHER fresh/just-cleared
+      // (<1000 tokens → empty bar) OR genuinely full (→ full bar).
+      usedPct = remaining === 0 && !(totalTokens >= 1000) ? 0 : 100 - remaining;
+    }
+
+    if (usedPct !== null) {
+      const pct = Math.max(0, Math.min(100, usedPct));
       const filled = Math.round(pct / 10);
       const bar = "█".repeat(filled) + "░".repeat(10 - filled);
       const color = pct < 50 ? 32 : pct < 75 ? 33 : 31; // green / yellow / red
       parts.push(`\x1b[${color}m${bar} ${Math.round(pct)}%\x1b[0m`);
     }
 
-    // Wipe fires on every render while remaining===0 (not one-shot). In practice benign:
-    // remaining===0 at session start (before first turn) has no agents yet; after /clear
+    // Wipe fires on every render while fresh (not one-shot). In practice benign:
+    // at session start (before first turn) there are no agents yet; after /clear
     // remaining becomes nonzero after the first response. Narrow window, no data loss.
-    if (remaining === 0) {
+    // Token guard: remaining===0 also means "auto-compact window used up" with agents still running.
+    if (remaining === 0 && !(totalTokens >= 1000)) {
       try {
         const d = path.join(tmpDir, "agents");
         if (!ownedDirectory(tmpDir) || !ownedDirectory(d)) throw new Error("unsafe state directory");

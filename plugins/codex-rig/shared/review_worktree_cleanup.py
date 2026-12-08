@@ -417,7 +417,10 @@ def _create_local(args: argparse.Namespace) -> dict[str, Any]:
     else:
         if args.head is not None:
             raise ValueError("only a commit checkout accepts a frozen head")
-        mirror = collect_diff.collect_review_worktree(source, run / "local-source")
+        # Only a working-tree review spans the branch; a path review keeps comparing HEAD.
+        mirror = collect_diff.collect_review_worktree(
+            source, run / "local-source", compare_default_branch=args.create_local == "working-tree"
+        )
         head = mirror["revision"]
     common = review_checkout_slot._common(args.slot)
     created = record_creation(worktree, common, local_slot=args.slot, capture_entries=args.create_local != "commit")

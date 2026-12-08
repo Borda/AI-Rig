@@ -1,6 +1,6 @@
 ---
 name: review
-description: 'Multi-agent code review of local Python files, directories, or the current git diff covering architecture, tests, performance, docs, lint, security, and API design. Scope: Python source files in local working tree. Python-file-free targets (pure JS/TS/Go/Rust projects) are out of scope. TRIGGER when: user asks to review local Python files, a directory, or the current git diff/working-tree changes, with no GitHub PR number involved; phrases: "review this", "review my changes", "code review this diff", "review src/foo.py". SKIP when: input is a bare GitHub PR/issue number (use `/oss:review <PR#>`, requires oss plugin); user wants the Codex-native tiered `$code-review` workflow (codex-rig plugin, JSON artifact + specialist fan-out) — different toolchain; implementation work (use `/develop:fix` or `/develop:feature`); non-Python-only projects.'
+description: 'Multi-agent code review of local Python files, directories, or the current branch diff covering architecture, tests, performance, docs, lint, security, and API design. Scope: Python source files in local working tree. Python-file-free targets (pure JS/TS/Go/Rust projects) are out of scope. TRIGGER when: user asks to review local Python files, a directory, or the current git diff/working-tree changes, with no GitHub PR number involved; phrases: "review this", "review my changes", "code review this diff", "review src/foo.py". SKIP when: input is a bare GitHub PR/issue number (use `/oss:review <PR#>`, requires oss plugin); user wants the Codex-native tiered `$code-review` workflow (codex-rig plugin, JSON artifact + specialist fan-out) — different toolchain; implementation work (use `/develop:fix` or `/develop:feature`); non-Python-only projects.'
 argument-hint: '[python-file|dir] [--no-challenge] [--challenge] [--codemap] [--no-codemap] [--worktree] [--full] [--keep "<items>"]'
 allowed-tools: Read, Write, Bash, Grep, Glob, Agent, Skill, TaskList, TaskCreate, TaskUpdate, AskUserQuestion, EnterWorktree, ExitWorktree
 disable-model-invocation: true
@@ -9,7 +9,7 @@ effort: high
 
 <objective>
 
-Comprehensive code review of local files or working-tree diff. Spawns specialized sub-agents in parallel, consolidates findings into structured feedback with severity levels.
+Comprehensive code review of local files or the branch diff (all commits plus uncommitted changes). Spawns specialized sub-agents in parallel, consolidates findings into structured feedback with severity levels.
 
 NOT for:
 
@@ -51,7 +51,7 @@ Conclude supported, contradicted or unverified per claim, with provenance, teste
 
 - **$ARGUMENTS**: optional file path or directory to review.
   - Path given: review those files
-  - Omitted: review current git diff (`git diff HEAD` — staged + unstaged vs HEAD; with `--worktree`, the last commit `HEAD~1..HEAD`)
+  - Omitted: review the branch — every commit since its merge base with the default branch, plus staged and unstaged changes; with `--worktree`, the committed part only
   - **Scope**: Python source only. Non-Python file (YAML, JSON, shell script, etc.) → state out of scope, suggest appropriate tool. No findings.
   - `--no-challenge`: skip adversarial review (challenger runs by default)
   - `--challenge`: accepted for compatibility, no effect — challenger runs on every diff size unless `--no-challenge`
@@ -253,7 +253,7 @@ if [ "$WORKTREE_ENABLED" = "true" ]; then python -I "$PLUGIN_ROOT/bin/dev_load_s
 `WORKTREE_ENABLED=true` → follow §Enter (base off HEAD, `EnterWorktree(path=…)`). **Read-only skill** — obey §Deliverable:
 
 - `$RUN_DIR` handoffs stay under the active development run directory, or the worktree's `.developments/` for standalone reviews, but `$REPORT_DIR` (the review report) is written to the **main tree** (`$_ORIG_ROOT`, wired at Step 2) so its printed path + follow-up gate stay valid.
-- Reviews committed HEAD state — uncommitted working-tree changes aren't visible, so the default target (no path given) is the last commit (`HEAD~1..HEAD`), matching Agent 0's pre-change ref; pass a path to review other committed files.
+- Reviews committed HEAD state — uncommitted working-tree changes aren't visible, so the default target (no path given) is every commit of the branch, from its merge base with the default branch to `HEAD`, never only the last commit (`HEAD~1..HEAD` only when nothing is ahead of the default branch or no default branch exists, each warned; the run stops when git cannot compare the two), matching Agent 0's pre-change ref; pass a path to review other committed files.
 
 Else skip — run in main tree (doc not loaded).
 
@@ -274,7 +274,7 @@ Use `$REVIEW_ARGS` (not `$ARGUMENTS`) as path for rest of workflow.
 
 ## Step 1: Identify scope
 
-Capture the target repository's full Git HEAD once, before source inspection. A file target uses its containing directory; a directory target uses itself; diff mode uses the current directory. This identifies the working-tree base for path/diff reviews; it never claims dirty files equal a clean commit. Keep this frozen value through consolidation and compaction, even if HEAD later moves. Non-Git directories and unborn repositories retain an explicit unavailable reason.
+Capture the target repository's full Git HEAD once, before source inspection. A file target uses its containing directory; a directory target uses itself; diff mode uses the current directory. Without `--worktree` and with commits ahead, the default diff target covers every branch commit since the default branch as well as uncommitted changes, never only one of the two; with `--worktree`, or on a warned fallback, it covers what the resolver's `Reviewing:` line names. This identifies the working-tree base for path/diff reviews; it never claims dirty files equal a clean commit. Keep this frozen value through consolidation and compaction, even if HEAD later moves. Non-Git directories and unborn repositories retain an explicit unavailable reason.
 
 ```bash
 # timeout: 5000
@@ -287,7 +287,7 @@ if command -v cygpath >/dev/null 2>&1; then REVIEW_SOURCE_DIR=$(cygpath -m -- "$
 REVIEWED_COMMIT_SHA=$(git -C "$REVIEW_SOURCE_DIR" rev-parse --verify HEAD 2>/dev/null) || REVIEWED_COMMIT_SHA="unavailable (non-Git directory or unborn HEAD)"
 REVIEWED_COMMIT_KIND="working-tree base; reviewed files may include uncommitted changes"
 IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-review-worktree-${CSID}" 2>/dev/null || WORKTREE_ENABLED=false
-if [ "$WORKTREE_ENABLED" = "true" ] && [ -z "$REVIEW_ARGS" ]; then REVIEWED_COMMIT_KIND="committed worktree source; reviewed range HEAD~1..HEAD"; fi
+if [ "$WORKTREE_ENABLED" = "true" ] && [ -z "$REVIEW_ARGS" ]; then REVIEWED_COMMIT_KIND="committed worktree source"; fi
 printf '%s\n' "$REVIEWED_COMMIT_SHA" > "${TMPDIR:-/tmp}/dev-review-commit-sha-${CSID}"
 printf '%s\n' "$REVIEWED_COMMIT_KIND" > "${TMPDIR:-/tmp}/dev-review-commit-kind-${CSID}"
 printf '%s\n' "$REVIEW_SOURCE_DIR" > "${TMPDIR:-/tmp}/dev-review-source-dir-${CSID}"
@@ -297,7 +297,7 @@ printf 'Commit SHA: %s (%s)\n' "$REVIEWED_COMMIT_SHA" "$REVIEWED_COMMIT_KIND"
 Scope + non-Python impact check + Python filter in ONE pass — a single `git diff` capture feeds TARGET, the report-header warnings, and the early exit (previously eight diff invocations across three blocks):
 
 ```bash
-# timeout: 5000
+# timeout: 30000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REVIEW_ARGS < "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}" 2>/dev/null || REVIEW_ARGS=""   # re-derive — bash resets between calls
@@ -305,12 +305,12 @@ IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-review-worktree-${CSID}" 2>
 IFS= read -r REVIEWED_COMMIT_SHA 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-commit-sha-${CSID}" || exit $?
 REVIEWED_COMMIT_SHA=${REVIEWED_COMMIT_SHA%$'\r'}
 case "$REVIEWED_COMMIT_SHA" in 'unavailable (non-Git directory or unborn HEAD)') printf -v REVIEWED_COMMIT_SHA '%040d' 0;; esac
-COMMITTED=""; [ "$WORKTREE_ENABLED" = "true" ] && COMMITTED="--committed"  # fresh worktree: working-tree diff is empty, the change is the last commit
+COMMITTED=""; [ "$WORKTREE_ENABLED" = "true" ] && COMMITTED="--committed"  # fresh worktree: working-tree diff is empty, the change is the branch's commits
 if [ -n "$COMMITTED" ]; then set -- "$COMMITTED"; else set --; fi
 python -I "$PLUGIN_ROOT/bin/resolve_review_target.py" "$@" --head "$REVIEWED_COMMIT_SHA" --scope-output "${TMPDIR:-/tmp}/dev-review-admitted-scope-${CSID}" -- "$REVIEW_ARGS" || exit 1
 ```
 
-Any `⚠` line printed above: include in report header regardless of whether Python files exist. No Python files → `resolve_review_target.py` prints `! Diff contains non-Python files only.`; a nonexistent path prints `! Review target not found: <path>`; either exits 1 and the `|| exit 1` stops Step 1 there — do not continue.
+Any `⚠` line printed above: include in report header regardless of whether Python files exist. No Python files → `resolve_review_target.py` prints `! Diff contains non-Python files only.`; a nonexistent path prints `! Review target not found: <path>`; a default target (no path) whose branch range git cannot establish (no merge base with the default branch, or a failed probe) prints `! Cannot review the branch: <reason>`; each exits 1 and the `|| exit 1` stops Step 1 there — do not continue.
 
 A directory selector is a display label. Intake saves the individual admitted Python files in `scope.paths`, relative to `scope.review_cwd` when inside it and absolute otherwise. Diff mode keeps Git's repository-root-relative paths, including paths outside the invocation directory. Read the saved list on resume. A file added under the selector later requires a fresh review to enter scope.
 
@@ -412,7 +412,7 @@ case "$RUN_DIR" in /*|[A-Za-z]:/*) ;; *) RUN_DIR="$PWD/$RUN_DIR";; esac
 if command -v cygpath >/dev/null 2>&1; then RUN_DIR=$(cygpath -m -- "$RUN_DIR") || exit $?; fi
 mkdir -p "$RUN_DIR" || exit 1  # timeout: 5000
 python -I "$PLUGIN_ROOT/bin/run_record.py" init --run-dir "$RUN_DIR" --skill review --head "$FROZEN_HEAD" || exit $?
-jq -bc --arg target "$REVIEW_ARGS" --arg kind "$TARGET_KIND" --arg source "$SOURCE_DIR" --arg cwd "$REVIEW_CWD" --arg sha "$REVIEWED_COMMIT_SHA" --arg commit_kind "$REVIEWED_COMMIT_KIND" --arg worktree "$WORKTREE_ENABLED" --arg challenge "$CHALLENGE_ENABLED" --arg full "$FANOUT_FULL" --arg codemap "$CODEMAP_ENABLED" --arg currency "$CODEMAP_CURRENCY" --arg watch "$WATCH_DIR" --arg report_base "$REPORT_BASE" '{paths, target_modules, target: $target, target_kind: $kind, source_dir: $source, review_cwd: $cwd, reviewed_commit_sha: $sha, reviewed_commit_kind: $commit_kind, worktree: ($worktree == "true"), challenge: ($challenge == "true"), fanout_cap: (if $full == "true" then 0 else 3 end), codemap_enabled: ($codemap == "true"), codemap_currency: $currency, watch_dir: $watch, report_base: $report_base, impact: "FULL · impact unknown: codemap unavailable", codemap_stage: ""}' "$ADMITTED_SCOPE_PATH" |
+jq -bc --arg target "$REVIEW_ARGS" --arg kind "$TARGET_KIND" --arg source "$SOURCE_DIR" --arg cwd "$REVIEW_CWD" --arg sha "$REVIEWED_COMMIT_SHA" --arg commit_kind "$REVIEWED_COMMIT_KIND" --arg worktree "$WORKTREE_ENABLED" --arg challenge "$CHALLENGE_ENABLED" --arg full "$FANOUT_FULL" --arg codemap "$CODEMAP_ENABLED" --arg currency "$CODEMAP_CURRENCY" --arg watch "$WATCH_DIR" --arg report_base "$REPORT_BASE" '{paths, target_modules, target: $target, target_kind: $kind, source_dir: $source, review_cwd: $cwd, reviewed_commit_sha: $sha, reviewed_commit_kind: (if .range_base then "\($commit_kind); reviewed range \(.range_base)..\(if $kind == "working-tree-diff" then "working tree" else $sha end)" else $commit_kind end), range_base, worktree: ($worktree == "true"), challenge: ($challenge == "true"), fanout_cap: (if $full == "true" then 0 else 3 end), codemap_enabled: ($codemap == "true"), codemap_currency: $currency, watch_dir: $watch, report_base: $report_base, impact: "FULL · impact unknown: codemap unavailable", codemap_stage: ""}' "$ADMITTED_SCOPE_PATH" |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --section scope --value-stdin || exit $?
 jq -bcn --arg classification "$CLASSIFICATION" '$classification' |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision classification --step intake --value-stdin || exit $?
@@ -480,6 +480,8 @@ CODEMAP_ENABLED=$(jq -ber '.codemap_enabled | tostring' <<< "$SCOPE") || exit $?
 REVIEW_ARGS=$(jq -ber '.target' <<< "$SCOPE") || exit $?
 WORKTREE_ENABLED=$(jq -ber '.worktree | tostring' <<< "$SCOPE") || exit $?
 IMPACT_LINE=$(jq -ber '.impact' <<< "$SCOPE") || exit $?
+RANGE_BASE=$(jq -br '.range_base // "HEAD"' <<< "$SCOPE") || exit $?
+RANGE_BASE=${RANGE_BASE%$'\r'}
 TARGET_MODULES=$(jq -ber '.target_modules | join(" ")' <<< "$SCOPE") || exit $?
 if [ -n "$REVIEW_ARGS" ] || [ "$WORKTREE_ENABLED" = "true" ]; then
     IMPACT_LINE="FULL · impact unknown: review target is not the working-tree diff"
@@ -501,7 +503,7 @@ if [ "$CODEMAP_ENABLED" = "true" ]; then
             echo
             echo "### Change-set blast radius (diff-impact)"
             # fn-level context batch can't give: fn-rdeps per symbol (line-range, methods), unioned test-impact, risk tiers
-            _DIFF_IMPACT_JSON=$(codemap-py query --timeout 15 diff-impact 2>/dev/null)
+            _DIFF_IMPACT_JSON=$(codemap-py query --timeout 15 diff-impact --base "$RANGE_BASE" 2>/dev/null)
             printf '%s\n' "$_DIFF_IMPACT_JSON"
             IMPACT_LINE=$(printf '%s\n' "$_DIFF_IMPACT_JSON" | python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" 2>/dev/null) || IMPACT_LINE="FULL · impact unknown: codemap unavailable"  # timeout: 300000 — batch + diff-impact + ≤12 tier fn-blast queries
         fi
@@ -598,10 +600,10 @@ if jq -be '.scope.target_kind | IN("working-tree-diff", "committed-diff")' <<< "
     CODEX_WORKSPACE=${CODEX_WORKSPACE%$'\r'}
     if command -v cygpath >/dev/null 2>&1; then CODEX_WORKSPACE=$(cygpath -m -- "$CODEX_WORKSPACE") || exit $?; fi
 fi
-CODEX_SCOPE=$(jq -bce --arg workspace "$CODEX_WORKSPACE" --arg range "${FROZEN_HEAD}~1..${FROZEN_HEAD}" '
+CODEX_SCOPE=$(jq -bce --arg workspace "$CODEX_WORKSPACE" --arg head "$FROZEN_HEAD" '
     .scope | select(.paths | type == "array" and length > 0)
-    | {target_kind, target, paths, workspace: $workspace, source_dir, base: .reviewed_commit_sha}
-    + (if .target_kind == "committed-diff" then {range: $range} else {} end)
+    | {target_kind, target, paths, workspace: $workspace, source_dir, base: (if .target_kind == "working-tree-diff" then .range_base // .reviewed_commit_sha else .reviewed_commit_sha end)}
+    + (if .target_kind == "committed-diff" then {range: "\(.range_base // "\($head)~1")..\($head)"} else {} end)
 ' <<< "$RECORD") || { echo '! BLOCKED — run-record-admitted-scope-missing' >&2; exit 1; }
 CODEX_OUT="$RUN_DIR/codex.md"
 jq -bcn --arg path "$CODEX_OUT" '{codex_out: $path}' |
@@ -627,7 +629,7 @@ For a diff review, bind the bridge workspace to `CODEX_SCOPE.workspace`, the rep
 Oversized `<TARGET>` (optional): use the `codex-prepass.md` §Oversized diff partition wave instructions with this brief as `task`. Pass the same explicit `--workspace <WORKSPACE>` on every wave. Select the scope by target:
 
 - **Working-tree diff** uses the exact `"paths"` in `CODEX_SCOPE`, including non-Python files admitted in Step 1. Exclude untracked paths. Tell each group to review its listed files' changes against `CODEX_SCOPE.base` using literal Git pathspecs. If the bridge cannot represent admitted paths such as deletions, report them as unreviewed by the partition or use the single call on the same admitted diff. Record the lane as unreviewed if the scope cannot be verified.
-- **Committed diff** uses `CODEX_SCOPE.range`, the full `${FROZEN_HEAD}~1..${FROZEN_HEAD}` range, from the repository root. Before dispatch, compare the recorded paths with `git -C <WORKSPACE> diff --name-only -z --no-renames --ignore-submodules=none --no-relative <range> --` for that same literal range. If the lists differ, use the single call limited to the recorded range and paths, or record the lane as unreviewed. Reconcile any paths the bridge reports as skipped before crediting coverage.
+- **Committed diff** uses `CODEX_SCOPE.range`, the full branch range ending at `${FROZEN_HEAD}`, from the repository root. Before dispatch, compare the recorded paths with `git -C <WORKSPACE> diff --name-only -z --no-renames --ignore-submodules=none --no-relative <range> --` for that same literal range. If the lists differ, use the single call limited to the recorded range and paths, or record the lane as unreviewed. Reconcile any paths the bridge reports as skipped before crediting coverage.
 - **Explicit file or directory** uses `{"task": "<the brief above>", "paths": <CODEX_SCOPE.paths>}` for an oversized workspace-relative file list. If the bridge cannot represent those paths, use a single call on the same recorded files or mark them unreviewed. Never rediscover files from the directory selector.
 
 Write the merged findings and the paths or groups the partition could not review to `$RUN_DIR/codex.md`. If the bridge rejects partition mode, use the single call on the same target. In a multi-wave partition no wave carries a `confidence`. The lane score is the one `codex-prepass.md` derives from every wave's group rows, never one wave's envelope. A single-wave partition keeps its own envelope score.
@@ -683,9 +685,11 @@ if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tm
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR") || exit $?
 WORKTREE_ENABLED=$(jq -ber '.scope.worktree | tostring' <<< "$RECORD") || exit $?
-# pre-change ref: working-tree diff → HEAD is untouched; --worktree reviews committed HEAD → parent is the pre-change state
+# pre-change ref: start of the reviewed range; without one, HEAD for a working-tree diff and HEAD~1 for --worktree
 FROZEN_HEAD=$(jq -ber '.frozen_head' <<< "$RECORD") || exit $?
-if [ "$WORKTREE_ENABLED" = "true" ]; then PRE_REF="${FROZEN_HEAD}~1"; else PRE_REF="$FROZEN_HEAD"; fi
+if [ "$WORKTREE_ENABLED" = "true" ]; then _NO_RANGE="${FROZEN_HEAD}~1"; else _NO_RANGE="$FROZEN_HEAD"; fi
+PRE_REF=$(jq -br --arg fallback "$_NO_RANGE" '.scope.range_base // $fallback' <<< "$RECORD") || exit $?
+PRE_REF=${PRE_REF%$'\r'}
 PLAN=$(jq -ber '.decisions["matched-plan"].value.path | strings' <<< "$RECORD") || { echo '! BLOCKED — run-record-matched-plan-missing' >&2; exit 1; }
 if [ -n "$PLAN" ]; then
   CHANGED=$(jq -bce '.scope.paths | arrays | select(length > 0)' <<< "$RECORD") || exit $?
@@ -771,6 +775,8 @@ Run directory created before pre-flight and reloaded in Step 2 (`$RUN_DIR`).
 Place this in every agent spawn prompt (Agents 0–7, Step 4 verifiers and the Step 5 consolidator) as the paragraph **after** prompt line 1 — line 1 is the delta task line (dimension + target, ≤12 words, delta first; `agent-spawn.md`), never this shared boilerplate:
 
 > "Pass the supplied absolute record path as `REVIEW_RECORD_PATH` and the parent's session ID as `REVIEW_SESSION_ID` when running the read-only run-directory fence. Keep both values for resume. Use its `$RUN_DIR` verbatim for every handoff file you read or write. Report a record refusal to the parent."
+>
+> "Diff target: the change is `git diff <scope.range_base, else HEAD>` over `scope.paths` (committed-diff: `<scope.range_base>..<frozen head>`), covering every commit of the branch; never review only the uncommitted part or the last commit."
 >
 > "Read-only review: no source edits, no fixers, no dependency installation, no writes outside `$RUN_DIR`; direct all tool caches and temporary output there. Only the consolidator may additionally write the prescribed report and sidecars under `REPORT_DIR_LITERAL`. Do not execute reviewed code, examples or tests. Existing static analyzers and dependency audits may run without fixes, with caches under `$RUN_DIR`, within existing authorization; unavailable or incompatible checks remain explicit coverage gaps. Task tracking: do NOT call TaskCreate or TaskUpdate."
 

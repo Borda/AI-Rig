@@ -15,6 +15,13 @@ it without editing the invoking checkout. The ``path`` scope compares ``HEAD`` f
 ``commit`` compares the requested revision and deliberately leaves ``untracked.txt`` empty. Source snapshots bind
 current bytes to explicit safe repository-relative scopes.
 
+A Code Review ``working-tree`` selection covers every commit of the current branch. Its comparison starts at the merge
+base of ``HEAD`` with the default branch: remotes ``upstream``, ``origin``, then the rest by name, each tried for its
+``HEAD`` and then the names ``init.defaultBranch``, ``main`` and ``master``, before local branches of those names. With
+nothing ahead, or no default branch, the comparison stays at ``HEAD``. A default branch Git cannot compare with, or a
+Git probe that cannot answer, stops collection. Other skills' ``working-tree`` baselines, which have no review entry
+in their output directory, keep comparing ``HEAD``.
+
 ## Usage
 
 Run ``python collect_diff.py --scope <working-tree|path|commit> --out <directory>`` with ``--target`` for ``path`` or
@@ -22,6 +29,8 @@ Run ``python collect_diff.py --scope <working-tree|path|commit> --out <directory
 --scope-path <path> --out <snapshot.json>``. The diff output directory is created when needed; snapshot output is
 canonical UTF-8 JSON and cannot be an included non-ignored source path. For local review, run ``--review-worktree
 --repository <path> --out <directory>`` and later ``--verify-review-worktree --out <directory>`` before acceptance.
+A ``--scope working-tree`` collection into a Code Review run directory whose ``review-entry.json`` holds the frozen
+local selection compares the branch merge base; the ``--review-worktree`` mirror records the same comparison.
 
 ## Used by
 
@@ -35,8 +44,9 @@ does not make binary semantics reviewable as text.
 It writes ``status.txt``, ``diff.patch``, ``files.txt``, ``diffstat.txt``, ``numstat.txt``, and ``untracked.txt`` under
 the requested output directory. Snapshot mode writes one JSON object containing repository state plus selected source
 records. Local review mode writes ``source-snapshot.json``, ``status.txt``, ``diff.patch``, ``staged.patch``, and
-``review-worktree.json``. Invalid diff scope or a missing required target writes ``scope-error.txt`` with a stable
-reason before returning exit code ``2``.
+``review-worktree.json``; the mirror patches stay relative to ``HEAD``, and a working-tree receipt (schema 3) records
+the frozen ``branch_comparison`` the reviewed diff starts from. Invalid diff scope or a missing required target writes
+``scope-error.txt`` with a stable reason before returning exit code ``2``.
 
 ## Failure
 
@@ -62,13 +72,72 @@ import sys
 import tempfile
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from enum import Enum
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+from typing import NamedTuple
 
 #: Git object name of a SHA-1 (40 hex digits) or SHA-256 (64 hex digits) repository.
 _REVISION_PATTERN = re.compile(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 #: Maximum runtime for each local Git process, including snapshot and review preparation.
 GIT_TIMEOUT_SECONDS = 60
+
+#: Remotes searched for the default branch first, in this order; every other remote follows in name order.
+PREFERRED_REMOTES = ("upstream", "origin")
+
+#: Branch names tried after a remote's ``HEAD``, following a configured ``init.defaultBranch``.
+DEFAULT_BRANCH_NAMES = ("main", "master")
+
+#: Local review receipt version that records the working-tree comparison with the default branch.
+BRANCH_COMPARISON_RECEIPT_SCHEMA = 3
+
+
+class BranchComparisonStatus(str, Enum):
+    """How a working-tree review relates to the repository's default branch."""
+
+    #: Commits are ahead of the default branch; the reviewed diff starts at their merge base.
+    COMPARED = "compared"
+    #: A default branch exists and nothing is ahead of it; the reviewed diff starts at ``HEAD``.
+    NOT_AHEAD = "not-ahead"
+    #: No default branch was found; the reviewed diff starts at ``HEAD``.
+    NO_DEFAULT_BRANCH = "no-default-branch"
+
+
+class BranchComparison(NamedTuple):
+    """Frozen start of a working-tree review relative to the default branch.
+
+    A named tuple, not a dataclass: some callers execute this module without registering it in ``sys.modules``, where
+    dataclass creation cannot resolve string annotations.
+
+    Attributes:
+        status: Relation between ``HEAD`` and the default branch.
+        head: Full object ID of the reviewed ``HEAD``.
+        diff_base: Full object ID the reviewed diff starts from; equals ``head`` unless ``status`` is compared.
+        default_branch: Full ref name compared with, or empty when no default branch exists.
+
+    Examples:
+        >>> head, base = "1" * 40, "2" * 40
+        >>> compared = BranchComparison(BranchComparisonStatus.COMPARED, head, base, "refs/remotes/origin/main")
+        >>> compared.ahead, sorted(compared.record())
+        (True, ['default_branch', 'diff_base', 'status'])
+        >>> BranchComparison(BranchComparisonStatus.NO_DEFAULT_BRANCH, head, head).ahead
+        False
+    """
+
+    status: BranchComparisonStatus
+    head: str
+    diff_base: str
+    default_branch: str = ""
+
+    @property
+    def ahead(self) -> bool:
+        """Return whether the reviewed diff includes commits beyond ``HEAD``'s working state."""
+        return self.status is BranchComparisonStatus.COMPARED
+
+    def record(self) -> dict[str, str]:
+        """Return the receipt representation; ``head`` is the receipt's own ``revision``."""
+        return {"status": self.status.value, "default_branch": self.default_branch, "diff_base": self.diff_base}
+
 
 #: Output file name paired with the git diff arguments that produce it, one entry per diff artifact.
 ARTIFACT_COMMANDS = (
@@ -310,10 +379,14 @@ def collect_diff(scope: str, target: str, output: Path) -> int:
     reject_executable_filters(Path.cwd())
     output.mkdir(parents=True, exist_ok=True)
     entry = output / "review-entry.json"
+    # Only a Code Review run carries a frozen local selection; other skills' baselines keep comparing HEAD.
+    branch: BranchComparison | None = None
     if entry.is_file():
         saved = json.loads(entry.read_text(encoding="utf-8"))
-        if "local" in saved and saved["local"] != local_review_identity(Path.cwd(), scope, target):
-            raise ValueError("local-review-selection-changed-before-collection")
+        if "local" in saved:
+            identity, branch = _local_review_selection(Path.cwd(), scope, target)
+            if saved["local"] != identity:
+                raise ValueError("local-review-selection-changed-before-collection")
     status = run_git(("status", "--short"), output / "status.txt")
     if status != 0:
         return status
@@ -327,9 +400,12 @@ def collect_diff(scope: str, target: str, output: Path) -> int:
     if scope == "commit" and not _valid_commit_target(target, output):
         return 2
 
-    if scope == "working-tree":
+    if scope == "working-tree" and branch is not None and branch.ahead:
+        revision = (branch.diff_base,)
+        path_suffix: tuple[str, ...] = ("--",)
+    elif scope == "working-tree":
         revision = ("HEAD",)
-        path_suffix: tuple[str, ...] = ()
+        path_suffix = ()
     elif scope == "path":
         revision = ("HEAD",)
         path_suffix = ("--", target)
@@ -370,9 +446,47 @@ def _git_output(repository: Path, arguments: tuple[str, ...]) -> bytes:
         )
     except subprocess.TimeoutExpired as error:
         raise RuntimeError("Git source snapshot command timed out") from error
+    except OSError as error:
+        raise RuntimeError(f"Git source snapshot command could not start: {arguments[0]}") from error
     if completed.returncode != 0:
         raise RuntimeError(f"Git source snapshot command failed: {' '.join(arguments)}")
     return completed.stdout
+
+
+#: Characters of path arguments one Git call carries; native Windows caps a whole command line at 32767.
+_PATH_ARGUMENT_BUDGET = 24_000
+
+
+def _path_chunks(paths: list[str]) -> list[list[str]]:
+    """Split path arguments so each Git command line stays under the native Windows limit.
+
+    An empty list stays one empty chunk, because no path argument selects everything.
+    """
+    chunks: list[list[str]] = [[]]
+    used = 0
+    for path in paths:
+        # Windows counts UTF-16 units; the three extra cover the separator and two quotes.
+        size = len(path.encode("utf-16-le", "surrogatepass")) // 2 + 3
+        if chunks[-1] and used + size > _PATH_ARGUMENT_BUDGET:
+            chunks.append([])
+            used = 0
+        chunks[-1].append(path)
+        used += size
+    return chunks
+
+
+def _path_outputs(
+    repository: Path, commands: list[tuple[str, ...]], paths: list[str], leading: list[tuple[str, ...]] | None = None
+) -> list[bytes]:
+    """Run each command over ``paths`` chunk by chunk and join its output; ``leading`` commands take no paths."""
+    chunks = _path_chunks(paths)
+    first = leading or []
+    outputs = _git_outputs(
+        repository, [*first, *((*command, "--", *chunk) for command in commands for chunk in chunks)]
+    )
+    rest = outputs[len(first) :]
+    joined = [b"".join(rest[start : start + len(chunks)]) for start in range(0, len(rest), len(chunks))]
+    return [*outputs[: len(first)], *joined]
 
 
 #: Most Git processes one batch of independent reads keeps in flight at once.
@@ -411,6 +525,151 @@ def _git_outputs(repository: Path, argument_sets: list[tuple[str, ...]]) -> list
     """Return stdout from independent read-only Git invocations in one repository, raising the first failure in
     order."""
     return [_settled(outcome) for outcome in _git_attempts([(repository, arguments) for arguments in argument_sets])]
+
+
+def _git_probe(repository: Path, arguments: tuple[str, ...], *, exit_one_is_none: bool = False) -> bytes | None:
+    """Return stdout of one read-only Git probe, or ``None`` for a documented "none" answer.
+
+    Only ``merge-base`` and ``config --get`` document exit status 1 as "none"; any other failure stops the caller,
+    because guessing a default branch or a comparison base could silently hide reviewed commits.
+    """
+    try:
+        completed = subprocess.run(  # noqa: S603 - argv list, no shell
+            ["git", "-c", "core.fsmonitor=false", "-C", os.fspath(repository), *arguments],  # noqa: S607 - tool resolved via PATH on purpose
+            capture_output=True,
+            check=False,
+            timeout=GIT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f"default-branch-probe-timed-out:{arguments[0]}") from error
+    if completed.returncode == 0:
+        return completed.stdout
+    if completed.returncode == 1 and exit_one_is_none:
+        return None
+    raise RuntimeError(f"default-branch-probe-failed:{arguments[0]}")
+
+
+def _default_ref(listing: str, remotes: list[str], configured: str) -> str:
+    """Pick the default-branch ref from ``<refname> <symref target>`` lines.
+
+    Remotes are tried in the order of ``PREFERRED_REMOTES``, then the rest by name. Each remote is exhausted before the
+    next: its ``HEAD`` first, then the names ``configured``, ``main`` and ``master``. Local branches of those names come
+    last. A ``HEAD`` whose target ref does not exist names nothing.
+
+    Args:
+        listing: One ``for-each-ref`` line per ref, holding the ref name and its symbolic target, if any.
+        remotes: Remote names as ``git remote`` prints them.
+        configured: The ``init.defaultBranch`` value, or empty.
+
+    Returns:
+        The chosen full ref name, or an empty string when nothing names a default branch.
+
+    Examples:
+        >>> refs = ["refs/remotes/origin/HEAD refs/remotes/origin/dev", "refs/remotes/origin/dev"]
+        >>> _default_ref(chr(10).join([*refs, "refs/remotes/upstream/main"]), ["origin", "upstream"], "")
+        'refs/remotes/upstream/main'
+        >>> _default_ref(chr(10).join(refs), ["origin"], "")
+        'refs/remotes/origin/dev'
+        >>> _default_ref(chr(10).join(["refs/heads/topic", "refs/heads/trunk"]), [], "trunk")
+        'refs/heads/trunk'
+        >>> _default_ref("refs/heads/topic", [], "")
+        ''
+    """
+    lines = [line.strip(" \r") for line in listing.split("\n")]
+    refs = {name: target for name, _, target in (line.partition(" ") for line in lines if line)}
+    names = [name for name in (configured, *DEFAULT_BRANCH_NAMES) if name]
+    preferred = {name: rank for rank, name in enumerate(PREFERRED_REMOTES)}
+    for remote in sorted(remotes, key=lambda name: (preferred.get(name, len(PREFERRED_REMOTES)), name)):
+        prefix = f"refs/remotes/{remote}"
+        for ref in (refs.get(f"{prefix}/HEAD", ""), *(f"{prefix}/{name}" for name in names)):
+            if ref in refs:
+                return ref
+    return next((f"refs/heads/{name}" for name in names if f"refs/heads/{name}" in refs), "")
+
+
+def default_branch_comparison(repository: Path) -> BranchComparison:
+    """Freeze where a working-tree review starts so it covers every commit of the current branch.
+
+    The merge base of ``HEAD`` with the default branch starts the reviewed diff. With nothing ahead of that branch, or
+    without any default branch, the diff starts at ``HEAD`` as before.
+
+    Raises:
+        RuntimeError: A Git probe cannot answer, or the default branch shares no history with ``HEAD``; any range
+            chosen then could hide reviewed commits.
+    """
+    root = _repository_root(repository)
+    probes: list[tuple[tuple[str, ...], bool]] = [
+        (("for-each-ref", "--format=%(refname) %(symref)", "refs/remotes", "refs/heads"), False),
+        (("remote",), False),
+        (("config", "--get", "init.defaultBranch"), True),
+        (("rev-parse", "--verify", "HEAD^{commit}"), False),
+    ]
+    with ThreadPoolExecutor(max_workers=_GIT_BATCH_WORKERS) as pool:
+        listing, remotes, configured, head = pool.map(
+            lambda probe: _git_probe(root, probe[0], exit_one_is_none=probe[1]), probes
+        )
+    head_oid = (head or b"").strip()
+    if not _REVISION_PATTERN.fullmatch(head_oid):
+        raise RuntimeError("default-branch-probe-failed:rev-parse")
+    head_text = head_oid.decode("ascii")
+    ref = _default_ref(
+        os.fsdecode(listing or b""),
+        [name.strip(" \r") for name in os.fsdecode(remotes or b"").split("\n") if name.strip()],
+        os.fsdecode(configured or b"").strip(" \r\n\t"),
+    )
+    if not ref:
+        return BranchComparison(BranchComparisonStatus.NO_DEFAULT_BRANCH, head_text, head_text)
+    base = _git_probe(root, ("merge-base", ref, head_text), exit_one_is_none=True)
+    if base is None:
+        raise RuntimeError(f"default-branch-no-merge-base:{ref}")
+    base_oid = base.strip()
+    if not _REVISION_PATTERN.fullmatch(base_oid):
+        raise RuntimeError("default-branch-probe-failed:merge-base")
+    status = BranchComparisonStatus.NOT_AHEAD if base_oid == head_oid else BranchComparisonStatus.COMPARED
+    return BranchComparison(status, head_text, base_oid.decode("ascii"), ref)
+
+
+def recorded_branch_comparison(receipt: dict[str, object]) -> BranchComparison | None:
+    """Read a local review receipt's frozen branch comparison, or ``None`` for receipts that predate it.
+
+    Schema 1 and 2 receipts compared ``HEAD`` and carry no comparison; schema 3 must carry a coherent one.
+
+    Raises:
+        ValueError: The receipt schema is unsupported or its comparison is malformed or self-contradictory.
+
+    Examples:
+        >>> head = "1" * 40
+        >>> recorded_branch_comparison({"schema_version": 2, "revision": head}) is None
+        True
+        >>> record = {"status": "not-ahead", "default_branch": "refs/heads/main", "diff_base": head}
+        >>> recorded_branch_comparison({"schema_version": 3, "revision": head, "branch_comparison": record}).ahead
+        False
+    """
+    version = receipt.get("schema_version")
+    record = receipt.get("branch_comparison")
+    if version in (1, 2):
+        if "branch_comparison" in receipt:
+            raise ValueError("review-worktree-branch-comparison-unexpected")
+        return None
+    if version != BRANCH_COMPARISON_RECEIPT_SCHEMA:
+        raise ValueError("Unsupported review worktree receipt schema or diff format")
+    revision = receipt.get("revision")
+    if not isinstance(record, dict) or set(record) != {"status", "default_branch", "diff_base"}:
+        raise ValueError("review-worktree-branch-comparison-invalid")
+    status, branch, base = record["status"], record["default_branch"], record["diff_base"]
+    if (
+        not isinstance(revision, str)
+        or not isinstance(base, str)
+        or not isinstance(branch, str)
+        or status not in {member.value for member in BranchComparisonStatus}
+        or not _REVISION_PATTERN.fullmatch(revision.encode("ascii", "replace"))
+        or not _REVISION_PATTERN.fullmatch(base.encode("ascii", "replace"))
+        or (status == BranchComparisonStatus.NO_DEFAULT_BRANCH.value) != (branch == "")
+        or (branch and not branch.startswith(("refs/remotes/", "refs/heads/")))
+        or (status == BranchComparisonStatus.COMPARED.value) != (base != revision)
+    ):
+        raise ValueError("review-worktree-branch-comparison-invalid")
+    return BranchComparison(BranchComparisonStatus(status), revision, base, branch)
 
 
 def _checkout_directory(repository: Path) -> Path:
@@ -457,12 +716,13 @@ def _normalize_scope_paths(repository: Path, scope_paths: list[str]) -> list[str
 
 def _source_inventory(repository: Path, scope_paths: list[str]) -> bytes:
     """Return HEAD, index, and non-ignored worktree names selected by literal scopes."""
-    head, current = _git_outputs(
+    head, current = _path_outputs(
         repository,
         [
-            ("ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *scope_paths),
-            ("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", *scope_paths),
+            ("ls-tree", "-r", "--name-only", "-z", "HEAD"),
+            ("ls-files", "--cached", "--others", "--exclude-standard", "-z"),
         ],
+        scope_paths,
     )
     return head + current
 
@@ -475,6 +735,18 @@ def _source_content(source: bytes) -> tuple[str, str]:
         return "base64", base64.b64encode(source).decode("ascii")
 
 
+def _missing_record(relative_path: str) -> dict[str, object]:
+    """Describe a selected path that holds no source file."""
+    return {
+        "path": relative_path,
+        "kind": "missing",
+        "sha256": None,
+        "executable": False,
+        "encoding": "utf-8",
+        "content": "",
+    }
+
+
 def _source_record(repository: Path, relative_path: str) -> dict[str, object]:
     """Capture one selected worktree entry without following a final symlink."""
     path = repository / Path(*PurePosixPath(relative_path).parts)
@@ -485,15 +757,8 @@ def _source_record(repository: Path, relative_path: str) -> dict[str, object]:
 
     try:
         metadata = path.lstat()
-    except FileNotFoundError:
-        return {
-            "path": relative_path,
-            "kind": "missing",
-            "sha256": None,
-            "executable": False,
-            "encoding": "utf-8",
-            "content": "",
-        }
+    except (FileNotFoundError, NotADirectoryError):
+        return _missing_record(relative_path)
 
     if stat.S_ISLNK(metadata.st_mode):
         source = os.fsencode(os.readlink(path))
@@ -522,7 +787,30 @@ def review_file_digest(records: Iterable[dict]) -> str:
 
 
 def local_review_identity(repository: Path, scope: str, target: str) -> dict[str, object]:
-    """Identify a standalone review by its original checkout, selection, revision and selected local changes."""
+    """Identify a standalone review by its original checkout, selection, revision and selected local changes.
+
+    A working-tree selection binds the diff from its branch comparison base, so a review of only uncommitted changes
+    never matches one of the whole branch. With nothing ahead of the default branch the identity is unchanged.
+    """
+    return _local_review_selection(repository, scope, target)[0]
+
+
+def _branch_inventory_paths(root: Path, inventory: bytes, comparison: BranchComparison | None) -> list[str]:
+    """Return the selected file names whose current records a source snapshot of those names would hold.
+
+    Committed deletions exist in no tree a snapshot reads, so a branch comparison keeps only the names the snapshot
+    inventory lists; the reviewed diff still records each deletion.
+    """
+    paths = _inventory_paths(inventory)
+    if comparison is None or not comparison.ahead or not paths:
+        return paths
+    return _inventory_paths(_source_inventory(root, paths))
+
+
+def _local_review_selection(
+    repository: Path, scope: str, target: str
+) -> tuple[dict[str, object], BranchComparison | None]:
+    """Return the standalone review identity and, for working-tree scope, the branch comparison it was bound to."""
     root = _repository_root(repository)
     if (scope in {"path", "commit"}) != bool(target) or scope not in {"working-tree", "path", "commit"}:
         raise ValueError("invalid-local-review-selection")
@@ -534,7 +822,7 @@ def local_review_identity(repository: Path, scope: str, target: str) -> dict[str
         if not revisions or not all(_REVISION_PATTERN.fullmatch(oid.removeprefix(b"^")) for oid in revisions):
             raise ValueError("invalid-local-review-commit")
         identity["revisions"] = [oid.decode("ascii") for oid in revisions]
-        return identity
+        return identity, None
 
     reject_executable_filters(root)
     pathspec = ("--",)
@@ -543,27 +831,31 @@ def local_review_identity(repository: Path, scope: str, target: str) -> dict[str
         selected = ((repository.resolve().relative_to(root)) / normalized).as_posix()
         identity["target"] = selected
         pathspec = ("--", selected)
+    branch = default_branch_comparison(root) if scope == "working-tree" else None
     comparison = ("HEAD", *pathspec)
-    revision, patch, tracked, staged, untracked, staged_patch = _git_outputs(
-        root,
-        [
-            ("rev-parse", "--verify", "HEAD"),
-            canonical_diff_arguments(("diff", "--binary", *comparison)),
-            canonical_diff_arguments(("diff", "--name-only", "-z", *comparison)),
-            canonical_diff_arguments(("diff", "--cached", "--name-only", "-z", *comparison)),
-            ("ls-files", "--others", "--exclude-standard", "-z", *pathspec),
-            canonical_diff_arguments(("diff", "--cached", "--binary", *comparison)),
-        ],
-    )
+    reviewed = (branch.diff_base, *pathspec) if branch is not None and branch.ahead else comparison
+    requests = [
+        ("rev-parse", "--verify", "HEAD"),
+        canonical_diff_arguments(("diff", "--binary", *reviewed)),
+        canonical_diff_arguments(("diff", "--name-only", "-z", *comparison)),
+        canonical_diff_arguments(("diff", "--cached", "--name-only", "-z", *comparison)),
+        ("ls-files", "--others", "--exclude-standard", "-z", *pathspec),
+        canonical_diff_arguments(("diff", "--cached", "--binary", *comparison)),
+    ]
+    if reviewed != comparison:
+        requests.append(canonical_diff_arguments(("diff", "--name-only", "-z", *reviewed)))
+    revision, patch, tracked, staged, untracked, staged_patch, *committed = _git_outputs(root, requests)
+    revision_text = revision.strip().decode("ascii")
+    if branch is not None and branch.head != revision_text:
+        raise RuntimeError("Repository HEAD changed while selecting the local review")
+    paths = _branch_inventory_paths(root, tracked + staged + untracked + b"".join(committed), branch)
     identity.update(
-        revision=revision.strip().decode("ascii"),
+        revision=revision_text,
         diff_sha256=hashlib.sha256(patch).hexdigest(),
         staged_sha256=hashlib.sha256(staged_patch).hexdigest(),
-        files_sha256=review_file_digest(
-            _source_record(root, path) for path in _inventory_paths(tracked + staged + untracked)
-        ),
+        files_sha256=review_file_digest(_source_record(root, path) for path in paths),
     )
-    return identity
+    return identity, branch
 
 
 def _inventory_paths(inventory: bytes) -> list[str]:
@@ -666,14 +958,16 @@ def _source_state(root: Path, scopes: list[str], revision: bytes | None) -> tupl
     A known ``revision`` is reused; ``None`` reads it as the first request so a failing HEAD lookup is still reported
     before any index or inventory failure.
     """
-    requests = [
-        ("ls-files", "--stage", "-z", "--", *scopes),
-        ("ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *scopes),
-        ("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", *scopes),
-    ]
-    if revision is None:
-        requests.insert(0, ("rev-parse", "--verify", "HEAD"))
-    outputs = _git_outputs(root, requests)
+    outputs = _path_outputs(
+        root,
+        [
+            ("ls-files", "--stage", "-z"),
+            ("ls-tree", "-r", "--name-only", "-z", "HEAD"),
+            ("ls-files", "--cached", "--others", "--exclude-standard", "-z"),
+        ],
+        scopes,
+        leading=[("rev-parse", "--verify", "HEAD")] if revision is None else None,
+    )
     if revision is None:
         revision = outputs.pop(0).rstrip(b"\n")
     index, head_names, current_names = outputs
@@ -817,11 +1111,15 @@ def _materialize_source(review: Path, snapshot: dict[str, object], untracked_pat
             raise RuntimeError(f"Untracked review entry is not a file: {relative}")
 
 
-def collect_review_worktree(repository: Path, output: Path) -> dict[str, object]:
+def collect_review_worktree(
+    repository: Path, output: Path, *, compare_default_branch: bool = False
+) -> dict[str, object]:
     """Mirror changed local source into a detached worktree and certify caller stability.
 
     The invoking checkout remains untouched. A failure leaves the detached worktree for diagnosis rather than deleting
-    potentially modified source.
+    potentially modified source. The mirror stays at ``HEAD`` with the uncommitted overlay. With
+    ``compare_default_branch`` (working-tree reviews), the receipt also freezes the branch comparison and the source
+    snapshot covers every file the branch commits changed.
     """
     reject_executable_filters(repository)
     root = _repository_root(repository)
@@ -832,15 +1130,22 @@ def collect_review_worktree(repository: Path, output: Path) -> dict[str, object]
     if review.exists() or review.is_symlink():
         raise ValueError(f"Review worktree path is occupied: {review}")
 
+    branch = default_branch_comparison(root) if compare_default_branch else None
     status_before = _git_output(root, ("status", "--porcelain", "-z", "--untracked-files=all"))
     reject_gitlink_changes(root, ("HEAD", "--"))
     tracked = _git_output(root, canonical_diff_arguments(("diff", "--name-only", "-z", "HEAD", "--")))
     staged = _git_output(root, canonical_diff_arguments(("diff", "--cached", "--name-only", "-z", "HEAD", "--")))
     untracked = _git_output(root, ("ls-files", "--others", "--exclude-standard", "-z"))
-    paths = _inventory_paths(tracked + staged + untracked)
+    committed = b""
+    if branch is not None and branch.ahead:
+        reject_gitlink_changes(root, (branch.diff_base, "--"))
+        committed = _git_output(root, canonical_diff_arguments(("diff", "--name-only", "-z", branch.diff_base, "--")))
+    paths = _inventory_paths(tracked + staged + untracked + committed)
     if not paths:
         raise ValueError("Local review worktree requires changed source paths")
     snapshot = capture_source_snapshot(root, paths)
+    if branch is not None and snapshot["revision"] != branch.head:
+        raise RuntimeError("Repository changed while preparing local review worktree")
     patch = _git_output(root, canonical_diff_arguments(("diff", "--binary", "HEAD", "--")))
     staged_patch = _git_output(root, canonical_diff_arguments(("diff", "--cached", "--binary", "HEAD", "--")))
     if status_before != _git_output(root, ("status", "--porcelain", "-z", "--untracked-files=all")):
@@ -906,6 +1211,8 @@ def collect_review_worktree(repository: Path, output: Path) -> dict[str, object]
         raise RuntimeError("Repository changed while creating local review worktree")
     if snapshot != capture_source_snapshot(root, paths):
         raise RuntimeError("Repository changed while creating local review worktree")
+    if branch is not None and branch != default_branch_comparison(root):
+        raise RuntimeError("Default branch changed while creating local review worktree")
 
     report.mkdir(parents=True, exist_ok=True)
     _write_source_snapshot(snapshot, report / "source-snapshot.json")
@@ -926,6 +1233,10 @@ def collect_review_worktree(repository: Path, output: Path) -> dict[str, object]
             _git_output(review, ("status", "--porcelain", "-z", "--untracked-files=all"))
         ).hexdigest(),
     }
+    if branch is not None:
+        # Literal, so the repository's version-continuity check sees this one-step bump; equals the reader constant.
+        receipt["schema_version"] = 3
+        receipt["branch_comparison"] = branch.record()
     (report / "review-worktree.json").write_text(
         json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
     )
@@ -936,10 +1247,11 @@ def verify_review_worktree(output: Path) -> None:
     """Reject source drift from the recorded detached local review worktree."""
     report = output.resolve(strict=True)
     receipt = json.loads((report / "review-worktree.json").read_text(encoding="utf-8"))
-    if receipt.get("schema_version") not in (1, 2) or (
-        receipt.get("schema_version") == 2 and receipt.get("diff_format") != "canonical-v1"
+    if receipt.get("schema_version") not in (1, 2, BRANCH_COMPARISON_RECEIPT_SCHEMA) or (
+        receipt.get("schema_version") != 1 and receipt.get("diff_format") != "canonical-v1"
     ):
         raise ValueError("Unsupported review worktree receipt schema or diff format")
+    branch = recorded_branch_comparison(receipt)
     snapshot = json.loads((report / "source-snapshot.json").read_text(encoding="utf-8"))
     review = Path(receipt["review_worktree"])
     source = Path(receipt["source_worktree"])
@@ -964,6 +1276,10 @@ def verify_review_worktree(output: Path) -> None:
         raise RuntimeError("Review worktree repository no longer matches source")
     if _settled(topology[3]).strip():
         raise RuntimeError("Review worktree is no longer detached")
+    if branch is not None and branch.ahead:
+        resolved = _git_output(review, ("rev-parse", "--verify", branch.diff_base + "^{commit}"))
+        if resolved.strip().decode("ascii") != branch.diff_base:
+            raise RuntimeError("Review worktree comparison base is not a commit")
     current = capture_source_snapshot(review, receipt["scope_paths"])
     if current["revision"] != receipt["revision"] or current["files"] != snapshot["files"]:
         raise RuntimeError("Review worktree source changed after collection")
@@ -1010,7 +1326,7 @@ def main() -> int:
             raise ValueError(
                 "--review-worktree requires --repository and working-tree scope without --target or --snapshot"
             )
-        collect_review_worktree(arguments.repository, arguments.out)
+        collect_review_worktree(arguments.repository, arguments.out, compare_default_branch=True)
         return 0
     if arguments.snapshot:
         if arguments.repository is None:

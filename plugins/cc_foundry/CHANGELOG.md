@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.90.2
+
+- Status line context bar shows the share of the model's full context window again. Claude Code 2.1.336 started computing its percentage fields against the auto-compact window, so a 1M model with a 400k window read 54% at 217k tokens instead of 22%. Running agents also stay listed when the auto-compact window is used up, which no longer counts as a cleared session.
+
 ## 0.90.1
 
 - Cost and context reports now handle `advisor` calls: `/foundry:profile` counts advisor spend, which it left out entirely, and the cost report names it on its own line; a cold or rewritten cache and the Haiku price band are judged per request, not on the sum of both passes around the advisor; Claude Fable 5.2 is priced at its own list rate instead of the dearer 5.1 rate; context size on such a call is no longer read as double, which could be reported as a compaction that never happened or push the compaction hint early.

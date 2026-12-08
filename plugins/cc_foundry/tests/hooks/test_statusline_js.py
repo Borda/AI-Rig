@@ -716,6 +716,63 @@ class TestCodexDisplay:
         assert "codex:review(bg)" in render()
 
 
+class TestContextBar:
+    """statusline.js: context bar shows share of the model's full context window."""
+
+    @pytest.mark.parametrize(
+        ("context_window", "expected"),
+        [
+            pytest.param(
+                {"total_input_tokens": 217_400, "context_window_size": 1_000_000, "remaining_percentage": 46},
+                "22%",
+                id="auto-compact-percentage-ignored",
+            ),
+            pytest.param(
+                {"total_input_tokens": 217_400, "context_window_size": 1_000_000, "remaining_percentage": 78},
+                "22%",
+                id="host-before-2.1.336",
+            ),
+            pytest.param(
+                {"total_input_tokens": 1_000_000, "context_window_size": 1_000_000, "remaining_percentage": 0},
+                "100%",
+                id="full-window",
+            ),
+            pytest.param(
+                {"total_input_tokens": 0, "context_window_size": 1_000_000, "remaining_percentage": None},
+                "0%",
+                id="before-first-response",
+            ),
+            pytest.param({"remaining_percentage": 90}, "10%", id="no-window-size-uses-remaining"),
+            pytest.param({"remaining_percentage": 0}, "0%", id="no-window-size-fresh"),
+            pytest.param({"remaining_percentage": 0, "total_input_tokens": 50_000}, "100%", id="no-window-size-full"),
+        ],
+    )
+    def test_bar_percentage(self, sid: str, tmp_home: Path, run_hook, context_window: dict, expected: str) -> None:
+        """The bar reports used tokens against the full window, not against the auto-compact window.
+
+        Claude Code 2.1.336 computes ``remaining_percentage`` against the auto-compact window, so a 1M model with a 400k
+        window read 54% at 217k tokens. A host that sends no window size keeps the percentage-based reading.
+        """
+        payload = {**_payload(sid), "context_window": context_window}
+
+        result = run_hook("statusline.js", payload, home=tmp_home)
+
+        assert f" {expected}" in _strip_ansi(result.stdout)
+
+    def test_agents_survive_when_auto_compact_window_is_used_up(self, sid: str, tmp_home: Path, run_hook) -> None:
+        """Running agents stay listed when no auto-compact headroom is left but the conversation still holds tokens.
+
+        ``remaining_percentage`` 0 also marks a fresh or cleared session, which wipes agent records; token count tells
+        the two apart.
+        """
+        _write_agent(sid, "a1", since=_ago(1))
+        window = {"total_input_tokens": 410_000, "context_window_size": 1_000_000, "remaining_percentage": 0}
+
+        result = run_hook("statusline.js", {**_payload(sid), "context_window": window}, home=tmp_home)
+
+        assert "sw-engineer" in _strip_ansi(result.stdout)
+
+
 class TestToolDisplay:
     """statusline.js: 🛠️ segment freshness — ``last`` beats ``since``, inflight survives the 30s window."""
 

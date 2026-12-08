@@ -200,7 +200,7 @@ def test_committed_diff_identity_names_worktree_source(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     kind = (tmp_path / "dev-review-commit-kind-target-contract").read_text(encoding="utf-8")
     assert "committed worktree source" in kind
-    assert "HEAD~1..HEAD" in kind
+    assert "reviewed range" not in kind, "the range is appended at record intake, from the resolved branch base"
     assert "uncommitted" not in kind
 
 

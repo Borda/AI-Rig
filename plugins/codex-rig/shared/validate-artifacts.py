@@ -1001,7 +1001,7 @@ def _validate_local_gate_receipt(out_dir: Path, source: dict[str, Any], *, mirro
         or receipt.get("review_worktree") != worktree
         or snapshot.get("repository") != worktree
         or receipt.get("revision") != snapshot.get("revision")
-        or receipt.get("schema_version") not in (1, 2)
+        or receipt.get("schema_version") not in (1, 2, 3)
     ):
         raise SystemExit("gate-evidence-local-source-mismatch")
 

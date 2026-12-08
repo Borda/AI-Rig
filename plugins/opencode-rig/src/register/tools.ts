@@ -44,6 +44,8 @@ import { doctorReport, installedAgentStatus, resolveAgentDirs, staleRuns } from 
 import {
   assertPinnedHead,
   collectCommitScope,
+  branchBase,
+  BRANCH_SCOPE_MESSAGES,
   collectScope,
   detectDrift,
   lineDiffCount,
@@ -425,6 +427,8 @@ interface EvidenceInput {
   readonly skill?: string
   readonly paths?: readonly string[]
   readonly commit?: string
+  readonly base?: string
+  readonly branch?: boolean
   readonly release_head?: string
   readonly plan_path?: string
   readonly plan_run_id?: string
@@ -538,6 +542,16 @@ const EVIDENCE_INPUT = {
       description: "Paths that define the scope. Omit to scope the run to every changed path.",
     },
     commit: { type: "string", description: "Collect scope from this commit instead of the working tree. Immutable." },
+    base: {
+      type: "string",
+      description:
+        "Merge base of a pull request, with commit: scope every change from it to commit, not only the last commit. A shallow clone accepts only an ancestor of commit.",
+    },
+    branch: {
+      type: "boolean",
+      description:
+        "Working-tree scope only: also include every commit of the current branch since its merge base with the default branch.",
+    },
     release_head: { type: "string", description: "Pinned candidate commit SHA required at rig-release start." },
     plan_path: { type: "string", description: "Plan file to bind by digest. The plan text itself is not copied." },
     plan_run_id: {
@@ -931,6 +945,9 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           if (!input.skill || !SKILL_IDS.includes(input.skill)) {
             throw new Error(`start requires skill: one of ${SKILL_IDS.join(", ")}`)
           }
+          if (input.base !== undefined && !input.commit) throw new Error(BRANCH_SCOPE_MESSAGES.baseNeedsCommit)
+          if (input.branch && (input.commit || input.skill === "rig-release" || input.trivial_plan?.trim()))
+            throw new Error(BRANCH_SCOPE_MESSAGES.branchNeedsWorkingTree)
           if (input.skill === "rig-release") {
             if (input.commit) throw new Error("rig-release gates require a working-tree scope")
             assertPinnedHead(paths.projectRoot, input.release_head)
@@ -997,11 +1014,13 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
                 throw new Error(`owned path must be a small regular text file: ${path}`)
             }
           }
-          const scope = trivialOwned
+          const branch = input.branch ? branchBase(paths.projectRoot) : undefined
+          const collected = trivialOwned
             ? trivialScope(paths.projectRoot, trivialOwned)
             : input.commit
-              ? collectCommitScope(paths.projectRoot, input.commit, scopePaths)
-              : collectScope(paths.projectRoot, scopePaths)
+              ? collectCommitScope(paths.projectRoot, input.commit, scopePaths, input.base)
+              : collectScope(paths.projectRoot, scopePaths, branch?.base)
+          const scope = branch?.base && branch.ref ? { ...collected, base_ref: branch.ref } : collected
           let plan: RunRecord["plan"]
           if (input.plan_path) {
             const absolute = resolveInsideProject(paths.projectRoot, input.plan_path)
@@ -1048,6 +1067,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             : undefined
           const created: RunRecord = {
             ...run,
+            ...(branch?.note ? { limits: [...run.limits, branch.note] } : {}),
             ...source,
             ...(input.trivial_plan?.trim() ? { trivial_plan: input.trivial_plan.trim() } : {}),
             ...(input.gate_exemption ? { gate_exemption: input.gate_exemption } : {}),

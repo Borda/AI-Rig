@@ -2,6 +2,10 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.19.2
+
+- `code-review` covers the whole change instead of its last part: a workspace review includes every commit of your branch since the default branch plus uncommitted changes, and a PR review runs from the merge base to the head, so a PR whose head is a merge commit is reviewed instead of stopped. `rig_evidence` accepts `branch: true` for the workspace scope and `base` beside `commit` for the PR range, and refuses a `base` it cannot read or one given without `commit`. With no default branch the run records that limit and reviews uncommitted changes. It stops when git cannot compare the branch with the default, and, naming `git fetch --unshallow`, when local history does not reach the merge base. In a shallow clone `base` must be an ancestor of `commit`, and extra remotes are ordered the same way as in the other plugins. The README lists the range stops and limits.
+
 ## 0.19.1
 
 - `remove` reverses only what setup recorded: it restores your bytes, deletes a global instructions file only when setup created it and its identity and exact bytes are unchanged, and for a block written by an earlier release removes the block alone. A role card you edited, replaced, copied or saved while the command runs is kept and reported, and one refused entry no longer stops the rest. A last-moment swap or edit after the final filesystem check can still race the write.

@@ -72,7 +72,7 @@ const GIT_OPTIONS: Readonly<Record<string, string>> = {
   log: `${DIFF_OPTIONS} ${LOG_OPTIONS}`,
   show: `${DIFF_OPTIONS} ${LOG_OPTIONS}`,
   "rev-parse":
-    "--show-toplevel --git-dir --git-common-dir --is-inside-work-tree --is-bare-repository --show-prefix --show-cdup --verify --quiet -q --short --short= --abbrev-ref --symbolic --symbolic-full-name --sq --end-of-options",
+    "--show-toplevel --git-dir --git-common-dir --is-inside-work-tree --is-bare-repository --is-shallow-repository --show-prefix --show-cdup --verify --quiet -q --short --short= --abbrev-ref --symbolic --symbolic-full-name --sq --end-of-options",
   "rev-list":
     "--count --all --branches --tags --remotes --objects --object-names --max-count= -n= --reverse --first-parent --parents --children --left-right --cherry-pick --boundary --topo-order --date-order --no-merges",
   describe:

@@ -112,7 +112,7 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `plan_hash.py` | Record a `--plan` file's hash and flag edits made during the build. |
 | `parse_target_qname.py` | Split a `module::function` suspect out of a skill's arguments. |
 | `pytest_gate.py` | Run an allow-listed pytest command with full output. |
-| `resolve_review_target.py` | Resolve a review target and its changed Python files; `--committed` diffs `HEAD~1..HEAD`. Exits 1 on a missing path or a target with no Python file. |
+| `resolve_review_target.py` | Resolve a review target and its changed Python files. Without a path it diffs the branch's merge base with the default branch against the working tree (`--committed`: to `HEAD`) and names that branch; with nothing ahead or no default branch it is the working-tree diff (`--committed`: `HEAD~1..HEAD`, warned); exits 1 when git cannot compare the two. Exits 1 on a missing path or a target with no Python file. |
 | `resolve_shared_path.py` | Resolve the active `codemap-py` install for its shared contracts; the cwd source-tree fallback is used only inside that plugin's own source repository. |
 | `review_impact_tier.py` | Read `codemap-py query diff-impact` JSON from stdin and print `FULL` or `LIGHT` with a reason; unknown impact always yields `FULL`. |
 | `run_pytest_short.py` | Run an allow-listed pytest command on one or more targets; show final lines. |

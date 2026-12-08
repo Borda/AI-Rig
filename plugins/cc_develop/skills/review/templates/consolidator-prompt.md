@@ -89,7 +89,7 @@ After `Legend:`, write this line as its own paragraph: `Axes: Gate = CI merge ga
 | `develop-review:` | Target: file / dir / working-tree diff. |
 | `Title:` | `develop-review — <target>`; required by the report-delivery hook. |
 | `Date:` | `<DATE>` |
-| `Commit SHA:` | Literal `<REVIEWED_COMMIT_SHA>` plus `<REVIEWED_COMMIT_KIND>`. A path/diff review identifies the working-tree base, including dirty changes; an implicit `--worktree` diff uses the frozen `committed worktree source; reviewed range HEAD~1..HEAD` label. Never relabel a working-tree target as clean committed source. An unavailable identity remains explicit. |
+| `Commit SHA:` | Literal `<REVIEWED_COMMIT_SHA>` plus `<REVIEWED_COMMIT_KIND>`. A path/diff review identifies the working-tree base, including dirty changes, and a diff review of a branch with commits also records `reviewed range <base>..working tree`; an implicit `--worktree` diff uses the frozen `committed worktree source; reviewed range <base>..<head>` label. Never relabel a working-tree target as clean committed source. An unavailable identity remains explicit. |
 | `Change Type:` | Classify change INTENT from the diff; never file-count heuristics or commit-message prefix. Fix and feat can touch the same files. |
 | `Scope:` | Comma-separated key changed py files; cap ~5. |
 | `Focus:` | Scope-label em-dash one-line description of what the change does, from the diff, not commit message. |

@@ -28,7 +28,7 @@ text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvet
 <text x="56" y="191" font-size="12" fill="#363d75" text-anchor="start">scope: <tspan font-weight="700" fill="#1c2150">workspace · path · commit · pr</tspan></text>
 <text x="56" y="207" font-size="12" fill="#363d75" text-anchor="start">tier: TRIVIAL · LOCAL · BROAD · <tspan font-weight="700" fill="#1c2150">HIGH_RISK</tspan></text>
 <text x="56" y="223" font-size="12" fill="#363d75" text-anchor="start">start <tspan font-weight="700" fill="#1c2150">rig_evidence</tspan> · exact target paths</text></g>
-<g><rect x="40" y="241" width="278" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="253.5" font-size="10.5" fill="#6b72a8" font-weight="400">handoff: run ID + criteria · PR: repo + head SHA via gh</text></g>
+<g><rect x="40" y="241" width="278" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="253.5" font-size="10.5" fill="#6b72a8" font-weight="400">handoff: run ID + criteria · PR: head + base via gh</text></g>
 <g><rect x="40" y="263" width="217" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="275.5" font-size="10.5" fill="#6b72a8" font-weight="400">risk sets depth, never execution authority</text></g>
 <path d="M 190,280 L 190,296" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
 <g><rect x="40" y="296" width="840" height="24" rx="12" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.3"/>
@@ -44,7 +44,7 @@ text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvet
 <text x="56" y="349" font-size="10.5" fill="#4b559f" font-weight="700" letter-spacing="0.6">COLLECT · LOCAL</text>
 <text x="56" y="367" font-size="12" fill="#363d75" text-anchor="start">staged + unstaged diff · same root</text>
 <text x="56" y="383" font-size="12" fill="#363d75" text-anchor="start">read <tspan font-weight="700" fill="#1c2150">complete file bytes</tspan> · <tspan font-weight="700" fill="#1c2150">digest</tspan> per file</text>
-<text x="56" y="399" font-size="12" fill="#363d75" text-anchor="start"><tspan font-style="italic">uncommitted changes stay in scope</tspan></text></g>
+<text x="56" y="399" font-size="12" fill="#363d75" text-anchor="start"><tspan font-style="italic">branch commits + uncommitted</tspan></text></g>
 <g>
 <rect x="480" y="332" width="335" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
 <rect x="480" y="333" width="5.5" height="76" rx="2.75" fill="#e0a010"/>

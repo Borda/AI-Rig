@@ -25,6 +25,8 @@ export interface FileRecord {
 export interface ScopeRecord {
   readonly base: string | null
   readonly commit?: string
+  readonly base_commit?: string
+  readonly base_ref?: string
   readonly paths: readonly string[]
   readonly dirty: boolean
   readonly entries: readonly ScopeEntry[]
@@ -132,6 +134,8 @@ function validScope(value: unknown): boolean {
   return (
     (value.base === null || typeof value.base === "string") &&
     (value.commit === undefined || typeof value.commit === "string") &&
+    (value.base_commit === undefined || typeof value.base_commit === "string") &&
+    (value.base_ref === undefined || typeof value.base_ref === "string") &&
     typeof value.digest === "string" &&
     typeof value.dirty === "boolean" &&
     stringArray(value.paths) &&

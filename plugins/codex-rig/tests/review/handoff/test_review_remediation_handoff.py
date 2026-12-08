@@ -498,23 +498,30 @@ def _finalize(
     return finalized, outcome, completed
 
 
-def _assert_producer_evidence_preserved(staged: _Finalization, *, promoted: bool) -> None:
+def _assert_producer_evidence_preserved(staged: _Finalization, *, promoted: bool, label: str | None = None) -> None:
     """Assert that finalization left every producer file untouched except the reviewed-source note.
 
     Promotion also removes the incomplete ``run-state.json`` stub, so no promoted result sits beside a stub that still
-    says the run is incomplete; a refused finalization keeps the stub byte-identical.
+    says the run is incomplete; a refused finalization keeps the stub byte-identical. ``label`` overrides the expected
+    reviewed-commit text, which defaults to the plain working-tree base.
     """
     source = json.loads((staged.run / "local-source/source-snapshot.json").read_bytes())
     stub = staged.run / "run-state.json"
     expected = {path: content for path, content in staged.before.items() if not (promoted and path == stub)}
-    expected[staged.run / "review-notes.md"] += (
-        f"\n\n## Reviewed Source\n\nReviewed commit: {source['revision']} (working-tree base)\n".encode()
-    )
+    label = label or f"{source['revision']} (working-tree base)"
+    expected[staged.run / "review-notes.md"] += f"\n\n## Reviewed Source\n\nReviewed commit: {label}\n".encode()
     assert {path: path.read_bytes() for path in expected} == expected
     assert stub.exists() is not promoted
 
 
-def _assert_accepted(staged: _Finalization, finalized: object, outcome: dict[str, object], completed: object) -> None:
+def _assert_accepted(
+    staged: _Finalization,
+    finalized: object,
+    outcome: dict[str, object],
+    completed: object,
+    *,
+    label: str | None = None,
+) -> None:
     """Assert promotion, complete-run discovery and separate intake all succeeded on the staged run."""
     result_path = staged.result_path
     assert finalized.returncode == 0, outcome
@@ -532,7 +539,7 @@ def _assert_accepted(staged: _Finalization, finalized: object, outcome: dict[str
     assert admitted.returncode == 0, admitted.stderr
     assert admitted.stdout == str(result_path) + "\n"
     assert {path: path.read_bytes() for path in after_finalization} == after_finalization
-    _assert_producer_evidence_preserved(staged, promoted=True)
+    _assert_producer_evidence_preserved(staged, promoted=True, label=label)
 
 
 def _assert_refused(
@@ -684,6 +691,54 @@ def test_fast_native_review_completes_and_enters_intake(
     assert summary["independence_required"] is True
     assert summary["independence_satisfied"] is True
     _assert_accepted(staged, finalized, outcome, completed)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("branch", "suffix"),
+    [
+        pytest.param(
+            "ahead",
+            "(working-tree base; compared with origin/main, range {base}..{head} plus uncommitted changes)",
+            id="branch-ahead",
+        ),
+        pytest.param(
+            "no-default",
+            "(working-tree base; no default branch found, uncommitted changes only)",
+            id="no-default-branch",
+        ),
+    ],
+)
+def test_branch_scope_review_finalizes_with_compared_range(tmp_path: Path, branch: str, suffix: str) -> None:
+    """Carry the branch comparison from collection through preparation, finalization, completion and intake.
+
+    The run-level diff starts at the merge base with ``origin/main`` while the mirror overlay stays relative to
+    ``HEAD``. The finalizer must name the compared branch and range, or the missing default branch, in the Commit row
+    and the Reviewed Source note.
+    """
+    run = preparation._review_inputs(tmp_path, branch=branch)
+    receipt = json.loads((run / "local-source/review-worktree.json").read_bytes())
+    comparison = receipt["branch_comparison"]
+    if branch == "ahead":
+        assert comparison["status"] == "compared"
+        assert (run / "diff.patch").read_bytes() != (run / "local-source/diff.patch").read_bytes()
+    else:
+        assert comparison == {"status": "no-default-branch", "default_branch": "", "diff_base": receipt["revision"]}
+    _set_routing(
+        run,
+        independent_review_required=True,
+        independence_requirement_evidence="The request requires independent source inspection.",
+    )
+    run, home, children = _prepare_and_assemble(tmp_path, run, active_limit=1)
+    staged = _stage_finalization(tmp_path, run, home, children)
+
+    finalized, outcome, completed = _finalize(staged)
+
+    head = receipt["revision"]
+    label = f"{head} " + suffix.format(base=comparison["diff_base"], head=head)
+    _assert_accepted(staged, finalized, outcome, completed, label=label)
+    snapshot = json.loads((run / "final-handoff.json").read_bytes())["tables"][0]
+    assert snapshot["rows"][-2]["cells"] == ["Commit", label]
 
 
 @pytest.mark.integration

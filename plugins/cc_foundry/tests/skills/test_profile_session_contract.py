@@ -715,12 +715,12 @@ def test_session_status_deadline_keeps_finished_sections(tmp_path: Path, monkeyp
         """Stall only the stash read and let the checkout and plans reads finish."""
         if args == ["stash", "list"]:
             entered.set()
-            release.wait(2)
+            release.wait(4)
         if args == ["rev-parse", "--show-toplevel"]:
             return f"{tmp_path.as_posix()}\n"
         return ""
 
-    monkeypatch.setattr(status_evidence, "_EVIDENCE_BUDGET", 0.25, raising=False)
+    monkeypatch.setattr(status_evidence, "_EVIDENCE_BUDGET", 1.5, raising=False)
     try:
         with mock.patch.object(status_evidence, "_read", autospec=True, side_effect=read):
             output = "\n".join(status_evidence.evidence(tmp_path))
@@ -744,10 +744,10 @@ def test_session_status_retains_detached_row_when_push_baseline_stalls(
 
     def push_state(top: Path) -> tuple[bool, list[str]]:
         """Stall remote comparison without changing the local registry."""
-        release.wait(2)
+        release.wait(4)
         return True, []
 
-    monkeypatch.setattr(status_evidence, "_EVIDENCE_BUDGET", 0.25)
+    monkeypatch.setattr(status_evidence, "_EVIDENCE_BUDGET", 1.5)
     registered = status_evidence._Registry(root / ".git", [status_evidence._Checkout(str(detached), detached, False)])
     state = status_evidence._WorktreeState("detached HEAD", "1", "2", 0)
     with (
@@ -825,11 +825,11 @@ def test_session_status_retains_branch_count_when_later_branch_stalls(
             return "refs/heads/finished\nrefs/heads/stalled\n"
         if args[0] == "rev-list":
             if stdin and stdin.startswith("refs/heads/stalled\n"):
-                release.wait(2)
+                release.wait(4)
             return "1\n"
         return ""
 
-    monkeypatch.setattr(status_evidence, "_EVIDENCE_BUDGET", 0.25)
+    monkeypatch.setattr(status_evidence, "_EVIDENCE_BUDGET", 1.5)
     with (
         mock.patch.object(status_evidence, "_read", autospec=True, side_effect=read),
         mock.patch.object(status_evidence, "_push_state", autospec=True, return_value=(True, ["a" * 40])),

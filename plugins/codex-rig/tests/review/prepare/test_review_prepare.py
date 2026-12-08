@@ -71,6 +71,7 @@ def _review_inputs(
     large_source: bool = False,
     large_patch: bool = False,
     unchanged: bool = False,
+    branch: str = "",
 ) -> Path:
     """Give the caller a private review-input tree without rebuilding identical Git evidence per test.
 
@@ -93,6 +94,7 @@ def _review_inputs(
         "large_source": large_source,
         "large_patch": large_patch,
         "unchanged": unchanged,
+        "branch": branch,
     }
     environment = frozenset(item for item in os.environ.items() if item[0] != "PYTEST_CURRENT_TEST")
     writer = getattr(Path.write_text, "template_identity", Path.write_text)
@@ -113,7 +115,8 @@ def _relocate_review_inputs(template: Path, tmp_path: Path) -> Path:
         shutil.copytree(template / name, target / name, symlinks=True)
     # The collector writes resolved POSIX paths into ASCII-escaped JSON receipts.
     old_text, new_text = (json.dumps(path.as_posix())[1:-1] for path in (template, target))
-    for receipt in sorted((target / "review/local-source").glob("*.json")):
+    entry = target / "review/review-entry.json"
+    for receipt in [*sorted((target / "review/local-source").glob("*.json")), *([entry] if entry.is_file() else [])]:
         content = receipt.read_text(encoding="utf-8")
         receipt.write_text(content.replace(old_text, new_text), encoding="utf-8", newline="\n")
     codemap_path = target / "review/codemap-context.json"
@@ -142,6 +145,49 @@ def _relocate_review_inputs(template: Path, tmp_path: Path) -> Path:
     return tmp_path / "review"
 
 
+def _write_head_review_inventory(repository: Path, run: Path) -> None:
+    """Retain the mirror's HEAD-relative patch, changed names and sizes as the run-level review inputs."""
+    (run / "diff.patch").write_bytes((run / "local-source/diff.patch").read_bytes())
+    inventory = subprocess.run(
+        ["git", "-C", str(repository), "diff", "--no-renames", "--name-only", "HEAD", "--"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    (run / "files.txt").write_bytes(inventory)
+    sizes = subprocess.run(
+        ["git", "-C", str(repository), "diff", "--no-renames", "--numstat", "HEAD", "--"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    (run / "numstat.txt").write_bytes(sizes)
+
+
+def _collect_branch_review(tmp_path: Path, repository: Path, run: Path) -> None:
+    """Freeze the local selection through ``create_run.py`` and collect the run-level diff as Code Review does."""
+    allocated = subprocess.run(
+        [
+            sys.executable,
+            str(PLUGIN_ROOT / "shared/create_run.py"),
+            *("--skill", "code-review", "--branch", "feature", "--local-scope", "working-tree"),
+            *("--root", str(tmp_path / "allocation")),
+        ],
+        cwd=repository,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert allocated.returncode == 0, allocated.stderr
+    shutil.copyfile(Path(allocated.stdout.strip()) / "review-entry.json", run / "review-entry.json")
+    collected = subprocess.run(
+        [sys.executable, str(PLUGIN_ROOT / "shared/collect_diff.py"), "--scope", "working-tree", "--out", str(run)],
+        cwd=repository,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert collected.returncode == 0, collected.stderr
+
+
 def _build_review_inputs(
     tmp_path: Path,
     *,
@@ -156,8 +202,13 @@ def _build_review_inputs(
     fixture_source: str = "",
     unchanged_caller_content: str = "caller = 5\n",
     untracked_name: str = "new.txt",
+    branch: str = "",
 ) -> Path:
-    """Build reviewer evidence without background maintenance mutating the copyable Git template."""
+    """Build reviewer evidence without background maintenance mutating the copyable Git template.
+
+    ``branch="ahead"`` commits a source change on a feature branch ahead of ``origin/main`` and collects the run-level
+    diff from their merge base, as Code Review does; ``branch="no-default"`` leaves no default branch to compare with.
+    """
     spec = importlib.util.spec_from_file_location("prepare_validator", SKILL / "validate_artifacts.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -174,6 +225,10 @@ def _build_review_inputs(
         ["config", "user.email", "test@example.com"],
     ):
         subprocess.run(["git", "-C", str(repository), *command], check=True, capture_output=True)
+    if branch:
+        # The initial branch name depends on machine configuration; pin it.
+        initial = "refs/heads/main" if branch == "ahead" else "refs/heads/topic-line"
+        subprocess.run(["git", "-C", str(repository), "symbolic-ref", "HEAD", initial], check=True, capture_output=True)
     stable_source = "unchanged = 'café'\n" * 18000 if large_source else ""
     (repository / source_name).parent.mkdir(parents=True, exist_ok=True)
     (repository / source_name).write_text("value = 1\n" + stable_source, encoding="utf-8", newline="\n")
@@ -185,6 +240,19 @@ def _build_review_inputs(
         (repository / "stable.py").write_text(unchanged_caller_content, encoding="utf-8", newline="\n")
         subprocess.run(["git", "-C", str(repository), "add", "stable.py"], check=True, capture_output=True)
     subprocess.run(["git", "-C", str(repository), "commit", "-qm", "Initial"], check=True, capture_output=True)
+    if branch == "ahead":
+        base = subprocess.run(
+            ["git", "-C", str(repository), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+        ).stdout.strip()
+        for command in (
+            ["remote", "add", "origin", "https://example.invalid/repository.git"],
+            ["update-ref", "refs/remotes/origin/main", base],
+            ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"],
+            ["checkout", "-q", "-b", "feature"],
+        ):
+            subprocess.run(["git", "-C", str(repository), *command], check=True, capture_output=True)
+        (repository / source_name).write_text("value = 3\n" + stable_source, encoding="utf-8", newline="\n")
+        subprocess.run(["git", "-C", str(repository), "commit", "-qam", "Branch"], check=True, capture_output=True)
     (repository / source_name).write_text(
         "value = 2\n" + fixture_source + ("changed = 'café'\n" * 18000 if large_patch else stable_source),
         encoding="utf-8",
@@ -218,19 +286,10 @@ def _build_review_inputs(
             check=False,
         )
         assert collected.returncode == 0, collected.stderr
-        (run / "diff.patch").write_bytes((run / "local-source/diff.patch").read_bytes())
-        inventory = subprocess.run(
-            ["git", "-C", str(repository), "diff", "--no-renames", "--name-only", "HEAD", "--"],
-            check=True,
-            capture_output=True,
-        ).stdout
-        (run / "files.txt").write_bytes(inventory)
-        sizes = subprocess.run(
-            ["git", "-C", str(repository), "diff", "--no-renames", "--numstat", "HEAD", "--"],
-            check=True,
-            capture_output=True,
-        ).stdout
-        (run / "numstat.txt").write_bytes(sizes)
+        if branch:
+            _collect_branch_review(tmp_path, repository, run)
+        else:
+            _write_head_review_inventory(repository, run)
         if source_name.endswith(".py") or second_file:
             # Exercise the real optional-provider fallback independent of the developer's Codemap installation.
             empty_path = tmp_path / "empty-provider-path"

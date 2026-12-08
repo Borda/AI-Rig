@@ -43,10 +43,7 @@ describe("review workflow instructions", () => {
       "explain why it leaves the outcome unchanged",
     )
     expect(
-      affirmedSentence(
-        duplicate,
-        "If the proposed difference adds value or unreviewed earlier commits leave it uncertain",
-      ),
+      affirmedSentence(duplicate, "If the proposed difference adds value or unreviewed paths leave it uncertain"),
     ).toContain("judge the reviewed scope on its own evidence")
   })
 
@@ -71,10 +68,10 @@ describe("review workflow instructions", () => {
   it("carries verified PR identity and the observed publication status into remediation handoffs", () => {
     const review = section("code-review", "Workflow")
     const intake = affirmedSentence(
-      review.find((line) => line.includes("gh pr view <n> --json commits")),
-      "Count its commits and resolve its identity and provenance with `gh pr view <n> --json commits",
+      review.find((line) => line.includes("gh pr view <n> --json number")),
+      "Resolve its identity and provenance with `gh pr view <n> --json number",
     )
-    expect(intake).toContain("number,url,headRefOid")
+    expect(intake).toContain("number,url,baseRefOid,headRefOid")
     const provenance = review.find((line) => line.includes("record the provenance decision"))
     expect(
       affirmedSentence(provenance, "In PR mode, record the provenance decision before any verification"),
@@ -123,10 +120,12 @@ describe("review workflow instructions", () => {
   it("keeps workspace reviewers on the recorded working-tree bytes", () => {
     const workflow = section("code-review", "Workflow")
     const collection = workflow.find((line) => line.includes("**Collect exact source.**"))
-    expect(affirmedSentence(collection, "For `workspace`, read the staged and unstaged diffs")).toContain(
+    expect(affirmedSentence(collection, "For `workspace`, read the diff and current file bytes")).toContain(
       "from the same project root used by `rig_evidence`",
     )
     ruleSentence(collection, "Do not use a detached worktree for workspace evidence", ["not"])
+    const start = workflow.find((line) => line.includes('Start `rig_evidence` with `action: "start"'))
+    expect(start).toContain("In `workspace` mode also pass `branch: true`")
   })
 
   it("gives reviewers exact source and diff as well as digests", () => {

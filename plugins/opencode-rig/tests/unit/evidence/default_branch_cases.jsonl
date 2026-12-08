@@ -1,0 +1,11 @@
+{"id": "remote-head", "remotes": ["origin"], "refs": ["refs/remotes/origin/HEAD refs/remotes/origin/dev", "refs/remotes/origin/dev", "refs/remotes/origin/main"], "configured": "", "expected": "refs/remotes/origin/dev"}
+{"id": "upstream-name-before-origin-head", "remotes": ["origin", "upstream"], "refs": ["refs/remotes/origin/HEAD refs/remotes/origin/trunk", "refs/remotes/origin/trunk", "refs/remotes/upstream/main"], "configured": "", "expected": "refs/remotes/upstream/main"}
+{"id": "upstream-without-default-falls-to-origin", "remotes": ["origin", "upstream"], "refs": ["refs/remotes/origin/main", "refs/remotes/upstream/feature"], "configured": "", "expected": "refs/remotes/origin/main"}
+{"id": "other-remotes-in-code-point-order", "remotes": ["beta", "Zed"], "refs": ["refs/remotes/Zed/main", "refs/remotes/beta/main"], "configured": "", "expected": "refs/remotes/Zed/main"}
+{"id": "slash-in-remote-name", "remotes": ["team/up"], "refs": ["refs/remotes/team/up/HEAD refs/remotes/team/up/dev", "refs/remotes/team/up/dev"], "configured": "", "expected": "refs/remotes/team/up/dev"}
+{"id": "dangling-remote-head", "remotes": ["origin"], "refs": ["refs/remotes/origin/HEAD refs/remotes/origin/gone", "refs/remotes/origin/master"], "configured": "", "expected": "refs/remotes/origin/master"}
+{"id": "configured-name-before-main", "remotes": ["origin"], "refs": ["refs/remotes/origin/main", "refs/remotes/origin/trunk"], "configured": "trunk", "expected": "refs/remotes/origin/trunk"}
+{"id": "remote-before-local", "remotes": ["origin"], "refs": ["refs/heads/trunk", "refs/remotes/origin/master"], "configured": "trunk", "expected": "refs/remotes/origin/master"}
+{"id": "local-configured-name", "remotes": [], "refs": ["refs/heads/topic", "refs/heads/trunk"], "configured": "trunk", "expected": "refs/heads/trunk"}
+{"id": "no-default-branch", "remotes": ["origin"], "refs": ["refs/heads/topic", "refs/remotes/origin/topic"], "configured": "", "expected": ""}
+{"id": "unicode-line-break-in-name", "remotes": [], "refs": ["refs/heads/team\u2028main"], "configured": "team\u2028main", "expected": "refs/heads/team\u2028main"}

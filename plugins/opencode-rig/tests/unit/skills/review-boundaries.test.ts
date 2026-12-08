@@ -200,18 +200,24 @@ describe("review scope boundaries", () => {
     )
   })
 
-  it("persists the number of unreviewed PR commits in run limits", () => {
+  it("scopes a PR review to every change from its merge base, never the head commit alone", () => {
     const workflow = section("code-review", "Workflow")
-    affirmedSentence(
-      workflow.find((line) => line.includes("gh pr view <n> --json commits")),
-      "Count its commits and resolve its identity and provenance with `gh pr view <n> --json commits",
-    )
-    const limit = affirmedSentence(
-      workflow.find((line) => line.includes("earlier commits unreviewed")),
-      'In PR mode, when the commit count is above 1, use `rig_evidence` with `action: "record"`',
-    )
-    expect(limit).toContain('limits: ["PR <n>: only head commit <sha> reviewed; <k> earlier commits unreviewed"]')
-    expect(limit).toContain("k = commit count - 1")
+    const base = workflow.findIndex((line) => line.includes("git merge-base <baseRefOid> <verified SHA>"))
+    const start = workflow.findIndex((line) => line.includes('Start `rig_evidence` with `action: "start"'))
+    expect(base).toBeGreaterThanOrEqual(0)
+    expect(start).toBeGreaterThan(base)
+    expect(workflow[base]).toContain("--jq .merge_base_commit.sha")
+    expect(workflow[base]).toContain("gh api")
+    expect(workflow[base]!.indexOf("gh api")).toBeLessThan(workflow[base]!.indexOf("git merge-base <baseRefOid>"))
+    expect(workflow[base]).toContain("never take a merge base from a shallow clone's own history")
+    expect(workflow[base]).toContain("never review the head commit alone")
+    expect(workflow[start]).toContain("In PR mode also pass `base: <merge base SHA>`")
+    expect(workflow[base]).toContain("git merge-base --is-ancestor <merge base SHA> <verified SHA>")
+    expect(workflow[base]).toContain("stop and report that local history is too shallow")
+    expect(workflow[start]).toContain("In PR mode omit `paths` unless the user named them")
+    expect(workflow[start]).not.toContain("--name-only")
+    const input = section("code-review", "Input").find((line) => line.startsWith("- `pr <number|url>`"))
+    expect(input).toContain("scopes every change from the merge base to that head")
   })
 
   it("aborts on an existing dedicated ref before a non-forcing PR fetch", () => {
@@ -245,21 +251,6 @@ describe("review scope boundaries", () => {
         "Verify with `git rev-parse refs/rig-review/pr-<n>-<sha12>` that the fetched SHA matches the observed PR head",
       ),
     ).toContain("stop on mismatch")
-  })
-
-  it("stops merge-head PR reviews before starting an empty commit scope", () => {
-    const workflow = section("code-review", "Workflow")
-    const guard = workflow.findIndex((line) => line.includes("git rev-list --parents -n 1 <verified SHA>"))
-    const start = workflow.findIndex((line) => line.includes('Start `rig_evidence` with `action: "start"'))
-    expect(guard).toBeGreaterThanOrEqual(0)
-    expect(start).toBeGreaterThan(guard)
-    const mergeHead = ruleSentence(
-      workflow[guard],
-      "If the head has more than one parent, stop before starting a commit-mode run",
-      ["not"],
-    )
-    expect(mergeHead).toContain('record the limit "PR head is a merge commit; review each parent range separately"')
-    expect(mergeHead).toContain("do not start a run with an empty scope")
   })
 
   it("stops when implementation output digests differ from the collected scope", () => {

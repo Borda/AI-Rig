@@ -509,7 +509,7 @@ Reviews assess material improvement claims against revision-bound tests or measu
 
 ![/develop:review execution architecture: fans, joins and gates (animated)](assets/images/review-arch.svg)
 
-**Purpose**: Review local Python files or the current git diff across architecture, tests, performance, docs, static analysis, security, and API design. No GitHub PR is required.
+**Purpose**: Review local Python files or your branch's changes across architecture, tests, performance, docs, static analysis, security, and API design. No GitHub PR is required.
 
 - The classifier selects relevant dimensions, which fold into spawn units (performance+architecture share one agent, docs+lint share another; each merged unit still writes one findings file per dimension); the default fan-out is capped at three units, and `--full` runs every selected unit.
 - Test gaps default to `[low]`; `[medium]` requires a changed public entry point (or a reviewed one for file/directory targets) with zero tests exercising it, and never exceeds `[medium]`.
@@ -538,26 +538,42 @@ Reviews assess material improvement claims against revision-bound tests or measu
 **Invocation**:
 
 ```text
-/develop:review                          # review current git diff (staged + unstaged vs HEAD)
+/develop:review                          # review every branch commit since the default branch, plus uncommitted changes
 /develop:review src/mypackage/module.py  # review a specific file
 /develop:review src/mypackage/           # review all Python files in a directory
 ```
 
 **Flags**:
 
-| Flag               | Description                                                                                                                                                                                                     |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--no-challenge`   | Skip challenger adversarial gate                                                                                                                                                                                |
-| `--challenge`      | Accepted for compatibility; no effect, since the challenger runs at every diff size unless `--no-challenge` is passed                                                                                           |
-| `--codemap`        | Require Codemap and an index; stop when unavailable                                                                                                                                                             |
-| `--no-codemap`     | Disable codemap even if available                                                                                                                                                                               |
-| `--worktree`       | Run the review in an isolated git worktree (base: HEAD) so no agent can mutate main sources. Report is written to the **main tree**; reviews the last commit (`HEAD~1..HEAD`; uncommitted changes not visible). |
-| `--full`           | Run every spawn unit selected by classification instead of the default top-three-unit cap                                                                                                                       |
-| `--keep "<items>"` | Append items to compaction contract preserve field — keeps key context if auto-compaction fires mid-skill                                                                                                       |
+| Flag               | Description                                                                                                                                                                                                                                                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--no-challenge`   | Skip challenger adversarial gate                                                                                                                                                                                                                                                                                                |
+| `--challenge`      | Accepted for compatibility; no effect, since the challenger runs at every diff size unless `--no-challenge` is passed                                                                                                                                                                                                           |
+| `--codemap`        | Require Codemap and an index; stop when unavailable                                                                                                                                                                                                                                                                             |
+| `--no-codemap`     | Disable codemap even if available                                                                                                                                                                                                                                                                                               |
+| `--worktree`       | Run the review in an isolated git worktree (base: HEAD) so no agent can mutate main sources. Report is written to the **main tree**; reviews the committed part of the branch only: uncommitted changes are not visible, and with nothing ahead of the default branch, or no default branch, it takes the last commit (warned). |
+| `--full`           | Run every spawn unit selected by classification instead of the default top-three-unit cap                                                                                                                                                                                                                                       |
+| `--keep "<items>"` | Append items to compaction contract preserve field — keeps key context if auto-compaction fires mid-skill                                                                                                                                                                                                                       |
+
+**Stops and warnings from target resolution**:
+
+| Output                                                                 | When                                                         | Effect                                                  |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------- |
+| `! Cannot review the branch: <reason>`                                 | no path given and git cannot compare with the default branch | stops                                                   |
+| `! Cannot list the branch diff`                                        | `git diff` failed or timed out and no path was given         | stops                                                   |
+| `! Review target not found: <path>`                                    | the path does not exist                                      | stops                                                   |
+| `! Diff contains non-Python files only.`                               | nothing Python in scope                                      | stops                                                   |
+| `! Cannot stage review scope: <error>`                                 | the scope file cannot be written                             | stops                                                   |
+| `⚠ no default branch found`                                            | nothing names a default branch                               | reviews uncommitted changes (`--worktree`: last commit) |
+| `⚠ nothing ahead of <branch>`                                          | `--worktree` and no commits ahead                            | reviews the last commit                                 |
+| `⚠ upstream has no readable default (git remote set-head upstream -a)` | an `upstream` remote exists but another ref was compared     | continues, names that ref                               |
+| `⚠ dependency changes detected`                                        | dependency files changed                                     | continues; not reviewed                                 |
+| `⚠ container config changes detected`                                  | container files changed                                      | continues; not reviewed                                 |
+| `⚠ diff contains only test files (tests/)`                             | only tests changed                                           | continues                                               |
 
 **Workflow**:
 
-1. **Identify scope**: collects Python files from path or `git diff HEAD`. Classifies diff FIX / REFACTOR / FEATURE / CHORE / MIXED.
+1. **Identify scope**: collects Python files from the path, or from every branch commit since the default branch (`upstream` before `origin`, each remote's `HEAD` then `init.defaultBranch`/`main`/`master`; unpushed commits on a local default branch count) plus uncommitted changes, and names the branch compared with. Nothing ahead or no default branch (warned): the working-tree diff. Stops when git cannot compare with the default branch. Classifies diff FIX / REFACTOR / FEATURE / CHORE / MIXED.
    - Run-record commands use the normal Bash permission flow.
    - Review depth follows the code path, not the diff size: with Codemap, every changed function's transitive callers set an `Impact:` tier.
    - `FULL` means the change reaches a public function outside tests and leaf modules (visualization, plotting, examples, docs). `LIGHT` means it stays off that path. A stale or mismatched index, a failed query or malformed change or caller data yields `FULL` with the cause shown under `Impact:`. `conftest.py`, `docs/conf.py`, setup/release/build entrypoints and `scripts/` always receive `FULL`.
@@ -707,7 +723,7 @@ Skills chain naturally. Typical session:
 ### Review before a PR
 
 ```text
-/develop:review    # reviews the full current diff (staged + unstaged vs HEAD)
+/develop:review    # reviews all branch commits plus uncommitted changes
 ```
 
 ### Fork workflow (upstream issue)
@@ -982,7 +998,7 @@ The [`bin/`](bin/) directory holds 40 deterministic helpers; this table lists on
 | `dev_env_provision.py`          | Provision eligible official-index wheels outside the project when a targeted test misses a declared package. The plan validates requirements and checks project routing and the selected interpreter's installer settings. `dev_run_tests.py`, `dev_test_targets.py --run` and `run_pytest_short.py` accept `--env <receipt>` for a retry with the original pytest flags and targets. |
 | `dev_run_repro.py`              | Reproduce a bug with the allow-listed pytest runner; only pytest exit 1 is reproduced, other non-zero is `! GATE ERROR`.                                                                                                                                                                                                                                                              |
 | `plan_hash.py`                  | Record a `--plan` file's hash and flag edits made during the build.                                                                                                                                                                                                                                                                                                                   |
-| `resolve_review_target.py`      | Resolve a review target and its changed Python files; `--committed` diffs `HEAD~1..HEAD`.                                                                                                                                                                                                                                                                                             |
+| `resolve_review_target.py`      | Resolve a review target and its changed Python files; `--committed` diffs the branch since the default branch.                                                                                                                                                                                                                                                                        |
 | `adversarial_loop.py`           | Record and validate review → fix loop rounds, print the progress table, and stop a repeated finding at its third occurrence.                                                                                                                                                                                                                                                          |
 | `agent_watch.py`                | Report each spawned agent's deliverable and deadline in one call.                                                                                                                                                                                                                                                                                                                     |
 | `extract_json_field.py`         | Recover a JSON object from text and print a selected field.                                                                                                                                                                                                                                                                                                                           |

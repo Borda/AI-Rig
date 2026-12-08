@@ -96,6 +96,86 @@ def test_review_resume_rebuilds_dispatch_state_from_record_alone(tmp_path: Path,
 
 
 @_NEEDS_SHELL
+def test_committed_range_base_reaches_record_and_blind_solve(tmp_path: Path) -> None:
+    """The base the resolver admitted labels the report and is the blind-solve pre-change ref."""
+    base = "b" * 40
+    (tmp_path / "plan.md").write_text("plan\n", encoding="utf-8")
+    (tmp_path / "dev-review-worktree-review-record").write_bytes(b"true\n")
+    (tmp_path / "dev-review-clean-args-review-record").write_bytes(b"\n")
+    (tmp_path / "dev-review-classification-review-record").write_bytes(b"FEATURE\n")
+    (tmp_path / "dev-review-admitted-scope-review-record").write_text(
+        json.dumps({"paths": ["a.py"], "target_modules": ["a"], "range_base": base}), encoding="utf-8"
+    )
+    for marker in ("REVIEWED_COMMIT_SHA=$(git", "# Review record intake"):
+        result = _run(marker, tmp_path)
+        assert result.returncode == 0, result.stderr
+    run_dir = next(tmp_path.glob(".developments/review/*/run-record.json")).parent
+    scope = json.loads((run_dir / "run-record.json").read_bytes())["scope"]
+    assert scope["range_base"] == base
+    assert scope["reviewed_commit_kind"] == f"committed worktree source; reviewed range {base}..{_SHA}"
+    stored = subprocess.run(
+        [
+            sys.executable,
+            str(_PLUGIN / "bin" / "run_record.py"),
+            *("set", "--run-dir", str(run_dir)),
+            *("--decision", "matched-plan", "--step", "plan", "--value-stdin"),
+        ],
+        input=json.dumps({"path": "plan.md"}).encode(),
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    assert stored.returncode == 0, stored.stderr
+    solved = _run("# pre-change ref:", tmp_path, RUN_DIR=run_dir.as_posix())
+    assert solved.returncode == 0, solved.stderr
+    assert f"pre-ref={base}".encode() in solved.stdout
+
+
+@_NEEDS_SHELL
+def test_working_tree_branch_base_reaches_codex_scope_and_blind_solve(tmp_path: Path) -> None:
+    """Without a worktree, a branch with commits hands the same range start to every consumer."""
+    base = "b" * 40
+    (tmp_path / "plan.md").write_text("plan\n", encoding="utf-8")
+    (tmp_path / "dev-review-clean-args-review-record").write_bytes(b"\n")
+    (tmp_path / "dev-review-classification-review-record").write_bytes(b"FEATURE\n")
+    (tmp_path / "dev-review-admitted-scope-review-record").write_text(
+        json.dumps({"paths": ["a.py"], "target_modules": ["a"], "range_base": base}), encoding="utf-8"
+    )
+    for marker in ("REVIEWED_COMMIT_SHA=$(git", "# Review record intake"):
+        result = _run(marker, tmp_path)
+        assert result.returncode == 0, result.stderr
+    run_dir = next(tmp_path.glob(".developments/review/*/run-record.json")).parent
+    scope = json.loads((run_dir / "run-record.json").read_bytes())["scope"]
+    assert scope["reviewed_commit_kind"].endswith(f"reviewed range {base}..working tree")
+    codex = _run("# Review Codex scope", tmp_path, RUN_DIR=run_dir.as_posix())
+    assert codex.returncode == 0, codex.stderr
+    line = next(line for line in codex.stdout.splitlines() if line.startswith(b"CODEX_SCOPE="))
+    assert json.loads(line.split(b"=", 1)[1])["base"] == base
+    stored = subprocess.run(
+        [
+            sys.executable,
+            str(_PLUGIN / "bin" / "run_record.py"),
+            *("set", "--run-dir", str(run_dir)),
+            *("--decision", "matched-plan", "--step", "plan", "--value-stdin"),
+        ],
+        input=json.dumps({"path": "plan.md"}).encode(),
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    assert stored.returncode == 0, stored.stderr
+    solved = _run("# pre-change ref:", tmp_path, RUN_DIR=run_dir.as_posix())
+    assert solved.returncode == 0, solved.stderr
+    assert f"pre-ref={base}".encode() in solved.stdout
+
+
+def test_impact_tier_measures_reviewed_range() -> None:
+    """The depth decision reads the same range as the review, not only uncommitted edits."""
+    lines = _SKILL.read_text(encoding="utf-8").splitlines()
+    assert any('diff-impact --base "$RANGE_BASE"' in line for line in lines)
+
+
+@_NEEDS_SHELL
 def test_review_resume_refuses_missing_record(tmp_path: Path, run_dir: Path) -> None:
     """A leftover directory and locator do not constitute a recoverable run."""
     record = run_dir / "run-record.json"
@@ -426,11 +506,21 @@ def test_review_scope_survives_same_head_resume(tmp_path: Path, run_dir: Path, s
 
 @_NEEDS_SHELL
 @_SHELLS
-def test_codex_partition_uses_frozen_committed_range(tmp_path: Path, run_dir: Path, shell: str) -> None:
+@pytest.mark.parametrize(
+    ("range_base", "start"),
+    [
+        pytest.param("b" * 40, "b" * 40, id="branch-base"),
+        pytest.param(None, f"{_SHA}~1", id="record-without-base"),
+    ],
+)
+def test_codex_partition_uses_frozen_committed_range(
+    tmp_path: Path, run_dir: Path, shell: str, range_base: str | None, start: str
+) -> None:
     """Refuse a moved HEAD and expose only the admitted paths and pinned range at the saved HEAD."""
     record_path = run_dir / "run-record.json"
     record = json.loads(record_path.read_bytes())
     record["scope"]["target_kind"] = "committed-diff"
+    record["scope"]["range_base"] = range_base
     record_path.write_text(json.dumps(record), encoding="utf-8")
     refused = _run("# Review Codex scope", tmp_path, shell=shell, RUN_DIR=run_dir.as_posix(), TEST_HEAD="b" * 40)
     assert refused.returncode != 0
@@ -439,7 +529,7 @@ def test_codex_partition_uses_frozen_committed_range(tmp_path: Path, run_dir: Pa
     assert allowed.returncode == 0, allowed.stderr
     scope_line = next(line for line in allowed.stdout.splitlines() if line.startswith(b"CODEX_SCOPE="))
     scope = json.loads(scope_line.split(b"=", 1)[1])
-    assert (scope["range"], scope["paths"]) == (f"{_SHA}~1..{_SHA}", ["example module.py"])
+    assert (scope["range"], scope["paths"]) == (f"{start}..{_SHA}", ["example module.py"])
 
 
 @_NEEDS_SHELL

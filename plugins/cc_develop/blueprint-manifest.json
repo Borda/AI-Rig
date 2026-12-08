@@ -275,7 +275,7 @@
     },
     "118c2bb1d36826a84474706433ab4cfda24c5ab418b010e93c4ab6340c2ac9ca": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:1177",
+      "src": "skills/review/SKILL.md:1183",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nif [ -z \"${RUN_DIR:-}\" ]; then IFS= read -r RUN_DIR 2>/dev/null < \"${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}\" || RUN_DIR=\"\"; fi\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" check --run-dir \"$RUN_DIR\" --skill review || exit $?\nDECISIONS=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$RUN_DIR\" --section decisions) || exit $?\nCODEX_OUT=$(jq -ber '.\"codex-outcome\".value | objects | (.output // \"\")' <<< \"$DECISIONS\") || { echo '! BLOCKED \u2014 run-record-codex-outcome-missing' >&2; exit 1; }\nif [ -n \"$CODEX_OUT\" ] && [ -f \"$CODEX_OUT\" ]; then echo \"CODEX_OUT=$CODEX_OUT\"; else echo \"\u2192 no Codex output \u2014 Step 6 skipped\"; fi"
     },
     "119b4f0a4b0b73b14331bbaf15e8f2ec5c8e72e7972fba6650a689dec6e4ab1c": {
@@ -531,7 +531,7 @@
     },
     "1e21c35b23a1e048524b0868d6b9b4346b48d8445803b00dd161ceeeca3b011b": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:746"
+      "src": "skills/review/SKILL.md:750"
     },
     "1e69029b5efbb7b7ba91a0ab96e2cc7620ba6665dcf92620f35486b0b6a8dd6f": {
       "kind": "command",
@@ -604,7 +604,7 @@
     },
     "24a02c1a74a00c93b6e90578eb03a7d449d93c459460d441ff67c62c687c4de2": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:1037"
+      "src": "skills/review/SKILL.md:1043"
     },
     "251660b70c96ada9122dc1dcaff90bcb89cac75b0db45f6f69f6f02c4be21a1c": {
       "kind": "command",
@@ -709,7 +709,7 @@
     },
     "2cf4b11f4a2409f7b9e19ed334ae7e4d28736fe83873028f676727ab3b622e84": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:1037"
+      "src": "skills/review/SKILL.md:1043"
     },
     "2db227d6eb78cb15fa29206e4be65ee6f6faeb84b68336d4d2cb2c0154f825a1": {
       "kind": "command",
@@ -757,9 +757,14 @@
       "kind": "command",
       "src": "skills/refactor/SKILL.md:422"
     },
+    "309923121f3225a74070a5dc831ed5013b34c9411384d7202bf50084511cc6e5": {
+      "kind": "block",
+      "src": "skills/review/SKILL.md:469",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nset -o pipefail\nif [ -z \"${RUN_DIR:-}\" ]; then IFS= read -r RUN_DIR 2>/dev/null < \"${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}\" || RUN_DIR=\"\"; fi\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" check --run-dir \"$RUN_DIR\" --skill review || exit $?\nSCOPE=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$RUN_DIR\" --section scope) || exit $?\nCODEMAP_CURRENCY=$(jq -ber '.codemap_currency' <<< \"$SCOPE\") || exit $?\nif [ \"$CODEMAP_CURRENCY\" = \"stale\" ]; then export SCAN_NO_AUTOBUILD=1; fi\ncodemap_available=false\nCODEMAP_ENABLED=$(jq -ber '.codemap_enabled | tostring' <<< \"$SCOPE\") || exit $?\nREVIEW_ARGS=$(jq -ber '.target' <<< \"$SCOPE\") || exit $?\nWORKTREE_ENABLED=$(jq -ber '.worktree | tostring' <<< \"$SCOPE\") || exit $?\nIMPACT_LINE=$(jq -ber '.impact' <<< \"$SCOPE\") || exit $?\nRANGE_BASE=$(jq -br '.range_base // \"HEAD\"' <<< \"$SCOPE\") || exit $?\nRANGE_BASE=${RANGE_BASE%$'\\r'}\nTARGET_MODULES=$(jq -ber '.target_modules | join(\" \")' <<< \"$SCOPE\") || exit $?\nif [ -n \"$REVIEW_ARGS\" ] || [ \"$WORKTREE_ENABLED\" = \"true\" ]; then\n    IMPACT_LINE=\"FULL \u00b7 impact unknown: review target is not the working-tree diff\"\nfi\nif [ -z \"$TARGET_MODULES\" ]; then CODEMAP_ENABLED=false; echo \"\u26a0 target modules unavailable \u2014 use file reads and FULL impact\"; fi\nCODEMAP_CONTEXT_STAGE=\"\"\nif [ \"$CODEMAP_ENABLED\" = \"true\" ]; then\n    codemap_available=true\n    CODEMAP_CONTEXT_STAGE=\"$RUN_DIR/codemap-context.stage.md\"\n    BATCH_REQ=\"$RUN_DIR/dev-review-codemap-batch.json-${CSID}\"\n\n    python -I \"$PLUGIN_ROOT/bin/build_codemap_batch.py\" \"$BATCH_REQ\" --modules \"$TARGET_MODULES\" || exit 1\n    {\n        echo \"## Structural Context (codemap-py)\"\n        echo\n        echo \"### Batched query results (one shared coverage block)\"\n        codemap-py query --timeout 20 batch \"$BATCH_REQ\" 2>/dev/null\n        if [ -z \"$REVIEW_ARGS\" ] && [ \"$WORKTREE_ENABLED\" != \"true\" ]; then\n            echo\n            echo \"### Change-set blast radius (diff-impact)\"\n\n            _DIFF_IMPACT_JSON=$(codemap-py query --timeout 15 diff-impact --base \"$RANGE_BASE\" 2>/dev/null)\n            printf '%s\\n' \"$_DIFF_IMPACT_JSON\"\n            IMPACT_LINE=$(printf '%s\\n' \"$_DIFF_IMPACT_JSON\" | python -I \"$PLUGIN_ROOT/bin/review_impact_tier.py\" 2>/dev/null) || IMPACT_LINE=\"FULL \u00b7 impact unknown: codemap unavailable\"\n        fi\n    } > \"$CODEMAP_CONTEXT_STAGE\"\nfi\njq -bcn --arg available \"$codemap_available\" --arg stage \"$CODEMAP_CONTEXT_STAGE\" --arg impact \"$IMPACT_LINE\" '{codemap_available: ($available == \"true\"), codemap_stage: $stage, impact: $impact}' |\n    python -I \"$PLUGIN_ROOT/bin/run_record.py\" set --run-dir \"$RUN_DIR\" --section scope --value-stdin || exit $?"
+    },
     "30dcddf3b3b4ca0e996c5cf030b22094b7cf916c63acb85262df8ffe9c3375bf": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:746"
+      "src": "skills/review/SKILL.md:750"
     },
     "30fb019efe5ef81540f57b89fdc1953f6bb25e2922a3a45a1eac22e44e884860": {
       "kind": "command",
@@ -767,7 +772,7 @@
     },
     "314948bc2f8c799422542293e81ab339a6e697758dd5024cae33c4beadf65131": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:781",
+      "src": "skills/review/SKILL.md:787",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${REVIEW_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-$PPID}}\"\nIFS= read -r RUN_DIR 2>/dev/null < \"${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}\" || RUN_DIR=\"\"\nRUN_DIR=${RUN_DIR%$'\\r'}\ncase \"${REVIEW_RECORD_PATH:-}\" in\n    /*/run-record.json|[A-Za-z]:/*/run-record.json) ;;\n    *) echo '! BLOCKED \u2014 run-record-locator-mismatch: absolute record path required' >&2; exit 1 ;;\nesac\n[ -n \"$RUN_DIR\" ] && [ \"$RUN_DIR/run-record.json\" = \"$REVIEW_RECORD_PATH\" ] || { echo '! BLOCKED \u2014 run-record-locator-mismatch' >&2; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" check --run-dir \"$RUN_DIR\" --skill review || exit $?\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$RUN_DIR\" --section scope || exit $?\nprintf 'RUN_DIR=%s\\n' \"$RUN_DIR\""
     },
     "31552aa82ae38649d45987c0cc72745657077fb2828ce3b22d41839170f95414": {
@@ -776,7 +781,7 @@
     },
     "31ba87b336b74f117a04fe40cabc3de08f74a56af5a5ef20bad2df09de3e8422": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:1219",
+      "src": "skills/review/SKILL.md:1225",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nif [ -z \"${RUN_DIR:-}\" ]; then IFS= read -r RUN_DIR 2>/dev/null < \"${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}\" || RUN_DIR=\"\"; fi\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" check --run-dir \"$RUN_DIR\" --skill review || exit $?\nPUBLICATION=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$RUN_DIR\" --section publication) || exit $?\nREPORT=$(jq -ber 'select(.state == \"published\") | .report | strings' <<< \"$PUBLICATION\") || { echo '! BLOCKED \u2014 run-record-report-not-published' >&2; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" \"develop:review\" \"follow-up gate\" \"$RUN_DIR\" \"run-record=$RUN_DIR/run-record.json, final-report=$REPORT\" \"Check the review record; re-read report header and ask only if follow-up is still pending\" || exit $?"
     },
     "31e1e64a210136b3b6181b143f6125f0ce4ed82c7b71e7949f2573a69ed44ca7": {
@@ -922,7 +927,7 @@
     },
     "3aad925f327994f13a26a36c8c44776c6f91f7540f7351572e686db245c5b657": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:746"
+      "src": "skills/review/SKILL.md:750"
     },
     "3abf001fbc0728a2d645684ab2069edf25c016465901a44fef1e1861b97b4994": {
       "kind": "block",
@@ -1310,6 +1315,11 @@
       "kind": "command",
       "src": "skills/plan/SKILL.md:102"
     },
+    "5317605e95eb7fc12b0751b087d3bb4d0cd6319c6f803cc2a0070b9c6a14c28e": {
+      "kind": "block",
+      "src": "skills/review/SKILL.md:680",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nif [ -z \"${RUN_DIR:-}\" ]; then IFS= read -r RUN_DIR 2>/dev/null < \"${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}\" || RUN_DIR=\"\"; fi\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" check --run-dir \"$RUN_DIR\" --skill review || exit $?\nRECORD=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$RUN_DIR\") || exit $?\nWORKTREE_ENABLED=$(jq -ber '.scope.worktree | tostring' <<< \"$RECORD\") || exit $?\n\nFROZEN_HEAD=$(jq -ber '.frozen_head' <<< \"$RECORD\") || exit $?\nif [ \"$WORKTREE_ENABLED\" = \"true\" ]; then _NO_RANGE=\"${FROZEN_HEAD}~1\"; else _NO_RANGE=\"$FROZEN_HEAD\"; fi\nPRE_REF=$(jq -br --arg fallback \"$_NO_RANGE\" '.scope.range_base // $fallback' <<< \"$RECORD\") || exit $?\nPRE_REF=${PRE_REF%$'\\r'}\nPLAN=$(jq -ber '.decisions[\"matched-plan\"].value.path | strings' <<< \"$RECORD\") || { echo '! BLOCKED \u2014 run-record-matched-plan-missing' >&2; exit 1; }\nif [ -n \"$PLAN\" ]; then\n  CHANGED=$(jq -bce '.scope.paths | arrays | select(length > 0)' <<< \"$RECORD\") || exit $?\n  { echo \"## Plan: $PLAN\"; sed -n '1,120p' \"$PLAN\"; echo; echo \"## Changed files (names only)\"; printf '%s\\n' \"$CHANGED\"; echo; echo \"PRE_REF=$PRE_REF\"; } > \"$RUN_DIR/blind-solve-input.md\"\n  echo \"blind-solve input: $RUN_DIR/blind-solve-input.md plan=$PLAN pre-ref=$PRE_REF\"\nelse\n  echo \"blind-solve: skipped \u2014 no unambiguous .plans/active/*.md Affected files match\"\nfi"
+    },
     "53432140975cadba705d3a36237f6304d1025e4ce69fe6648ba37651417c25a5": {
       "kind": "command",
       "src": "skills/plan/SKILL.md:206"
@@ -1415,7 +1425,7 @@
     },
     "58cfcff60008fdb591470e5d016ba6e9e318178870ab3ec3061b072c4cac0e8f": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:781"
+      "src": "skills/review/SKILL.md:787"
     },
     "595059f3f51f07b8e7efd212a1bc0f9c7d861f81b4f5a5df31b790d7e4980879": {
       "kind": "command",
@@ -1476,7 +1486,7 @@
     },
     "5c42a42a4e2fd4a74dcd00723682fa0608b6d3b4658f1301a19211c45563794e": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:781"
+      "src": "skills/review/SKILL.md:787"
     },
     "5c7d98cf454a6061e92ace5e680c7291e46f8da97cb68f1ed3a661b58c038ee0": {
       "kind": "command",
@@ -1699,7 +1709,7 @@
     },
     "694f1f525884f008a156abab47c96e7443d11a7097c583d7195a5e71e81c9f81": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:1162",
+      "src": "skills/review/SKILL.md:1168",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nif [ -z \"${RUN_DIR:-}\" ]; then IFS= read -r RUN_DIR 2>/dev/null < \"${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}\" || RUN_DIR=\"\"; fi\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" check --run-dir \"$RUN_DIR\" --skill review || exit $?\nPUBLICATION=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$RUN_DIR\" --section publication) || exit $?\nREPORT=$(jq -ber 'select(.state == \"published\") | .report | strings' <<< \"$PUBLICATION\") || { echo '! BLOCKED \u2014 run-record-report-not-published' >&2; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" \"develop:review\" \"follow-up (after consolidation)\" \"$RUN_DIR\" \"run-record=$RUN_DIR/run-record.json, final-report=$REPORT\" \"Check the review record; Step 6 only with Codex output; finish any pending worktree exit before follow-up or delivery\" || exit $?"
     },
     "6965752601de9850f42122c77786b4ed36530acaf74b0252b20d0781059db9d2": {
@@ -1955,7 +1965,7 @@
     },
     "7ccf68ac14e59e6cb47cd87c06fbd2a1a249b6f115ca8fef73f965df688de045": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:781"
+      "src": "skills/review/SKILL.md:787"
     },
     "7d2ba6e237221ae6e28b1df8443e5765b835204734c60b6d05346ab44348381f": {
       "kind": "command",
@@ -2116,7 +2126,7 @@
     },
     "868c8bbb32d971dae3663dd38a0ad55ddfd954ac5e7328d6b833fdab0fb78e9c": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:871"
+      "src": "skills/review/SKILL.md:877"
     },
     "87393678a9929ad6f6787653950abdb76d8ab6e7ffcae4d8d77d365e6a01e162": {
       "kind": "command",
@@ -2132,7 +2142,7 @@
     },
     "87f14241fb7975a762d8d8fd7fb1c8ebf6458f9b003ee4d3490b85b95d59af5d": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:781"
+      "src": "skills/review/SKILL.md:787"
     },
     "8891da9c6553cfed5927e5d210f8340b06f62bb4de8cb05e4856d522af6980a1": {
       "kind": "command",
@@ -2193,7 +2203,7 @@
     },
     "8e050d2ab467030a08baa1db6b7be20300c5749f899a7a217df27d4027b77856": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:746",
+      "src": "skills/review/SKILL.md:750",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/dev_load_shared.py\" file-handoff-protocol.md\n\n_DIMENSION_BRIEFS=\"$PLUGIN_ROOT/skills/review/templates\"\nfor _B in brief-sw-engineer.md brief-qa-specialist.md brief-perf-optimizer.md brief-doc-scribe.md brief-linting-expert.md brief-security-augmentation.md brief-solution-architect.md brief-challenger.md; do\n    [ -f \"$_DIMENSION_BRIEFS/$_B\" ] || { echo \"! BLOCKED \u2014 dimension brief $_B missing; restore/reinstall this develop version before spawning review agents\"; exit 1; }\ndone\necho \"Dimension briefs: $_DIMENSION_BRIEFS\"\nREVIEW_CHECKLIST=\"$_DIMENSION_BRIEFS/review-checklist.md\"\nif [ -f \"$REVIEW_CHECKLIST\" ]; then\n    echo \"Checklist: $REVIEW_CHECKLIST\"\nelse\n    echo \"\u26a0 review checklist unavailable \u2014 review will proceed without severity anchors; restore/reinstall this develop version for full coverage\"\n    REVIEW_CHECKLIST=\"\"\nfi"
     },
     "8e0675301567a05b42facb6d32b7b2574948c11177e69c4e3eeb04d64b5d6000": {
@@ -2571,12 +2581,12 @@
     },
     "a2bc08e2d70d3834a7f84125aa511dd4476a33fcaf9d8298786cbfb28fb3fe8e": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:1037",
+      "src": "skills/review/SKILL.md:1043",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\n_CONSOLIDATOR_INSTRUCTIONS=\"$PLUGIN_ROOT/skills/review/templates/consolidator-prompt.md\"\n_REVIEW_TEMPLATE=\"$PLUGIN_ROOT/skills/review/templates/review-report.md\"\n[ -f \"$_CONSOLIDATOR_INSTRUCTIONS\" ] && [ -f \"$_REVIEW_TEMPLATE\" ] || { echo \"! BLOCKED \u2014 consolidator instruction/report template missing; restore/reinstall this develop version before consolidation\"; exit 1; }\nprintf 'Consolidator instructions: %s\\nReport template: %s\\n' \"$_CONSOLIDATOR_INSTRUCTIONS\" \"$_REVIEW_TEMPLATE\""
     },
     "a2d596345411e6f32607b64c1703ca6d127f982f5459a38e2f8d4af13275e39c": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:1191",
+      "src": "skills/review/SKILL.md:1197",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/dev_load_shared.py\" codex-delegation.md"
     },
     "a2d760091098a2ccec4b696fffb83466ec13f27108b0b06e64955648732da650": {
@@ -2627,11 +2637,6 @@
     "a6504cb36c8a6a05a1e5bbe9b80913f26fb8a6e5a7a48b6a68998d9ca95daa96": {
       "kind": "command",
       "src": "skills/review/SKILL.md:337"
-    },
-    "a6caca2230c2da7757ffe3a6b04036a0660e6bc34904e9cd17276cdcfccae906": {
-      "kind": "block",
-      "src": "skills/review/SKILL.md:469",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nset -o pipefail\nif [ -z \"${RUN_DIR:-}\" ]; then IFS= read -r RUN_DIR 2>/dev/null < \"${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}\" || RUN_DIR=\"\"; fi\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" check --run-dir \"$RUN_DIR\" --skill review || exit $?\nSCOPE=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$RUN_DIR\" --section scope) || exit $?\nCODEMAP_CURRENCY=$(jq -ber '.codemap_currency' <<< \"$SCOPE\") || exit $?\nif [ \"$CODEMAP_CURRENCY\" = \"stale\" ]; then export SCAN_NO_AUTOBUILD=1; fi\ncodemap_available=false\nCODEMAP_ENABLED=$(jq -ber '.codemap_enabled | tostring' <<< \"$SCOPE\") || exit $?\nREVIEW_ARGS=$(jq -ber '.target' <<< \"$SCOPE\") || exit $?\nWORKTREE_ENABLED=$(jq -ber '.worktree | tostring' <<< \"$SCOPE\") || exit $?\nIMPACT_LINE=$(jq -ber '.impact' <<< \"$SCOPE\") || exit $?\nTARGET_MODULES=$(jq -ber '.target_modules | join(\" \")' <<< \"$SCOPE\") || exit $?\nif [ -n \"$REVIEW_ARGS\" ] || [ \"$WORKTREE_ENABLED\" = \"true\" ]; then\n    IMPACT_LINE=\"FULL \u00b7 impact unknown: review target is not the working-tree diff\"\nfi\nif [ -z \"$TARGET_MODULES\" ]; then CODEMAP_ENABLED=false; echo \"\u26a0 target modules unavailable \u2014 use file reads and FULL impact\"; fi\nCODEMAP_CONTEXT_STAGE=\"\"\nif [ \"$CODEMAP_ENABLED\" = \"true\" ]; then\n    codemap_available=true\n    CODEMAP_CONTEXT_STAGE=\"$RUN_DIR/codemap-context.stage.md\"\n    BATCH_REQ=\"$RUN_DIR/dev-review-codemap-batch.json-${CSID}\"\n\n    python -I \"$PLUGIN_ROOT/bin/build_codemap_batch.py\" \"$BATCH_REQ\" --modules \"$TARGET_MODULES\" || exit 1\n    {\n        echo \"## Structural Context (codemap-py)\"\n        echo\n        echo \"### Batched query results (one shared coverage block)\"\n        codemap-py query --timeout 20 batch \"$BATCH_REQ\" 2>/dev/null\n        if [ -z \"$REVIEW_ARGS\" ] && [ \"$WORKTREE_ENABLED\" != \"true\" ]; then\n            echo\n            echo \"### Change-set blast radius (diff-impact)\"\n\n            _DIFF_IMPACT_JSON=$(codemap-py query --timeout 15 diff-impact 2>/dev/null)\n            printf '%s\\n' \"$_DIFF_IMPACT_JSON\"\n            IMPACT_LINE=$(printf '%s\\n' \"$_DIFF_IMPACT_JSON\" | python -I \"$PLUGIN_ROOT/bin/review_impact_tier.py\" 2>/dev/null) || IMPACT_LINE=\"FULL \u00b7 impact unknown: codemap unavailable\"\n        fi\n    } > \"$CODEMAP_CONTEXT_STAGE\"\nfi\njq -bcn --arg available \"$codemap_available\" --arg stage \"$CODEMAP_CONTEXT_STAGE\" --arg impact \"$IMPACT_LINE\" '{codemap_available: ($available == \"true\"), codemap_stage: $stage, impact: $impact}' |\n    python -I \"$PLUGIN_ROOT/bin/run_record.py\" set --run-dir \"$RUN_DIR\" --section scope --value-stdin || exit $?"
     },
     "a73b2d6bf9e626bb3f2b7f1323330ef130625a6bc7a62151320788bda5e20024": {
       "kind": "command",
@@ -2853,7 +2858,7 @@
     },
     "b7f1de7740fbc36c5797d5d85cfcababca5168a40ab83ffeb4530a2076a8be70": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:781"
+      "src": "skills/review/SKILL.md:787"
     },
     "b828eabc92069275a4a332651599d3bd800241def80e93cc6dd1fa44a4344a0c": {
       "kind": "command",
@@ -3068,7 +3073,7 @@
     },
     "c444a9ffd6bf458a22088b3bf1a38d940f02dd22975c8f14b86beb14119faf25": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:613",
+      "src": "skills/review/SKILL.md:615",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/dev_load_shared.py\" codex-prepass.md"
     },
     "c4c654e0d00cecc68e00962ddd4efad22a8ad0ab0e33edae5e53f2182f984307": {
@@ -3158,7 +3163,7 @@
     },
     "c9af65a46a695fd60649b09325a85ac814bb9e49255f77e14df8996e0aba4e95": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:887",
+      "src": "skills/review/SKILL.md:893",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nif [ -z \"${RUN_DIR:-}\" ]; then IFS= read -r RUN_DIR 2>/dev/null < \"${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}\" || RUN_DIR=\"\"; fi\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" check --run-dir \"$RUN_DIR\" --skill review || exit $?\nRECORD=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$RUN_DIR\") || exit $?\nWATCH_DIR=$(jq -ber '.scope.watch_dir | strings | select(length > 0)' <<< \"$RECORD\") || { echo '! BLOCKED \u2014 run-record-watch-missing' >&2; exit 1; }\n[ -d \"$WATCH_DIR\" ] || { echo '! BLOCKED \u2014 run-record-watch-missing' >&2; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/agent_watch.py\" --state-dir \"$WATCH_DIR\" || exit $?"
     },
     "ca358e224c1895576ce69916d8d0b5c20b0d4012c73fdbfc775a72b507e58a94": {
@@ -3224,7 +3229,7 @@
     },
     "cd7ee4e6a3df3e5c4f311a837b619a6dc1ec6a952e41006d5c97315190cf0709": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:951",
+      "src": "skills/review/SKILL.md:957",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nif [ -z \"${RUN_DIR:-}\" ]; then IFS= read -r RUN_DIR 2>/dev/null < \"${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}\" || RUN_DIR=\"\"; fi\n_RUN_DIR=\"$RUN_DIR\"\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" check --run-dir \"$_RUN_DIR\" --skill review || exit $?\nRECORD=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$_RUN_DIR\") || exit $?\n_REPORT_DIR=$(jq -ber '.scope.report_dir | strings | select(length > 0)' <<< \"$RECORD\") || exit $?\n_TARGET=$(jq -ber '.scope.target | if . == \"\" then \"working-tree diff\" else (.) end' <<< \"$RECORD\") || exit $?\n_CLASS=$(jq -ber '.decisions.classification.value' <<< \"$RECORD\") || exit $?\n_FINDING_FILES=$(ls \"$_RUN_DIR/\"*.md 2>/dev/null | tr '\\n' ' ' | sed 's/ *$//')\n_PRESERVE=\"run-record=$_RUN_DIR/run-record.json, report-dir=$_REPORT_DIR, target=$_TARGET, classification=$_CLASS, finding-files=$_FINDING_FILES\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel dev-review-keep-items \"develop:review\" \"consolidation (after parallel review-agent fan-out)\" \"$_RUN_DIR\" \"$_PRESERVE\" \"resume: check the review record; re-cat own agent-resolution.md, file-handoff-protocol.md and foundry--cross-validation-protocol.md; cross-validate critical findings (Step 4) \u2192 consolidate \u2192 final report\" -- calls_ahead=20 \"drop=expanded review findings\" || exit $?\nIFS= read -r _DEV_SHARED < \"${TMPDIR:-/tmp}/dev-shared-${CSID}\" 2>/dev/null || _DEV_SHARED=\"\"\n[ -z \"$_DEV_SHARED\" ] && _DEV_SHARED=\"plugins/cc_develop/skills/_shared\"\npython -I \"$PLUGIN_ROOT/bin/compaction_boundary.py\" \"$_DEV_SHARED\" || exit $?\nRUN_DIR=\"$_RUN_DIR\"\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 run-dir sentinel empty; refusing to write cross-validation notes to a root-relative path\"; exit 1; }\nif [ ! -f \"$_DEV_SHARED/foundry--cross-validation-protocol.md\" ]; then\n    echo \"\u26a0 foundry--cross-validation-protocol.md not found at $_DEV_SHARED \u2014 Step 4 skipped; required validation is incomplete. It ships in this plugin \u2014 reinstall develop@borda-ai-rig.\"\n    echo \"## Cross-Validation: SKIPPED\" >> \"$RUN_DIR/cross-validation.md\"\n    echo \"**Reason**: _DEV_SHARED unavailable \u2014 cross-validation protocol not executed.\" >> \"$RUN_DIR/cross-validation.md\"\nelse\n    cat \"$_DEV_SHARED/foundry--cross-validation-protocol.md\"\nfi"
     },
     "cda8f5cc72ec938a8c12820e5fefb63c42f5011a3149ecf5bd53091b0ed7576d": {
@@ -3262,7 +3267,7 @@
     },
     "d0037c9ed9f6c3d78d29f7f3e92d726a83331c4b461aebdbd2fffe46366e3e3f": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:746"
+      "src": "skills/review/SKILL.md:750"
     },
     "d00fd507caad8b111d189ce78a342ccf661aff1526f2f0058c59e776edf252dc": {
       "kind": "command",
@@ -3278,7 +3283,7 @@
     },
     "d02a483759ffa608138be81b2e6732593b1eb47551d1e1362b070d8a39cec8d5": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:746"
+      "src": "skills/review/SKILL.md:750"
     },
     "d02bffb1096ce4a4c01930c242cce9998edd45484fc513f3af7191632484c91c": {
       "kind": "block",
@@ -3311,7 +3316,7 @@
     },
     "d157f5336e2f60df14291e6a97ab4dfda5baf5378ff01f0210a561829b925a4c": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:746"
+      "src": "skills/review/SKILL.md:750"
     },
     "d1750884cfe64efc6581b7576a6b3199e4eb665f116c81be3112c2c4838060db": {
       "kind": "command",
@@ -3406,6 +3411,10 @@
       "kind": "command",
       "src": "skills/refactor/modes/team-mode.md:108"
     },
+    "d6b41ec17b493d8bfcf12934e7bce06b22f15e6bcf8cf7a55c133388925219a9": {
+      "kind": "command",
+      "src": "skills/review/SKILL.md:279"
+    },
     "d74cb3154d896ab9e748a5ff1592c893cbd3dd1d797d02a7f7cfb7b5c7362e68": {
       "kind": "block",
       "src": "skills/_shared/worktree-isolation.md:164"
@@ -3444,7 +3453,7 @@
     },
     "d8e3c575503f1c8cde6359cf80f8c7f108b4b9d827510e81734522d61060f91a": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:746"
+      "src": "skills/review/SKILL.md:750"
     },
     "d91d04aa8048b6157a471e35ab174fd8b942185fa546eee94742e74c16932290": {
       "kind": "block",
@@ -3453,7 +3462,7 @@
     },
     "d970b7f86499040cab8649a46bbf6b9bd765e8bb443fc06ad1976673ab21c5e3": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:1037"
+      "src": "skills/review/SKILL.md:1043"
     },
     "d982365ceb54aef2f632c7ab808d62818fdac70137b545b06e48ef62d6829a62": {
       "kind": "command",
@@ -3474,7 +3483,7 @@
     },
     "da822cfa46d647d201f7a6f8fbc28056a980975c2246a96f73fab01c9758e3ea": {
       "kind": "block",
-      "src": "skills/review/SKILL.md:1003",
+      "src": "skills/review/SKILL.md:1009",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nif [ -z \"${RUN_DIR:-}\" ]; then IFS= read -r RUN_DIR 2>/dev/null < \"${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}\" || RUN_DIR=\"\"; fi\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" check --run-dir \"$RUN_DIR\" --skill review || exit $?\nRECORD=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$RUN_DIR\") || exit $?\njq -be '.decisions.validation.value.status | IN(\"complete\", \"incomplete\")' <<< \"$RECORD\" >/dev/null || { echo '! BLOCKED \u2014 run-record-validation-missing' >&2; exit 1; }\nif jq -be '.decisions.validation.value.status == \"complete\"' <<< \"$RECORD\" >/dev/null; then\n    EVIDENCE=$(jq -bce '.decisions.validation.value.evidence | strings | select(length > 0)' <<< \"$RECORD\") &&\n        python -I - \"$RUN_DIR\" \"$EVIDENCE\" <<'PY' || { echo '! BLOCKED \u2014 run-record-validation-evidence-missing' >&2; exit 1; }\nimport json\nimport stat\nimport sys\nfrom pathlib import Path\n\ntry:\n    root = Path(sys.argv[1]).resolve(strict=True)\n    path = (root / json.loads(sys.argv[2])).resolve(strict=True)\n    if not path.is_relative_to(root):\n        sys.exit(1)\n    info = path.stat()\nexcept (OSError, RuntimeError, ValueError):\n    sys.exit(1)\nsys.exit(not (stat.S_ISREG(info.st_mode) and info.st_size > 0))\nPY\nfi\njq -ber '.scope | \"REPORT_DIR_LITERAL=\\(.report_dir)\\nREVIEWED_COMMIT_SHA=\\(.reviewed_commit_sha)\\nREVIEWED_COMMIT_KIND=\\(.reviewed_commit_kind)\"' <<< \"$RECORD\" || exit $?\ndate \"+DATE=%Y-%m-%d\""
     },
     "dba7ebc2647be83824bad56f3c496c56868e8cd94d54ff28f452af93d8a00da1": {
@@ -3535,7 +3544,7 @@
     },
     "deb3ea4aa28566d0763a6b1c5c194f829b69cc973e189ec7b56f034ec49e2ae7": {
       "kind": "command",
-      "src": "skills/review/SKILL.md:1037"
+      "src": "skills/review/SKILL.md:1043"
     },
     "df05c742d2fb5a8fd8966b0b410dfc41829ec4dae2ec25431c058338da0efe5b": {
       "kind": "command",
@@ -3602,10 +3611,6 @@
       "kind": "block",
       "src": "skills/plan/SKILL.md:285",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r PLAN_NS < \"${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}\" 2>/dev/null || PLAN_NS=\"\"\n[ -n \"$PLAN_NS\" ] || { echo \"! BLOCKED \u2014 plan namespace sentinel missing; re-run Flag parsing\"; exit 1; }\nIFS= read -r PLAN_FILE < \"$PLAN_NS/plan-file\" 2>/dev/null || PLAN_FILE=\"\"\n[ -n \"$PLAN_FILE\" ] || { echo \"! BLOCKED \u2014 plan-file not persisted; re-run Step 2\"; exit 1; }\n_PLAN_NAME=\"${PLAN_FILE##*/}\"\n_REPLY=\".temp/develop/${_PLAN_NAME%.md}-feasibility.txt\"\n[ -s \"$_REPLY\" ] || { echo \"! BLOCKED \u2014 feasibility reply not saved at $_REPLY; Write it there first\"; exit 1; }\nif command -v jq >/dev/null 2>&1; then grep -oE '\\{[^{}]*(\\{[^{}]*\\}[^{}]*)?\\}' \"$_REPLY\" | jq -c '.' 2>/dev/null\nelse python -I \"$PLUGIN_ROOT/bin/extract_json_field.py\" . < \"$_REPLY\"; fi"
-    },
-    "e245138f62f95e161fe54d06bc16f0bf49f754a5c05d8e51c5c8ab5e9b6b8687": {
-      "kind": "command",
-      "src": "skills/review/SKILL.md:279"
     },
     "e265c84701593d3c3269d6c66ba9c288e11f0807acbf0a58a4ee50f18702472e": {
       "kind": "command",
@@ -3826,11 +3831,6 @@
     "f03c6a2791e3e7294f301ac98a2a4eeb355200da88cdbb679aef365b9055dc5a": {
       "kind": "command",
       "src": "skills/feature/SKILL.md:438"
-    },
-    "f04a7f7c97e8e0f0293cc018d2fbc1f497f829d302561f8d210c5b3ed878ce9a": {
-      "kind": "block",
-      "src": "skills/review/SKILL.md:678",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nif [ -z \"${RUN_DIR:-}\" ]; then IFS= read -r RUN_DIR 2>/dev/null < \"${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}\" || RUN_DIR=\"\"; fi\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" check --run-dir \"$RUN_DIR\" --skill review || exit $?\nRECORD=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$RUN_DIR\") || exit $?\nWORKTREE_ENABLED=$(jq -ber '.scope.worktree | tostring' <<< \"$RECORD\") || exit $?\n\nFROZEN_HEAD=$(jq -ber '.frozen_head' <<< \"$RECORD\") || exit $?\nif [ \"$WORKTREE_ENABLED\" = \"true\" ]; then PRE_REF=\"${FROZEN_HEAD}~1\"; else PRE_REF=\"$FROZEN_HEAD\"; fi\nPLAN=$(jq -ber '.decisions[\"matched-plan\"].value.path | strings' <<< \"$RECORD\") || { echo '! BLOCKED \u2014 run-record-matched-plan-missing' >&2; exit 1; }\nif [ -n \"$PLAN\" ]; then\n  CHANGED=$(jq -bce '.scope.paths | arrays | select(length > 0)' <<< \"$RECORD\") || exit $?\n  { echo \"## Plan: $PLAN\"; sed -n '1,120p' \"$PLAN\"; echo; echo \"## Changed files (names only)\"; printf '%s\\n' \"$CHANGED\"; echo; echo \"PRE_REF=$PRE_REF\"; } > \"$RUN_DIR/blind-solve-input.md\"\n  echo \"blind-solve input: $RUN_DIR/blind-solve-input.md plan=$PLAN pre-ref=$PRE_REF\"\nelse\n  echo \"blind-solve: skipped \u2014 no unambiguous .plans/active/*.md Affected files match\"\nfi"
     },
     "f06a82d681a1c7f26dbeef69301fb3ab0bc0ce70e758ca5266480d8c772471d3": {
       "kind": "command",
@@ -4102,6 +4102,6 @@
       "src": "skills/debug/SKILL.md:380"
     }
   },
-  "plugin": "cc_develop@0.57.1",
+  "plugin": "cc_develop@0.57.2",
   "schema": 2
 }

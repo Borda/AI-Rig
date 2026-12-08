@@ -26,7 +26,8 @@ and parent-retained digest with ``--pr-integrity SNAPSHOT SHA256``.
 For eligible static parent fallback, use ``prepare-parent-fallback --from-run RUN --out ALLOCATION
 --checkout-sha256 SHA256`` to verify and retain the collector evidence before promoting the new allocation.
 Committed reviews also require immutable ``--expected-head`` and
-``--expected-diff-base`` object IDs. Preparation binds
+``--expected-diff-base`` object IDs. A local working-tree review spanning its branch compares the merge base frozen in
+its collector receipt; a supplied ``--expected-diff-base`` must equal it. Preparation binds
 actual selected bytes and diff to the collected local/PR source or exact committed comparison. Dispatch every generated
 call as capacity allows and join every final answer. Then write specialist-assessments.json, mapping each role to the
 unchanged numeric confidence and blocking_findings, a nonnegative integer count of canonical non-low findings, never a
@@ -338,6 +339,35 @@ def _historical_test_output(root: Path, row: bytes) -> bool:
         return stream.read(16) == b"SQLite format 3\0"
 
 
+def _append_committed_deletions(
+    root: Path, snapshot: dict[str, object], paths: list[str], comparison: tuple[str, ...]
+) -> None:
+    """Record selected files deleted by the verified comparison as missing evidence.
+
+    Tip inventories omit committed deletions; only the verified comparison authorizes missing-file evidence. A path the
+    tip inventory already recorded keeps its single record.
+    """
+    deleted = {
+        path.decode("utf-8")
+        for path in collect_diff._git_output(
+            root, collect_diff.canonical_diff_arguments(("diff", "--diff-filter=D", "--name-only", "-z", *comparison))
+        ).split(b"\0")
+        if path
+    }
+    files = snapshot["files"]
+    if not isinstance(files, list):
+        raise TypeError(f"files must be list, got {type(files).__name__}")
+    recorded = {record["path"] for record in files}
+    for path in sorted((set(paths) & deleted) - recorded):
+        target = root / path
+        # A directory may now stand where the deleted file was; its own files are recorded separately.
+        replaced = target.is_dir() and not target.is_symlink()
+        record = collect_diff._missing_record(path) if replaced else collect_diff._source_record(root, path)
+        if record["kind"] != "missing":
+            raise ValueError("review-source-deletion-not-missing")
+        files.append(record)
+
+
 def _source_snapshot(
     out: Path,
     source_root: Path,
@@ -367,7 +397,12 @@ def _source_snapshot(
             raise ValueError("review-source-snapshot-stale")
         collect_diff.verify_review_worktree(local_receipt.parent)
         scopes = collect_diff._normalize_scope_paths(root, [scope_path if scope_path is not None else "."])
-        base = expected_diff_base or "HEAD"
+        branch = collect_diff.recorded_branch_comparison(receipt)
+        # A working-tree review spanning the branch compares the merge base frozen at collection, never a fresh lookup.
+        recorded_base = branch.diff_base if branch is not None and branch.ahead else None
+        if expected_diff_base is not None and recorded_base is not None and expected_diff_base != recorded_base:
+            raise ValueError("review-source-diff-base-mismatch")
+        base = expected_diff_base or recorded_base or "HEAD"
         if expected_diff_base is not None:
             if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base) is None:
                 raise ValueError("review-source-diff-base-invalid")
@@ -391,6 +426,8 @@ def _source_snapshot(
             (out / "files.txt").is_file() and review_routing.read_review_paths(out, "files.txt") != changed
         ):
             raise ValueError("review-source-file-inventory-stale")
+        if recorded_base is not None:
+            _append_committed_deletions(root, snapshot, paths, comparison)
         return snapshot, changed, str(snapshot["revision"]) if base == "HEAD" else base
     if scope_path is not None:
         raise ValueError("review-source-path-scope-requires-local-receipt")
@@ -469,25 +506,22 @@ def _source_snapshot(
             raise ValueError("review-source-collection-digest-missing:collect-fresh-pr-source")
         if original is not None and filesystem_content_digest(root, exclude=excluded_outputs) != original:
             raise ValueError("review-source-collection-digest-mismatch")
-    deleted = {
-        path.decode("utf-8")
-        for path in collect_diff._git_output(
-            root, collect_diff.canonical_diff_arguments(("diff", "--diff-filter=D", "--name-only", "-z", *comparison))
-        ).split(b"\0")
-        if path
-    }
-    # Tip inventories omit committed deletions; only the verified comparison authorizes missing-file evidence.
-    for path in sorted(set(paths) & deleted):
-        record = collect_diff._source_record(root, path)
-        if record["kind"] != "missing":
-            raise ValueError("review-source-deletion-not-missing")
-        snapshot["files"].append(record)
+    _append_committed_deletions(root, snapshot, paths, comparison)
     changed_paths = {path.decode("utf-8") for path in changed.split(b"\0") if path}
     if (changed_paths and not (out / "files.txt").is_file()) or (
         (out / "files.txt").is_file() and review_routing.read_review_paths(out, "files.txt") != changed_paths
     ):
         raise ValueError("review-source-file-inventory-stale")
     return snapshot, changed_paths, base
+
+
+def _recorded_branch_base(out: Path) -> str | None:
+    """Return the merge base a retained working-tree receipt froze, or ``None`` when its review compared ``HEAD``."""
+    receipt = out / "local-source" / "review-worktree.json"
+    if not receipt.is_file():
+        return None
+    branch = collect_diff.recorded_branch_comparison(json.loads(receipt.read_text(encoding="utf-8")))
+    return branch.diff_base if branch is not None and branch.ahead else None
 
 
 def validate_plan_source(
@@ -510,7 +544,7 @@ def validate_plan_source(
             return (
                 snapshot,
                 review_routing.read_review_paths(out, "files.txt"),
-                arguments["expected_diff_base"] or checkout["expected_head"],
+                arguments["expected_diff_base"] or _recorded_branch_base(out) or checkout["expected_head"],
                 collect_diff.read_git_path_lines(out / "untracked.txt"),
             )
         # Live PR validation requires a clean detached checkout, hence its actual untracked inventory was empty.

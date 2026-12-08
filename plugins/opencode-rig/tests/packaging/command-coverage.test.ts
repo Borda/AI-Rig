@@ -177,11 +177,16 @@ function markdownFiles(): { file: string; text: string }[] {
   return files.sort((left, right) => left.file.localeCompare(right.file))
 }
 
+/** The one spelling of a shipped file's name, with `/` on every OS, for candidates and lookups alike. */
+function sourceKey(file: string): string {
+  return relative(PACKAGE_ROOT, file).split("\\").join("/")
+}
+
 /** Every instructed command, with its `file:line` and optional template form. */
 function candidates(): Candidate[] {
   const found: Candidate[] = []
   for (const { file, text } of markdownFiles()) {
-    const src = relative(PACKAGE_ROOT, file).split("\\").join("/")
+    const src = sourceKey(file)
     const normalized = text.replace(/\r\n/g, "\n")
     const lines = normalized.split("\n")
 
@@ -226,7 +231,7 @@ function candidates(): Candidate[] {
 
 describe("shipped command coverage", () => {
   it("proves every instructed command or routes it to a plugin tool", () => {
-    const files = new Map(markdownFiles().map(({ file, text }) => [relative(PACKAGE_ROOT, file), text]))
+    const files = new Map(markdownFiles().map(({ file, text }) => [sourceKey(file), text]))
     const unprovable: string[] = []
     for (const candidate of candidates()) {
       if (proven(candidate.command, candidate.template)) continue

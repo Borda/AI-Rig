@@ -35,6 +35,14 @@ from pathlib import Path
 
 #: Each entry: the canonical file, and the copies that must equal it byte-for-byte.
 MANIFEST: list[dict[str, object]] = [
+    # One default-branch discovery contract, implemented three times; every copy runs the same cases.
+    {
+        "canonical": "plugins/codex-rig/tests/review/prepare/default_branch_cases.jsonl",
+        "copies": [
+            "plugins/cc_develop/tests/review/default_branch_cases.jsonl",
+            "plugins/opencode-rig/tests/unit/evidence/default_branch_cases.jsonl",
+        ],
+    },
     {
         "canonical": "plugins/codex-rig/shared/user_questions_mcp.py",
         "copies": [

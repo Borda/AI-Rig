@@ -43,6 +43,7 @@ from html import escape
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
+import collect_diff
 from adversarial_loop import SCHEMA_VERSION as LOOP_LEDGER_SCHEMA_VERSION
 from adversarial_loop import (
     LoadedLedger,
@@ -82,6 +83,41 @@ def _load_json(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise SystemExit(f"expected-json-object:{path}")
     return payload
+
+
+def review_commit_label(run: Path, scope: object, commit: str) -> str:
+    """Return the snapshot ``Commit`` cell, naming the branch range a working-tree review compared.
+
+    PR and commit reviews show the reviewed tip. Local reviews label the commit as the working-tree base. A
+    working-tree review whose frozen collector receipt compared the default branch also names that branch and the
+    merge-base range, or states that no default branch was found; with nothing ahead the label stays unchanged.
+
+    Raises:
+        HandoffError: The retained receipt is unreadable, malformed or names another commit.
+    """
+    if scope not in {"working-tree", "path"}:
+        return commit
+    label = f"{commit} (working-tree base)"
+    receipt = run / "local-source" / "review-worktree.json"
+    if scope != "working-tree" or not (receipt.exists() or receipt.is_symlink()):
+        return label
+    try:
+        if receipt.is_symlink() or receipt.parent.is_symlink():
+            raise ValueError("review-worktree-receipt-redirected")
+        branch = collect_diff.recorded_branch_comparison(json.loads(receipt.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        raise HandoffError("review-commit-source-invalid") from error
+    if branch is None or branch.status is collect_diff.BranchComparisonStatus.NOT_AHEAD:
+        return label
+    if branch.head != commit:
+        raise HandoffError("review-commit-conflict")
+    if branch.status is collect_diff.BranchComparisonStatus.NO_DEFAULT_BRANCH:
+        return f"{commit} (working-tree base; no default branch found, uncommitted changes only)"
+    name = branch.default_branch.removeprefix("refs/remotes/").removeprefix("refs/heads/")
+    return (
+        f"{commit} (working-tree base; compared with {name}, "
+        f"range {branch.diff_base}..{commit} plus uncommitted changes)"
+    )
 
 
 def _code_review_pr_ci_snapshot(rollup: object) -> str:
@@ -479,11 +515,10 @@ def _validate_code_review_final_handoff(
                 raise SystemExit(str(error)) from error
             if reviewed_commit != retained_commit:
                 raise SystemExit("review-commit-metadata-mismatch")
-            expected_commit = (
-                f"{retained_commit} (working-tree base)"
-                if metadata.get("scope") in {"working-tree", "path"}
-                else retained_commit
-            )
+            try:
+                expected_commit = review_commit_label(out_dir, metadata.get("scope"), retained_commit)
+            except HandoffError as error:
+                raise SystemExit(str(error)) from error
             if rows[-2]["cells"][1] != expected_commit:
                 raise SystemExit("review-commit-row-mismatch")
         decision = metadata.get("review_decision")

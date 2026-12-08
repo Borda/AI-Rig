@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.57.2
+
+- `/develop:review` without a path reviews every commit of your branch since the default branch, with `--worktree` or without it; without it, uncommitted changes are included too. Before, it saw only uncommitted changes, or with `--worktree` only the last commit. The default branch comes from `upstream` before `origin`, so forks and non-`main` defaults work, unpushed commits on a local default branch count, and the review names the branch it compared with. A renamed Python file is listed under both names. With nothing ahead, you get your uncommitted changes (`--worktree`: the last commit, warned); with no default branch, the same, warned. When git cannot compare the branch with the default, the review stops and says why. An explicit path is reviewed as before. The README lists every stop and warning, and a working-tree review records its range as ending at the working tree. A `git diff` that fails stops the review with its own reason instead of reporting no Python files.
+
 ## 0.57.1
 
 - Quality-gate rules: beside foundry's rules, `develop-quality-gates.md` no longer repeats the adversarial-loop trigger and the Codex quota stop that foundry's copy already carries, cutting about 2K characters from every session's startup context. `/develop:setup` installs that shorter form only when foundry's rule actually contains both blocks, and keeps the complete rule beside an older foundry release, so no omitted rule is lost at install time; after foundry's rules are later upgraded, removed or downgraded, re-run `/develop:setup` so the link switches to the matching form. (unmeasured) Setup judges foundry's rule through the installed link itself, and the complete rule grows by about 190 characters of maintainer comments naming the installer copies that repeat the loop text. (unmeasured)

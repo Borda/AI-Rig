@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.56.4
+
+- Code Review's local working-tree review now covers every commit of the current branch since its merge base with the default branch, plus uncommitted and untracked changes, and names the compared branch and range in its Commit row. The default branch comes from `upstream`, `origin`, then other remotes (`HEAD`, `init.defaultBranch`, `main`, `master`), then local branches. Nothing ahead or no default branch keeps the uncommitted-only review, saying when no default branch exists; an incomparable default branch or failed Git query stops the review. Earlier receipts stay readable; path, commit and PR reviews are unchanged. Large branches stay within the native Windows command-line limit.
+
 ## 0.56.3
 
 - Code Review finalization identifies a resolution proposal repeated in the closing actions and explains how to repair the draft in the retained run while preserving open verification work.
