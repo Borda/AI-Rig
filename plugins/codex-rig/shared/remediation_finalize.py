@@ -2058,16 +2058,9 @@ def _step(summary: dict[str, Any], name: str, action: Any) -> bool:
         detail = action()
     except (DeriveError, final_handoff.HandoffError, SystemExit) as error:
         code = str(error.code) if isinstance(error, SystemExit) else str(error)
+        error_kind, _, subject = code.partition(":")
         summary["steps"].append({"step": name, "status": "fail", "code": code})
         summary["status"] = "fail"
-        if name == "derive" and isinstance(error, final_handoff.HandoffError):
-            summary["errors"].append(
-                {
-                    "step": name,
-                    "code": code,
-                    "hint": f"Correct {code} in the handoff draft using its retained evidence.",
-                }
-            )
         summary["next_action"]["action"] = (
             "Repair the listed handoff draft fields from the retained review evidence, then rerun finalization."
             if code == "handoff-draft-invalid"
@@ -2075,16 +2068,28 @@ def _step(summary: dict[str, Any], name: str, action: Any) -> bool:
             "Keep source/provenance failures open, preserve rejected evidence, and continue independently authorized "
             "source-verified work. Do not retry unchanged or invent missing evidence."
         )
-        notes_hint = {
+        repair_hint = {
             "review-notes-missing": "Write the authored report to review-notes.md or pass its run-local file with --review-notes.",
             "review-notes-input-invalid": "Pass an existing regular authored notes file directly inside this run.",
             "review-notes-input-outside-run": "Place the authored notes directly inside this run and pass that filename.",
             "review-notes-input-conflict": "Reconcile the authored text with the existing review-notes.md, then finalize from that canonical report.",
             "missing-review-note-sections": "Complete the listed report sections from retained evidence, then rerun with the authored notes.",
-        }.get(code.partition(":")[0])
-        if name == "derive" and notes_hint:
-            summary["errors"].append({"step": name, "code": code, "hint": notes_hint})
-            summary["next_action"]["action"] = notes_hint
+        }.get(error_kind)
+        if error_kind == "review-next-step-repeats-resolution":
+            repair_hint = (
+                f"The remaining action {subject!r} repeats a Resolution proposal. Keep the proposal in the findings "
+                "table. Remove the duplicate from remaining and its ID from next_steps, or rewrite it as a distinct "
+                "workflow action if it carries an open obligation. Check for other duplicates and preserve required "
+                "verification actions. If the selection is now empty, select from the retained obligations according "
+                "to action_policy. When no follow-up remains, use owned with empty lists. Rerun finalization in this run."
+            )
+        if name == "derive":
+            if repair_hint:
+                summary["next_action"]["action"] = repair_hint
+            elif isinstance(error, final_handoff.HandoffError):
+                repair_hint = f"Correct {code} in the handoff draft using its retained evidence."
+            if repair_hint:
+                summary["errors"].append({"step": name, "code": code, "hint": repair_hint})
         return False
     summary["steps"].append({"step": name, "status": "pass", **({"detail": detail} if detail else {})})
     return True

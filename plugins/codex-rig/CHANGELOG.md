@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.56.3
+
+- Code Review finalization identifies a resolution proposal repeated in the closing actions and explains how to repair the draft in the retained run while preserving open verification work.
+
 ## 0.56.2
 
 - Code Remediate carries an explicit push request through snapshot approval when eligible local checks failed and the requested fixes are still unstaged, including after verified delivery to a different checkout. It asks separately to push the verified snapshot with the failures disclosed. Publication refuses gate evidence for an earlier commit, including a stale pytest shard.

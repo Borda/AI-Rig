@@ -1142,6 +1142,50 @@ def test_skill_routes_bookkeeping_through_the_derivation_helper() -> None:
 class TestReviewFinalize:
     """Protect one-command finalization of code-review runs."""
 
+    def test_repeated_resolution_reports_draft_repair(
+        self, assessed_pr: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Tell the caller how to fix a repeated resolution and preserve the validated report."""
+        run = assessed_pr
+        prepared = _finalize_parent_fallback(run)
+        assert prepared.returncode == 0, prepared.stdout + prepared.stderr
+        result = run / "result.json"
+        promoted = result.read_bytes()
+        draft = run / "fallback-drafts/handoff.json"
+        handoff = json.loads(draft.read_bytes())
+        resolution = handoff["tables"][-1]["rows"][0]["cells"][1]
+        handoff["remaining"].append(
+            {"row_id": "repeated-action", "owner": "Reviewer", "item": "Finish verification", "next_action": resolution}
+        )
+        original_selection = handoff["next_steps"]
+        handoff["action_policy"] = "best-way-forward"
+        handoff["next_steps"] = ["repeated-action"]
+        draft.write_text(json.dumps(handoff), encoding="utf-8")
+        argv = ["finalize", "--skill", "code-review", "--parent-thread-id", "thread", "--run", str(run)]
+        argv += ["--metadata", str(run / "fallback-drafts/metadata.json"), "--handoff", str(draft)]
+        argv += ["--status", "fail", "--confidence", "0.95", "--artifact-path", str(result), "--promote"]
+        argv += ["--extra-checks-failed", "verification-readiness,independent-review-coverage"]
+
+        assert HELPER.main(argv) == 1
+        summary = json.loads(capsys.readouterr().out)
+        error = summary["errors"][0]
+        assert error["code"] == "review-next-step-repeats-resolution:repeated-action"
+        assert "Resolution proposal" in error["hint"]
+        assert "remaining" in error["hint"]
+        assert "next_steps" in error["hint"]
+        assert "select from the retained obligations according to action_policy" in error["hint"]
+        assert "repeated-action" in error["hint"]
+        assert summary["next_action"]["action"] == error["hint"]
+        assert summary["promoted"] is False
+        assert result.read_bytes() == promoted
+
+        handoff["remaining"].pop()
+        handoff["next_steps"] = original_selection[:1]
+        draft.write_text(json.dumps(handoff), encoding="utf-8")
+        assert HELPER.main(argv) == 0, capsys.readouterr().out
+        assert json.loads(capsys.readouterr().out)["promoted"] is True
+        assert json.loads((run / "final-handoff.json").read_bytes())["next_steps"] == original_selection[:1]
+
     @pytest.mark.parametrize("newline", [pytest.param(b"\n", id="lf"), pytest.param(b"\r\n", id="crlf")])
     def test_derives_shared_fields_and_runs_both_validators(
         self, assessed_pr: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], newline: bytes
