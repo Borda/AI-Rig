@@ -439,8 +439,10 @@ class TestCommitDisposition:
         assert "against the clean snapshot before promoting" in recovery
         assert "import-bound pytest mode for the configured full suite" in recovery
         gate = next(
-            line for line in native_contract.splitlines() if line.startswith("An explicit request to push from")
+            line for line in native_contract.splitlines() if line.startswith("A run-created linked-worktree snapshot")
         )
+        assert "without a separate request to push" in gate
+        assert "also applies to an explicit request to push an existing committed linked-worktree delivery" in gate
         assert "intact source and import verification record" in gate
         assert "match the recorded source HEAD for every executed check to the exact commit being offered" in gate
         assert "Open the standard **Approve** / **Deny** question" in gate

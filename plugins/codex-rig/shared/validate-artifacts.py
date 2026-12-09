@@ -70,7 +70,10 @@ from adversarial_loop import load_ledger  # noqa: E402,F401 (loaders and tests r
 from audit_consolidation import settle_consolidation  # noqa: E402,F401 (loaders and tests read it from this module)
 from collect_diff import canonical_diff_arguments  # noqa: E402
 from collect_pr import _github_remote_identity, _head_repository, dirty_path_record_is_consistent  # noqa: E402
+from create_run import PR_URL_PATTERN, same_pr_url  # noqa: E402
 from final_handoff import ASSESSED_REVIEW_PRESENTATION  # noqa: E402
+from gate_records import gate_evidence_file as _gate_evidence_file  # noqa: E402
+from gate_records import has_required_gate_reason, shard_members  # noqa: E402
 from gate_test_approval import validate_pass, validate_tests  # noqa: E402
 from parallel_worktrees import (  # noqa: E402
     PilotError,
@@ -84,6 +87,7 @@ from parallel_worktrees import (  # noqa: E402
 )
 from release_evidence import release_sections, validate_release_evidence  # noqa: E402
 from remediation_finalize import (  # noqa: E402
+    JOINED_REVIEW_REQUEST,
     PUBLICATION_CONTRACT_VERSION,
     DeriveError,
     check_authored_outcome,
@@ -958,24 +962,6 @@ def _resolve_gate_log(out_dir: Path, recorded: Path, *, original_run: Path | Non
     return missing
 
 
-def _gate_evidence_file(out_dir: Path, relative: object, digest: object) -> Path:
-    """Verify a digest-bound regular file without leaving the gate output directory."""
-    if not isinstance(relative, str) or not relative or "\\" in relative:
-        raise SystemExit("gate-evidence-invalid-path")
-    declared = PurePosixPath(relative)
-    if declared.is_absolute() or PureWindowsPath(relative).drive or ".." in declared.parts:
-        raise SystemExit("gate-evidence-invalid-path")
-    path = out_dir.resolve() / declared
-    components = [out_dir.resolve().joinpath(*declared.parts[:index]) for index in range(1, len(declared.parts) + 1)]
-    if any(component.is_symlink() for component in components) or not path.is_file():
-        raise SystemExit("gate-evidence-missing-file")
-    if not path.resolve().is_relative_to(out_dir.resolve()):
-        raise SystemExit("gate-evidence-invalid-path")
-    if not isinstance(digest, str) or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-        raise SystemExit("gate-evidence-digest-mismatch")
-    return path
-
-
 def _validate_local_gate_receipt(out_dir: Path, source: dict[str, Any], *, mirror_root: Path | None = None) -> None:
     """Bind the local gate snapshot to its retained collector receipt and mirror coordinates."""
     if (
@@ -1354,12 +1340,10 @@ def _validate_gates(
         seen_ids.add(check_id)
         if check["status"] not in VALID_GATE_STATUSES:
             raise SystemExit(f"gate-check-invalid-status:{index}:{check['status']!r}")
-        if not isinstance(check.get("exit_code"), int):
+        if type(check.get("exit_code")) is not int:
             raise SystemExit(f"gate-check-invalid-exit-code:{index}")
-        if check["status"] in {"missing-command", "not-applicable", "timeout", "refused"}:
-            reason = check.get("reason")
-            if not isinstance(reason, str) or not reason.strip():
-                raise SystemExit(f"gate-check-missing-reason:{index}")
+        if not has_required_gate_reason(check):
+            raise SystemExit(f"gate-check-missing-reason:{index}")
         if check["status"] in FAILING_GATE_STATUSES:
             failing_ids.append(check_id)
         if check["status"] == "refused":
@@ -1414,6 +1398,10 @@ def _validate_gates(
                 raise SystemExit(f"gate-check-missing-log:{index}:{key}")
     if seen_ids != EXPECTED_GATE_IDS:
         raise SystemExit("gate-check-id-set-mismatch")
+    try:
+        shard_members(gates)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     _validate_gate_refusal(gates, refused_ids)
     expected_status = (
         "timeout"
@@ -1646,6 +1634,96 @@ def _validate_confidence_recovery(result: dict[str, Any], skill: str) -> None:
         raise SystemExit(f"{skill}-confidence-status-should-be-fair")
 
 
+def _code_remediate_joined_review_target(out_dir: Path) -> str | None:
+    """Read the retained +review request and bind it to the collected remediation PR."""
+    request = out_dir / JOINED_REVIEW_REQUEST
+    if not os.path.lexists(request):
+        return None
+    code = "code-remediate-joined-review-target-invalid"
+    entry = _load_json(_code_remediate_run_path(out_dir, JOINED_REVIEW_REQUEST, code))
+    target = entry.get("pr_url")
+    routing = _load_json(_code_remediate_run_path(out_dir, "pr/pr-routing.json", code))
+    if (
+        type(entry.get("schema_version")) is not int
+        or entry["schema_version"] != 1
+        or not isinstance(target, str)
+        or not PR_URL_PATTERN.fullmatch(target)
+        or not same_pr_url(target, routing.get("pr_url"))
+    ):
+        raise SystemExit(code)
+    return target
+
+
+def _code_remediate_waiver_scope(out_dir: Path, intake: dict[str, Any]) -> dict[str, str] | None:
+    """Derive the waiver decision identity from this run's current PR revision and admission failure."""
+    code = "code-remediate-joined-review-waiver-invalid"
+    evidence = intake.get("admission_evidence")
+    admission = intake.get("admission_status")
+    if (
+        intake.get("requested_report") is not True
+        or admission not in ("preliminary", "unavailable")
+        or not isinstance(evidence, dict)
+    ):
+        return None
+    routing = _load_json(_code_remediate_run_path(out_dir, "pr/pr-routing.json", code))
+    target = {key: routing.get(key) for key in ("pr_url", "head_oid", "base_oid")}
+    if any(not isinstance(value, str) or not value or value != evidence.get(key) for key, value in target.items()):
+        return None
+    diagnostic = _code_remediate_run_path(out_dir, evidence.get("diagnostic_path"), code)
+    if not diagnostic.is_file():
+        return None
+    diagnostic_content = diagnostic.read_bytes()
+    diagnostic_sha256 = hashlib.sha256(diagnostic_content).hexdigest()
+    if not diagnostic_content.strip() or diagnostic_sha256 != evidence.get("diagnostic_sha256"):
+        return None
+    scope = {
+        "action": "continue-with-available-findings",
+        "run": out_dir.resolve().as_posix(),
+        "admission_status": admission,
+        "diagnostic_path": diagnostic.relative_to(out_dir).as_posix(),
+        "diagnostic_sha256": diagnostic_sha256,
+        **target,
+    }
+    digest = hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+    return {"decision_id": f"code-remediate-review-waiver-{digest}", "scope_digest": digest}
+
+
+def _code_remediate_review_waived(out_dir: Path, intake: dict[str, Any]) -> bool:
+    """Require the retained affirmative answer to the exact bound continuation decision."""
+    waiver_path = _code_remediate_run_path(out_dir, "review-waiver.json", "code-remediate-joined-review-waiver-invalid")
+    if not waiver_path.is_file():
+        return False
+    scope = _code_remediate_waiver_scope(out_dir, intake)
+    if scope is None:
+        return False
+    waiver = _load_json(waiver_path)
+    # Native forms preserve the displayed label; other controls may yield its canonical value.
+    return type(waiver.get("schema_version")) is int and any(
+        waiver == {"schema_version": 1, "receipt": {**scope, "status": "answered", "answer": answer}}
+        for answer in ("Use available findings", "Use available findings (Recommended)")
+    )
+
+
+def _validate_code_remediate_joined_review_intake(
+    metadata: dict[str, Any], out_dir: Path, *, pre_edit: bool = False
+) -> str | None:
+    """Require joined review evidence or a waiver, including preliminary provenance before edits."""
+    target = _code_remediate_joined_review_target(out_dir)
+    if target is not None:
+        intake = metadata.get("review_report_intake")
+        if metadata.get("mode") != "pr" or not isinstance(intake, dict) or intake.get("requested_report") is not True:
+            raise SystemExit("code-remediate-joined-review-required")
+        admission = intake.get("admission_status", "completed")
+        if admission != "completed" and (
+            admission not in ("preliminary", "unavailable") or not _code_remediate_review_waived(out_dir, intake)
+        ):
+            raise SystemExit("code-remediate-joined-review-required")
+        if pre_edit and admission == "preliminary":
+            routing = _load_json(out_dir / "pr" / "pr-routing.json")
+            _validate_code_remediate_preliminary_report_source(out_dir, intake["admission_evidence"], routing)
+    return target
+
+
 def _validate_code_remediate_report_intake(
     result: dict[str, Any], out_dir: Path, *, current_contract: bool = False, candidate: bool = False
 ) -> None:
@@ -1653,6 +1731,7 @@ def _validate_code_remediate_report_intake(
     metadata = result.get("metadata", {})
     if not isinstance(metadata, dict):
         raise SystemExit("code-remediate-missing-metadata")
+    joined_target = _validate_code_remediate_joined_review_intake(metadata, out_dir)
     intake = metadata.get("review_report_intake")
     if not isinstance(intake, dict):
         raise SystemExit("code-remediate-missing-review-report-intake")
@@ -1707,12 +1786,18 @@ def _validate_code_remediate_report_intake(
         raise SystemExit("code-remediate-report-obligation-version-required")
     if admission_status != "completed":
         _validate_code_remediate_incomplete_report_admission(
-            result, out_dir, admission_status, occurrence_contract=occurrence_version == 1
+            result,
+            out_dir,
+            admission_status,
+            occurrence_contract=occurrence_version == 1,
+            require_joined_sources=bool(joined_target),
         )
         return
-    if current_contract or candidate or occurrence_version in {1, 2}:
-        _validate_code_remediate_report_coverage(metadata, out_dir, occurrence_contract=occurrence_version == 1)
-        _validate_code_remediate_completed_report_producer(intake, out_dir)
+    if joined_target or current_contract or candidate or occurrence_version in {1, 2}:
+        _validate_code_remediate_report_coverage(
+            metadata, out_dir, occurrence_contract=occurrence_version == 1, require_joined_sources=bool(joined_target)
+        )
+        _validate_code_remediate_completed_report_producer(intake, out_dir, expected_pr=joined_target)
     if occurrence_version == 2 and any(
         entry["rationale"] not in metadata.get("confidence_gaps", []) for entry in intake.get("review_limitations", [])
     ):
@@ -1756,7 +1841,9 @@ def _validate_code_remediate_user_source(source: dict[str, Any], out_dir: Path) 
         raise SystemExit("code-remediate-user-source-body-mismatch")
 
 
-def _validate_code_remediate_completed_report_producer(intake: dict[str, Any], out_dir: Path) -> None:
+def _validate_code_remediate_completed_report_producer(
+    intake: dict[str, Any], out_dir: Path, *, expected_pr: str | None = None
+) -> None:
     """Revalidate the admitted producer and bind its promoted result to the exact copied bytes."""
     copied = out_dir / "findings-input.txt"
     if copied.is_symlink() or not copied.is_file():
@@ -1801,10 +1888,17 @@ def _validate_code_remediate_completed_report_producer(intake: dict[str, Any], o
         raise SystemExit(f"code-remediate-report-producer-validation-failed:{diagnostic}")
     if producer.read_bytes() != original_bytes or copied.read_bytes() != original_bytes:
         raise SystemExit("code-remediate-report-producer-bytes-changed")
+    if expected_pr and not same_pr_url(expected_pr, _load_json(producer.parent / "pr.json").get("url")):
+        raise SystemExit("code-remediate-joined-review-producer-target-mismatch")
 
 
 def _validate_code_remediate_incomplete_report_admission(
-    result: dict[str, Any], out_dir: Path, admission_status: str, *, occurrence_contract: bool = False
+    result: dict[str, Any],
+    out_dir: Path,
+    admission_status: str,
+    *,
+    occurrence_contract: bool = False,
+    require_joined_sources: bool = False,
 ) -> None:
     """Bind incomplete report admission to source, selection, and an honestly disclosed limitation."""
     context_admission = result.get("metadata", {}).get("review_report_intake", {}).get("schema_version") == 2
@@ -1860,17 +1954,24 @@ def _validate_code_remediate_incomplete_report_admission(
         raise SystemExit("code-remediate-report-admission-open-obligation-missing")
     # Missing producer proof stays disclosed without creating a synthetic source finding.
     if admission_status == "unavailable":
-        if any(source.get("kind") == "report" for item in items for source in item.get("sources", [])):
-            raise SystemExit("code-remediate-report-admission-unavailable-report-sources")
+        _validate_code_remediate_unavailable_report_sources(items)
         return
     if routing is None:
         raise RuntimeError("routing must not be None")
     _validate_code_remediate_preliminary_report_source(out_dir, evidence, routing)
-    _validate_code_remediate_report_coverage(metadata, out_dir, occurrence_contract=occurrence_contract)
+    _validate_code_remediate_report_coverage(
+        metadata, out_dir, occurrence_contract=occurrence_contract, require_joined_sources=require_joined_sources
+    )
     if intake.get("obligation_records_version") == 2 and any(
         entry["rationale"] not in metadata.get("confidence_gaps", []) for entry in intake.get("review_limitations", [])
     ):
         raise SystemExit("code-remediate-review-limitation-disclosure-missing")
+
+
+def _validate_code_remediate_unavailable_report_sources(items: list[dict[str, Any]]) -> None:
+    """Reject report-labeled inventory when the user waived an unavailable report."""
+    if any(source.get("kind") == "report" for item in items for source in item.get("sources", [])):
+        raise SystemExit("code-remediate-report-admission-unavailable-report-sources")
 
 
 def _validate_code_remediate_local_report_admission(out_dir: Path, evidence: dict[str, Any]) -> None:
@@ -1923,19 +2024,18 @@ def _validate_code_remediate_preliminary_report_source(
     out_dir: Path, evidence: dict[str, Any], routing: dict[str, Any]
 ) -> None:
     """Check original canonical records match this PR diff without certifying producer completion."""
-    original_pr = _code_remediate_run_path(
-        out_dir, evidence.get("original_pr_path"), "code-remediate-report-admission-original-source-invalid"
-    )
-    original_input = _code_remediate_run_path(
-        out_dir, "findings-input.txt", "code-remediate-report-admission-original-source-invalid"
-    )
+    code = "code-remediate-report-admission-original-source-invalid"
+    original_pr = _code_remediate_run_path(out_dir, evidence.get("original_pr_path"), code)
+    original_input = _code_remediate_run_path(out_dir, "findings-input.txt", code)
+    collected_diff = _code_remediate_run_path(out_dir, "pr/diff.patch", code)
     if (
         not original_pr.is_file()
         or not original_input.is_file()
+        or not collected_diff.is_file()
         or hashlib.sha256(original_pr.read_bytes()).hexdigest() != evidence.get("original_pr_sha256")
         or hashlib.sha256(original_input.read_bytes()).hexdigest() != evidence.get("original_input_sha256")
     ):
-        raise SystemExit("code-remediate-report-admission-original-source-invalid")
+        raise SystemExit(code)
     pr = _load_json(original_pr)
     original = _load_json(original_input).get("metadata", {})
     if (
@@ -1945,10 +2045,9 @@ def _validate_code_remediate_preliminary_report_source(
         or not isinstance(original, dict)
         or original.get("scope") != "pr"
         or not original.get("review_findings")
-        or original.get("review_input_sha256")
-        != hashlib.sha256((out_dir / "pr" / "diff.patch").read_bytes()).hexdigest()
+        or original.get("review_input_sha256") != hashlib.sha256(collected_diff.read_bytes()).hexdigest()
     ):
-        raise SystemExit("code-remediate-report-admission-original-source-invalid")
+        raise SystemExit(code)
     records = original["review_findings"]
     if not isinstance(records, list) or any(
         not isinstance(record, dict)
@@ -2069,7 +2168,7 @@ def report_obligation_sources(report: dict[str, Any], report_path: str | None = 
 
 
 def _validate_code_remediate_report_coverage(
-    metadata: dict[str, Any], out_dir: Path, *, occurrence_contract: bool = False
+    metadata: dict[str, Any], out_dir: Path, *, occurrence_contract: bool = False, require_joined_sources: bool = False
 ) -> None:
     """Bind report intake to the retained original findings and evidence obligations."""
     path = out_dir / "findings-input.txt"
@@ -2107,22 +2206,50 @@ def _validate_code_remediate_report_coverage(
         for record in records:
             if not isinstance(record, dict) or not isinstance(record.get("id"), str) or not record["id"].strip():
                 raise SystemExit(f"code-remediate-report-input-invalid:{field}")
+            if require_joined_sources and record["id"] in original_ids:
+                raise SystemExit("code-remediate-report-finding-id-duplicate")
             original_ids.add(record["id"])
     if len(set(limited_ids)) != len(limited_ids) or any(identity not in original_ids for identity in limited_ids):
         raise SystemExit("code-remediate-review-limitations-invalid")
+    producer_result_path = intake.get("admission_evidence", {}).get("producer_result_path")
+    expected_context = (
+        report_obligation_sources(report, producer_result_path)
+        if context_contract or occurrence_contract or require_joined_sources
+        else []
+    )
     if context_contract:
-        expected_context = report_obligation_sources(
-            report, intake.get("admission_evidence", {}).get("producer_result_path")
-        )
         if intake.get("context_sources") != expected_context:
             raise SystemExit("code-remediate-report-context-mismatch")
     elif occurrence_contract:
-        for expected in report_obligation_sources(
-            report, metadata.get("review_report_intake", {}).get("admission_evidence", {}).get("producer_result_path")
-        ):
+        for expected in expected_context:
             matches = [source for source in report_sources if source.get("source_id") == expected["source_id"]]
             if len(matches) != 1 or any(matches[0].get(key) != value for key, value in expected.items()):
                 raise SystemExit(f"code-remediate-report-obligation-omitted:{expected['source_id']}")
+    joined_sources = {}
+    if require_joined_sources:
+        # A joined run admits one producer, so a second pathname cannot supply a second source for its finding.
+        producer = producer_result_path or report.get("artifact_path")
+        occurrences = {source["source_id"]: source for source in expected_context}
+        for source in report_sources:
+            occurrence = occurrences.get(source["source_id"])
+            if occurrence is not None:
+                if any(source.get(key) != value for key, value in occurrence.items()):
+                    raise SystemExit("code-remediate-report-source-coordinate-invalid")
+                continue
+            coordinate, _, identity = source["source_id"].rpartition("#")
+            if identity not in original_ids:
+                raise SystemExit("code-remediate-report-source-unknown")
+            if (
+                not isinstance(producer, str)
+                or not producer.lower().endswith(".json")
+                or coordinate != producer
+                or source.get("finding_id", identity) != identity
+                or source.get("evidence") not in (producer, path.name)
+            ):
+                raise SystemExit("code-remediate-report-source-coordinate-invalid")
+            if identity in joined_sources:
+                raise SystemExit("code-remediate-report-source-duplicate")
+            joined_sources[identity] = source
     for field in ("review_findings", "operational_blockers"):
         records = original.get(field, [])
         if not isinstance(records, list):
@@ -2131,17 +2258,20 @@ def _validate_code_remediate_report_coverage(
             if not isinstance(record, dict) or not isinstance(record.get("id"), str) or not record["id"].strip():
                 raise SystemExit(f"code-remediate-report-input-invalid:{field}")
             identity = record["id"]
-            sources = [
-                source
-                for item in items
-                for source in item["sources"]
-                if source["kind"] == "report"
-                and (
-                    source.get("finding_id") == identity
-                    or source["source_id"].partition("#")[2] == identity
-                    or item["input_item_id"] == identity
-                )
-            ]
+            if require_joined_sources:
+                sources = [joined_sources[identity]] if identity in joined_sources else []
+            else:
+                sources = [
+                    source
+                    for item in items
+                    for source in item["sources"]
+                    if source["kind"] == "report"
+                    and (
+                        source.get("finding_id") == identity
+                        or source["source_id"].partition("#")[2] == identity
+                        or item["input_item_id"] == identity
+                    )
+                ]
             if identity in limited_ids:
                 if sources:
                     raise SystemExit(f"code-remediate-review-limitation-is-finding:{identity}")
@@ -4800,6 +4930,12 @@ class _ValidationStep(NamedTuple):
 
 #: Repair hints for frequent failure codes, matched by longest code prefix. Each hint restates the failed condition.
 VALIDATION_HINTS = {
+    "code-remediate-report-producer-validation-failed:matching-review-incomplete:": (
+        "Keep both review runs. For an authorized +review, verify the newer producer named in the error and resume "
+        "Code Review at its first unmet checkpoint under the original review-entry decision. Admit its exact completed "
+        "result, reconcile findings, and rerun affected selection and plan preflights before finalizing. Reuse valid "
+        "source-bound gates. Existing-report-only requests use their existing-evidence decision."
+    ),
     "missing-artifact-section:action-items.md:Final Resolution Summary": "Author the Final Resolution Summary in "
     "action-items.md from the recorded request and outcome counts: ingested, resolved or already closed, implemented, "
     "unresolved, deferred or not selected, and not applicable, duplicate or rejected. State whether all selected local "

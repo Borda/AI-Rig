@@ -9,8 +9,8 @@ answer that bypasses those validators; the host Stop event supplies that interce
 
 ## Scope
 
-Read the bounded host transcript supplied with the Stop event. For nested invocation paths, inspect only the presence
-of enclosing Git markers to identify the session's checkout. Bind successful direct packaged helper executions to
+Read the bounded host transcript supplied with the Stop event. Identify the session's checkout by the presence of its
+enclosing Git marker. Bind successful direct packaged helper executions to
 the current session and turn, including run promotion and same-run completion. Creation may precede a bounded literal
 read-only suffix batch; completion requires its own successful direct command. This is an advisory recovery prompt, not
 an authorization or security boundary. Unknown lifecycle shapes and visible controlling stops produce no continuation.
@@ -24,6 +24,8 @@ error at an admitted slot. Pause words inside receipt owner IDs or slot paths ar
 the same host output endings. Standalone PR review and remediation bind the invoking checkout's
 report storage to the requested PR. Remediation can resolve storage before admission and bind it at allocation.
 A direct standalone PR promotion can restore missed allocation evidence in the admitted repository's canonical storage.
+An exact finder can recover a nested linked review's missing promotion receipt when its bounded allocation record
+identifies an observed staging run under the same PR claim.
 An undelivered scope question can recover inventory preparation and question delivery only. The documented incomplete
 handoff, or a scope question or menu anywhere in the message, keeps that status controlling.
 On an in-place resumed PR, a checked original branch receipt plus the same retained run's selection render can restore
@@ -168,6 +170,60 @@ TARGET_SLOT = re.compile(r"(?P<common>.+)/codex-review-targets/(?P<digest>[a-f0-
 def _target_digest(url: str) -> str:
     """Match the ordinary slot helper's canonical PR identity."""
     return hashlib.sha256(url.lower().encode("ascii")).hexdigest()
+
+
+def _pr_stage_name(name: str, number: str) -> bool:
+    """Recognize the canonical PR allocation name on POSIX and case-folded Windows paths."""
+    return (
+        re.fullmatch(
+            rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}[Tt][0-9]{{2}}-[0-9]{{2}}-[0-9]{{2}}-"
+            rf"[0-9]{{6}}[Zz]-pr-{number}-[a-z0-9_]+",
+            name,
+        )
+        is not None
+    )
+
+
+def _review_allocation_origin(run: str, checkout: str, target: str) -> str:
+    """Recover the staged path from the promoted run's original PR allocation record."""
+    directory = Path(run)
+    entry = directory / "review-entry.json"
+    anchor = Path(checkout)
+    try:
+        if any(path.is_symlink() for path in (entry, *entry.parents) if path.is_relative_to(anchor)):
+            return ""
+        before = entry.lstat()
+        limit = 4096
+        if not stat.S_ISREG(before.st_mode) or before.st_size > limit:
+            return ""
+        with open(entry, "rb", opener=_open_transcript) as stream:
+            opened = os.fstat(stream.fileno())
+            if not os.path.samestat(before, opened):
+                return ""
+            contents = stream.read(limit + 1)
+        after = entry.lstat()
+        if (
+            len(contents) != before.st_size
+            or not os.path.samestat(before, after)
+            or (after.st_mtime_ns, after.st_ctime_ns) != (before.st_mtime_ns, before.st_ctime_ns)
+        ):
+            return ""
+        record = json.loads(contents)
+    except (OSError, ValueError, RecursionError):
+        return ""
+    if not isinstance(record, dict) or set(record) != {"schema_version", "allocated_as", "pr_url"}:
+        return ""
+    allocated, url = record["allocated_as"], record["pr_url"]
+    if (
+        type(record["schema_version"]) is not int
+        or record["schema_version"] != 1
+        or not isinstance(url, str)
+        or url.lower() != target
+        or not isinstance(allocated, str)
+        or not _pr_stage_name(allocated, target.rsplit("/", 1)[-1])
+    ):
+        return ""
+    return _coordinate(str(directory.parent.parent / allocated), checkout)
 
 
 def _slot_common(slot: str) -> str:
@@ -464,6 +520,51 @@ def _creation_batch(item: dict, plugin_root: str) -> tuple[list[str], str]:
     return first, output.splitlines()[0]
 
 
+def _linked_worktree_batch(item: dict, output: str, plugin_root: str, review_scope: str) -> tuple[list[str], str]:
+    """Extract the linked allocation from a successful start-and-allocate call for one run."""
+    command = item.get("command")
+    if item.get("status") != "completed" or item.get("exit_code") != 0:
+        return [], ""
+    if not isinstance(command, list) or len(command) != 3:
+        return [], ""
+    if not isinstance(command[2], str):
+        return [], ""
+    start, separator, worktree = command[2].partition(" && ")
+    if not separator:
+        return [], ""
+    first = _argv({"command": [*command[:2], start]}, plugin_root)
+    last = _argv({"command": [*command[:2], worktree]}, plugin_root)
+    if (
+        len(first) not in {5, 7}
+        or first[2:4] != ["start", "--run"]
+        or (len(first) == 7 and (first[5] != "--joined-review" or first[6].lower() != review_scope))
+        or _coordinate(first[1], plugin_root) != _coordinate("shared/remediation_finalize.py", plugin_root)
+        or len(last) != 5
+        or last[2:4] != ["worktree", "--receipt"]
+        or _coordinate(last[1], plugin_root) != _coordinate("shared/remediation_branch.py", plugin_root)
+    ):
+        return [], ""
+    run = _coordinate(first[4], plugin_root)
+    if _coordinate(last[4], plugin_root) != run + "/remediation-worktree.json":
+        return [], ""
+    try:
+        raw = _host_output(output).strip()
+        receipt, end = json.JSONDecoder().raw_decode(raw)
+        if (
+            isinstance(receipt, dict)
+            and receipt.get("status") == "pass"
+            and receipt.get("state") == "incomplete"
+            and receipt.get("checkpoint") == "allocated"
+            and isinstance(receipt.get("run_state"), str)
+            and _coordinate(receipt["run_state"], plugin_root) == run + "/run-state.json"
+        ):
+            # The normal allocation branch still checks the exact active run, checkout and claim.
+            return last, raw[end:].strip()
+    except ValueError:
+        pass
+    return [], ""
+
+
 def _checkout_slot_receipt(
     args: list[str], output: str, exit_code: int | None, cwd: str, session_subdir: str | None = None
 ) -> CheckoutSlotReceipt | None:
@@ -757,6 +858,12 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
     superseded_reviews: set[str] = set()
     owner = ""
     remediation_pr: tuple[str, str] | None = None
+    remediation_collection = ""
+    linked_remediation_run = ""
+    linked_review_run = ""
+    extra_linked_allocation = ""
+    linked_fresh_selected = False
+    linked_promotion_pending = False
     remediation_source = checkout_root
     terminal_checkout = ""
     ordinary_slot = released_slot = review_scope = ""
@@ -916,6 +1023,25 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 diagnostic_reacquired = True
         return True
 
+    def rebind_linked_review(destination: str) -> None:
+        """Recover a missing promotion receipt using the original allocation identity."""
+        nonlocal linked_review_run, linked_promotion_pending
+        root = linked_review_run.rpartition("/")[0] + "/"
+        number = review_scope.rsplit("/", 1)[-1]
+        if (
+            not destination.startswith(root)
+            or not re.fullmatch(rf"pr-{number}/run-[0-9]{{3,}}", destination.removeprefix(root))
+            or runs.get(linked_review_run) != "code-review"
+            or destination in runs
+            or _review_allocation_origin(destination, review_cwd, review_scope) != linked_review_run
+        ):
+            return
+        runs[destination] = runs.pop(linked_review_run)
+        if linked_review_run in superseded_reviews:
+            superseded_reviews.remove(linked_review_run)
+            superseded_reviews.add(destination)
+        linked_review_run, linked_promotion_pending = destination, False
+
     for index, record in enumerate(records):
         data = record.get("payload", {})
         if not isinstance(data, dict):
@@ -933,6 +1059,11 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             unconfirmed_remediation = ""
             checked_run = checked_scope_digest = ""
             remediation_pr = None
+            remediation_collection = linked_remediation_run = ""
+            linked_review_run = ""
+            extra_linked_allocation = ""
+            linked_fresh_selected = False
+            linked_promotion_pending = False
             remediation_source = checkout_root
             terminal_checkout = ""
             ordinary_slot = released_slot = review_scope = ""
@@ -1105,6 +1236,16 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             continue
         if kind in {"token_count", "thread_settings_applied", "agent_message"}:
             continue
+        if kind == "raw_response_completed":
+            # A successful same-turn response receipt carries usage data, not a workflow decision.
+            guardian = data.get("guardian")
+            if (
+                isinstance(guardian, dict)
+                and guardian.get("parent_turn_id") == turn
+                and guardian.get("incomplete_error") is False
+            ):
+                continue
+            return {}
         if kind == "task_complete" and data.get("turn_id") == turn:
             continue
         if kind != "item_completed":
@@ -1139,6 +1280,18 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             and type(item["durationMs"]) is int
         ):
             continue
+        if (
+            item_type == "Extension"
+            and item.get("kind") == "web.search"
+            and set(item) == {"type", "kind", "id", "query", "action", "results"}
+            and isinstance(item["action"], dict)
+            and item["action"].get("type") in ("search", "findInPage")
+            and isinstance(item["id"], str)
+            and isinstance(item["query"], str)
+            and isinstance(item["results"], list)
+        ):
+            # A completed read-only lookup supplies no workflow receipt or user decision.
+            continue
         if item_type == "FileChange":
             # Artifact writes (for example the review blueprint) emit this receipt.
             # A completed edit neither finishes the workflow nor requests a pause.
@@ -1171,6 +1324,8 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             }:
                 # Keep prior runs pending until a verified replacement allocation. A joined remediation
                 # and any reviews outside the admitted PR retain their own completion obligations.
+                if runs.get(linked_remediation_run) == "code-remediate":
+                    linked_fresh_selected = True
                 reviews = [run for run, skill in runs.items() if skill == "code-review"]
                 if len(reviews) == 1:
                     superseded_reviews.update(reviews)
@@ -1232,6 +1387,10 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             args = []
         batched_creation = False
         if not args:
+            batch_args, batch_output = _linked_worktree_batch(item, output, plugin_root, review_scope)
+            if batch_args:
+                args, output = batch_args, batch_output
+        if not args:
             args, output = _creation_batch(item, plugin_root)
             if not args:
                 continue
@@ -1271,6 +1430,14 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             and checkout.slot == ordinary_slot
             and PR_URL.fullmatch(review_scope)
             and command_cwd == review_cwd == checkout_root
+        )
+        linked_review_command = (
+            admitted_pr
+            and owner == "code-remediate"
+            and runs.get(linked_remediation_run) == owner
+            and not writer_claims
+            and not batched_creation
+            and item["status"] == "completed"
         )
         if (
             admitted_pr
@@ -1389,6 +1556,8 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 and not {"--help", "-h"}.intersection(args[2:])
             ):
                 target = _remediation_collection_target(args[2:], *remediation_pr, command_cwd)
+                if target and checkout.slot == ordinary_slot:
+                    remediation_collection = remediation_pr[0] if exit_code == 0 and target == review_scope else ""
                 if (
                     target
                     and (not historical_pr or target == historical_pr)
@@ -1501,15 +1670,54 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 valid_creation = True
             if not valid_creation:
                 continue
-            if review_scope and review_scope != "local" and "--root" not in creation:
-                return {}
             if historical_pr and (skill != "code-review" or "--promote-pr-run" not in creation):
                 return {}
+            promotion = creation.get("--promote-pr-run")
+            prior = _coordinate(promotion, command_cwd) if promotion else ""
             report = _host_output(output)
-            if not report or "\n" in report or "\r" in report:
+            if not report:
+                if (
+                    linked_review_command
+                    and skill == "code-review"
+                    and (
+                        "--root" not in creation
+                        or (pr_reports and _coordinate(creation["--root"], command_cwd) == pr_reports[0])
+                    )
+                    and prior == linked_review_run
+                    and runs.get(prior) == skill
+                ):
+                    # Preserve the staging identity until an exact finder or completion verifies the destination.
+                    linked_promotion_pending = True
+                    continue
+                return {}
+            if "\n" in report or "\r" in report:
                 return {}
             run = _coordinate(report, command_cwd)
             root = _coordinate(f".reports/codex/{skill}", command_cwd) + "/"
+            if review_scope and review_scope != "local" and "--root" not in creation:
+                # The default report root is bound to the original checkout and its admitted PR claim.
+                if not admitted_pr or command_checkout != review_cwd or writer_claims or not run.startswith(root):
+                    return {}
+                requested_number = review_scope.rsplit("/", 1)[1]
+                relative = run.removeprefix(root)
+                if promotion and not re.fullmatch(rf"pr-{requested_number}/run-[0-9]{{3,}}", relative):
+                    return {}
+                if skill == "code-remediate":
+                    if promotion:
+                        if remediation_pr != (prior, requested_number) or remediation_collection != prior:
+                            return {}
+                    elif number != requested_number or not relative or "/" in relative:
+                        return {}
+                else:
+                    # Admit the nested default-root path only for the already bound linked remediation.
+                    if not linked_review_command:
+                        return {}
+                    if not promotion and (
+                        number != requested_number
+                        or creation.get("--pr-url", "").lower() != review_scope
+                        or not _pr_stage_name(relative, requested_number)
+                    ):
+                        return {}
             recovered_promotion = False
             if historical_pr and "--promote-pr-run" in creation:
                 expected_number = historical_pr.rsplit("/", 1)[1]
@@ -1555,15 +1763,8 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                     stage = _coordinate(creation["--promote-pr-run"], command_cwd)
                     parent, _, stage_name = stage.rpartition("/")
                     number = review_scope.rsplit("/", 1)[-1]
-                    recovered_promotion = (
-                        parent == requested_root + "/code-review"
-                        and re.fullmatch(
-                            # _coordinate casefolds Windows paths, so the T and Z markers can arrive lowercase.
-                            rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}[Tt][0-9]{{2}}-[0-9]{{2}}-[0-9]{{2}}-"
-                            rf"[0-9]{{6}}[Zz]-pr-{number}-[a-z0-9_]+",
-                            stage_name,
-                        )
-                        is not None
+                    recovered_promotion = parent == requested_root + "/code-review" and _pr_stage_name(
+                        stage_name, number
                     )
                     if recovered_promotion:
                         binding = (requested_root, review_scope)
@@ -1613,6 +1814,19 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                         return {}
                 elif "/" in relative or relative.endswith(".json"):
                     return {}
+            if linked_review_command and skill == "code-review":
+                if promotion and prior != linked_review_run:
+                    if prior != extra_linked_allocation:
+                        return {}
+                    continue
+                if not promotion and linked_review_run in runs and linked_review_run not in superseded_reviews:
+                    if extra_linked_allocation:
+                        return {}
+                    # Preserve the parent diagnostic without letting another allocation replace its bound review.
+                    extra_linked_allocation = run
+                    continue
+                linked_review_run = run
+                linked_fresh_selected = linked_promotion_pending = False
             if "--promote-pr-run" in creation:
                 previous = _coordinate(creation["--promote-pr-run"], command_cwd)
                 if runs.get(previous) == skill:
@@ -1636,6 +1850,22 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                         if diagnostic_run == earlier:
                             diagnostic_run = run
             if skill == "code-remediate":
+                if (
+                    promotion
+                    and admitted_pr
+                    and remediation_pr == (prior, review_scope.rsplit("/", 1)[-1])
+                    and remediation_collection == prior
+                    and remediation_source != review_cwd
+                    and not batched_creation
+                    and item["status"] == "completed"
+                ):
+                    linked_remediation_run = run
+                if not promotion:
+                    remediation_collection = ""
+                    linked_remediation_run = ""
+                    linked_review_run = ""
+                    linked_fresh_selected = False
+                    linked_promotion_pending = False
                 remediation_pr = (run, number) if number and "--promote-pr-run" not in creation else None
                 remediation_source = command_checkout
                 terminal_checkout = ""
@@ -1657,6 +1887,29 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 if (pr or local) and report and "\n" not in report and "\r" not in report:
                     run = _coordinate(args[-1], command_cwd)
                     if _coordinate(report, command_cwd) != run:
+                        continue
+                    # A joined producer owns a single identity, even after its report has completed.
+                    if linked_fresh_selected:
+                        continue
+                    if linked_review_run:
+                        if linked_review_command and pr and selection[1].lower() == review_scope:
+                            rebind_linked_review(run)
+                        continue
+                    # A successful exact finder can locate the registered storage before report-root runs.
+                    storage, separator, relative = run.rpartition("/code-review/")
+                    if (
+                        linked_review_command
+                        and pr
+                        and separator
+                        and _report_root_matches(storage, review_cwd, ordinary_slot)
+                    ):
+                        if selection[1].lower() != review_scope:
+                            return {}
+                        number = review_scope.rsplit("/", 1)[-1]
+                        if _pr_stage_name(relative, number) or re.fullmatch(rf"pr-{number}/run-[0-9]{{3,}}", relative):
+                            # The exact finder confirms the offered producer when resuming an existing run.
+                            linked_review_run = run
+                            runs[run] = "code-review"
                         continue
                     # The successful finder verifies the run's repository registration and exact PR. Its report
                     # can live in the invoking worktree's own Git admin directory, including a linked worktree.
@@ -1709,6 +1962,8 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             else:
                 if "--complete-run" in completion:
                     run = _coordinate(completion["--complete-run"], command_cwd)
+                    if linked_review_command and linked_review_run:
+                        rebind_linked_review(run)
                     if runs.get(run) == "code-review" and run not in superseded_reviews:
                         del runs[run]
                     # A later sibling completion can close recovery when its promotion escaped the scanner.
@@ -1911,11 +2166,28 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
     if owner == "code-remediate":
         next_step = (
             "Continue remediation selection, selected fixes, verification and delivery under the user's existing scope. "
-            "Only if the parent already has explicit +review authorization, finish its needed nested review and admit "
-            "the exact validated result before returning to remediation. Reuse the recorded scope and commit "
+            "Only if the parent already has explicit +review authorization, resolve the interrupted standalone "
+            "review's entry choice, if applicable, then finish the needed nested review and admit the exact "
+            "validated result before returning to remediation. Reuse the recorded scope and commit "
             "preference. Resolve any missing scope through its normal question. Apply the selected-item count rule "
             "and ask any required commit-grouping question before dependent work."
         )
+        if extra_linked_allocation:
+            next_step += (
+                " A second review allocation appeared while the first was active. Preserve both runs and check "
+                "normal report admission. If the newer review is incomplete, follow the newer incomplete producer "
+                "procedure before retrying remediation finalization."
+            )
+        if linked_promotion_pending:
+            next_step += (
+                " The joined review promotion did not report its destination. Recover the exact promoted run "
+                "from the retained PR allocation before finalizing it."
+            )
+        if "code-review" in runs.values():
+            next_step += (
+                " If joined reviewers and failed gate evidence are already retained, use them to finalize the review "
+                "with its actual checks and status, run --complete-run, and continue report admission."
+            )
         if PR_URL.fullmatch(review_scope):
             next_step = (
                 "If a required claim was released before source work finished, inspect the retained locators and "

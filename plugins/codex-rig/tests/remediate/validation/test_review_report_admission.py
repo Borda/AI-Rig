@@ -18,7 +18,7 @@ from _modules import load_module
 from test_candidate_validation_contract import _candidate
 from test_code_remediate_final_outcome_validation import _metadata, _status_counts, _write_action_items
 from test_code_remediate_work_bucket_validation import _parallel_metadata, _write_workplan
-from test_review_completion_gate import _assessed_pr
+from test_review_completion_gate import _add_newer_incomplete, _assessed_pr
 from test_review_remediation_handoff import (
     test_native_assembly_finalization_and_separate_intake_preserve_proof as build_native_review_evidence,
 )
@@ -376,6 +376,45 @@ class TestCompletedIntake:
         assert _file_bytes(producer, consumer) == before
 
     @pytest.mark.integration
+    def test_incomplete_newer_producer_reports_exact_recovery(self, completed_report: tuple[dict, Path, Path]) -> None:
+        """Keep older evidence ineligible and explain how to recover the newer producer."""
+        result, consumer, producer = completed_report
+        _add_newer_incomplete(producer)
+        newer = producer.with_name("run-002")
+        before = _file_bytes(producer, newer, consumer)
+
+        with pytest.raises(SystemExit) as failure:
+            _validate_intake(result, consumer)
+
+        code = str(failure.value)
+        assert code == f"code-remediate-report-producer-validation-failed:matching-review-incomplete:{newer}"
+        hint = VALIDATOR.validation_hint(code)
+        assert "+review" in hint
+        assert "first unmet checkpoint" in hint
+        assert "selection and plan preflights" in hint
+        assert _file_bytes(producer, newer, consumer) == before
+
+    @pytest.mark.integration
+    def test_joined_review_binds_real_producer_to_pr(self, completed_report: tuple[dict, Path, Path]):
+        """A valid completed producer can fulfill only a joined request for its own PR."""
+        result, consumer, producer = completed_report
+        url = json.loads((producer / "pr.json").read_bytes())["url"]
+        result["metadata"]["mode"] = "pr"
+        (consumer / "pr").mkdir()
+        (consumer / "pr/pr-routing.json").write_text(json.dumps({"pr_url": url}), encoding="utf-8")
+        (consumer / "joined-review.json").write_text(json.dumps({"schema_version": 1, "pr_url": url}), encoding="utf-8")
+
+        _validate_intake(result, consumer)
+
+        other_pr = url.rsplit("/", 1)[0] + "/999"
+        (consumer / "pr/pr-routing.json").write_text(json.dumps({"pr_url": other_pr}), encoding="utf-8")
+        (consumer / "joined-review.json").write_text(
+            json.dumps({"schema_version": 1, "pr_url": other_pr}), encoding="utf-8"
+        )
+        with pytest.raises(SystemExit, match="code-remediate-joined-review-producer-target-mismatch"):
+            _validate_intake(result, consumer)
+
+    @pytest.mark.integration
     def test_admits_producer_relative_artifact_with_recorded_origin(self, completed_report: tuple[dict, Path, Path]):
         """A producer-relative artifact path is revalidated against the recorded producer result path.
 
@@ -687,6 +726,39 @@ class TestUnavailableAdmission:
 
         _validate_intake(result, directory)
 
+    def test_joined_review_requires_retained_waiver_for_unavailable_intake(self, declined_review: tuple[dict, Path]):
+        """Only an explicit retained waiver permits a joined run to publish incomplete-report intake."""
+        result, directory = declined_review
+        url = result["metadata"]["review_report_intake"]["admission_evidence"]["pr_url"]
+        (directory / "joined-review.json").write_text(
+            json.dumps({"schema_version": 1, "pr_url": url}), encoding="utf-8"
+        )
+
+        with pytest.raises(SystemExit, match="code-remediate-joined-review-required"):
+            _validate_intake(result, directory)
+
+        intake = result["metadata"]["review_report_intake"]
+        binding = VALIDATOR._code_remediate_waiver_scope(directory, intake)
+        assert binding is not None
+        (directory / "review-waiver.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "receipt": {**binding, "status": "answered", "answer": "Use available findings"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        _validate_intake(result, directory)
+
+        evidence = intake["admission_evidence"]
+        diagnostic = directory / evidence["diagnostic_path"]
+        diagnostic.write_text("matching-review-incomplete", encoding="utf-8")
+        evidence["diagnostic_sha256"] = hashlib.sha256(diagnostic.read_bytes()).hexdigest()
+
+        with pytest.raises(SystemExit, match="code-remediate-joined-review-required"):
+            _validate_intake(result, directory)
+
     def test_declined_review_requires_limitation_as_confidence_gap(self, declined_review: tuple[dict, Path]):
         """Removing the limitation from the confidence gaps is rejected.
 
@@ -831,6 +903,30 @@ def preliminary(admission: tuple[dict, Path]) -> tuple[dict, Path]:
 
 class TestPreliminaryAdmission:
     """Admission of a preliminary (incomplete) review whose original structured finding is retained."""
+
+    def test_joined_preliminary_admission_rejects_source_alias(self, preliminary: tuple[dict, Path]) -> None:
+        """Final validation requires the same single producer coordinate accepted before source edits."""
+        result, directory = preliminary
+        intake = result["metadata"]["review_report_intake"]
+        producer = "review/run-001/result.candidate.json"
+        url = intake["admission_evidence"]["pr_url"]
+        intake["admission_evidence"]["producer_result_path"] = producer
+        values = {"schema_version": 1, "pr_url": url}
+        (directory / "joined-review.json").write_text(json.dumps(values), encoding="utf-8")
+        scope = VALIDATOR._code_remediate_waiver_scope(directory, intake)
+        assert scope is not None
+        receipt = {**scope, "status": "answered", "answer": "Use available findings"}
+        (directory / "review-waiver.json").write_text(
+            json.dumps({"schema_version": 1, "receipt": receipt}), encoding="utf-8"
+        )
+        sources = result["metadata"]["final_resolution_table"]["items"][0]["sources"]
+        sources[0].update(source_id=f"{producer}#F1", evidence="findings-input.txt")
+
+        _validate_intake(result, directory)
+
+        sources.append({**sources[0], "source_id": "other.json#F1", "body": "An unverified alternative."})
+        with pytest.raises(SystemExit, match="code-remediate-report-source-coordinate-invalid"):
+            _validate_intake(result, directory)
 
     def test_records_are_source_bound_and_lossless(self, preliminary: tuple[dict, Path]):
         """A retained candidate supplies hypotheses without certifying review completion.

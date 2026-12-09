@@ -32,11 +32,9 @@ def _sentence(text: str, fragment: str) -> str:
 
 
 def test_explicit_linked_push_discloses_failed_quality_checks_in_the_native_offer() -> None:
-    """Keep automatic eligibility strict and bind disclosed quality failures to one normal native offer."""
+    """Open one disclosed native offer for verified worktree snapshots with ordinary failed checks."""
     lines = CONTRACT.read_text(encoding="utf-8").splitlines()
-    exception = next(
-        (line for line in lines if line.startswith("An explicit request to push from a linked worktree")), ""
-    )
+    exception = next((line for line in lines if line.startswith("A run-created linked-worktree snapshot")), "")
     assert "post-delivery route" in exception
     assert "executed lint, format, types or tests checks" in exception
     assert "passing or documented not-applicable review gate" in exception
@@ -44,6 +42,7 @@ def test_explicit_linked_push_discloses_failed_quality_checks_in_the_native_offe
     assert "standard **Approve** / **Deny** question" in exception
     assert "one-time runtime approval" in exception
     assert "retain the checkout" in exception
+    assert "without a separate request to push" in exception
     assert "disclose the failed local quality checks" in _gate_step(2)
 
 
@@ -306,6 +305,15 @@ def test_the_retry_names_exactly_the_helpers_terminal_records() -> None:
     assert len(listed) == 2
     for names in listed:
         assert set(re.findall(r"`([^`]+)`", names)) == set(PUBLICATION.TERMINAL_RECORDS)
+
+
+def test_historical_recovery_retry_uses_distinct_decision_for_same_offer() -> None:
+    """Keep the original retry answer out of the historical recovery checkpoint despite identical offer digests."""
+    question = _sentence(_gate_step(4), "blocking form only")
+    recovery_id = "pr-worktree-publication-request-recovery-retry-<offer SHA-256>"
+    ordinary_id = "pr-worktree-publication-retry-<offer SHA-256>"
+    assert f"`{recovery_id}` only in `publication-request-recovery`" in question
+    assert f"`{ordinary_id}` in every other checkpoint" in question
 
 
 def test_a_shallow_source_refusal_is_named_and_ends_without_a_retry() -> None:

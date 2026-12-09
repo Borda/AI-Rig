@@ -236,11 +236,13 @@ def _load(path: Path) -> dict[str, Any]:
 RUN_STATE = "run-state.json"
 #: Version family of the remediation ``run-state.json`` stub.
 RUN_STATE_SCHEMA_VERSION = 1
+#: Persistent, run-local binding of the original explicit +review request.
+JOINED_REVIEW_REQUEST = "joined-review.json"
 #: Remediation checkpoints in workflow order; the stub only moves forward through them.
 RUN_CHECKPOINTS = ("allocated", "source-collected", "selection", "plan", "implementation", "gates-run")
 
 
-def start_run_state(run: Path, checkpoint: str) -> dict[str, Any]:
+def start_run_state(run: Path, checkpoint: str, *, joined_review: str | None = None) -> dict[str, Any]:
     """Record the furthest checkpoint a remediation run reached, as an ``incomplete`` stub beside its artifacts.
 
     A run that stops before promotion keeps this stub, so it is counted as incomplete with its last checkpoint instead
@@ -253,6 +255,16 @@ def start_run_state(run: Path, checkpoint: str) -> dict[str, Any]:
         raise DeriveError("run-state-directory-invalid")
     if os.path.lexists(run / "result.json"):
         return {"status": "pass", "run_state": str(run / RUN_STATE), "state": "promoted"}
+    if joined_review is not None:
+        if not PR_URL_PATTERN.fullmatch(joined_review):
+            raise DeriveError("code-remediate-joined-review-target-invalid")
+        request = run / JOINED_REVIEW_REQUEST
+        entry = {"schema_version": 1, "pr_url": joined_review}
+        # A later checkpoint may omit the option but cannot erase or retarget this request.
+        if not os.path.lexists(request):
+            _write(request, entry)
+        elif request.is_symlink() or _load(request) != entry:
+            raise DeriveError("code-remediate-joined-review-request-conflict")
     try:
         previous = json.loads((run / RUN_STATE).read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
@@ -386,7 +398,7 @@ def _publication_state(run: Path, delivery: dict[str, Any], *, resume: bool = Fa
             not worktree_publication.valid_offer_fields(offer)
             or (
                 worktree_publication.FAILED_QUALITY_GATES_FIELD in offer
-                and run.name != worktree_publication.REQUEST_DIRECTORY
+                and run.name not in worktree_publication.POST_DELIVERY_DIRECTORIES
             )
             or offer["checkout"] != delivery["checkout"]
             or offer["branch"] != delivery["branch"]
@@ -401,7 +413,7 @@ def _publication_state(run: Path, delivery: dict[str, Any], *, resume: bool = Fa
         ):
             raise DeriveError("publication-offer-invalid")
     denied_answer = None
-    if (run.name == worktree_publication.REQUEST_DIRECTORY and consumed) or os.path.lexists(
+    if (run.name in worktree_publication.POST_DELIVERY_DIRECTORIES and consumed) or os.path.lexists(
         run / "publication-answer.json"
     ):
         answer, answer_digest = _publication_record(run, "publication-answer.json")
@@ -479,7 +491,7 @@ def _publication_state(run: Path, delivery: dict[str, Any], *, resume: bool = Fa
 
     record, digest = _publication_record(run, evidence)
     allowed = {"verified", "failed", "unverified"} if started else {"skipped"} if consumed else {"declined", "skipped"}
-    if not consumed and (denied_answer or run.name == worktree_publication.REQUEST_DIRECTORY):
+    if not consumed and (denied_answer or run.name in worktree_publication.POST_DELIVERY_DIRECTORIES):
         allowed = {"declined"} if denied_answer else {"skipped"}
     if (
         set(record) != {"schema_version", "status", "reason", "observed_oid"}
@@ -2264,6 +2276,14 @@ def _finalize(arguments: argparse.Namespace, notes_rollback: ExitStack) -> dict[
         if arguments.skill == "code-review":
             state["review_result_sha256"] = hashlib.sha256(encoded).hexdigest()
         if (
+            arguments.skill == "code-remediate"
+            and arguments.promote
+            and not arguments.no_publication_offer
+            and payload["metadata"].get("mode") == "pr"
+            and worktree_publication._failed_quality_result_candidate(payload)
+        ):
+            state["failed_quality_followup"] = _committed_linked_delivery(run, state["handoff"], initial=False)
+        if (
             not arguments.promote
             and state.get("publication_action")
             and os.path.lexists(run / "remediation-worktree.json")
@@ -2338,6 +2358,12 @@ def _finalize(arguments: argparse.Namespace, notes_rollback: ExitStack) -> dict[
             else "Promote the validated candidate, show the final handover, then enter the PR worktree publication gate."
         )
         summary["next_action"]["action"] = f"{prefix} {state['publication_action']}"
+    if report["status"] == "pass" and state.get("failed_quality_followup"):
+        summary["next_action"]["action"] = (
+            "Show the validated local handover, then enter the post-delivery PR worktree publication gate. "
+            "Use the disclosed failed-quality route, recover exact-commit check evidence if needed, and open "
+            "the native Approve / Deny question when eligible."
+        )
     if report["status"] == "pass" and arguments.promote:
         os.replace(run / "result.candidate.json", run / "result.json")
         summary["promoted"] = True
@@ -2433,7 +2459,7 @@ def _manual_push_command(run: Path, publication: dict[str, Any]) -> dict[str, st
         if answer.get("answer") != "Deny":
             return {}
         offer = worktree_publication.read_offer(run, answer["offer_digest"])
-        original = run.parent if run.name == worktree_publication.REQUEST_DIRECTORY else run
+        original = run.parent if run.name in worktree_publication.POST_DELIVERY_DIRECTORIES else run
         worktree_publication._verify_requested_pr(original, offer)
     except (DeriveError, ValueError, OSError, KeyError, TypeError):
         # A historical disposition alone cannot identify an executable command.
@@ -2455,12 +2481,38 @@ def _manual_push_command(run: Path, publication: dict[str, Any]) -> dict[str, st
     return {"manual_push_command": shlex.join(argv)}
 
 
+def _publication_check_action(arguments: argparse.Namespace) -> dict[str, Any]:
+    """Verify a prepared post-delivery offer locally before opening its native approval question."""
+    run = arguments.run
+    if run.is_symlink() or run.name not in worktree_publication.POST_DELIVERY_DIRECTORIES:
+        raise DeriveError("publication-checkpoint-invalid")
+    closed = (*PUBLICATION_CHECKPOINT_FILES, "publication-answer.json", "result.json")
+    if any(os.path.lexists(run / name) for name in closed if name != worktree_publication.OFFER_FILE):
+        raise DeriveError("publication-run-already-closed")
+    _, digest = _publication_record(run, "publication-offer.json")
+    try:
+        offer = worktree_publication.read_offer(run, digest)
+        delivery = worktree_publication.requested_delivery(run, offer)
+        worktree_publication._verify_delivery_checkout(delivery)
+        worktree_publication._publication_target(run.parent)
+    except (ValueError, OSError) as error:
+        raise DeriveError(str(error)) from error
+    return {
+        "status": "pass",
+        "delivery": delivery,
+        "offer_digest": digest,
+        "decision_id": worktree_publication.publication_decision_id(run, digest),
+    }
+
+
 def _publication_resume_action(arguments: argparse.Namespace) -> dict[str, Any]:
     """Read retained evidence for report-only resume without contacting GitHub or writing run state."""
     if arguments.run.is_symlink():
         raise DeriveError("publication-checkpoint-symlink")
     run = arguments.run.resolve()
-    if run.name == worktree_publication.REQUEST_DIRECTORY and not os.path.lexists(run / "publication-offer.json"):
+    if run.name in worktree_publication.POST_DELIVERY_DIRECTORIES and not os.path.lexists(
+        run / "publication-offer.json"
+    ):
         # Directory creation claims the single follow-up before the offer is written. A crash there sent nothing.
         if not run.is_dir() or any(
             os.path.lexists(run / name)
@@ -2488,7 +2540,9 @@ def _publication_resume_action(arguments: argparse.Namespace) -> dict[str, Any]:
                 try:
                     _, gates_digest = _publication_record(run.parent, "gates.json")
                     handoff, _ = _publication_record(run.parent, "final-handoff.json")
-                    recorded = worktree_publication.handoff_destination(run.parent, handoff["artifacts"])
+                    recorded = worktree_publication.handoff_destination(
+                        run.parent, handoff["artifacts"], verify_checkout=False
+                    )
                     worktree_publication._committed_result(
                         run.parent,
                         "result.json",
@@ -2509,17 +2563,17 @@ def _publication_resume_action(arguments: argparse.Namespace) -> dict[str, Any]:
                 "evidence_sha256": digest,
             }
     else:
-        if run.name == worktree_publication.REQUEST_DIRECTORY:
+        if run.name in worktree_publication.POST_DELIVERY_DIRECTORIES:
             _, digest = _publication_record(run, "publication-offer.json")
             try:
                 offer = worktree_publication.read_offer(run, digest)
-                delivery = worktree_publication.requested_delivery(run, offer)
+                delivery = worktree_publication.requested_delivery(run, offer, verify_checkout=False)
             except (ValueError, OSError) as error:
                 raise DeriveError(str(error)) from error
         else:
             delivery = _publication_delivery(run)
         publication = _publication_state(run, delivery, resume=True)
-    original = run.parent if run.name == worktree_publication.REQUEST_DIRECTORY else run
+    original = run.parent if run.name in worktree_publication.POST_DELIVERY_DIRECTORIES else run
     summary = {
         "status": "pass",
         "delivery": delivery,
@@ -2621,10 +2675,29 @@ def _obligations_action(arguments: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def _review_waiver_scope_action(arguments: argparse.Namespace) -> dict[str, Any]:
+    """Prepare the native waiver question identity from joined-review admission evidence."""
+    run = arguments.run.resolve()
+    validator = _load_module("codex_rig_validate_artifacts", "validate-artifacts.py")
+    metadata = _load(arguments.metadata)
+    intake = metadata.get("review_report_intake")
+    if (
+        metadata.get("mode") != "pr"
+        or not isinstance(intake, dict)
+        or not validator._code_remediate_joined_review_target(run)
+    ):
+        raise DeriveError("code-remediate-joined-review-waiver-invalid")
+    scope = validator._code_remediate_waiver_scope(run, intake)
+    if scope is None:
+        raise DeriveError("code-remediate-joined-review-waiver-invalid")
+    return {"status": "pass", **scope, "options": ["Use available findings", "Stop"]}
+
+
 def _preflight_action(arguments: argparse.Namespace) -> dict[str, Any]:
     """Check the next consumer's structural prerequisites without requiring finished remediation."""
     run = arguments.run.resolve()
     validator = _load_module("codex_rig_validate_artifacts", "validate-artifacts.py")
+    joined_target = validator._code_remediate_joined_review_target(run)
     inventory = _load(run / "selection.json")
     final_handoff._validate_selection(inventory)
     if (run / "pr").exists():
@@ -2665,28 +2738,51 @@ def _preflight_action(arguments: argparse.Namespace) -> dict[str, Any]:
             _load(run / "pr" / "pr-routing.json").get("head_oid"),
             require_integrated=True,
         )
-    if arguments.stage == "selection":
-        if arguments.report:
-            context_sources = validator.report_obligation_sources(
-                _load(run / "findings-input.txt"), arguments.producer_result_path
-            )
-            validator._validate_code_remediate_report_coverage(
-                {
-                    "final_resolution_table": {"items": inventory["items"]},
-                    "review_report_intake": {
-                        "admission_evidence": {"producer_result_path": arguments.producer_result_path},
-                        "obligation_records_version": 2,
-                        "context_sources": context_sources,
-                        "review_limitations": inventory.get("review_limitations", []),
-                    },
+    selecting = arguments.stage == "selection"
+    if not selecting and arguments.metadata is None:
+        raise DeriveError("preflight-plan-metadata-required")
+    metadata = _load(arguments.metadata) if arguments.metadata and (joined_target or not selecting) else {}
+    producer_path = arguments.producer_result_path
+    require_report = selecting and arguments.report
+    if joined_target:
+        intake = metadata.get("review_report_intake", {})
+        if not isinstance(intake, dict):
+            raise DeriveError("code-remediate-joined-review-required")
+        admission = intake.get("admission_status", "completed")
+        # Existing selection calls can supply --report alone for a completed producer.
+        if admission != "completed" or not require_report:
+            validator._validate_code_remediate_joined_review_intake(metadata, run, pre_edit=True)
+        require_report = admission != "unavailable"
+        if not require_report:
+            validator._validate_code_remediate_unavailable_report_sources(inventory["items"])
+        else:
+            evidence = intake.get("admission_evidence", {})
+            if not isinstance(evidence, dict):
+                raise DeriveError("code-remediate-report-producer-path-invalid")
+            producer_path = producer_path or evidence.get("producer_result_path")
+            if admission == "completed":
+                if producer_path is not None:
+                    evidence = {**evidence, "producer_result_path": producer_path}
+                validator._validate_code_remediate_completed_report_producer(
+                    {"admission_evidence": evidence}, run, expected_pr=joined_target
+                )
+    if require_report:
+        context_sources = validator.report_obligation_sources(_load(run / "findings-input.txt"), producer_path)
+        validator._validate_code_remediate_report_coverage(
+            {
+                "final_resolution_table": {"items": inventory["items"]},
+                "review_report_intake": {
+                    "admission_evidence": {"producer_result_path": producer_path},
+                    "obligation_records_version": 2,
+                    "context_sources": context_sources,
+                    "review_limitations": inventory.get("review_limitations", []),
                 },
-                run,
-                occurrence_contract=True,
-            )
-    else:
-        if arguments.metadata is None:
-            raise DeriveError("preflight-plan-metadata-required")
-        metadata = _load(arguments.metadata)
+            },
+            run,
+            occurrence_contract=True,
+            require_joined_sources=bool(joined_target),
+        )
+    if not selecting:
         derive_selection(run, metadata)
         derive_workplan(run, metadata)
         validator._validate_code_remediate_workplan(metadata, run, pre_edit=True)
@@ -2698,13 +2794,17 @@ def _preflight_action(arguments: argparse.Namespace) -> dict[str, Any]:
 #: Dispatch table from command-line action name to the function that performs it.
 ACTIONS = {
     "obligations": _obligations_action,
+    "review-waiver-scope": _review_waiver_scope_action,
     "preflight": _preflight_action,
     "metadata": _metadata_action,
     "workplan": _workplan_action,
     "ledger": _ledger_action,
     "publication-resume": _publication_resume_action,
+    "publication-check": _publication_check_action,
     "append": lambda arguments: append_record(arguments.run.resolve(), arguments.ledger, arguments.record),
-    "start": lambda arguments: start_run_state(arguments.run.resolve(), arguments.checkpoint),
+    "start": lambda arguments: start_run_state(
+        arguments.run.resolve(), arguments.checkpoint, joined_review=arguments.joined_review
+    ),
     "resolutions": lambda arguments: append_review_resolutions(
         arguments.run, arguments.review_run, arguments.sha, arguments.item_sha
     ),
@@ -2721,19 +2821,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Write report context and return finding sources and any source-generation gaps as JSON.",
     )
     preflight = actions.add_parser("preflight", help="Validate selection or frozen planning before source edits.")
+    waiver_scope = actions.add_parser("review-waiver-scope", help="Prepare a bound joined-review waiver question.")
     preflight.add_argument("--stage", choices=("selection", "plan"), required=True)
     preflight.add_argument("--report", action="store_true", help="Require retained assessed report coverage.")
     for action in (obligations, preflight):
         action.add_argument(
             "--producer-result-path", help="Admitted producer coordinate when artifact_path is relative."
         )
-    preflight.add_argument("--metadata", type=Path, help="Plan-stage metadata draft; outcomes are not required.")
+    preflight.add_argument(
+        "--metadata", type=Path, help="Plan metadata draft, or joined-review producer coordinates at selection."
+    )
     metadata = actions.add_parser("metadata", help="Merge derived fields into a metadata draft.")
     workplan = actions.add_parser("workplan", help="Rewrite the managed resolution-workplan.md sections.")
     ledger = actions.add_parser("ledger", help="Rewrite the action-items.md resolution table from items and events.")
     final = actions.add_parser("finalize", help="Derive, render, write, validate, and optionally promote a result.")
     publication_resume = actions.add_parser(
         "publication-resume", help="Read the retained local publication checkpoint."
+    )
+    publication_check = actions.add_parser(
+        "publication-check", help="Validate a post-delivery offer before asking for native approval."
     )
     append = actions.add_parser(
         "append",
@@ -2766,6 +2872,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Record the furthest checkpoint reached; a promoted result.json supersedes the stub.",
     )
     start.add_argument("--checkpoint", choices=RUN_CHECKPOINTS, default="allocated", help="Checkpoint just reached.")
+    start.add_argument("--joined-review", metavar="PR_URL", help="Retain an explicit +review request for this PR.")
     run_actions = (
         metadata,
         workplan,
@@ -2775,12 +2882,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         feedback,
         obligations,
         preflight,
+        waiver_scope,
         publication_resume,
+        publication_check,
         start,
     )
     for action in run_actions:
         action.add_argument("--run", type=Path, required=True, help="Remediation run directory.")
-    for action in (metadata, workplan, ledger, final):
+    for action in (metadata, workplan, ledger, final, waiver_scope):
         action.add_argument("--metadata", type=Path, required=True, help="Agent-authored metadata draft JSON.")
     append.add_argument("--ledger", required=True, choices=APPEND_LEDGERS, help="Run ledger receiving the record.")
     append.add_argument("--record", type=Path, help="Staged record file; default <run>/<ledger>.rec.")

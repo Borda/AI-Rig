@@ -133,6 +133,7 @@ except ModuleNotFoundError:  # Python 3.10 can use the optional backport from th
         import tomli as tomllib
     except ModuleNotFoundError:
         tomllib = None
+import gate_records  # noqa: E402
 from gate_test_approval import prepare_approval, retain_approval  # noqa: E402
 from run_targeted_pytest import protected_pytest_environment  # noqa: E402
 
@@ -168,19 +169,6 @@ _TRACEBACK_TAIL = re.compile(
     r'^Traceback \(most recent call last\):\n(?:  File "[^\n]+", line [0-9]+[^\n]*\n)(?:[ \t][^\n]*\n)*([^\n]+)'
     r"|^E[ \t]+([^\n]+)(?:\nE[ \t]+[^\n]*)*",
     re.MULTILINE,
-)
-#: Causes a gate record can name when it did not pass; ``command-failed`` is an ordinary non-zero exit.
-GATE_FAILURE_CAUSES = (
-    "timeout",
-    "missing-command",
-    "missing-python-package",
-    "hook-cache-unwritable",
-    "network-unavailable",
-    "loopback-bind-blocked",
-    "import-origin-unproven",
-    "source-refused",
-    "sandbox-refused",
-    "command-failed",
 )
 #: Reason every refused gate row carries; the attempt's single ``refusal`` record holds the diagnostic itself.
 REFUSED_ROW_REASON = "source refused before execution; see refusal"
@@ -2724,56 +2712,9 @@ _GATE_REPORTS = (
 )
 _PUBLICATION = ".gate-publication.json"
 _ARCHIVE_NUMBER = re.compile(r"00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,}")
-_SHARD_STREAMS = {"command_path": "command.txt", "stdout": "stdout.txt", "stderr": "stderr.txt"}
-_SHARD_PROOF = "python-imports.json"
-_SHARD_MEMBER = re.compile(
-    r"checks/tests-shard-[0-9]{3,}\.(?:command\.txt|stdout\.txt|stderr\.txt|python-imports\.json)"
-)
-_SHARD_STATUS_ORDER = {"pass": 0, "fail": 1, "missing-command": 1, "timeout": 2}
 #: Prior gate statuses a retry may declare out of scope. A gate that failed, timed out, lacked its command or was
 #: refused before it ran never established its result, so a retry must run it again rather than skip it.
 _SKIPPABLE_PRIOR_STATUSES = frozenset({"pass", "not-applicable"})
-
-
-def _shard_members(gates: dict[str, Any]) -> set[str]:
-    """Admit shard artifacts when the tests receipt agrees with the shared shard ordering."""
-    tests = next(check for check in gates["checks"] if check["id"] == "tests")
-    if "shards" not in tests:
-        return set()
-    shards = tests["shards"]
-    if not isinstance(shards, list) or not shards:
-        raise ValueError("invalid-pytest-shards")
-    members = set()
-    statuses = set()
-    for number, shard in enumerate(shards, 1):
-        shard_id = f"tests-shard-{number:03d}"
-        if not isinstance(shard, dict) or shard.get("id") != shard_id:
-            raise ValueError("invalid-pytest-shard-id")
-        status = shard.get("status")
-        paths = shard.get("selected_paths")
-        if (
-            not isinstance(status, str)
-            or status not in _SHARD_STATUS_ORDER
-            or (status != "pass" and shard.get("cause") not in GATE_FAILURE_CAUSES)
-            or not isinstance(paths, list)
-            or not paths
-            or not all(isinstance(path, str) and path for path in paths)
-            or not isinstance(shard.get("exit_code"), int)
-            or not isinstance(shard.get("duration_seconds"), (int, float))
-        ):
-            raise ValueError("invalid-pytest-shard-result")
-        statuses.add(status)
-        for key, suffix in _SHARD_STREAMS.items():
-            relative = f"checks/{shard_id}.{suffix}"
-            if shard.get(key) != relative:
-                raise ValueError("invalid-pytest-shard-log")
-            members.add(relative)
-        if "python_imports" in shard:
-            members.add(f"checks/{shard_id}.{_SHARD_PROOF}")
-    worst = _representative_shard(shards)["status"]
-    if tests["status"] != worst and not (tests["status"] == "refused" and statuses == {"fail"}):
-        raise ValueError("invalid-pytest-shard-aggregate")
-    return members
 
 
 def _receipt_logs(root: Path, gates: dict[str, Any], original: Path, archive: Path | None = None) -> set[str]:
@@ -2896,10 +2837,12 @@ def _verify_previous_archive(archived: Path, output: Path, plan: dict[str, Any])
     if not stat.S_ISDIR(identity.st_mode) or [identity.st_dev, identity.st_ino] != plan["archive_identity"]:
         raise ValueError("gate-publication-archive-changed")
     previous = _validate_staged_gates(archived, output, plan["damaged"], plan["damaged_logs"])
-    shard_members = _shard_members(previous)
-    if {name for name, state in plan["before"].items() if state is not None and _SHARD_MEMBER.fullmatch(name)} != (
-        shard_members
-    ):
+    shard_members = gate_records.shard_members(previous)
+    if {
+        name
+        for name, state in plan["before"].items()
+        if state is not None and gate_records.SHARD_MEMBER.fullmatch(name)
+    } != (shard_members):
         raise ValueError("gate-publication-archive-changed")
     logs = _receipt_logs(archived, previous, output)
     if set(plan["legacy_logs"]) != logs.difference(_GATE_REPORTS):
@@ -2984,14 +2927,14 @@ def _finish_publication(output: Path) -> None:
         or (before["gates.json"] is None) != (plan["archive"] is None)
     ):
         raise ValueError("gate-publication-invalid-plan")
-    report_members = set(_GATE_REPORTS) | {name for name in after if _SHARD_MEMBER.fullmatch(name)}
+    report_members = set(_GATE_REPORTS) | {name for name in after if gate_records.SHARD_MEMBER.fullmatch(name)}
     if plan["archive"] is None and any(before.get(name) is not None for name in report_members):
         raise ValueError("gate-publication-invalid-plan")
     if (output / CHECKS_DIRNAME).is_symlink() or (stage / CHECKS_DIRNAME).is_symlink():
         raise ValueError("gate-checks-directory-redirected")
     candidate = _validate_staged_gates(stage, output)
-    candidate_shards = _shard_members(candidate)
-    if {name for name, digest in after.items() if digest is not None and _SHARD_MEMBER.fullmatch(name)} != (
+    candidate_shards = gate_records.shard_members(candidate)
+    if {name for name, digest in after.items() if digest is not None and gate_records.SHARD_MEMBER.fullmatch(name)} != (
         candidate_shards
     ):
         raise ValueError("gate-publication-unowned-shard")
@@ -3133,7 +3076,7 @@ def preserve_previous_attempt(
     if checks_dir.is_symlink():
         raise ValueError("gate-checks-directory-redirected")
     logs = _receipt_logs(output, prior, output, archive)
-    shard_members = _shard_members(prior)
+    shard_members = gate_records.shard_members(prior)
     for relative in _GATE_LOGS - logs:
         if os.path.lexists(output / relative):
             raise ValueError(f"gate-publication-unowned-log:{relative}")
@@ -3327,17 +3270,6 @@ def _child_pytest_evidence(proof: dict[str, Any], child_proof: Path) -> Any:
         return None
 
 
-def _pytest_call_evidence(evidence: Any) -> bool:
-    """Require a nonempty collection and at least one call-phase report."""
-    return (
-        isinstance(evidence, dict)
-        and type(evidence.get("collected")) is int
-        and evidence["collected"] > 0
-        and type(evidence.get("calls")) is int
-        and evidence["calls"] > 0
-    )
-
-
 def _apply_pytest_evidence(result: dict[str, Any], observations: list[Any], stderr: Path) -> None:
     """Enforce observed pytest execution and retain causes backed by typed exceptions."""
     for observation in observations:
@@ -3354,7 +3286,11 @@ def _apply_pytest_evidence(result: dict[str, Any], observations: list[Any], stde
                 if cause in evidence["causes"]:
                     result.setdefault("cause", cause)
         refusal = evidence.get("refusal")
-        if not isinstance(refusal, str) and result["status"] == "pass" and not _pytest_call_evidence(evidence):
+        if (
+            not isinstance(refusal, str)
+            and result["status"] == "pass"
+            and not gate_records.pytest_call_evidence(evidence)
+        ):
             refusal = "pytest execution unproven: expected selected tests and call-phase reports"
         if isinstance(refusal, str):
             append_stderr(stderr, refusal)
@@ -3397,21 +3333,6 @@ def _annotate_checks(checks: list[dict[str, Any]], stage: Path, timeout: int, ro
             # A removed submodule of the project's own package is a source failure, not a missing dependency.
             if any(_first_party_submodule(name, root) for name in check["missing_modules"]):
                 check["cause"] = "command-failed"
-
-
-def _representative_shard(shards: list[dict[str, Any]]) -> dict[str, Any]:
-    """Pick the shard that determines the canonical tests result for publication and validation.
-
-    Preserve the worst status rank. At the same rank, prefer a failed test command over host or source proof failures.
-    Equal candidates keep the first shard in selection order.
-    """
-    return max(
-        shards,
-        key=lambda shard: (
-            _SHARD_STATUS_ORDER[shard["status"]],
-            shard.get("cause") == "command-failed" and shard.get("exit_code") != 0,
-        ),
-    )
 
 
 def _shard_missing_modules(shards: list[dict[str, Any]]) -> list[str]:
@@ -3487,8 +3408,8 @@ def _run_pytest_shards(
 ) -> dict[str, Any]:
     """Run every partition through the canonical gate and summarize it by its representative shard.
 
-    The aggregate takes its status and cause from the shard ``_representative_shard`` picks and lists all missing
-    modules. Its logs include other command failures. Gap and provisioning decisions use the individual receipts.
+    The aggregate takes its status and cause from the representative shard and lists all missing modules.
+    Its logs include other command failures. Gap and provisioning decisions use the individual receipts.
     """
     spec = arguments.python_test
     options = spec.arguments[: spec.arguments.index("--") + 1]
@@ -3497,7 +3418,9 @@ def _run_pytest_shards(
     shard_hashes = {}
     for number, (paths, selection_digest) in enumerate(zip(arguments.shards, selections), 1):
         shard_id = f"tests-shard-{number:03d}"
-        files = [f"checks/{shard_id}.{suffix}" for suffix in (*_SHARD_STREAMS.values(), _SHARD_PROOF)]
+        files = [
+            f"checks/{shard_id}.{suffix}" for suffix in (*gate_records.SHARD_STREAMS.values(), gate_records.SHARD_PROOF)
+        ]
         if any(os.path.lexists(stage / name) for name in files):
             raise ValueError(f"pytest-shard-artifact-already-exists:{shard_id}")
         selection = spec._replace(arguments=(*options, *paths), shard=selection_digest)
@@ -3508,12 +3431,12 @@ def _run_pytest_shards(
             shard["cause"] = "source-refused"
         artifacts = (shard.get("source") or {}).get("artifacts", {})
         shard_hashes.update(artifacts)
-        for name in files[: len(_SHARD_STREAMS)]:
+        for name in files[: len(gate_records.SHARD_STREAMS)]:
             if name not in artifacts:
                 shard_hashes[name] = hashlib.sha256(_read_gate_file(stage / name, "pytest-shard-log")).hexdigest()
         shards.append(shard)
 
-    representative = _representative_shard(shards)
+    representative = gate_records.representative_shard(shards)
     aggregate = {
         **representative,
         "id": "tests",
@@ -3528,9 +3451,9 @@ def _run_pytest_shards(
     source = aggregate.get("source")
     if isinstance(source, dict):
         aggregate["source"] = {**source, "artifacts": shard_hashes}
-    members = dict(_SHARD_STREAMS)
+    members = dict(gate_records.SHARD_STREAMS)
     if "python_imports" in representative:
-        members["python_imports"] = _SHARD_PROOF
+        members["python_imports"] = gate_records.SHARD_PROOF
     for key, suffix in members.items():
         original = f"checks/{representative['id']}.{suffix}"
         canonical = f"checks/tests.{suffix}"
@@ -3628,7 +3551,7 @@ def _run_attempt(arguments: argparse.Namespace, output: Path) -> int:
     if arguments.shards is not None:
         # New names must be vacant before executing the candidate, including the optional proof sidecars.
         for number in range(1, len(arguments.shards) + 1):
-            for suffix in (*_SHARD_STREAMS.values(), _SHARD_PROOF):
+            for suffix in (*gate_records.SHARD_STREAMS.values(), gate_records.SHARD_PROOF):
                 relative = f"checks/tests-shard-{number:03d}.{suffix}"
                 if relative not in previous_shards and os.path.lexists(output / relative):
                     raise ValueError(f"gate-publication-unowned-shard:{relative}")
@@ -3751,7 +3674,7 @@ def _run_attempt(arguments: argparse.Namespace, output: Path) -> int:
         raise ValueError("gate-publication-invalid-stage")
     verified = _validate_staged_gates(stage, output)
     inventories = _receipt_inventories(verified)
-    candidate_shards = _shard_members(verified)
+    candidate_shards = gate_records.shard_members(verified)
     for name in candidate_shards - previous_shards:
         if os.path.lexists(output / name):
             raise ValueError(f"gate-publication-unowned-shard:{name}")

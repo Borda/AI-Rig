@@ -2150,6 +2150,47 @@ class TestFinalizePromotion:
         assert "Approve / Deny" in json.loads(capsys.readouterr().out)["next_action"]["action"]
 
     @pytest.mark.integration
+    @pytest.mark.parametrize("opt_out", [False, True])
+    def test_promoted_failed_snapshot_routes_to_disclosed_publication(
+        self,
+        tmp_path: Path,
+        pr_delivery_argv: list[str],
+        tmp_path_factory: pytest.TempPathFactory,
+        capsys: pytest.CaptureFixture[str],
+        opt_out: bool,
+    ) -> None:
+        """A committed worktree snapshot retains check failure and advances to the optional push gate."""
+        _prepare_committed_delivery(tmp_path, pr_delivery_argv, tmp_path_factory.mktemp("source"), "explicit")
+        gates_path = tmp_path / "gates.json"
+        gates = json.loads(gates_path.read_bytes())
+        gates.update(status="fail", checks_failed=["tests"], failed_count=1)
+        gates["checks"][3].update(status="fail", exit_code=1, reason="Regression remains.")
+        gates_path.write_text(json.dumps(gates), encoding="utf-8")
+        (tmp_path / "commit-plan.md").write_text(
+            "## Explicit Commit Request\n\nCommit the local snapshot.\n\n## Remaining Verification\n\nTests failed.\n",
+            encoding="utf-8",
+        )
+        draft_path = Path(pr_delivery_argv[pr_delivery_argv.index("--handoff") + 1])
+        draft = json.loads(draft_path.read_bytes())
+        retained = json.loads((tmp_path / "final-handoff.json").read_bytes())
+        row = retained["tables"][0]["rows"][0]["id"]
+        draft["remaining"] = [
+            {"row_id": row, "item": "Failed test gate", "owner": "Codex", "next_action": "Review the test failure."}
+        ]
+        draft["next_steps"] = [row]
+        draft_path.write_text(json.dumps(draft), encoding="utf-8")
+        pr_delivery_argv[pr_delivery_argv.index("--status") + 1] = "fail"
+        options = ["--no-publication-offer"] if opt_out else []
+
+        assert HELPER.main([*pr_delivery_argv, "--promote", *options]) == 0, capsys.readouterr().out
+        summary = json.loads(capsys.readouterr().out)
+        assert summary["promoted"] is True
+        assert ("Approve / Deny" in summary["next_action"]["action"]) is (not opt_out)
+        result = json.loads((tmp_path / "result.json").read_bytes())
+        assert result["checks_failed"] == ["tests"]
+        assert not (tmp_path / "publication-attempt.json").exists()
+
+    @pytest.mark.integration
     def test_initial_publication_requires_machine_delivery_before_approval(
         self,
         tmp_path: Path,

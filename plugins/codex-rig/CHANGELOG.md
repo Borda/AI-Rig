@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.56.5
+
+- Code Remediate starts a fresh Code Review for `+review` when no earlier review is known. After a known standalone interruption of the same PR, it asks whether to resume, start fresh, or stop, even if the interruption happened before run allocation. The review request persists through selection and finalization. Proceeding with available findings requires a native answer bound to the exact run, PR revision and admission failure, and preliminary source evidence is checked before selection and edits. The Stop hook follows the same joined review through allocation, promotion and completion, including after failed checks or a missing promotion receipt. It recognizes a combined remediation start and linked allocation and keeps tracking through read-only web lookups. When an unfinished newer review blocks finalization, the recovery points to that producer and preserves valid remediation checks.
+- Code Remediate offers to push eligible committed worktree snapshots and discloses ordinary failed checks. Post-delivery offers verify the exact checkout, commit and retained check evidence, including shard status and logs. A new push request can recover once after a proven pre-send historical delivery refusal using the unchanged offer bytes, a new native approval and separate one-time runtime approval.
+
 ## 0.56.4
 
 - Code Review's local working-tree review now covers every commit of the current branch since its merge base with the default branch, plus uncommitted and untracked changes, and names the compared branch and range in its Commit row. The default branch comes from `upstream`, `origin`, then other remotes (`HEAD`, `init.defaultBranch`, `main`, `master`), then local branches. Nothing ahead or no default branch keeps the uncommitted-only review, saying when no default branch exists; an incomparable default branch or failed Git query stops the review. Earlier receipts stay readable; path, commit and PR reviews are unchanged. Large branches stay within the native Windows command-line limit.

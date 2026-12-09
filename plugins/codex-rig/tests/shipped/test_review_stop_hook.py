@@ -1973,6 +1973,444 @@ def test_local_review_keeps_its_ordinary_claim_until_final_release(standalone_re
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("guardian", "pr_number", "collection_repo", "continues"),
+    [
+        pytest.param(
+            {"parent_turn_id": "turn", "incomplete_error": False}, 12, "acme/widgets", True, id="failed-checks"
+        ),
+        pytest.param({"parent_turn_id": "turn", "incomplete_error": True}, 12, "acme/widgets", False, id="host-error"),
+        pytest.param(
+            {"parent_turn_id": "other", "incomplete_error": False}, 12, "acme/widgets", False, id="other-turn"
+        ),
+        pytest.param({"parent_turn_id": "turn"}, 12, "acme/widgets", False, id="incomplete-guardian"),
+        pytest.param({"parent_turn_id": "turn", "incomplete_error": False}, 13, "acme/widgets", False, id="other-pr"),
+        pytest.param({"parent_turn_id": "turn", "incomplete_error": False}, 12, "other/repo", False, id="other-repo"),
+    ],
+)
+def test_linked_remediation_continues_after_joined_review_gates(
+    standalone_receipts, guardian: dict, pr_number: int, collection_repo: str, continues: bool
+) -> None:
+    """Keep unfinished linked PR remediation active after nested review checks fail."""
+    payload, start, prepare, caller, reports, target, command, root = standalone_receipts
+    slot = caller / ".git/codex-review-targets" / hashlib.sha256(target.encode()).hexdigest() / "codex-review-slot"
+    parent_root = caller / ".reports/codex/code-remediate"
+    stage = parent_root / f"2026-01-02T03-04-05-123456Z-pr-{pr_number}-example"
+    parent = parent_root / f"pr-{pr_number}/run-001"
+    child = reports / "code-review/child"
+    claim = command(
+        caller,
+        "review_checkout_slot",
+        f'acquire --checkout "{caller}" --target {target} --owner own',
+        json.dumps({"status": "acquired", "owner": "own", "slot": str(slot)}),
+    )
+    telemetry = {
+        "type": "event_msg",
+        "payload": {
+            "type": "raw_response_completed",
+            "response_id": "response",
+            "guardian": guardian,
+            "token_usage": {},
+            "usage_metadata": {},
+        },
+    }
+    transcript = [
+        *start,
+        telemetry,
+        claim,
+        command(caller, "create_run", f"--skill code-remediate --pr-number {pr_number}", str(stage)),
+        command(
+            caller,
+            "collect_pr",
+            f'--out "{stage}/pr" --target https://github.com/{collection_repo}/pull/{pr_number} --checkout --checkout-mode remediate',
+            "",
+        ),
+        command(caller, "create_run", f'--skill code-remediate --promote-pr-run "{stage}"', str(parent)),
+        prepare,
+        command(
+            caller, "create_run", f'--root "{reports}" --skill code-review --pr-number 12 --pr-url {target}', str(child)
+        ),
+        command(caller, "run_gates", f'--out "{child}"', "lint:fail\ntests:fail", 1),
+    ]
+    payload["last_assistant_message"] = "Remediation remains incomplete. Review report validation is still pending."
+
+    response = HOOK.evaluate(payload, transcript, root)
+    assert (response.get("decision") == "block") is continues
+    assert ("admit the exact validated result" in response.get("reason", "")) is continues
+    assert ("--complete-run" in response.get("reason", "")) is continues
+
+
+@pytest.fixture
+def linked_default_remediation(standalone_receipts, request: pytest.FixtureRequest) -> tuple:
+    """Record default-root remediation allocated from a verified linked checkout."""
+    payload, start, _, caller, _, target, command, root = standalone_receipts
+    common = caller / ".git"
+    slot = common / "codex-review-targets" / hashlib.sha256(target.encode()).hexdigest() / "codex-review-slot"
+    source = caller.parent / "linked checkout"
+    explicit = getattr(request, "param", False)
+    base = caller / (".git/codex-rig/reports" if explicit else ".reports/codex")
+    parent_root = base / "code-remediate"
+    root_arg = f'--root "{base}" ' if explicit else ""
+    prepare = (
+        [command(caller, "review_code_safety", f'report-root --checkout "{caller}" --pr-url {target}', str(base))]
+        if explicit
+        else []
+    )
+    stage = parent_root / "2026-01-02T03-04-05-123456Z-pr-12-parent"
+    parent = parent_root / "pr-12/run-001"
+    allocation = {
+        "schema_version": 1,
+        "invoking_checkout": str(caller),
+        "git_common_dir": str(common),
+        "worktree": str(source),
+    }
+    prefix = [
+        *start,
+        command(
+            caller,
+            "review_checkout_slot",
+            f'acquire --checkout "{caller}" --target {target} --owner own',
+            json.dumps({"status": "acquired", "owner": "own", "slot": str(slot)}),
+        ),
+        *prepare,
+        command(caller, "create_run", f"{root_arg}--skill code-remediate --pr-number 12", str(stage)),
+        command(
+            caller,
+            "remediation_branch",
+            f'worktree --receipt "{stage}/remediation-worktree.json"',
+            json.dumps(allocation),
+        ),
+        command(
+            source,
+            "collect_pr",
+            f'--out "{stage}/pr" --target {target} --checkout --checkout-mode remediate',
+            "",
+        ),
+        command(caller, "create_run", f'{root_arg}--skill code-remediate --promote-pr-run "{stage}"', str(parent)),
+    ]
+    payload["last_assistant_message"] = "Remediation remains incomplete. Review report validation is still pending."
+    return payload, prefix, caller, target, slot, command, root
+
+
+def test_linked_remediation_tracks_default_root_review_through_promotion(linked_default_remediation) -> None:
+    """Retain the same promoted child through failed gates and clear it only on successful completion."""
+    payload, prefix, caller, target, _, command, root = linked_default_remediation
+    review_root = caller / ".reports/codex/code-review"
+    stage = review_root / "2026-01-02T03-05-05-123456Z-pr-12-child"
+    child = review_root / "pr-12/run-001"
+    allocated = command(caller, "create_run", f"--skill code-review --pr-number 12 --pr-url {target}", str(stage))
+    collected = command(
+        caller, "collect_pr", f'--out "{stage}" --target {target} --checkout --checkout-mode review', ""
+    )
+    promoted = command(caller, "create_run", f'--skill code-review --promote-pr-run "{stage}"', str(child))
+    failed_gates = command(caller, "run_gates", f'--out "{child}"', "lint:fail\ntests:fail", 1)
+    completed = command(caller, "find-review-report", f'--complete-run "{child}"', "Validated review.")
+    gates_ended = [*prefix, allocated, collected, promoted, failed_gates]
+
+    assert "--complete-run" in HOOK.evaluate(payload, [*prefix, allocated], root).get("reason", "")
+    pending = HOOK.evaluate(payload, gates_ended, root)
+    assert pending.get("decision") == "block"
+    assert "--complete-run" in pending["reason"]
+    after_completion = HOOK.evaluate(payload, [*gates_ended, completed], root)
+    assert after_completion.get("decision") == "block"
+    assert "admit the exact validated result" in after_completion["reason"]
+    assert "--complete-run" not in after_completion["reason"]
+
+
+@pytest.mark.parametrize(
+    ("valid_start", "joined_pr", "extension_kind", "continues"),
+    [
+        pytest.param(True, 12, "web.search", True, id="joined-start-and-read-only-lookup"),
+        pytest.param(True, None, "web.search", True, id="legacy-start-and-read-only-lookup"),
+        pytest.param(False, 12, "web.search", False, id="different-run-in-start"),
+        pytest.param(True, 13, "web.search", False, id="different-pr-in-start"),
+        pytest.param(True, 12, "unknown.extension", False, id="unsupported-receipt"),
+    ],
+)
+def test_joined_remediation_tracks_batched_worktree_allocation(
+    linked_default_remediation, valid_start: bool, joined_pr: int | None, extension_kind: str, continues: bool
+) -> None:
+    """Bind the matching start and allocation receipts while retaining fail-open controls."""
+    payload, prefix, caller, target, _, command, root = linked_default_remediation
+    allocation = prefix[-3]["payload"]["item"]
+    receipt = Path(allocation["command"][2].split('"')[-2])
+    start_run = receipt.parent if valid_start else receipt.parent.with_name("unrelated-run")
+    start_args = f'start --run "{start_run}"'
+    if joined_pr is not None:
+        start_args += f" --joined-review {target.rsplit('/', 1)[0]}/{joined_pr}"
+    start = command(
+        caller,
+        "remediation_finalize",
+        start_args,
+        json.dumps(
+            {
+                "checkpoint": "allocated",
+                "run_state": str(start_run / "run-state.json"),
+                "state": "incomplete",
+                "status": "pass",
+            }
+        ),
+    )["payload"]["item"]
+    batch = {
+        **allocation,
+        "command": [*allocation["command"][:2], start["command"][2] + " && " + allocation["command"][2]],
+        "aggregated_output": start["aggregated_output"] + "\n" + allocation["aggregated_output"],
+    }
+    prefix[-3] = {**prefix[-3], "payload": {**prefix[-3]["payload"], "item": batch}}
+    lookup = {
+        **prefix[-1],
+        "payload": {
+            **prefix[-1]["payload"],
+            "item": {
+                "type": "Extension",
+                "kind": extension_kind,
+                "id": "lookup",
+                "query": "reference documentation",
+                "action": {"type": "search", "query": None, "queries": ["reference documentation"]},
+                "results": [],
+            },
+        },
+    }
+    child = caller / ".reports/codex/code-review/2026-01-02T03-05-05-123456Z-pr-12-child"
+    review = command(caller, "create_run", f"--skill code-review --pr-number 12 --pr-url {target}", str(child))
+
+    response = HOOK.evaluate(payload, [*prefix, review, lookup], root)
+
+    assert (response.get("decision") == "block") is continues
+    assert ("--complete-run" in response.get("reason", "")) is continues
+
+
+def test_linked_review_extra_allocation_keeps_parent_recovery(linked_default_remediation) -> None:
+    """Keep the original producer binding and explain report admission after a competing allocation."""
+    payload, prefix, caller, target, _, command, root = linked_default_remediation
+    review_root = caller / ".reports/codex/code-review"
+    first = review_root / "2026-01-02T03-05-05-123456Z-pr-12-first"
+    extra = review_root / "2026-01-02T03-06-05-123456Z-pr-12-extra"
+    completed = review_root / "pr-12/run-001"
+    records = [
+        *prefix,
+        command(caller, "create_run", f"--skill code-review --pr-number 12 --pr-url {target}", str(first)),
+        command(caller, "create_run", f'--skill code-review --promote-pr-run "{first}"', str(completed)),
+        command(caller, "create_run", f"--skill code-review --pr-number 12 --pr-url {target}", str(extra)),
+        command(
+            caller, "create_run", f'--skill code-review --promote-pr-run "{extra}"', str(completed.with_name("run-002"))
+        ),
+        command(caller, "find-review-report", f'--complete-run "{completed}"', "Validated original review."),
+    ]
+
+    answer = HOOK.evaluate(payload, records, root)
+
+    assert answer["decision"] == "block"
+    assert "Preserve both runs" in answer["reason"]
+    assert "newer incomplete producer" in answer["reason"]
+    assert "--complete-run" not in answer["reason"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("lookup_phase", ["staging", "promoted", "completed"])
+@pytest.mark.parametrize(
+    "explicit_root", [pytest.param(False, id="default-root"), pytest.param(True, id="git-report-root")]
+)
+@pytest.mark.parametrize(
+    "linked_default_remediation",
+    [pytest.param(False, id="default-parent"), pytest.param(True, id="git-report-parent")],
+    indirect=True,
+)
+def test_linked_review_ignores_unrelated_flat_finder_result(
+    linked_default_remediation, lookup_phase: str, explicit_root: bool
+) -> None:
+    """A same-PR lookup cannot make another flat allocation part of an already bound review."""
+    payload, prefix, caller, target, _, command, root = linked_default_remediation
+    base = caller / (".git/codex-rig/reports" if explicit_root else ".reports/codex")
+    review_root = base / "code-review"
+    root_arg = f'--root "{base}" ' if explicit_root else ""
+    if explicit_root:
+        prefix.append(
+            command(caller, "review_code_safety", f'report-root --checkout "{caller}" --pr-url {target}', str(base))
+        )
+    stage = review_root / "2026-01-02T03-05-05-123456Z-pr-12-child"
+    other = review_root / "2026-01-02T03-06-05-123456Z-pr-12-other"
+    child = review_root / "pr-12/run-001"
+    other.mkdir(parents=True)
+    (other / "review-entry.json").write_text(
+        json.dumps({"schema_version": 1, "allocated_as": other.name, "pr_url": target}), encoding="utf-8"
+    )
+    lookup_args = ["--latest-run", "--target", target, "--expect-run", str(other)]
+    lookup = subprocess.run(
+        [sys.executable, str(PLUGIN_ROOT / "shared/find-review-report.py"), *lookup_args],
+        cwd=caller,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    finder = command(
+        caller, "find-review-report", f'--latest-run --target {target} --expect-run "{other}"', lookup.stdout
+    )
+    allocated = command(
+        caller, "create_run", f"{root_arg}--skill code-review --pr-number 12 --pr-url {target}", str(stage)
+    )
+    promoted = command(caller, "create_run", f'{root_arg}--skill code-review --promote-pr-run "{stage}"', str(child))
+    completed = command(caller, "find-review-report", f'--complete-run "{child}"', "Validated review.")
+    records = [allocated, promoted, completed]
+    records.insert({"staging": 1, "promoted": 2, "completed": 3}[lookup_phase], finder)
+
+    answer = HOOK.evaluate(payload, [*prefix, *records], root)
+
+    assert answer.get("decision") == "block"
+    assert "--complete-run" not in answer["reason"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("promotion_exit", "allocation_suffix", "continues"),
+    [
+        pytest.param(0, "child", True, id="stdout-missing"),
+        pytest.param(1, "child", True, id="failed-receipt"),
+        pytest.param(None, "child", True, id="receipt-missing"),
+        pytest.param(0, "unrelated", False, id="different-allocation"),
+    ],
+)
+@pytest.mark.parametrize("lookup_first", [pytest.param(True, id="lookup"), pytest.param(False, id="direct-completion")])
+def test_linked_remediation_rebinds_promoted_child_from_finder(
+    linked_default_remediation, promotion_exit: int | None, allocation_suffix: str, continues: bool, lookup_first: bool
+) -> None:
+    """Exact finder evidence replaces staging only when the promoted run belongs to the observed allocation."""
+    payload, prefix, caller, target, _, command, root = linked_default_remediation
+    review_root = caller / ".reports/codex/code-review"
+    allocation_prefix = "2026-01-02T03-05-05-123456Z-pr-12"
+    stage = review_root / f"{allocation_prefix}-child"
+    child = review_root / "pr-12/run-001"
+    child.mkdir(parents=True)
+    (child / "pr.json").write_text(json.dumps({"number": 12, "url": target}), encoding="utf-8")
+    (child / "review-entry.json").write_text(
+        json.dumps({"schema_version": 1, "pr_url": target, "allocated_as": f"{allocation_prefix}-{allocation_suffix}"}),
+        encoding="utf-8",
+    )
+    allocated = command(caller, "create_run", f"--skill code-review --pr-number 12 --pr-url {target}", str(stage))
+    collected = command(
+        caller, "collect_pr", f'--out "{stage}" --target {target} --checkout --checkout-mode review', ""
+    )
+    lost_promotion = (
+        []
+        if promotion_exit is None
+        else [command(caller, "create_run", f'--skill code-review --promote-pr-run "{stage}"', "", promotion_exit)]
+    )
+    finder_options = ["--latest-run", "--target", target, "--expect-run", str(child)]
+    lookup = subprocess.run(
+        [sys.executable, str(PLUGIN_ROOT / "shared/find-review-report.py"), *finder_options],
+        cwd=caller,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    recovered = command(
+        caller, "find-review-report", f'--latest-run --target {target} --expect-run "{child}"', lookup.stdout
+    )
+    failed_gates = command(caller, "run_gates", f'--out "{child}"', "lint:fail\ntests:fail", 1)
+    completed = command(caller, "find-review-report", f'--complete-run "{child}"', "Validated review.")
+    before_finder = [*prefix, allocated, collected, *lost_promotion]
+    gates_ended = [*before_finder, recovered, failed_gates]
+
+    assert HOOK.evaluate(payload, before_finder, root).get("decision") == "block"
+    if lookup_first:
+        pending = HOOK.evaluate(payload, gates_ended, root)
+        assert pending.get("decision") == "block"
+        assert "--complete-run" in pending["reason"]
+    else:
+        # Completion is exact and can succeed after a newer run makes latest lookup unsuitable.
+        gates_ended = [*before_finder, failed_gates]
+    after_completion = HOOK.evaluate(payload, [*gates_ended, completed], root)
+    assert after_completion.get("decision") == "block"
+    assert "admit the exact validated result" in after_completion["reason"]
+    assert ("--complete-run" not in after_completion["reason"]) is continues
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "choice", [pytest.param("Resume last one", id="resume-producer"), pytest.param("New review", id="new-producer")]
+)
+@pytest.mark.parametrize(
+    "explicit_root", [pytest.param(False, id="default-root"), pytest.param(True, id="git-report-root")]
+)
+def test_linked_remediation_promotes_chosen_review(
+    linked_default_remediation, review_recovery_question, choice: str, explicit_root: bool
+) -> None:
+    """Track the chosen producer through promotion despite a lookup of the retained run."""
+    payload, prefix, caller, target, _, command, root = linked_default_remediation
+    base = caller / (".git/codex-rig/reports" if explicit_root else ".reports/codex")
+    review_root = base / "code-review"
+    root_arg = f'--root "{base}" ' if explicit_root else ""
+    stage = review_root / "2026-01-02T03-05-05-123456Z-pr-12-child"
+    child = review_root / "pr-12/run-001"
+    stage.mkdir(parents=True)
+    (stage / "review-entry.json").write_text(
+        json.dumps({"schema_version": 1, "allocated_as": stage.name, "pr_url": target}), encoding="utf-8"
+    )
+    lookup = subprocess.run(
+        [
+            sys.executable,
+            str(PLUGIN_ROOT / "shared/find-review-report.py"),
+            "--latest-run",
+            "--target",
+            target,
+            "--expect-run",
+            str(stage),
+        ],
+        cwd=caller,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    resumed = command(
+        caller, "find-review-report", f'--latest-run --target {target} --expect-run "{stage}"', lookup.stdout
+    )
+    records = [*prefix, *review_recovery_question, resumed]
+    review_recovery_question[1]["payload"]["item"]["result"]["structuredContent"]["answer"] = choice
+    if explicit_root:
+        records.append(
+            command(caller, "review_code_safety", f'report-root --checkout "{caller}" --pr-url {target}', str(base))
+        )
+    if choice == "New review":
+        stage = review_root / "2026-01-02T03-06-05-123456Z-pr-12-new"
+        records.append(
+            command(caller, "create_run", f"{root_arg}--skill code-review --pr-number 12 --pr-url {target}", str(stage))
+        )
+    promoted = command(caller, "create_run", f'{root_arg}--skill code-review --promote-pr-run "{stage}"', str(child))
+    completed = command(caller, "find-review-report", f'--complete-run "{child}"', "Validated review.")
+
+    answer = HOOK.evaluate(payload, [*records, promoted, completed], root)
+
+    assert answer.get("decision") == "block"
+    assert "admit the exact validated result" in answer["reason"]
+    assert "--complete-run" not in answer["reason"]
+
+
+def test_linked_remediation_does_not_bind_default_root_review_of_another_repository(linked_default_remediation) -> None:
+    """A matching PR number does not make a foreign review part of the linked remediation."""
+    payload, prefix, caller, _, _, command, root = linked_default_remediation
+    stage = caller / ".reports/codex/code-review/2026-01-02T03-05-05-123456Z-pr-12-child"
+    other = command(
+        caller,
+        "create_run",
+        "--skill code-review --pr-number 12 --pr-url https://github.com/other/repo/pull/12",
+        str(stage),
+    )
+
+    assert HOOK.evaluate(payload, [*prefix, other], root) == {}
+
+
+def test_linked_remediation_does_not_bind_unallocated_default_root_review_promotion(linked_default_remediation) -> None:
+    """A default-root child promotion must correspond to this parent's observed allocation."""
+    payload, prefix, caller, _, _, command, root = linked_default_remediation
+    review_root = caller / ".reports/codex/code-review"
+    stage = review_root / "2026-01-02T03-05-05-123456Z-pr-12-unrelated"
+    child = review_root / "pr-12/run-001"
+    promoted = command(caller, "create_run", f'--skill code-review --promote-pr-run "{stage}"', str(child))
+
+    assert HOOK.evaluate(payload, [*prefix, promoted], root) == {}
+
+
+@pytest.mark.integration
 def test_linked_remediation_receipt_binds_collector_in_same_common_directory(standalone_receipts) -> None:
     """The scoped locator and allocator receipt must name the same repository before routing a failed checkout."""
     payload, start, prepare, caller, reports, target, command, root = standalone_receipts
@@ -2397,6 +2835,7 @@ def test_remediation_before_nested_review_requires_continuation(review_state) ->
     assert response["decision"] == "block"
     assert "remediation selection, selected fixes, verification and delivery" in response["reason"]
     assert "explicit +review" in response["reason"]
+    assert "resolve the interrupted standalone review's entry choice, if applicable" in response["reason"]
     assert "--complete-run" not in response["reason"]
 
 

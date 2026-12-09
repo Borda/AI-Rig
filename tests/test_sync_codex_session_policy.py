@@ -817,6 +817,38 @@ class TestExtraPolicy:
             == []
         )
 
+    def test_publication_policy_admits_disclosed_snapshot_and_exact_no_send_recovery(self, extra_policy: str) -> None:
+        """Both post-delivery routes require their own provenance and publication approvals."""
+        for prefix, fragments in (
+            (
+                "Admit a disclosed failed-check snapshot",
+                (
+                    "committed linked worktree",
+                    "ordinary nonzero results from executed lint, format, types or tests",
+                    "exact checkout and commit",
+                    "passing or documented not-applicable review gate",
+                    "intact source and import verification",
+                    "no open critical or security finding",
+                    "`failed_quality_gates_sha256`",
+                    "omit `after_push`",
+                ),
+            ),
+            (
+                "After a new explicit push request",
+                (
+                    "`publication-request-recovery`",
+                    "`publication-delivery-mismatch`",
+                    "unchanged prior offer bytes",
+                    "prior native approval and consumed attempt",
+                    "no execution marker, result, readback, denial or uncertainty",
+                    "fresh matching native Approve receipt",
+                    "separate one-time runtime approval",
+                ),
+            ),
+        ):
+            sentence = next((part for part in extra_policy.split(". ") if part.startswith(prefix)), "")
+            assert missing_phrases(sentence, fragments) == []
+
     def test_publication_policy_admits_only_the_contract_single_retry(self, extra_policy: str) -> None:
         """The reviewer accepts the one retry the publication gate documents and still rejects every other retry.
 
@@ -832,6 +864,7 @@ class TestExtraPolicy:
             "only when the helper reported `not-sent` with reason `publication-push-precheck-failed`",
             "no execution marker `publication-executed` and no terminal record",
             "the user's native Retry answer for decision `pr-worktree-publication-retry-<offer SHA-256>`",
+            "`pr-worktree-publication-request-recovery-retry-<offer SHA-256>` for the recovery checkpoint",
         ):
             assert fragment in admitted
         rejected = next(sentence for sentence in sentences if sentence.startswith("Reject every other retry"))

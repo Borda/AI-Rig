@@ -253,6 +253,74 @@ class TestBarePullRequestIntake:
 class TestRequestedReviewDecision:
     """A requested PR review that is missing stops at one bound decision before remediation continues."""
 
+    def test_interrupted_standalone_review_requires_entry_choice(self, skill: str, decision: str) -> None:
+        """A new joined request preserves the choice even if a known prior review never allocated a run."""
+        entry_choice = _section(decision, "**Interrupted standalone review.**", "\n\n")
+        no_match = _section(skill, "- `missing-matching-review-report` with an original `+review`", "\n- ")
+        assert (
+            missing_phrases(
+                entry_choice,
+                (
+                    "even when it was interrupted before run allocation",
+                    "A missing report alone establishes no interruption",
+                    "`New review`, `Resume last one`, and `Stop`",
+                    "Honor an explicit answer bound to this PR and checkpoint",
+                    "before starting or resuming Code Review",
+                    "earliest unfinished entry checkpoint",
+                    "--expect-run <selected directory>",
+                ),
+            )
+            == []
+        )
+        assert (
+            missing_phrases(
+                no_match,
+                (
+                    "A pending run from a separate interrupted review requires its own entry choice",
+                    "Resume a pending producer from this same joined invocation at its first unmet checkpoint",
+                    "For a pending producer with unknown invocation origin, apply the ordinary report compatibility",
+                    "there is no known matching standalone interruption, start the nested review now",
+                ),
+            )
+            == []
+        )
+
+    def test_empty_joined_review_history_starts_fresh(self, skill: str, decision: str) -> None:
+        """The clean lookup miss chooses fresh nested dispatch without another review-choice question."""
+        no_match = _section(skill, "- `missing-matching-review-report` with an original `+review`", "\n- ")
+        joined = _section(decision, "**Joined `+review`.**", "### Fresh review")
+        fresh = _section(decision, "### Fresh review")
+
+        assert missing_phrases(no_match, ("start the nested review now", "Finish dispatch and admission")) == []
+        assert missing_phrases(joined, ("`+review` already supplies the fresh-entry decision",)) == []
+        assert (
+            missing_phrases(
+                fresh, ("normal reviewer coverage", "admit it with `find-review-report.py --result <path>`")
+            )
+            == []
+        )
+
+    def test_bound_producer_survives_promotion_before_stdout(self, skill: str, decision: str) -> None:
+        """A renamed producer remains the first recovery source even with an older assessed report."""
+        assert (
+            "recover a producer already bound to this joined invocation before assessed latest-result discovery"
+            in skill
+        )
+        boundary = _section(decision, "### Resume the bound producer")
+        assert (
+            missing_phrases(
+                boundary,
+                (
+                    "before any latest-result discovery",
+                    "exactly one nonsymlink run",
+                    "original staging name in `allocated_as`",
+                    "even if the command never printed its destination",
+                    "ordinary exact-path admission and supersession checks",
+                ),
+            )
+            == []
+        )
+
     def test_requested_review_does_not_replace_primary_remediation(self, skill: str) -> None:
         """The missing-review decision is required before continuing authorized fixes.
 
@@ -386,7 +454,7 @@ class TestRequestedReviewDecision:
     @pytest.mark.installed_plugin
     def test_unavailable_pr_question_links_target_without_claiming_source_review(self, decision: str) -> None:
         """Failed collection stays identifiable without presenting artifact closure as a review."""
-        branch = _section(decision, "  - d. ", "\n- **Explicit free-text")
+        branch = _section(decision, "A review that completes but cannot be admitted keeps its terminal status.")
 
         assert (
             missing_phrases(decision, ("one native question naming the linked PR",)),

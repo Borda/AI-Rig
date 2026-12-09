@@ -867,12 +867,13 @@ class TestNestedReviewHandoff:
     def test_approved_nested_review_recovers_before_returning_to_remediation(self) -> None:
         """An approved nested review failure cannot become a generic resume request.
 
-        The missing-decision reference's New review branch must link validation recovery and GitHub read execution and
-        must not require a new user message to resume authorized recovery.
+        The New review branch must use the shared fresh-review route that links validation and GitHub read recovery.
         """
         assert "missing-review-decision.md" in _remediation()
         decision = read_reference_body(MISSING_REVIEW_DECISION, "Missing requested PR review decision")
-        affirmative = flat(_until_line(_after(decision, "**New review:**"), "- **Explicit free-text"))
+        choice = flat(_until_line(_after(decision, "**New review:**"), "- **Explicit free-text"))
+        assert "[Fresh review](#fresh-review)" in choice
+        affirmative = flat(_after(decision, "### Fresh review"))
 
         _assert_contains_all(
             affirmative,

@@ -1541,15 +1541,159 @@ def failed_test_delivery(delivered_request: tuple[Path, dict[str, str], Path]) -
     gates.update(status="fail", checks_failed=["tests"], execution_cwd=offer["checkout"])
     gates["checks"][3] = {"id": "tests", "status": "fail", "exit_code": 1}
     observed = {"head": offer["source_oid"], "status": ""}
+    (run / "checks").mkdir(exist_ok=True)
     for check in gates["checks"]:
-        check["source"] = {"expected_head": offer["source_oid"], "before": observed, "after": observed}
-    gates["checks"][3]["python_imports"] = {"status": "pass"}
+        check["source"] = {"expected_head": offer["source_oid"], "before": observed, "after": observed, "artifacts": {}}
+        check["execution_route"] = {"mode": "standard", "reason": "worktree sandbox not requested"}
+        _write_gate_logs(run, check)
+    tests = gates["checks"][3]
+    tests["python_imports"] = {
+        "mode": "in-process-pytest",
+        "status": "pass",
+        "worktree": linked.as_posix(),
+        "modules": {},
+        "pytest": {"collected": 4, "calls": 3, "missing_modules": [], "causes": [], "refusal": None},
+    }
+    _write_import_proof(run, tests)
     gates_path.write_text(json.dumps(gates), encoding="utf-8")
     return (
         request,
         {**offer, "failed_quality_gates_sha256": hashlib.sha256(gates_path.read_bytes()).hexdigest()},
         remote,
     )
+
+
+def _write_gate_logs(run: Path, check: dict) -> None:
+    """Write the gate runner's canonical stream files and their raw-byte digests."""
+    for field, suffix in (("command_path", "command.txt"), ("stdout", "stdout.txt"), ("stderr", "stderr.txt")):
+        relative = f"checks/{check['id']}.{suffix}"
+        log = f"{check['id']} {field}\n".encode()
+        check[field] = relative
+        (run / relative).write_bytes(log)
+        check["source"]["artifacts"][relative] = hashlib.sha256(log).hexdigest()
+
+
+def _write_import_proof(run: Path, check: dict) -> None:
+    """Write the gate runner's canonical proof and bind its raw bytes to the gate row."""
+    relative = f"checks/{check['id']}.python-imports.json"
+    proof = json.dumps(check["python_imports"]).encode()
+    (run / relative).write_bytes(proof)
+    check["source"].setdefault("artifacts", {})[relative] = hashlib.sha256(proof).hexdigest()
+
+
+def _record_shard_import_proofs(run: Path, tests: dict) -> tuple[dict, dict]:
+    """Retain the representative proof and two canonical child proofs on the aggregate receipt."""
+    shards = tuple(
+        {
+            **tests,
+            "id": f"tests-shard-{number:03d}",
+            "source": {**tests["source"], "artifacts": {}},
+            "cause": "command-failed",
+            "duration_seconds": 0.1,
+            "selected_paths": [f"tests/test_part_{number}.py"],
+        }
+        for number in (1, 2)
+    )
+    for shard in shards:
+        _write_gate_logs(run, shard)
+        _write_import_proof(run, shard)
+        tests["source"]["artifacts"].update(shard["source"]["artifacts"])
+    tests["shards"] = list(shards)
+    return shards
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "publication-delivery-mismatch",
+        "publication-delivery-mismatch: helper refused before the execution marker; no push was sent.",
+    ],
+)
+def test_recovers_not_sent_legacy_worktree_offer(
+    failed_test_delivery: tuple[Path, dict[str, str], Path], capsys: pytest.CaptureFixture[str], reason: str
+) -> None:
+    """Reverify a historical delivery and prepare a distinct question after a proven pre-send refusal."""
+    request, offer, _ = failed_test_delivery
+    run = request.parent
+    delivery = run / "worktree-delivery.json"
+    delivery.unlink(missing_ok=True)
+    (run / "worktree-delivery.md").write_text(
+        f"Status: worktree-only\n\nLocal destination: {offer['checkout']}, branch {offer['branch']}, "
+        f"head {offer['source_oid']}\n\nGit common directory: {offer['common_dir']}\n",
+        encoding="utf-8",
+    )
+    handoff_path = run / "final-handoff.json"
+    handoff = json.loads(handoff_path.read_bytes())
+    handoff["artifacts"] = [{"label": f"Source checkout: {offer['checkout']}", "path": offer["checkout"]}]
+    handoff_path.write_text(json.dumps(handoff), encoding="utf-8")
+    result_path = run / "result.json"
+    result = json.loads(result_path.read_bytes())
+    result["metadata"]["final_handoff"]["handoff_sha256"] = hashlib.sha256(handoff_path.read_bytes()).hexdigest()
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+    digest = _open_attempt(request, offer)
+    (request / "publication-answer.json").write_bytes((request / PUBLICATION.ATTEMPT_FILE).read_bytes())
+    (request / "publication.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "status": "skipped",
+                "reason": reason,
+                "observed_oid": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    recovery = run / "publication-request-recovery"
+    recovery.mkdir()
+    offer_bytes = (request / PUBLICATION.OFFER_FILE).read_bytes()
+    recovery_offer = recovery / PUBLICATION.OFFER_FILE
+    finalize = load_module("legacy_delivery_publication_finalize", PLUGIN_ROOT / "shared" / "remediation_finalize.py")
+    recovery_offer.write_bytes(offer_bytes + b"\n")
+    assert finalize.main(["publication-check", "--run", str(recovery)]) == 1
+    assert json.loads(capsys.readouterr().out) == {"status": "fail", "code": "publication-prior-decision"}
+    recovery_offer.write_bytes(offer_bytes)
+    assert finalize.main(["publication-check", "--run", str(recovery)]) == 0
+    ready = json.loads(capsys.readouterr().out)
+    assert ready["decision_id"] == f"pr-worktree-publication-request-recovery-{digest}"
+    assert PUBLICATION.requested_delivery(recovery, offer)["head"] == offer["source_oid"]
+    assert PUBLICATION.publication_decision_id(recovery, digest) != PUBLICATION.publication_decision_id(request, digest)
+    with pytest.raises(ValueError, match="publication-prior-decision"):
+        PUBLICATION.requested_delivery(recovery, {**offer, "ref": "refs/heads/another"})
+    (recovery / PUBLICATION.ATTEMPT_FILE).write_bytes((request / PUBLICATION.ATTEMPT_FILE).read_bytes())
+    assert PUBLICATION.main(["--run", str(recovery), "--offer-digest", digest, *HELPER_ARGS]) == 1
+    assert json.loads(capsys.readouterr().out)["reason"] == "publication-attempt-invalid"
+    assert not (recovery / PUBLICATION.EXECUTED_FILE).exists()
+    approved = {"offer_digest": digest, "decision_id": ready["decision_id"], "answer": "Approve"}
+    for filename in (PUBLICATION.ATTEMPT_FILE, "publication-answer.json"):
+        (recovery / filename).write_text(json.dumps(approved), encoding="utf-8")
+    assert PUBLICATION._require_open_run(recovery, offer, approved)[1] == TARGET
+    checkout = Path(offer["checkout"])
+    (checkout / "unexpected.txt").write_text("dirty", encoding="utf-8")
+    with pytest.raises(ValueError, match="publication-delivery-mismatch"):
+        PUBLICATION.requested_delivery(recovery, offer)
+    (request / PUBLICATION.EXECUTED_FILE).touch()
+    with pytest.raises(ValueError, match="publication-prior-decision"):
+        PUBLICATION.requested_delivery(recovery, offer)
+
+
+@pytest.mark.parametrize("delivery_fixture", ["delivered_request", "failed_test_delivery"])
+def test_publication_check_rejects_dirty_checkout(
+    request: pytest.FixtureRequest, delivery_fixture: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify live checkout cleanliness before asking for publication consent."""
+    checkpoint, offer, _ = request.getfixturevalue(delivery_fixture)
+    (checkpoint / PUBLICATION.OFFER_FILE).write_text(json.dumps(offer), encoding="utf-8")
+    finalize = load_module("dirty_checkout_publication_finalize", PLUGIN_ROOT / "shared" / "remediation_finalize.py")
+    argv = ["publication-check", "--run", str(checkpoint)]
+    assert finalize.main(argv) == 0
+    clean = json.loads(capsys.readouterr().out)
+    assert clean["delivery"]["head"] == offer["source_oid"]
+    (Path(offer["checkout"]) / "unexpected.txt").write_text("dirty", encoding="utf-8")
+    assert finalize.main(argv) == 1
+    refused = json.loads(capsys.readouterr().out)
+    assert "publication-delivery-mismatch" in str(refused)
+    assert "decision_id" not in refused
 
 
 @pytest.mark.integration
@@ -1715,12 +1859,305 @@ def test_explicit_linked_push_rejects_nonrepresentative_stale_shard(
     gate_path = request.parent / "gates.json"
     gates = json.loads(gate_path.read_bytes())
     tests = gates["checks"][3]
-    earlier = {"head": offer["expected_oid"], "status": ""}
-    stale = {**tests["source"], "before": earlier, "after": earlier}
-    tests["shards"] = [{**tests, "id": "tests-shard-001"}, {**tests, "id": "tests-shard-002", "source": stale}]
+    _, stale = _record_shard_import_proofs(request.parent, tests)
+    stale["source"]["before"] = stale["source"]["after"] = {"head": offer["expected_oid"], "status": ""}
     gate_path.write_text(json.dumps(gates), encoding="utf-8")
     offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
 
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+@pytest.mark.parametrize(
+    ("receipt", "cause", "mode"),
+    [
+        pytest.param("aggregate", "missing-python-package", "standard", id="aggregate-dependency"),
+        pytest.param("shard", "missing-python-package", "standard", id="shard-dependency"),
+        pytest.param("lint", "command-failed", "not-started", id="profile-preparation"),
+    ],
+)
+def test_failed_quality_offer_refuses_infrastructure_failure(
+    failed_test_delivery: tuple[Path, dict[str, str], Path], receipt: str, cause: str, mode: str
+) -> None:
+    """Block an infrastructure error even with the offered commit and intact test source receipts."""
+    request, offer, _ = failed_test_delivery
+    gate_path = request.parent / "gates.json"
+    gates = json.loads(gate_path.read_bytes())
+    tests = gates["checks"][3]
+    _, shard = _record_shard_import_proofs(request.parent, tests)
+    result_path = request.parent / "result.json"
+    result = json.loads(result_path.read_bytes())
+    lint = gates["checks"][0]
+    lint.update(status="fail", exit_code=1, cause="command-failed", execution_route={"mode": "standard"})
+    result["checks_failed"] = gates["checks_failed"] = ["lint", "tests"]
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+    failed = {"aggregate": tests, "shard": shard, "lint": lint}[receipt]
+    failed.update(status="fail", exit_code=1, cause=cause, execution_route={"mode": mode})
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
+
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+@pytest.mark.parametrize(
+    ("check_id", "damage"),
+    [
+        pytest.param("tests", Path.unlink, id="canonical-proof-deleted"),
+        pytest.param("tests", lambda path: path.write_bytes(path.read_bytes() + b"\n"), id="canonical-proof-reencoded"),
+        pytest.param("tests-shard-002", Path.unlink, id="sibling-proof-deleted"),
+        pytest.param(
+            "tests-shard-002", lambda path: path.write_bytes(b'{"status":"fail"}'), id="sibling-proof-modified"
+        ),
+    ],
+)
+def test_failed_quality_offer_requires_retained_import_proof(
+    failed_test_delivery: tuple[Path, dict[str, str], Path], check_id: str, damage: Callable[[Path], object]
+) -> None:
+    """Recheck bound on-disk proof for the aggregate and every executed test shard."""
+    request, offer, _ = failed_test_delivery
+    run = request.parent
+    gate_path = run / "gates.json"
+    gates = json.loads(gate_path.read_bytes())
+    _record_shard_import_proofs(run, gates["checks"][3])
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
+    assert PUBLICATION.requested_delivery(request, offer)["head"] == offer["source_oid"]
+
+    damage(run / "checks" / f"{check_id}.python-imports.json")
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+@pytest.mark.parametrize(
+    ("receipt", "damage"),
+    [
+        pytest.param("lint", lambda row: row.pop("execution_route"), id="missing-passing-lint-route"),
+        pytest.param("tests", lambda row: row.pop("execution_route"), id="missing-failing-tests-route"),
+        pytest.param("shard", lambda row: row.pop("execution_route"), id="missing-shard-route"),
+        pytest.param("tests", lambda row: row["execution_route"].update(mode="unknown"), id="unknown-execution-mode"),
+    ],
+)
+def test_failed_quality_offer_requires_executed_gate_route(
+    failed_test_delivery: tuple[Path, dict[str, str], Path], receipt: str, damage: Callable[[dict], object]
+) -> None:
+    """Require a producer execution route on passing and failing rows, including nonrepresentative shards."""
+    request, offer, _ = failed_test_delivery
+    gate_path = request.parent / "gates.json"
+    gates = json.loads(gate_path.read_bytes())
+    tests = gates["checks"][3]
+    _, shard = _record_shard_import_proofs(request.parent, tests)
+    row = {"lint": gates["checks"][0], "tests": tests, "shard": shard}[receipt]
+    row["execution_route"] = {"mode": "macos-worktree", "reason": "verified native gate"}
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
+    assert PUBLICATION.requested_delivery(request, offer)["head"] == offer["source_oid"]
+
+    damage(row)
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(
+            lambda tests: tests.update(
+                shards=[{**shard, "status": "pass", "exit_code": 0} for shard in tests["shards"]]
+            ),
+            id="failed-aggregate-with-only-passing-shards",
+        ),
+        pytest.param(lambda tests: tests["shards"][0].update(status="pass", exit_code=False), id="boolean-shard-exit"),
+        pytest.param(lambda tests: tests.update(exit_code=2), id="aggregate-exit-disagrees-with-representative"),
+        pytest.param(lambda tests: tests["shards"].pop(), id="omitted-last-shard-row"),
+        pytest.param(lambda tests: tests["shards"].pop(0), id="noncontiguous-shard-rows"),
+        pytest.param(lambda tests: tests["shards"].append(tests["shards"][0]), id="duplicate-shard-row"),
+        pytest.param(
+            lambda tests: tests["source"]["artifacts"].update({"checks/tests-shard-003.python-imports.json": "0" * 64}),
+            id="unknown-aggregate-shard-proof",
+        ),
+        pytest.param(
+            lambda tests: tests["source"]["artifacts"].update({"checks/tests-shard-002.python-imports.json": "0" * 64}),
+            id="mismatched-aggregate-shard-digest",
+        ),
+        pytest.param(
+            lambda tests: tests["source"]["artifacts"].pop("checks/tests-shard-002.python-imports.json"),
+            id="omitted-aggregate-shard-proof",
+        ),
+    ],
+)
+def test_failed_quality_offer_reconciles_aggregate_and_shard_proofs(
+    failed_test_delivery: tuple[Path, dict[str, str], Path], damage: Callable[[dict], object]
+) -> None:
+    """Bind all contiguous shard rows and their proof hashes to the aggregate test gate."""
+    request, offer, _ = failed_test_delivery
+    gate_path = request.parent / "gates.json"
+    gates = json.loads(gate_path.read_bytes())
+    tests = gates["checks"][3]
+    _record_shard_import_proofs(request.parent, tests)
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
+    assert PUBLICATION.requested_delivery(request, offer)["head"] == offer["source_oid"]
+
+    damage(tests)
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+def test_failed_quality_offer_requires_documented_review_skip(
+    failed_test_delivery: tuple[Path, dict[str, str], Path],
+) -> None:
+    """A failed-quality offer cannot replace review evidence with an unexplained skip."""
+    request, offer, _ = failed_test_delivery
+    gate_path = request.parent / "gates.json"
+    gates = json.loads(gate_path.read_bytes())
+    review = gates["checks"][4]
+    review.update(status="not-applicable", exit_code=0, reason=" ")
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
+
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+    review["reason"] = "No review gate applies to this remediation."
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
+    assert PUBLICATION.requested_delivery(request, offer)["head"] == offer["source_oid"]
+
+
+def test_failed_quality_offer_refuses_shard_failure_hidden_by_passing_aggregate(
+    failed_test_delivery: tuple[Path, dict[str, str], Path],
+) -> None:
+    """Lint failures can be disclosed only if a passing test aggregate agrees with its shards."""
+    request, offer, _ = failed_test_delivery
+    gate_path = request.parent / "gates.json"
+    result_path = request.parent / "result.json"
+    gates = json.loads(gate_path.read_bytes())
+    result = json.loads(result_path.read_bytes())
+    gates["checks_failed"] = result["checks_failed"] = ["lint"]
+    gates["checks"][0].update(status="fail", exit_code=1, cause="command-failed")
+    tests = gates["checks"][3]
+    tests.update(status="pass", exit_code=0)
+    _, shard = _record_shard_import_proofs(request.parent, tests)
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
+    assert PUBLICATION.requested_delivery(request, offer)["head"] == offer["source_oid"]
+
+    shard.update(status="fail", exit_code=1, cause="command-failed")
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gate_path.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+@pytest.mark.parametrize(
+    ("relative", "damage"),
+    [
+        pytest.param("checks/lint.command.txt", Path.unlink, id="ordinary-gate-command-deleted"),
+        pytest.param("checks/tests.stdout.txt", Path.unlink, id="aggregate-log-deleted"),
+        pytest.param(
+            "checks/tests-shard-002.stderr.txt",
+            lambda path: path.write_bytes(path.read_bytes() + b"changed\n"),
+            id="nonrepresentative-shard-log-modified",
+        ),
+    ],
+)
+def test_failed_quality_offer_rechecks_retained_gate_logs(
+    failed_test_delivery: tuple[Path, dict[str, str], Path], relative: str, damage: Callable[[Path], object]
+) -> None:
+    """Reject missing or changed execution evidence even when the pinned gate record is unchanged."""
+    request, offer, _ = failed_test_delivery
+    run = request.parent
+    gates_path = run / "gates.json"
+    gates = json.loads(gates_path.read_bytes())
+    _record_shard_import_proofs(run, gates["checks"][3])
+    gates_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gates_path.read_bytes()).hexdigest()
+    assert PUBLICATION.requested_delivery(request, offer)["head"] == offer["source_oid"]
+
+    damage(run / relative)
+
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+@pytest.mark.parametrize(
+    ("target", "observation"),
+    [
+        pytest.param(
+            "aggregate",
+            {"collected": 4, "calls": 0, "refusal": "pytest collect-only cannot satisfy the tests gate"},
+            id="aggregate-collection-only",
+        ),
+        pytest.param("aggregate", None, id="aggregate-missing-execution-evidence"),
+        pytest.param("sibling", {"collected": 2, "calls": 0, "refusal": None}, id="sibling-without-test-calls"),
+        pytest.param(
+            "sibling",
+            {"collected": 2, "calls": 1, "refusal": "--shards selection changed since pytest collection"},
+            id="sibling-recorded-refusal",
+        ),
+    ],
+)
+def test_failed_quality_offer_requires_pytest_calls_without_refusal(
+    failed_test_delivery: tuple[Path, dict[str, str], Path], target: str, observation: dict | None
+) -> None:
+    """Keep collection-only and refused tests local even with healthy proof file digests and ordinary exit codes."""
+    request, offer, _ = failed_test_delivery
+    run = request.parent
+    gates_path = run / "gates.json"
+    gates = json.loads(gates_path.read_bytes())
+    tests = gates["checks"][3]
+    _, sibling = _record_shard_import_proofs(run, tests)
+    gates_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gates_path.read_bytes()).hexdigest()
+    assert PUBLICATION.requested_delivery(request, offer)["head"] == offer["source_oid"]
+
+    check = {"aggregate": tests, "sibling": sibling}[target]
+    check["python_imports"] = {**check["python_imports"], "pytest": observation}
+    _write_import_proof(run, check)
+    tests["source"]["artifacts"].update(check["source"]["artifacts"])
+    gates_path.write_text(json.dumps(gates), encoding="utf-8")
+    offer["failed_quality_gates_sha256"] = hashlib.sha256(gates_path.read_bytes()).hexdigest()
+
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+@pytest.mark.parametrize(
+    ("row", "damage"),
+    [
+        pytest.param("lint", {"exit_code": False}, id="boolean-gate-exit"),
+        pytest.param("review", {"status": "not-applicable", "reason": " "}, id="undocumented-review-skip"),
+        pytest.param("shard", {"exit_code": 1}, id="passing-shard-with-nonzero-exit"),
+        pytest.param("shard", {"status": "fail", "exit_code": 1}, id="hidden-shard-failure"),
+    ],
+)
+def test_ordinary_publication_requires_canonical_gate_records(
+    failed_test_delivery: tuple[Path, dict[str, str], Path], row: str, damage: dict
+) -> None:
+    """The ordinary promoted-result route uses the same canonical gate and shard checks."""
+    request, offer, _ = failed_test_delivery
+    gate_path = request.parent / "gates.json"
+    result_path = request.parent / "result.json"
+    gates = json.loads(gate_path.read_bytes())
+    result = json.loads(result_path.read_bytes())
+    gates.update(status="pass", checks_failed=[])
+    result.update(status="pass", checks_failed=[])
+    tests = gates["checks"][3]
+    tests.update(status="pass", exit_code=0)
+    _, shard = _record_shard_import_proofs(request.parent, tests)
+    offer.pop("failed_quality_gates_sha256")
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
+    assert PUBLICATION.requested_delivery(request, offer)["head"] == offer["source_oid"]
+
+    {"lint": gates["checks"][0], "review": gates["checks"][4], "shard": shard}[row].update(damage)
+    gate_path.write_text(json.dumps(gates), encoding="utf-8")
     with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
         PUBLICATION.requested_delivery(request, offer)
 

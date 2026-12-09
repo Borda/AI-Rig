@@ -17,7 +17,7 @@ Issue a one-time runtime approval for this helper with the run path and the exac
 input and worktree delivery belong to Code Remediate. The initial transport requires the validated candidate's retained
 digest, its committed handoff, local gate evidence and the matching native approval. A promoted PR can retain a failed
 status when only hosted CI needs the delivered commit. For separately approved post-delivery publication, pass the fixed
-publication-request directory inside the promoted run. An explicit linked-worktree request may bind ordinary failed
+publication-request directory inside the promoted run. A post-delivery linked-worktree offer may bind ordinary failed
 quality gates to its offer while retaining the incomplete result. Preserve its attempt and outcome separately.
 
 ## Outputs
@@ -61,7 +61,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +69,7 @@ from typing import Any
 sys.pycache_prefix = str(Path(__file__).resolve())
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_records import gate_evidence_file, has_required_gate_reason, pytest_call_evidence, shard_members  # noqa: E402
 from gate_test_approval import validate_pass, validate_tests  # noqa: E402
 
 OFFER_FILE = "publication-offer.json"
@@ -76,6 +77,8 @@ ATTEMPT_FILE = "publication-attempt.json"
 EXECUTED_FILE = "publication-executed"
 RESULT_FILE = "publication-execution-result.json"
 REQUEST_DIRECTORY = "publication-request"
+RECOVERY_DIRECTORY = "publication-request-recovery"
+POST_DELIVERY_DIRECTORIES = (REQUEST_DIRECTORY, RECOVERY_DIRECTORY)
 CANDIDATE_VALIDATION_FILE = "publication-candidate-validation.json"
 REPORT_LIMIT = 16 * 1024 * 1024  # Same output bound as the PR collector.
 # Either record closes the run: the gate's terminal publication disposition, or the promoted local result.
@@ -120,7 +123,7 @@ def _read_record(run: Path, name: str, *, limit: int = 16_384) -> bytes:
 
 
 def valid_offer_fields(offer: dict) -> bool:
-    """Recognize ordinary, combined cleanup and explicit publication offers with failed quality checks."""
+    """Recognize ordinary, combined cleanup and disclosed failed-check publication offers."""
     return (
         offer.keys() == OFFER_FIELDS
         or (offer.keys() == OFFER_FIELDS | {"after_push"} and offer["after_push"] == "remove-owned-worktree")
@@ -141,7 +144,8 @@ def read_offer(run: Path, digest: str) -> dict[str, str]:
     if (
         not isinstance(offer, dict)
         or not valid_offer_fields(offer)
-        or (FAILED_QUALITY_GATES_FIELD in offer and run.name != REQUEST_DIRECTORY)
+        or (FAILED_QUALITY_GATES_FIELD in offer and run.name not in POST_DELIVERY_DIRECTORIES)
+        or (run.name == RECOVERY_DIRECTORY and "after_push" in offer)
         or any(not isinstance(value, str) or not value for value in offer.values())
     ):
         raise ValueError("publication-offer-invalid")
@@ -219,7 +223,7 @@ def _require_ancestor(git: str, scratch: Path, env: dict[str, str], expected: st
 
 def publication_decision_id(run: Path, offer_digest: str) -> str:
     """Distinguish a new post-delivery question from the original question for identical offer bytes."""
-    prefix = "pr-worktree-publication-request" if run.name == REQUEST_DIRECTORY else "pr-worktree-publication"
+    prefix = f"pr-worktree-{run.name}" if run.name in POST_DELIVERY_DIRECTORIES else "pr-worktree-publication"
     return f"{prefix}-{offer_digest}"
 
 
@@ -294,6 +298,14 @@ def _recorded_destination(original: Path) -> tuple[dict[str, str], bool]:
     if len(statuses) != 1 or not re.match(r"(delivered|worktree-only)\b", statuses[0], re.I):
         raise ValueError("publication-delivery-mismatch")
     combined = fields.get("local destination")
+    alternate_coordinates = {
+        "checkout",
+        "destination checkout",
+        "branch",
+        "destination branch",
+        "final authorized head",
+        "final head",
+    }
     if combined is not None:
         match = re.fullmatch(r"(.+), branch (\S+), head (\S+)", combined[0])
         if len(combined) != 1 or match is None:
@@ -314,14 +326,68 @@ def _recorded_destination(original: Path) -> tuple[dict[str, str], bool]:
         if len(common) != 1:
             raise ValueError("publication-delivery-mismatch")
         destination["common_dir"] = common[0]
-    return destination, False
+    return destination, statuses[0].casefold() == "worktree-only" and bool(combined) and not (
+        alternate_coordinates & fields.keys()
+    )
 
 
-def handoff_destination(original: Path, artifacts: list[dict]) -> dict[str, str]:
+def _verify_delivery_checkout(delivery: dict[str, str], *, historical: bool = False) -> None:
+    """Verify the exact attached, clean delivery and corroborate Markdown-only linked registrations."""
+    try:
+        checkout = Path(delivery["checkout"])
+        common = Path(delivery["common_dir"])
+        branch, head = delivery["branch"], delivery["head"]
+        if not checkout.is_absolute() or not common.is_absolute() or not GIT_OID.fullmatch(head):
+            raise ValueError("publication-delivery-mismatch")
+        git = shutil.which("git")
+        if git is None or not Path(git).is_absolute():
+            raise ValueError("publication-git-unavailable")
+        env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+        env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0")
+        _source_identity(git, checkout, env, branch, common, head)
+        root, own = _git(git, checkout, env, "rev-parse", "--show-toplevel", "--absolute-git-dir").splitlines()
+        if Path(root).resolve(strict=True) != checkout.resolve(strict=True):
+            raise ValueError("publication-delivery-mismatch")
+        if historical:
+            admin = Path(own).resolve(strict=True)
+            registrations = _git(git, checkout, env, "worktree", "list", "--porcelain", "-z")
+            # Match the checkout's exact registration so a second backlink cannot masquerade as this delivery.
+            matches = [
+                entry.split("\0")[1:]
+                for entry in registrations.split("\0\0")
+                if entry.partition("\0")[0] == f"worktree {root}"
+            ]
+            if (
+                matches != [[f"HEAD {head}", f"branch refs/heads/{branch}"]]
+                or admin.parent != common.resolve(strict=True) / "worktrees"
+                or (admin / os.fsdecode(_read_record(admin, "gitdir").rstrip(b"\r\n"))).resolve(strict=True)
+                != (checkout / ".git").resolve(strict=True)
+                or os.path.lexists(admin / "locked")
+            ):
+                raise ValueError("publication-delivery-mismatch")
+        isolated_env = {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        with _isolated_checkout(git, checkout, common, isolated_env, env) as (scratch, transport_env):
+            _verify_clean_delivery(git, scratch, {**transport_env, "GIT_WORK_TREE": str(checkout)}, head)
+    except (KeyError, OSError, subprocess.SubprocessError, ValueError) as error:
+        raise ValueError("publication-delivery-mismatch") from error
+
+
+def handoff_destination(original: Path, artifacts: list[dict], *, verify_checkout: bool = True) -> dict[str, str]:
     """Bind the actual delivered tuple to the handoff or a source link corroborated by explicit delivery records."""
     recorded, worktree_only = _recorded_destination(original)
     matches = [item for item in artifacts if isinstance(item, dict) and item.get("path") == recorded["checkout"]]
     if any(not str(item.get("label", "")).startswith("Source checkout:") for item in matches):
+        return recorded
+    if (
+        matches
+        and worktree_only
+        and not any(
+            os.path.lexists(original / name)
+            for name in ("worktree-delivery.json", "remediation-worktree.json", "recovery-worktree.json")
+        )
+    ):
+        if verify_checkout:
+            _verify_delivery_checkout(recorded, historical=True)
         return recorded
     # Older explicit-worktree handoffs retained only their source link. Require the independent locator AND
     # the worktree-only machine receipt; a Markdown note about a historical source alone cannot identify delivery.
@@ -390,11 +456,25 @@ def _local_checks_pass(run: Path) -> bool:
             gates["status"] != "pass"
             or gates["checks_failed"] != []
             or [check["id"] for check in checks] != ["lint", "format", "types", "tests", "review"]
-            or any(check["status"] not in ("pass", "not-applicable") or check["exit_code"] != 0 for check in checks)
+            or any(
+                check["status"] not in ("pass", "not-applicable")
+                or type(check["exit_code"]) is not int
+                or check["exit_code"] != 0
+                or not has_required_gate_reason(check)
+                for check in checks
+            )
         ):
             return False
+        tests = checks[3]
+        members = shard_members(gates)
+        if members:
+            for check in checks:
+                if check["status"] == "pass":
+                    _verify_gate_artifacts(run, check)
+        if not _retained_test_shards(run, tests, members) or (members and not _retained_test_import_proof(run, tests)):
+            return False
         validate_pass(gates, run, skill="code-remediate")
-    except (KeyError, TypeError, ValueError, OSError, SystemExit):
+    except (KeyError, TypeError, ValueError, AttributeError, OSError, SystemExit):
         return False
     return True
 
@@ -405,13 +485,18 @@ def failed_quality_checkout(gates: dict[str, Any]) -> str:
     return source["worktree"] if isinstance(source, dict) else gates["execution_cwd"]
 
 
-def _offer_source_matches(check: dict[str, Any], offer: dict[str, str], *, require_imports: bool) -> bool:
-    """Require stable, clean source observations from the exact offered commit and checkout."""
+def _offer_source_matches(check: dict[str, Any], offer: dict[str, str]) -> bool:
+    """Require execution with stable, clean source observations at the exact offered commit."""
     source = check.get("source")
-    if not isinstance(source, dict) or source.get("guard_error"):
+    route = check.get("execution_route")
+    if (
+        not isinstance(source, dict)
+        or source.get("guard_error")
+        or not isinstance(route, dict)
+        or route.get("mode") not in ("standard", "macos-worktree")
+    ):
         return False
     before = source.get("before")
-    imports = check.get("python_imports")
     return (
         source.get("expected_head") == offer["source_oid"]
         and source.get("worktree", offer["checkout"]) == offer["checkout"]
@@ -420,28 +505,97 @@ def _offer_source_matches(check: dict[str, Any], offer: dict[str, str], *, requi
         and before.get("status") == ""
         and "error" not in before
         and before == source.get("after")
-        and (not require_imports or (isinstance(imports, dict) and imports.get("status") == "pass"))
     )
 
 
-def _failed_quality_request_eligible(run: Path, result: dict, offer: dict[str, str]) -> bool:
-    """Admit disclosed ordinary check failures on a verified delivery, preserving integrity stops."""
+def _retained_test_import_proof(run: Path, check: dict[str, Any]) -> bool:
+    """Require successful retained import proof from pytest that ran tests without an execution refusal."""
+    imports = check.get("python_imports")
+    if not isinstance(imports, dict) or imports.get("status") != "pass":
+        return False
+    evidence = imports.get("pytest")
+    if not pytest_call_evidence(evidence) or evidence.get("refusal") is not None:
+        return False
+    gate_id = check["id"]
+    if gate_id != "tests" and not re.fullmatch(r"tests-shard-[0-9]{3,}", gate_id):
+        return False
+    directory = run / "checks"
+    if directory.is_symlink():
+        return False
+    name = f"{gate_id}.python-imports.json"
+    expected = check["source"]["artifacts"][f"checks/{name}"]
+    content = _read_record(directory, name, limit=REPORT_LIMIT)
+    return hashlib.sha256(content).hexdigest() == expected and json.loads(content) == imports
+
+
+def _verify_gate_artifacts(run: Path, check: dict[str, Any]) -> None:
+    """Recheck the declared files and require command, stdout and stderr for an executed gate."""
+    artifacts = check["source"]["artifacts"]
+    required = {check[key] for key in ("command_path", "stdout", "stderr")}
+    if not isinstance(artifacts, dict) or not required.issubset(artifacts):
+        raise SystemExit("gate-evidence-artifact-hashes-missing")
+    for relative, digest in artifacts.items():
+        gate_evidence_file(run, relative, digest)
+
+
+def _failed_quality_result_candidate(result: dict[str, Any]) -> bool:
+    """Identify a failed result worth checking for the disclosed worktree publication route."""
     try:
         failed = result["checks_failed"]
-        if (
-            result["status"] != "fail"
-            or not isinstance(failed, list)
-            or not set(failed)
-            or not set(failed) <= ADVISORY_QUALITY_GATES
-            or len(failed) != len(set(failed))
-            or result["findings"]["critical"] != 0
-            or any(
+        return (
+            result["status"] == "fail"
+            and isinstance(failed, list)
+            and 0 < len(failed) == len(set(failed))
+            and set(failed) <= ADVISORY_QUALITY_GATES
+            and result["findings"]["critical"] == 0
+            and not any(
                 item["resolution_status"] in {"unresolved", "needs-clarification"}
                 and (item["severity"] == "critical" or item.get("item_type") == "security")
                 for item in result["metadata"]["final_resolution_table"]["items"]
             )
+        )
+    except (KeyError, TypeError):
+        return False
+
+
+def _ordinary_failed_check(check: dict[str, Any]) -> bool:
+    """Distinguish a failed command from an unavailable execution route."""
+    return (
+        check.get("status") == "fail"
+        and type(check.get("exit_code")) is int
+        and 0 < check["exit_code"] < 124
+        and check.get("cause") in (None, "command-failed")
+    )
+
+
+def _retained_test_shards(run: Path, tests: dict[str, Any], members: set[str]) -> bool:
+    """Bind each shard's proof and artifact inventory to the independently verified aggregate."""
+    artifacts = (tests.get("source") or {}).get("artifacts", {})
+    if members != {path for path in artifacts if path.startswith("checks/tests-shard-")}:
+        return False
+    for shard in tests.get("shards", []):
+        if not _retained_test_import_proof(run, shard):
+            return False
+        source_artifacts = shard["source"]["artifacts"]
+        required = (
+            shard["command_path"],
+            shard["stdout"],
+            shard["stderr"],
+            f"checks/{shard['id']}.python-imports.json",
+        )
+        if any(path not in source_artifacts for path in required) or any(
+            path not in artifacts or digest != artifacts[path] for path, digest in source_artifacts.items()
         ):
             return False
+    return True
+
+
+def _failed_quality_request_eligible(run: Path, result: dict, offer: dict[str, str]) -> bool:
+    """Admit disclosed ordinary check failures on a verified delivery, preserving integrity stops."""
+    if not _failed_quality_result_candidate(result):
+        return False
+    try:
+        failed = result["checks_failed"]
         raw = _read_record(run, "gates.json", limit=REPORT_LIMIT)
         if hashlib.sha256(raw).hexdigest() != offer[FAILED_QUALITY_GATES_FIELD]:
             return False
@@ -459,25 +613,24 @@ def _failed_quality_request_eligible(run: Path, result: dict, offer: dict[str, s
             # Same skip rule as the automatic route: an unapproved skipped tests gate never reaches the question.
             validate_tests(gates, {}, run, documentation_only_allowed=True)
         for check in checks:
-            if type(check["exit_code"]) is not int:
+            if type(check["exit_code"]) is not int or not has_required_gate_reason(check):
                 return False
-            if check["status"] in {"pass", "fail"} and not _offer_source_matches(
-                check, offer, require_imports=check["id"] == "tests"
-            ):
-                return False
+            if check["status"] in {"pass", "fail"}:
+                if not _offer_source_matches(check, offer) or (
+                    check["id"] == "tests" and not _retained_test_import_proof(run, check)
+                ):
+                    return False
+                _verify_gate_artifacts(run, check)
             if check["id"] in failed:
-                if check["status"] != "fail" or not 0 < check["exit_code"] < 124:
+                if not _ordinary_failed_check(check):
                     return False
             elif check["status"] not in {"pass", "not-applicable"} or check["exit_code"] != 0:
                 return False
-        # A representative passing source observation does not attest to the other pytest shards.
-        shards = checks[3].get("shards", [])
-        if not isinstance(shards, list) or not all(
-            shard["status"] in {"pass", "fail"} and _offer_source_matches(shard, offer, require_imports=True)
-            for shard in shards
-        ):
-            return False
-        return True
+        tests = checks[3]
+        return _retained_test_shards(run, tests, shard_members(gates)) and all(
+            (shard["status"] == "pass" or _ordinary_failed_check(shard)) and _offer_source_matches(shard, offer)
+            for shard in tests.get("shards", [])
+        )
     except (KeyError, TypeError, ValueError, AttributeError, OSError, SystemExit):
         return False
 
@@ -523,10 +676,12 @@ def _committed_result(
     return result, handoff
 
 
-def _offered_destination(original: Path, offer: dict[str, str], handoff: dict) -> dict[str, str]:
+def _offered_destination(
+    original: Path, offer: dict[str, str], handoff: dict, *, verify_checkout: bool = True
+) -> dict[str, str]:
     """Recheck the approved PR, delivery coordinates and any worktree locator against retained receipts."""
     _verify_requested_pr(original, offer)
-    recorded = handoff_destination(original, handoff.get("artifacts") or [])
+    recorded = handoff_destination(original, handoff.get("artifacts") or [], verify_checkout=verify_checkout)
     if any(value != offer["source_oid" if key == "head" else key] for key, value in recorded.items()):
         raise ValueError("publication-delivery-mismatch")
     locators = [
@@ -550,13 +705,59 @@ def _offered_destination(original: Path, offer: dict[str, str], handoff: dict) -
     }
 
 
-def requested_delivery(run: Path, offer: dict[str, str]) -> dict[str, str]:
+def _require_not_sent_recovery(run: Path, offer: dict[str, str]) -> None:
+    """Allow one new offer after a narrowly identified local refusal with no execution marker."""
+    original = run.parent
+    prior = original / REQUEST_DIRECTORY
+    if (
+        any(
+            os.path.lexists(original / name)
+            for name in ("worktree-delivery.json", "remediation-worktree.json", "recovery-worktree.json")
+        )
+        or not _recorded_destination(original)[1]
+    ):
+        raise ValueError("publication-prior-decision")
+    if prior.is_symlink() or any(
+        os.path.lexists(prior / name)
+        for name in (EXECUTED_FILE, RESULT_FILE, "publication-readback.json", "result.json")
+    ):
+        raise ValueError("publication-prior-decision")
+    record = json.loads(_read_record(prior, "publication.json"))
+    reason = record.get("reason") if isinstance(record, dict) else None
+    if reason not in (
+        "publication-delivery-mismatch",
+        "publication-delivery-mismatch: helper refused before the execution marker; no push was sent.",
+    ) or record != {
+        "schema_version": 1,
+        "status": "skipped",
+        "reason": reason,
+        "observed_oid": None,
+    }:
+        raise ValueError("publication-prior-decision")
+    previous_bytes = _read_record(prior, OFFER_FILE)
+    if _read_record(run, OFFER_FILE) != previous_bytes:
+        raise ValueError("publication-prior-decision")
+    digest = hashlib.sha256(previous_bytes).hexdigest()
+    previous = read_offer(prior, digest)
+    approved = {"offer_digest": digest, "decision_id": publication_decision_id(prior, digest), "answer": "Approve"}
+    if (
+        "after_push" in offer
+        or offer != previous
+        or json.loads(_read_record(prior, ATTEMPT_FILE)) != approved
+        or json.loads(_read_record(prior, "publication-answer.json")) != approved
+    ):
+        raise ValueError("publication-prior-decision")
+
+
+def requested_delivery(run: Path, offer: dict[str, str], *, verify_checkout: bool = True) -> dict[str, str]:
     """Bind a fresh follow-up offer to the retained PR, promoted handoff and delivered commit.
 
     Only the original run owns the local delivery. An unanswered or unoffered publication can be requested later. A
     denial, consumed attempt or started transport cannot be replayed in a child checkpoint.
     """
     original = run.parent
+    if run.name == RECOVERY_DIRECTORY:
+        _require_not_sent_recovery(run, offer)
     if any(
         os.path.lexists(original / name)
         for name in (ATTEMPT_FILE, EXECUTED_FILE, RESULT_FILE, "publication-readback.json")
@@ -572,7 +773,9 @@ def requested_delivery(run: Path, offer: dict[str, str]) -> dict[str, str]:
             raise ValueError("publication-prior-decision")
 
     failed_quality_offer = offer if FAILED_QUALITY_GATES_FIELD in offer else None
-    if failed_quality_offer is not None and (run.name != REQUEST_DIRECTORY or not valid_offer_fields(offer)):
+    if failed_quality_offer is not None and (
+        run.name not in POST_DELIVERY_DIRECTORIES or not valid_offer_fields(offer)
+    ):
         raise ValueError("publication-offer-invalid")
     result, handoff = _committed_result(original, "result.json", failed_quality_offer=failed_quality_offer)
     prior_binding = result["metadata"].get("worktree_publication")
@@ -583,8 +786,8 @@ def requested_delivery(run: Path, offer: dict[str, str]) -> dict[str, str]:
     ):
         raise ValueError("publication-prior-decision")
 
-    delivery = _offered_destination(original, offer, handoff)
-    if failed_quality_offer is not None:
+    delivery = _offered_destination(original, offer, handoff, verify_checkout=verify_checkout)
+    if failed_quality_offer is not None and verify_checkout:
         # This exception belongs to a retained worktree, never to a primary checkout or a combined cleanup offer.
         env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
         env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_NO_REPLACE_OBJECTS="1")
@@ -649,14 +852,14 @@ def _require_open_run(run: Path, offer: dict[str, str], attempt: dict[str, str])
         raise ValueError("publication-attempt-invalid")
     if json.loads(_read_record(run, "publication-answer.json")) != attempt:
         raise ValueError("publication-answer-mismatch")
-    if run.name == REQUEST_DIRECTORY:
+    if run.name in POST_DELIVERY_DIRECTORIES:
         requested_delivery(run, offer)
     else:
         _, handoff = _committed_result(run, "result.candidate.json")
         if not os.path.lexists(run / "remediation-worktree.json"):
             raise ValueError("publication-delivery-mismatch")
         _offered_destination(run, offer, handoff)
-    return _publication_target(run.parent if run.name == REQUEST_DIRECTORY else run)
+    return _publication_target(run.parent if run.name in POST_DELIVERY_DIRECTORIES else run)
 
 
 def _ignore_rules(git: str, checkout: Path, common_dir: Path, user_env: dict[str, str]) -> bytes:
@@ -725,6 +928,47 @@ def _verify_clean_delivery(
         raise ValueError("publication-source-dirty")
 
 
+@contextlib.contextmanager
+def _isolated_checkout(
+    git: str, checkout: Path, common_dir: Path, env: dict[str, str], user_env: dict[str, str]
+) -> Iterator[tuple[Path, dict[str, str]]]:
+    """Use a copied index and a temporary common directory with no configured filters or hooks."""
+    objects = Path(_git(git, checkout, env, "rev-parse", "--path-format=absolute", "--git-path", "objects"))
+    if not objects.is_absolute() or not objects.is_dir() or "\n" in str(objects) or "\r" in str(objects):
+        raise ValueError("publication-object-store-invalid")
+    git_dir = Path(_git(git, checkout, env, "rev-parse", "--absolute-git-dir")).resolve(strict=True)
+    index = Path(_git(git, checkout, env, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+    if not index.is_absolute() or not index.is_file() or index.is_symlink():
+        raise ValueError("publication-source-index-invalid")
+    # Removing the scratch directory runs after the real push; a failure there (a busy or locked file) must not turn
+    # a push that happened into a reported failure, so cleanup errors are ignored and the push result is checked
+    # inside the block.
+    with tempfile.TemporaryDirectory(prefix="codex-pr-publication-", ignore_cleanup_errors=True) as directory:
+        scratch = Path(directory)
+        # GIT_DIR stays attached to the existing checkout. Git requires a refs directory under GIT_COMMON_DIR;
+        # leave it empty and use the approved object IDs directly. All transport writes use temporary files.
+        (scratch / "refs").mkdir()
+        (scratch / "objects" / "info").mkdir(parents=True)
+        (scratch / "objects" / "info" / "alternates").write_bytes(os.fsencode(objects) + b"\n")
+        shutil.copyfile(index, scratch / "index")
+        _require_self_contained_index(scratch / "index")
+        (scratch / "info").mkdir()
+        (scratch / "info" / "exclude").write_bytes(_ignore_rules(git, checkout, common_dir, user_env))
+        transport_env = dict(
+            env,
+            GIT_DIR=str(git_dir),
+            GIT_COMMON_DIR=str(scratch),
+            GIT_WORK_TREE=str(scratch),
+            GIT_INDEX_FILE=str(scratch / "index"),
+            GIT_OBJECT_DIRECTORY=str(scratch / "objects"),
+            GIT_OPTIONAL_LOCKS="0",
+            GIT_NO_LAZY_FETCH="1",
+        )
+        if _git(git, scratch, transport_env, "config", "--list", "-z"):
+            raise ValueError("publication-transport-config-unverifiable")
+        yield scratch, transport_env
+
+
 def _isolated_push(
     git: str,
     checkout: Path,
@@ -785,43 +1029,11 @@ def _isolated_push(
     except subprocess.SubprocessError as error:
         raise ValueError("publication-target-unverifiable") from error
     _source_identity(git, checkout, env, branch, common_dir, source)
-    objects = Path(_git(git, checkout, env, "rev-parse", "--path-format=absolute", "--git-path", "objects"))
-    if not objects.is_absolute() or not objects.is_dir() or "\n" in str(objects) or "\r" in str(objects):
-        raise ValueError("publication-object-store-invalid")
-    git_dir = Path(_git(git, checkout, env, "rev-parse", "--absolute-git-dir")).resolve(strict=True)
-    index = Path(_git(git, checkout, env, "rev-parse", "--path-format=absolute", "--git-path", "index"))
-    if not index.is_absolute() or not index.is_file() or index.is_symlink():
-        raise ValueError("publication-source-index-invalid")
-    # Removing the scratch directory runs after the real push; a failure there (a busy or locked file) must not turn
-    # a push that happened into a reported failure, so cleanup errors are ignored and the push result is checked
-    # inside the block.
-    with tempfile.TemporaryDirectory(prefix="codex-pr-publication-", ignore_cleanup_errors=True) as directory:
-        scratch = Path(directory)
-        # GIT_DIR stays attached to the existing checkout. Git requires a refs directory under GIT_COMMON_DIR;
-        # leave it empty and use the approved object IDs directly. All transport writes use temporary files.
-        (scratch / "refs").mkdir()
-        (scratch / "objects" / "info").mkdir(parents=True)
-        (scratch / "objects" / "info" / "alternates").write_bytes(os.fsencode(objects) + b"\n")
-        shutil.copyfile(index, scratch / "index")
-        _require_self_contained_index(scratch / "index")
-        (scratch / "info").mkdir()
-        (scratch / "info" / "exclude").write_bytes(_ignore_rules(git, checkout, common_dir, user_env))
+    with _isolated_checkout(git, checkout, common_dir, env, user_env) as (scratch, transport_env):
         (scratch / "hooks").mkdir()
         hook = scratch / "hooks" / "pre-push"
         hook.write_text(PRE_PUSH, encoding="utf-8", newline="\n")
         hook.chmod(0o700)
-        transport_env = dict(
-            env,
-            GIT_DIR=str(git_dir),
-            GIT_COMMON_DIR=str(scratch),
-            GIT_WORK_TREE=str(scratch),
-            GIT_INDEX_FILE=str(scratch / "index"),
-            GIT_OBJECT_DIRECTORY=str(scratch / "objects"),
-            GIT_OPTIONAL_LOCKS="0",
-            GIT_NO_LAZY_FETCH="1",
-        )
-        if _git(git, scratch, transport_env, "config", "--list", "-z"):
-            raise ValueError("publication-transport-config-unverifiable")
         _require_ancestor(git, scratch, transport_env, expected, source)
         _verify_clean_delivery(git, scratch, {**transport_env, "GIT_WORK_TREE": str(checkout)}, source)
         _source_identity(git, checkout, env, branch, common_dir, source)
