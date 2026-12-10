@@ -1,13 +1,11 @@
-"""Exercise invocation-bound handoffs and remote metric execution from shipped skill blocks."""
+"""Exercise invocation-bound handoffs and metric timeout preparation from shipped skill blocks."""
 
 from __future__ import annotations
 
 import json
 import os
-import shlex
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -92,54 +90,6 @@ def test_unsubstituted_commit_template_never_invokes_git(tmp_path: Path) -> None
     assert result.returncode != 0
     assert "! BLOCKED" in result.stdout
     assert "UNEXPECTED_GIT_CALL" not in result.stdout
-
-
-@pytest.mark.skipif(not _BASH, reason="The remote cell executes Bash")
-@pytest.mark.parametrize("exit_code", [0, 7])
-def test_colab_cell_reports_actual_command_exit(tmp_path: Path, exit_code: int) -> None:
-    """A printed float cannot hide a nonzero remote command status."""
-    body = _block("skills/run/modes/phase5-metric.md", "python", "command =")
-    command = (
-        f"{shlex.quote(Path(sys.executable).as_posix())} -c {shlex.quote(f'print(1.5); raise SystemExit({exit_code})')}"
-    )
-    body = body.replace('["bash",', f"[{_BASH!r},")
-    body = body.replace("<JSON string literal for config.metric_cmd>", json.dumps(command))
-    body = body.replace("<positive integer config.metric_timeout_sec>", "5")
-    result = subprocess.run(
-        [sys.executable, "-c", body],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=10,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "1.5" in result.stdout
-    assert f"METRIC_EXIT={exit_code}" in result.stdout
-    assert "METRIC_TIMEOUT=1" not in result.stdout
-
-
-@pytest.mark.skipif(not _BASH or not hasattr(os, "killpg"), reason="Remote deadline requires POSIX process groups")
-def test_colab_cell_enforces_metric_timeout(tmp_path: Path) -> None:
-    """A hanging metric produces a timeout marker and exits promptly."""
-    body = _block("skills/run/modes/phase5-metric.md", "python", "command =")
-    command = f"{shlex.quote(Path(sys.executable).as_posix())} -c {shlex.quote('import time; time.sleep(20)')}"
-    body = body.replace('["bash",', f"[{_BASH!r},")
-    body = body.replace("<JSON string literal for config.metric_cmd>", json.dumps(command))
-    body = body.replace("<positive integer config.metric_timeout_sec>", "1")
-    result = subprocess.run(
-        [sys.executable, "-c", body],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=5,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "METRIC_TIMEOUT=1" in result.stdout
-    assert "METRIC_EXIT=0" not in result.stdout
 
 
 @pytest.mark.skipif(not _BASH or not _JQ, reason="Timeout preparation requires Bash and jq")

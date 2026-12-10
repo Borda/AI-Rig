@@ -46,16 +46,17 @@ Design principles:
 
 Choose the smallest plugin that solves the job in front of you. Every package installs independently; optional integrations add specialist depth or structural context without becoming hidden prerequisites.
 
-| Need                                                                    | Start with                                                | What it gives you                                                                                                         |
-| ----------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Keep Claude agent configuration, routing, and reusable guidance healthy | [🏭 `foundry`](plugins/cc_foundry/README.md)              | 10 specialist agents, 11 configuration/content skills, rules, hooks, audit, and calibration                               |
-| Triage GitHub work, review PRs, resolve feedback, and prepare releases  | [🌱 `oss`](plugins/cc_oss/README.md)                      | 4 agents and 5 maintainer skills with human-reviewed replies and no automatic publish step                                |
-| Plan, build, fix, refactor, debug, or review Python changes             | [🛠️ `develop`](plugins/cc_develop/README.md)              | 6 validate-first development workflows plus setup, with reproduction/demo/safety-net gates                                |
-| Plan and run literature-grounded ML experiments                         | [🔬 `research`](plugins/cc_research/README.md)            | 2 research agents and 10 skills for planning, judging, running, verifying, ablation, retrospectives, and Kaggle notebooks |
-| Answer import, caller, coupling, rename, and affected-test questions    | [🗂️ `codemap-py`](plugins/codemap-py/README.md)           | The same 6 structural-analysis skills for Claude Code and Codex, backed by a local static Python index                    |
-| Use evidence-first workflows and specialist role cards in Codex         | [🤖 `Codex Rig`](plugins/codex-rig/README.md)             | 13 workflow skills, 1 lifecycle manager, 15 role cards, shared gates, calibration, and artifact contracts                 |
-| Run evidence-first workflows, gates, and Git guardrails in OpenCode     | [⚡ `OpenCode Rig`](plugins/opencode-rig/README.md)       | 11 workflow skills, 10 tools, 8 role agents, an adversarial loop, and an npm-installable TypeScript package               |
-| Hand bounded implement, advise, and review calls between the two hosts  | [🌉 `bridge_CC-Codex`](plugins/bridge_cc-codex/README.md) | 3 bridge verbs in both directions with explicit models, effort, budgets, compact envelopes, and recursion safety          |
+| Need                                                                     | Start with                                                | What it gives you                                                                                                         |
+| ------------------------------------------------------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Keep Claude agent configuration, routing, and reusable guidance healthy  | [🏭 `foundry`](plugins/cc_foundry/README.md)              | 10 specialist agents, 11 configuration/content skills, rules, hooks, audit, and calibration                               |
+| Triage GitHub work, review PRs, resolve feedback, and prepare releases   | [🌱 `oss`](plugins/cc_oss/README.md)                      | 4 agents and 5 maintainer skills with human-reviewed replies and no automatic publish step                                |
+| Plan, build, fix, refactor, debug, or review Python changes              | [🛠️ `develop`](plugins/cc_develop/README.md)              | 6 validate-first development workflows plus setup, with reproduction/demo/safety-net gates                                |
+| Plan and run literature-grounded ML experiments                          | [🔬 `research`](plugins/cc_research/README.md)            | 2 research agents and 10 skills for planning, judging, running, verifying, ablation, retrospectives, and Kaggle notebooks |
+| Answer import, caller, coupling, rename, and affected-test questions     | [🗂️ `codemap-py`](plugins/codemap-py/README.md)           | The same 6 structural-analysis skills for Claude Code and Codex, backed by a local static Python index                    |
+| Use evidence-first workflows and specialist role cards in Codex          | [🤖 `Codex Rig`](plugins/codex-rig/README.md)             | 13 workflow skills, 1 lifecycle manager, 15 role cards, shared gates, calibration, and artifact contracts                 |
+| Run evidence-first workflows, gates, and Git guardrails in OpenCode      | [⚡ `OpenCode Rig`](plugins/opencode-rig/README.md)       | 11 workflow skills, 10 tools, 8 role agents, an adversarial loop, and an npm-installable TypeScript package               |
+| Hand bounded implement, advise, and review calls between the two hosts   | [🌉 `bridge_CC-Codex`](plugins/bridge_cc-codex/README.md) | 3 bridge verbs in both directions with explicit models, effort, budgets, compact envelopes, and recursion safety          |
+| Run GPU or TPU work on Google Colab when this machine has no accelerator | [☁️ `colab-session`](plugins/colab-session/README.md)     | 2 skills: setup, and runs with your approval before allocation and a verified release                                     |
 
 If you use Claude Code, read the [Claude guide](.claude/README.md). If you use Codex, read the [Codex guide](.codex/README.md). OpenCode installs the npm package directly; its [README](plugins/opencode-rig/README.md) is the host guide.
 
@@ -156,6 +157,7 @@ claude plugin install develop@borda-ai-rig
 claude plugin install research@borda-ai-rig
 claude plugin install codemap-py@borda-ai-rig
 claude plugin install bridge@borda-ai-rig
+claude plugin install colab-session@borda-ai-rig
 ```
 
 Start a fresh Claude session or run `/reload-plugins`. For each installed plugin that ships rules, run its setup skill once and again after an upgrade:
@@ -184,10 +186,11 @@ First useful commands:
 Prerequisite: a current Codex release with stable plugin commands. The commands below match the [official Codex developer command reference](https://developers.openai.com/codex/cli/reference#codex-plugin).
 
 ```bash
-codex plugin marketplace add Borda/AI-Rig --sparse .agents/plugins --sparse plugins/codex-rig --sparse plugins/codemap-py --sparse plugins/bridge_cc-codex
+codex plugin marketplace add Borda/AI-Rig --sparse .agents/plugins --sparse plugins/codex-rig --sparse plugins/codemap-py --sparse plugins/bridge_cc-codex --sparse plugins/colab-session
 codex plugin add codex-rig@borda-ai-rig
 codex plugin add codemap-py@borda-ai-rig
 codex plugin add bridge@borda-ai-rig
+codex plugin add colab-session@borda-ai-rig
 codex plugin list
 ```
 
@@ -425,17 +428,17 @@ Keep scope and evidence artifacts for the next session; this is not an unattende
 <details>
 <summary><strong>Show supported optional capabilities and prerequisites</strong></summary>
 
-| Capability                                                  | Adds                                                                       | User-owned prerequisite and boundary                                                                                                                                                                                                                        |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Codemap-py](plugins/codemap-py/README.md)                  | Static imports, call edges, coupling, test-impact, and integration context | Install the plugin and run its scan; stale, incompatible, or missing indexes degrade to bounded source inspection.                                                                                                                                          |
-| [GitHub CLI (`gh`)](https://cli.github.com/)                | OSS issue/PR workflows and Codex PR evidence collection                    | Authenticate `gh` for private or complete evidence; workflows do not install credentials or mutate remote state.                                                                                                                                            |
-| [Kaggle CLI](https://github.com/Kaggle/kaggle-cli)          | Research and Codex Rig grounded Kaggle notebook workflows                  | Install and authenticate the CLI; missing credentials stop the requested online grounding path.                                                                                                                                                             |
-| [Docker](https://docs.docker.com/engine/daemon/)            | Isolated Research metric and guard execution via `--compute=docker`        | A reachable Docker daemon and valid commands inside the configured image are required.                                                                                                                                                                      |
-| [Colab MCP](https://github.com/googlecolab/colab-mcp)       | Research GPU metric verification via `--colab`                             | Follow the [Research Colab setup](plugins/cc_research/README.md#colab-mcp-setup), enable [`colab-mcp`](https://github.com/googlecolab/colab-mcp), connect a Colab runtime, and use it instead of Docker; unavailable capability stops the explicit request. |
-| [Claude–Codex co-review](plugins/bridge_cc-codex/README.md) | Optional adversarial or mechanical Codex pass from Claude workflows        | Install `bridge@borda-ai-rig` and keep the `claude`/[`codex`](https://github.com/openai/codex) CLIs available; the request is never silently replaced.                                                                                                      |
-| [Foundry RTK hook](plugins/cc_foundry/README.md)            | Optional shell-output compression for supported Claude commands            | Install/configure [RTK](https://github.com/rtk-ai/rtk) if desired; the hook is a Foundry convenience and is not a correctness or security boundary.                                                                                                         |
-| [cc-Lens](https://github.com/Arindam200/cc-lens)            | Optional local Claude Code token, cost, and tool-use analytics             | Install [cc-Lens](https://github.com/Arindam200/cc-lens) separately; it reads local Claude state and is not part of AI-Rig's workflow or correctness evidence.                                                                                              |
-| [Caveman](https://github.com/JuliusBrussee/caveman)         | Optional compressed response mode for Claude conversations                 | Install [Caveman](https://github.com/JuliusBrussee/caveman) separately; it changes presentation, not plugin behavior, validation, or safety guarantees.                                                                                                     |
+| Capability                                                  | Adds                                                                                                                | User-owned prerequisite and boundary                                                                                                                                                                                           |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Codemap-py](plugins/codemap-py/README.md)                  | Static imports, call edges, coupling, test-impact, and integration context                                          | Install the plugin and run its scan; stale, incompatible, or missing indexes degrade to bounded source inspection.                                                                                                             |
+| [GitHub CLI (`gh`)](https://cli.github.com/)                | OSS issue/PR workflows and Codex PR evidence collection                                                             | Authenticate `gh` for private or complete evidence; workflows do not install credentials or mutate remote state.                                                                                                               |
+| [Kaggle CLI](https://github.com/Kaggle/kaggle-cli)          | Research and Codex Rig grounded Kaggle notebook workflows                                                           | Install and authenticate the CLI; missing credentials stop the requested online grounding path.                                                                                                                                |
+| [Docker](https://docs.docker.com/engine/daemon/)            | Isolated Research metric and guard execution via `--compute=docker`                                                 | A reachable Docker daemon and valid commands inside the configured image are required.                                                                                                                                         |
+| [colab-session](plugins/colab-session/README.md)            | GPU or TPU work on Google Colab when no local accelerator exists: any task or spawned agent, and Research `--colab` | Install the plugin and `uv`, then sign in once through the [Colab CLI](https://github.com/googlecolab/google-colab-cli); every upload and spend needs your approval, and an unavailable capability stops the explicit request. |
+| [Claude–Codex co-review](plugins/bridge_cc-codex/README.md) | Optional adversarial or mechanical Codex pass from Claude workflows                                                 | Install `bridge@borda-ai-rig` and keep the `claude`/[`codex`](https://github.com/openai/codex) CLIs available; the request is never silently replaced.                                                                         |
+| [Foundry RTK hook](plugins/cc_foundry/README.md)            | Optional shell-output compression for supported Claude commands                                                     | Install/configure [RTK](https://github.com/rtk-ai/rtk) if desired; the hook is a Foundry convenience and is not a correctness or security boundary.                                                                            |
+| [cc-Lens](https://github.com/Arindam200/cc-lens)            | Optional local Claude Code token, cost, and tool-use analytics                                                      | Install [cc-Lens](https://github.com/Arindam200/cc-lens) separately; it reads local Claude state and is not part of AI-Rig's workflow or correctness evidence.                                                                 |
+| [Caveman](https://github.com/JuliusBrussee/caveman)         | Optional compressed response mode for Claude conversations                                                          | Install [Caveman](https://github.com/JuliusBrussee/caveman) separately; it changes presentation, not plugin behavior, validation, or safety guarantees.                                                                        |
 
 External add-ons are not hidden installation prerequisites. The owning plugin README is authoritative for flags, supported versions, and recovery.
 
@@ -583,6 +586,7 @@ Background writing on the ideas behind AI-Rig, by its author. More posts: [Mediu
 | [Codex Rig - README](plugins/codex-rig/README.md)             | Complete Codex workflow, role, lifecycle, and calibration reference                       |
 | [OpenCode Rig - README](plugins/opencode-rig/README.md)       | Complete OpenCode install, tool, skill, agent, guardrail, and artifact reference          |
 | [Bridge_CC-Codex - README](plugins/bridge_cc-codex/README.md) | Complete bidirectional bridge verb, budget, and envelope reference                        |
+| [colab-session - README](plugins/colab-session/README.md)     | Colab GPU and TPU runs: setup, approval, runtimes, and cost                               |
 
 ## 🙏 Contributing
 

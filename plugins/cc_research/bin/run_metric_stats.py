@@ -14,6 +14,11 @@ An iteration's runs group into consecutive blocks of k, and the newest block is 
 guard rework amends the commit and re-measures it as a fresh block under the same iteration number, so the first
 staged run of that block already reads as run 1 of k.
 
+A restart marker ``{"iteration": N, "restart": true}`` starts iteration N's blocks over: only the runs after the
+iteration's last marker count, so a partial block left by an interrupted measurement is dropped and the next run reads
+as run 1 of k. A marker is never a run — it is neither counted nor reported as a malformed line — and a marker for
+another iteration changes nothing. A ledger without markers reads exactly as before.
+
 Noise model — the one ``fortify_metric_stats.py`` applies to ablations:
     sigma_delta    sqrt(sigma_new**2 / n_new + sigma_best**2 / n_best)
     threshold_pct  max(min_delta_pct, 2 * sigma_delta as percent of |best_metric|)
@@ -166,7 +171,11 @@ def keep_config(state: dict) -> KeepConfig:
 
 
 def iteration_runs(state_dir: Path, iteration: int) -> list[dict]:
-    """Return staged runs in append order, reporting the number of malformed lines skipped on stderr."""
+    """Return the iteration's staged runs in append order, reporting the malformed lines skipped on stderr.
+
+    Runs before the iteration's last restart marker (``"restart": true``) are dropped. Marker rows are never returned as
+    runs, and a marker for another iteration is ignored.
+    """
     try:
         lines = _read_limited_text(state_dir / LEDGER_FILE).splitlines()
     except OSError:
@@ -183,7 +192,11 @@ def iteration_runs(state_dir: Path, iteration: int) -> list[dict]:
         if number is None:
             skipped += 1
             continue
-        if number == iteration:
+        if number != iteration:
+            continue
+        if record.get("restart") is True:
+            runs.clear()
+        else:
             runs.append(record)
     if skipped:
         print(

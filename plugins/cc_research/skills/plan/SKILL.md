@@ -168,14 +168,51 @@ guard_cmd:       [command that must pass (exit 0) on every kept commit]
 max_iterations:  [default 20]
 agent_strategy:  [auto | perf | code | ml | arch]
 scope_files:     [files the ideation agent may modify]
-compute:         local | colab | docker
+compute:         local | colab | docker   [keep or omit by the accelerator rule below]
+accelerator:     [none (default) | gpu | tpu | hardware name]
 metric_repeats:  [default 1; ≥3 when metric_cmd is timing or stochastic — run keeps only gains beyond noise, cost × N]
 min_delta_pct:   [default 0.1 — smallest kept gain, % of best metric]
 ```
 
+`accelerator` names the device the metric needs: `gpu`, `tpu`, or a hardware name. Run `colab_call.py hardware` to list supported names. Colab keys, written only when Colab is in play, unset ones omitted: `colab_auto` (`false` = never choose Colab automatically), `colab_wait_minutes` (default 10), `colab_setup` (command run on the VM after every sync), `colab_setup_timeout_sec` (default 480, max 480), `colab_env_file` (untracked, git-ignored `KEY=VALUE` file inside the repo), `colab_keep_runtime` (`true` keeps the runtime for the whole campaign), `colab_max_units` (finite paid units above zero), `colab_max_runtime_minutes` (default 120). On Colab, `metric_repeats` × `metric_timeout_sec` stays within 480 s.
+
+**Accelerator rule** — `accelerator: none` unless the evidence below sets it. A keyword hint (`cuda`, `torch.cuda`, `tpu`, `jax`, `xla`) in the goal, scope files or commands only arms the device-lack check, never sets the key. Set it after the local dry-run fails for lack of a device (use the family identified by the device-lack check below) or when the user asks for it at the confirmation question: use the family or hardware the user specifies. When the family is unspecified, a `jax` hint means `gpu`. When setting `accelerator`, omit `compute` only if it is the template default `local` and the user did not explicitly select it. Keep every explicit `compute` value, including `local`, `docker` and `colab`. An explicitly selected `compute: local` with an accelerator also writes `colab_auto: false`: resolvers read a `local` equal to the template default as no choice, so without the key the accelerator rule would route to Colab. With `compute: colab`, `accelerator` names the hardware.
+
+Compute resolves through `colab_call.py resolve-compute`: the CLI flag first, then the program `compute` other than the template default `local`, then the `accelerator` rule; `off`, declined and unavailable fall back to local with the one `WARNING=` line, and only an explicit flag or `compute: colab` makes Colab required. Plan has no CLI compute flag. It resolves the proposed `compute`, `accelerator`, `colab_hw` and `colab_auto`. <!-- policy-sibling: plugins/cc_research/skills/run/SKILL.md, plugins/cc_research/skills/sweep/SKILL.md, plugins/cc_research/skills/judge/SKILL.md — resolver rule sentence restated verbatim in each; keep in sync, tests/skills/test_colab_compute_contract.py pins it (plugins/CLAUDE.md §Policy Duplication Marker). -->
+
+Run this block once the config is proposed. Substitute only closed-set values, never raw program text: `PROGRAM_COMPUTE` `local`, `docker` or `colab` (empty when `compute` is omitted), `ACCELERATOR` `none`, `gpu`, `tpu` or a hardware name (`none` when unset), `PREFERRED_HW` the proposed legacy `colab_hw` hardware name (empty when unset), and `COLAB_AUTO_KEY` `true` unless `colab_auto: false`. Skip the block when `accelerator` is `none` and `compute` is not `colab`: the route is the proposed `compute` (`local` when omitted), with no probe and no warning, so the default path runs no substituted block; dry-run as below. On success, read `COMPUTE=`, `HW=` and `WARNING=`. On `AVAILABLE=0` for required Colab, relay the printed guidance and stop. For `USAGE=error`, including unknown hardware, report the input error and skip the dry-run until corrected.
+
+> The resolver allocates and holds nothing, so never run `down` or a release step for it. For `NEXT=retry`, `NEXT=harvest-once` or a Bash timeout kill with no output, run the same resolver block once more before handling failure; a second such result, and every other `NEXT=`, is a resolver failure: apply this step's failure rules.
+
+On an automatic route, if the resolver still fails with a transport error or timeout, print one `WARNING=` naming the failure and continue the local dry-run. For other unresolved routes, report the failure and skip the dry-run.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+PROGRAM_COMPUTE='<proposed compute, empty when omitted>'
+ACCELERATOR='<proposed accelerator, none when unset>'
+PREFERRED_HW='<proposed colab_hw or empty>'
+COLAB_AUTO_KEY='<true or false>'
+case "$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY" in *'<'*'>'*) echo "! BLOCKED — compute placeholders not substituted"; exit 1;; esac
+case "$PROGRAM_COMPUTE" in ''|local|docker|colab) ;; *) echo "! BLOCKED — compute must be local, docker or colab"; exit 1;; esac
+case "$ACCELERATOR" in ''|*[!A-Za-z0-9]*) echo "! BLOCKED — accelerator must be none, gpu, tpu or a hardware name"; exit 1;; esac
+case "$PREFERRED_HW" in *[!A-Za-z0-9]*) echo "! BLOCKED — colab_hw must be a hardware name"; exit 1;; esac
+python -I "$PLUGIN_ROOT/bin/colab_call.py" resolve-compute ${PROGRAM_COMPUTE:+--program-compute "$PROGRAM_COMPUTE"} --accelerator "$ACCELERATOR" --colab-hw "$PREFERRED_HW" --colab-auto "$COLAB_AUTO_KEY"  # timeout: 180000 — availability probe runs one `colab usage` call, 60 s limit
+```
+
+`COMPUTE=colab` → print `→ evaluator dry-run skipped (compute resolves to Colab — commands run only on the Colab runtime)`, record `evaluator dry-run: skipped (Colab)` in the config artifact, continue to P-P2b. Otherwise print any `WARNING=` line once and dry-run locally.
+
 **Goal constraints → guard, not metric**: any hard constraint in the goal ("without increasing X by more than N%", "while preserving Y") goes in `guard_cmd` — guard exits non-zero when constraint violated. `metric_cmd` measures primary objective only; never encode a constraint as a metric sentinel value (e.g. `-1.0`) — hides violation from guard, conflates "constraint broken" with "metric regressed".
 
-Dry-run both commands before presenting. Run the metric with the proposed `metric_timeout_sec` (environment `VERIFY_TIMEOUT_SEC` overrides it); use that same effective limit in judge, run and fortify. Keep the guard's separate timeout. A non-zero metric exit fails even if stdout contains a finite float. Failure → add the full error and proposed corrections to the saved config artifact, then print that content once as the last reply text before `AskUserQuestion`. Its question text carries the short error/correction summary and `→ <resolved config path>` under the limits above — (a) **I fixed the command — re-run dry-run** · (b) **Proceed anyway (I know this command is correct)** · (c) **Abort**. Never proceed to P-P3 without user confirmation after failure.
+Dry-run both commands before presenting. Run the metric with the proposed `metric_timeout_sec` (environment `VERIFY_TIMEOUT_SEC` overrides it); use that same effective limit in judge, run and fortify. Keep the guard's separate timeout. A non-zero metric exit fails even if stdout contains a finite float. Failure → run the device-lack check below first; when it does not apply, add the full error and proposed corrections to the saved config artifact, then print that content once as the last reply text before `AskUserQuestion`. Its question text carries the short error/correction summary and `→ <resolved config path>` under the limits above — (a) **I fixed the command — re-run dry-run** · (b) **Proceed anyway (I know this command is correct)** · (c) **Abort**. Never proceed to P-P3 without user confirmation after failure.
+
+**Device-lack check** — runs only on a dry-run failure with a keyword hint matched. Probe the local device:
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/colab_call.py" local-accel  # timeout: 30000 — one nvidia-smi probe
+```
+
+`LOCAL_ACCEL=none` plus a failure output that names the missing device is evidence for a CUDA need, for example CUDA unavailable or no CUDA or NVIDIA device or driver found. A TPU or XLA backend error naming an unavailable device or a backend that failed to initialize counts as device-lack evidence regardless of `LOCAL_ACCEL`; set `accelerator` to `tpu` unless the error specifically identifies CUDA, which follows the CUDA rule. A missing file, a misspelled command or an assertion does not count. On that evidence: set `accelerator` for the missing family, apply the accelerator rule above to `compute`, print `→ accelerator: <value> — dry-run failed for lack of a device`, run the resolver block again with the new value and continue as above (`COMPUTE=colab` skips the dry-run; a local fallback prints its `WARNING=` line and the failure stands). No matched hint or any other failure → the failure question above. A hint that matched while the dry-run passed leaves `accelerator: none`; the confirmation question then adds the plain line `accelerator hint: <keyword> matched — Revise to set gpu or tpu`.
 
 ### Step P-P2b: Agent validation (pre-write)
 
@@ -249,7 +286,7 @@ All advisors return `ok: true` AND `OUTPUT_EXISTS`: invoke `AskUserQuestion` aft
 
 Output path: resolved above in P-P2b pre-check. Immediately before the Write call, run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/check_output_within_root.py" "<resolved output_path>" "<project-root>"` with both literal paths substituted (`timeout: 5000`); stop on failure. Do not reuse a containment result from an earlier step.
 
-Write file using canonical template, pre-populated from wizard findings. Replace defaults with confirmed wizard values; emit one selected scalar per key, never a literal choice set or inline comment. Omit unset optional keys. Add `target` only for a numeric target collected from the user. Add `colab_hw` only when `compute: colab` and hardware was selected (`H100`, `L4`, `T4`, or `A100`). `sandbox_network` is `none` by default; `bridge` requires an explicit selection and manual verification before running (`judge/SKILL.md` C-checks do not validate it). Carry the wizard's `metric_repeats` (1–10, ≥3 for timing or stochastic metrics; run keeps only gains beyond noise) and `min_delta_pct` (smallest kept gain, % of best metric) as comment-free numbers:
+Write file using canonical template, pre-populated from wizard findings. Replace defaults with confirmed wizard values; emit one selected scalar per key, never a literal choice set or inline comment. Omit unset optional keys. Add `target` only for a numeric target collected from the user. `accelerator` stays `none` unless the accelerator rule in P-P2 set it; then keep or omit `compute` using the P-P2 accelerator rule, including `colab_auto: false` for an explicit `compute: local`. Add the Colab keys from P-P2 only when the wizard confirmed them, one scalar each. `sandbox_network` is `none` by default; `bridge` requires an explicit selection and manual verification before running (`judge/SKILL.md` C-checks do not validate it). Carry the wizard's `metric_repeats` (1–10, ≥3 for timing or stochastic metrics; run keeps only gains beyond noise) and `min_delta_pct` (smallest kept gain, % of best metric) as comment-free numbers:
 
 ````markdown
 # Program: <title from goal>
@@ -275,6 +312,7 @@ agent_strategy: auto
 scope_files:
   - <path or glob>
 compute: local
+accelerator: none
 metric_timeout_sec: 120
 sandbox_network: none
 metric_repeats: 1
@@ -284,8 +322,6 @@ min_delta_pct: 0.1
 ## Notes
 <optional free-form text — strategy hints, context, known constraints — ignored by the skill>
 ````
-
-<!-- policy-sibling: plugins/cc_research/skills/judge/SKILL.md, plugins/cc_research/skills/run/SKILL.md, plugins/cc_research/skills/run/modes/colab-setup.md, plugins/cc_research/skills/sweep/SKILL.md — the template's `colab_hw` known set {H100, L4, T4, A100} is restated in each; keep in sync (plugins/CLAUDE.md §Policy Duplication Marker). -->
 
 Print:
 

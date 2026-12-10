@@ -1,0 +1,221 @@
+"""The approval check against the session transcript."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .constants import _SESSION_ID, QUESTION_HEADER, QUESTION_OPTIONS
+from .context import Ctx, _require_run, _require_supported
+from .errors import Refused
+from .host import Host
+from .records import StateFile, _write_text
+from .scope import Request, _newest_request, _question_path, _request_lines, _require_recorded, render_question
+from .text import _field_text
+
+
+@dataclass
+class _Call:
+    """One main-conversation ``AskUserQuestion`` call and the answer recorded for it."""
+
+    order: int
+    input: Any
+    wire: Any
+    answers: dict[str, Any] | None = None
+    error: bool = False
+    answer_order: int = -1
+
+
+def _transcript(host: Host) -> Path:
+    """Locate this session's transcript under the Claude config home."""
+    session = host.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+    if not _SESSION_ID.fullmatch(session):
+        raise Refused(
+            "no usable CLAUDE_CODE_SESSION_ID; a non-interactive run cannot be approved", "APPROVAL=no-session"
+        )
+    config = Path(host.environ.get("CLAUDE_CONFIG_DIR") or host.home / ".claude")
+    found = sorted((config / "projects").glob(f"*/{session}.jsonl"), key=lambda path: path.stat().st_mtime)
+    if not found:
+        raise Refused("this session's transcript was not found", "APPROVAL=no-transcript")
+    return found[-1]
+
+
+def _json_line(raw: bytes) -> dict[str, Any] | None:
+    """Parse one transcript line, or None when it is no JSON object."""
+    try:
+        record = json.loads(raw)
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _blocks(record: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Return the content blocks of a transcript message."""
+    message = record.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return [item for item in content if isinstance(item, dict)] if isinstance(content, list) else []
+
+
+def _collect(record: Mapping[str, Any], calls: dict[str, _Call], order: int) -> None:
+    """Record question calls from an assistant line and answers from a user line."""
+    kind = record.get("type")
+    wire = record.get("wireToolInputs") if isinstance(record.get("wireToolInputs"), dict) else {}
+    for block in _blocks(record):
+        if kind == "assistant" and block.get("type") == "tool_use" and block.get("name") == "AskUserQuestion":
+            calls[str(block.get("id"))] = _Call(order, block.get("input"), wire.get(block.get("id")))
+        elif kind == "user" and block.get("type") == "tool_result" and str(block.get("tool_use_id")) in calls:
+            call = calls[str(block.get("tool_use_id"))]
+            result = record.get("toolUseResult")
+            answers = result.get("answers") if isinstance(result, dict) else None
+            call.answers = answers if isinstance(answers, dict) else {}
+            call.error = block.get("is_error") is True
+            call.answer_order = order
+
+
+def _calls(path: Path) -> list[_Call]:
+    """Read every main-conversation question call and its answer; sidechain lines never count."""
+    calls: dict[str, _Call] = {}
+    try:
+        with path.open("rb") as handle:
+            for order, raw in enumerate(handle):
+                record = _json_line(raw)
+                if record is not None and record.get("isSidechain") is not True:
+                    _collect(record, calls, order)
+    except OSError as error:
+        raise Refused(f"the session transcript is unreadable: {error}", "APPROVAL=no-transcript") from error
+    return list(calls.values())
+
+
+def _questions(call: _Call) -> list[Mapping[str, Any]]:
+    """Return the question objects of one call's input."""
+    items = call.input.get("questions") if isinstance(call.input, dict) else None
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def _asked(call: _Call, text: str) -> Mapping[str, Any] | None:
+    """Return the question object with exactly this text, if the call asked it."""
+    return next((item for item in _questions(call) if item.get("question") == text), None)
+
+
+def _prefilled(value: Any) -> bool:
+    """Return whether a recorded tool input carries answers the model filled in."""
+    answers = value.get("answers") if isinstance(value, dict) else None
+    return bool(answers)
+
+
+def _call_problem(call: _Call, question: Mapping[str, Any]) -> str | None:
+    """Name what makes an answered call unfit as an approval, or None when it fits."""
+    labels = [item.get("label") for item in question.get("options") or [] if isinstance(item, dict)]
+    checks = (
+        (question.get("header") != QUESTION_HEADER, f"the question header is not {QUESTION_HEADER}"),
+        (labels != list(QUESTION_OPTIONS), "the options are not exactly Approve and Decline"),
+        (question.get("multiSelect") is True, "the question allowed several answers"),
+        (_prefilled(call.input) or _prefilled(call.wire), "the question carried a pre-filled answer"),
+        (call.error, "the answer was recorded as an error"),
+    )
+    return next((message for failed, message in checks if failed), None)
+
+
+def _first_difference(expected: str, actual: str) -> int:
+    """Return the first offset where two texts differ."""
+    for index, (left, right) in enumerate(zip(expected, actual)):
+        if left != right:
+            return index
+    return min(len(expected), len(actual))
+
+
+def _missing_reason(calls: Sequence[_Call], text: str) -> str:
+    """Explain why no answered call matches, with the first differing offset for a changed text."""
+    if any(_asked(call, text) is not None for call in calls):
+        return "the question was asked but has no answer yet"
+    near = [
+        (call.order, item.get("question"))
+        for call in calls
+        for item in _questions(call)
+        if item.get("header") == QUESTION_HEADER and isinstance(item.get("question"), str)
+    ]
+    if not near:
+        return f"no {QUESTION_HEADER} question was asked in this session"
+    asked = max(near)[1]
+    return (
+        f"the newest {QUESTION_HEADER} question differs from the current one at offset {_first_difference(text, asked)}"
+    )
+
+
+def _codex_reader() -> Any:
+    """Load the Codex record reader beside this file; isolated mode keeps this directory off ``sys.path``."""
+    name = "colab_session_codex_approval"
+    module = sys.modules.get(name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / "codex_approval.py")
+        module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+        sys.modules[name] = module  # registered before exec so dataclasses can resolve annotations
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
+def _in_codex(environ: Mapping[str, str]) -> bool:
+    """Return whether this call runs in a Codex thread; a Claude session id wins when both hosts left one.
+
+    Examples:
+        >>> _in_codex({"CODEX_THREAD_ID": "t"}), _in_codex({"CODEX_THREAD_ID": "t", "CLAUDE_CODE_SESSION_ID": "s"})
+        (True, False)
+    """
+    return bool(environ.get("CODEX_THREAD_ID")) and not environ.get("CLAUDE_CODE_SESSION_ID")
+
+
+def check_transcript(host: Host, text: str) -> None:
+    """Require the newest main-conversation answer to exactly this question to be ``Approve``.
+
+    The record read is the host's own: the Claude Code session transcript, or in a Codex thread its rollout.
+
+    Raises:
+        Refused: With ``APPROVAL=missing|invalid|declined|no-session|no-transcript`` and the reason.
+    """
+    if _in_codex(host.environ):
+        answer = _codex_reader().read_answer(host.environ, host.home, text)
+        if answer.state.value != "approved":
+            raise Refused(answer.reason, f"APPROVAL={answer.state.value}")
+        return
+    calls = _calls(_transcript(host))
+    answered = [call for call in calls if call.answers is not None and _asked(call, text) is not None]
+    if not answered:
+        raise Refused(_missing_reason(calls, text), "APPROVAL=missing")
+    newest = max(answered, key=lambda call: call.answer_order)
+    problem = _call_problem(newest, _asked(newest, text) or {})
+    if problem is not None:
+        raise Refused(problem, "APPROVAL=invalid")
+    answer = (newest.answers or {}).get(text)
+    if answer is None:
+        raise Refused("the transcript records no answer for this question", "APPROVAL=invalid")
+    if answer != "Approve":
+        raise Refused(f"the user answered {answer!r}", "APPROVAL=declined")
+
+
+def _gate(ctx: Ctx, state: StateFile) -> Request:
+    """Require a supported machine, no campaign stop and the user's approval of the newest request."""
+    _require_supported(ctx.host)
+    if state.block.stop is not None:
+        reason = _field_text(state.block.stop.reason)
+        raise Refused(f"the campaign stopped: {reason}", f"STOPPED={reason}")
+    found = _newest_request(ctx, _require_run(state))
+    if found is None:
+        raise Refused("no approval request exists; run request first", "APPROVAL=missing")
+    request, file_number = found
+    if request.scope.repo != ctx.root.as_posix():
+        raise Refused("the request names another repository", "APPROVAL=changed", *_request_lines(ctx, request))
+    _require_recorded(state, request, file_number)
+    question = render_question(request)
+    try:
+        check_transcript(ctx.host, question)
+    except Refused as error:
+        if "APPROVAL=missing" in error.lines or "APPROVAL=invalid" in error.lines:
+            # The next question must use the same text the gate checks, including after an upgrade.
+            _write_text(_question_path(ctx, request), question)
+        raise Refused(error.message, *error.lines, *_request_lines(ctx, request)) from error
+    return request

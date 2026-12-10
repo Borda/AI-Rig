@@ -59,6 +59,7 @@
    Baseline metric: <metric_cmd key> = <baseline>. Direction: <higher|lower>.
    Scope files: <scope_files>.
    Run clarification: <clarification_prompt>  ← omit this line entirely if clarification_prompt is null
+   Colab compute: the lead measures every change on Colab — never call colab_call.py, never request Colab, never return needs_colab_approval.  ← omit entirely if colab_hw null
    Program constraints: read <program_file> — especially ## Notes, ## Config.
 
    For each hypothesis, produce a JSON object with ALL these fields:
@@ -126,7 +127,7 @@ Before user gate, update `state.json` `team_mode.phase` to `"B"` — lets resume
 {"team_mode": {"phase": "B", "run_dir": "<RUN_DIR>"}}
 ```
 
-6. Present user gate via single-select `AskUserQuestion` after printing the saved queue table from step 5 as the last reply text before the call. The question text carries the plain summary (total hypotheses, scope counts, axes, and `→ <RUN_DIR>/team-queue.md`) plus "Proceed with implementation?", at most 6 plain lines (target 600 characters, hard cap 1,500), no table, pipe layout, or code fence. Options carry a label and one-line description, no previews; preserve order and keep the recommended option second:
+6. Colab compute → verify release per `modes/colab-setup.md` Batch step 6 first. Ask only after `RELEASE=verified` or `RELEASE=none-held`. Present user gate via single-select `AskUserQuestion` after printing the saved queue table from step 5 as the last reply text before the call. The question text carries the plain summary (total hypotheses, scope counts, axes, and `→ <RUN_DIR>/team-queue.md`) plus "Proceed with implementation?", at most 6 plain lines (target 600 characters, hard cap 1,500), no table, pipe layout, or code fence. Options carry a label and one-line description, no previews; preserve order and keep the recommended option second:
 
    ```text
    Proceed with implementation?
@@ -168,6 +169,7 @@ For each hypothesis in `<RUN_DIR>/team-queue.jsonl` (sorted order, 1-indexed as 
    Goal: <goal>
    Run clarification: <clarification_prompt>  ← omit entirely if clarification_prompt null
    Colab hardware: <colab_hw>  ← omit entirely if colab_hw null; include to tailor code to GPU architecture (e.g., bf16/flash-attention on H100, standard fp16 on T4/L4)
+   Colab compute: the lead measures every change on Colab — never call colab_call.py, never request Colab, never return needs_colab_approval.  ← omit entirely if colab_hw null
    Current metric: <metric_cmd key> = <current value> (baseline: <baseline>, direction: <higher|lower>)
    Experiment history: read `.experiments/state/<run-id>/context-<i>.md` for full context block.
    Scope files (read and modify only these): <scope_files>
@@ -222,13 +224,13 @@ For each hypothesis in `<RUN_DIR>/team-queue.jsonl` (sorted order, 1-indexed as 
 
 6. After the team result append succeeds, update `state.json` `team_mode.current_hypothesis = <M>` and remove `team_mode.active_iteration` / `team_mode.active_queue_position` in the same state write (enables resume). Never clear the active association before both experiment and team outcomes are logged.
 
-7. `--codex`, `--colab`, `--journal` flags apply identically to standard R5.
+7. `--codex`, `--colab`, `--journal` flags apply identically to standard R5. Colab compute: same pending bookkeeping, batch, release and comparability stop (`modes/colab-setup.md`); only the lead calls `colab_call.py`, never a Phase A or Phase C agent.
 
 ### Phase D: Consolidated Report
 
 After all hypotheses processed (or user stops early with Ctrl-C / user abort):
 
-1. Read `<RUN_DIR>/team-results.jsonl`.
+1. Read `<RUN_DIR>/team-results.jsonl`. Colab compute → apply `modes/colab-setup.md` Batch step 6 and use its §Report wording for the final `RELEASE=` and unproven candidates.
 
 2. Write the full report — this is the run's only report; R6 skips its own report write for `--team`. Resolve a collision-free path first, then Write the report to the printed `OUT` with the Write tool:
 
@@ -262,6 +264,7 @@ After all hypotheses processed (or user stops early with Ctrl-C / user abort):
    **Hypotheses tested**: <kept> kept · <reverted> reverted · <other> other (of <total>)
    **Baseline**: <metric> = <baseline>
    **Final**: <metric> = <final> (<total delta>%)
+   **Colab runtime**: <release status per §Report, then each command as the helper printed it: every `STOP_CMD=`, `stop=`, `check=` and `CHECK_CMD=` value, unproven candidates marked>  ← Colab compute only
 
    ### Per-Hypothesis Results
 
@@ -291,6 +294,7 @@ After all hypotheses processed (or user stops early with Ctrl-C / user abort):
    Axes:     <comma-separated list>
    Baseline: <metric_key> = <baseline>
    Final:    <metric_key> = <final> (<total delta>% improvement)
+   Colab:    <release status and any unverified releases or unproven candidates with stop commands>  ← Colab compute only
    → saved to <OUT>
    ---
    ```

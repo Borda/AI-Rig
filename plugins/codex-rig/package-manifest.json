@@ -27,12 +27,12 @@
     {
       "mode": "0644",
       "path": ".codex-plugin/plugin.json",
-      "sha256": "3820c4ad9d04ede357158cab701875b3fa84d92def295056ae14279bfb60a440"
+      "sha256": "9ae796898d4beb72e02ae9a3df96d792423e96271b15247868f4a9317c4a71c2"
     },
     {
       "mode": "0644",
       "path": "CHANGELOG.md",
-      "sha256": "4a28eab9efbb09ddc1574aa72787c944c3c92a570a33fc49187f8914fb983008"
+      "sha256": "966583d43aade88391b601a83911a11ecf707c5ba84669266b644f1c6c90d39b"
     },
     {
       "mode": "0644",
@@ -282,7 +282,7 @@
     {
       "mode": "0644",
       "path": "scripts/README.md",
-      "sha256": "23befdaaef3e9d5d690f68f33b777a2efab56421e28e77bd1f41555e32f9299f"
+      "sha256": "d8db855435115747855e48ad4958317c8db28375d7c5d7610965e65ed5f475be"
     },
     {
       "mode": "0644",
@@ -357,7 +357,7 @@
     {
       "mode": "0755",
       "path": "scripts/sync_codex.py",
-      "sha256": "32bf095b6e05043acaaa66e0f4dbd40aaa540200c4e17666d124f17ca6ec4e7f"
+      "sha256": "4822a4529aa123a7c288f965609500feed04a32f2f82a6cf3b5c72a1ed63a5f9"
     },
     {
       "mode": "0755",
@@ -1107,7 +1107,7 @@
     {
       "mode": "0644",
       "path": "skills/sync/SKILL.md",
-      "sha256": "45c9fecbc2c277557181aa480a0514d44c4547b1c5350f899ef59b982e7950d7"
+      "sha256": "ce2534eee32286ddc75e8d12315638527c226780f239b3e4a3491cd9a533e59b"
     },
     {
       "mode": "0644",
@@ -1577,7 +1577,7 @@
     {
       "mode": "0644",
       "path": "tests/packaging/install/test_sync_codex.py",
-      "sha256": "bf14b6ba07c54050c3ca7a3d7c8e0611efd897ba7a25e4c438a05e8edf1789f4"
+      "sha256": "cd7e5ff1453ca55e091d588e569a2b880360f6d361c2830003a34228f110904a"
     },
     {
       "mode": "0644",
@@ -2646,5 +2646,5 @@
       "path": "skills/sync/SKILL.md"
     }
   ],
-  "version": "0.56.5"
+  "version": "0.57.0"
 }

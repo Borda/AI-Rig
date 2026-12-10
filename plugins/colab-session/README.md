@@ -1,0 +1,110 @@
+# colab-session
+
+Run GPU and TPU work on Google Colab from your own machine, without a browser. When a task needs a real CUDA GPU or a TPU that the machine does not have, the plugin checks that Colab is usable, asks you before anything is billed, uploads the code, runs the job, downloads the result and reports the release verdict.
+
+## Install
+
+```bash
+claude plugin marketplace add Borda/AI-Rig
+claude plugin install colab-session@borda-ai-rig
+```
+
+Or in Codex:
+
+```bash
+codex plugin marketplace add Borda/AI-Rig --sparse .agents/plugins --sparse plugins/colab-session
+codex plugin add colab-session@borda-ai-rig
+```
+
+Then run `/colab-session:setup` (Codex: `$colab-session:setup`) once per machine. It checks the pieces below, tells you what is missing and can add the permission rule. By hand:
+
+1. Install `uv` (for example `brew install uv`).
+2. For OAuth sign-in, run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab sessions` once in a terminal and complete the Google sign-in.
+3. For application default credentials, set `COLAB_AUTH=adc` for the plugin. In a terminal, run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab --auth adc sessions`, follow the printed `gcloud` step, then run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab --auth adc usage` to confirm ADC. `COLAB_AUTO=off` disables the automatic trigger. Setup and explicit Colab requests still check readiness with `available --explicit`.
+
+A free account works as best effort; paid units unlock larger GPUs. Linux and macOS are supported; native Windows is refused.
+
+## Use
+
+![One run: detect, request, get approval, run the batch and verify release](assets/images/run-arch.svg)
+
+Ask for what you need ("run this test on a Colab T4"), or invoke `/colab-session:run`. The skill also applies on its own when a task needs a CUDA GPU or TPU and the machine has none. Apple MPS and ROCm do not count as CUDA. When Colab is not usable, you get the reason and numbered steps to enable it, and the task continues locally or stops.
+
+It announces itself: the main conversation sees the skill, and every spawned agent gets a short note on how to hand GPU work back. No other plugin needs to mention it. `COLAB_AUTO=off` turns the note off.
+
+After you approve a standalone run, `batch` allocates the runtime, uploads the approved snapshot, runs any approved setup and the job, downloads listed outputs, and attempts any release it owes. If the helper returns `NEXT=retry`, the skill repeats the same call to resume the existing job. Only one gated call works on a run at a time (`request`, `up`, `sync`, `setup`, `job`, `fetch` and `batch`). A second call answers `LOCKED=1` with `HOLDER=`, a deadline for remote jobs or uploads, and `CHECK_CMD=` for checking assignments. The skill retries its own batch job until its deadline. Three `LOCKED=1` replies in a row naming other holders, including another batch, end retries, whether they name the same holder or different ones; only a reply without `LOCKED=1` resets the count. The skill skips `down`, reports release as unverified, and shows the check command and the call to retry in a session.
+
+Gated calls bind one state file to the run. A second file gets `REFUSED=state-file`, and trying to change the run of an existing state file gets `REFUSED=state-run`. Rebinding requires the old file, active entries for the run, and its lease to be absent. While the bound file exists, `down` from another file reports its holdings and available stop or check commands without stopping them.
+
+The helper sends any stop it owes even if a local write or result download fails. It then reports `WARN=` for failed writes and `UNSAVED=job:<id>` when a job's result or logs could not be saved. A stop still goes out when the helper cannot read its lease, state file or run binding, and release is then reported as unverified. If the terminal batch cursor cannot be saved, the helper reports the outcome and any release verdict, exits nonzero, and gives `NEXT=report-and-stop`. A saved terminal cursor lets an interrupted release resume without rerunning the job.
+
+`batch` refuses before allocating when an output path is invalid or the approved setup command is missing. For `SETUP=needed`, the skill names the rerun with the approved setup command. For `SNAPSHOT_MISMATCH=`, it names the same batch call. The skill renews approval at most once per gated step. Agent handoffs and manual runs can use the separate subcommands. The `hardware` subcommand lists supported GPU and TPU names offline.
+
+The `research` plugin also uses it: `/research:run --colab` and the program key `accelerator` measure on Colab. Without this plugin, local and Docker runs work and a Colab request stops with the install command.
+
+## What you approve
+
+In Codex the question is asked with `request_user_input_async` and the answer is read from the thread's own record; a spawned thread cannot approve. The note to spawned agents and the permission rule are Claude Code only.
+
+Nothing is uploaded or billed until the main conversation asks one `colab-run` question, built from a request file by a fixed template, and you answer `Approve`. The request binds the exact job command, any setup command and every include. The question shows the hardware, balance and rate, file count and bytes, tracked files whose names look secret, the env file with its key count and any keys too short to redact, granted scopes, the runtime policy, and whether Colab was requested or chosen automatically. Every call that allocates, uploads or runs re-renders the question and looks for your exact answer in the session transcript. A changed scope, a reached limit or a resume needs a new answer. When spend cannot be read (an unreadable registry record or folder), the limit counts as reached and no new request is written: fix or remove the path the message names, and the current approval applies again.
+
+> **This is discipline, not a security boundary.** The helper finds the transcript through the session id and Claude config home, which the calling command can set. An approval has no age limit within its session, one answer covers every gated call of its scope, and it binds paths and limits, not file content. It stops the shipped workflow and a model lapse from spending or uploading without an answer. A command deliberately built to forge the transcript, or to call the CLI without the helper, is not stopped.
+
+A secret file you name as the env file is redacted from captured output only for values of 8 or more characters. Executed code and output are logged under `~/.config/colab-cli/history/` on your machine.
+
+## Runtimes and cost
+
+- Each allocation attempt has a name no other holder can carry, the run name, a counter and a random token (`airig-<run>-<n>-x<6 hex digits>`), and a record under `.temp/colab/registry/` before it is requested. Stopping or adopting a runtime by that name can therefore never reach another checkout's runtime or an earlier attempt's. A name an older version wrote without a token is never stopped by name, only by the endpoint its record holds.
+- The helper verifies stops against a server listing. The release verdict covers the whole run, even when `down --name` or hung-job cleanup stops only one allocation. An active registry entry for the run keeps release unverified, and `down --name` prints the stop command for a known runtime it leaves running. The skill follows `NEXT=` and shows the printed stop or check commands if release remains unverified.
+- Every visible `.json` entry under `.temp/colab/registry/` means release is unproven, even if its contents say `closed`. The helper moves a record to `registry/closed/` when it proves release or the user dismisses every open candidate. A name that matches no allocation applies to every run. An unreadable state file or registry keeps release unverified, and the helper still attempts stops it can authorize. For `REGISTRY_SKIPPED=registry/`, restore access and rerun. Keep the directory in place. For an unreadable named entry, run the printed check command and stop this run's assignments before removing it by hand. Remove only an entry named for this exact run (`airig-<run>-<number>` with an optional `-x` suffix of exactly six lowercase hex digits before `.json`) or one whose name matches no allocation. Leave other runs' entries in place.
+- A runtime whose owner cannot be proven is reported with its stop command and never stopped automatically. All runtimes are never stopped at once.
+- A device is not guaranteed and allocation can take minutes. After a capacity refusal the plugin waits and retries up to 10 minutes by default. It never swaps to other hardware on its own.
+- A session-end warning reports active registry entries and shows stop commands for known endpoints. Unreadable entries are named with the check command. The hook never stops a runtime. It uses the helper's pinned CLI from `bin/_colab/cli-pin.json`. With `COLAB_AUTH=adc`, the helper and hook put `--auth adc` right after `colab` in stop and check commands. If the warning reaches its time budget, it reports an incomplete check.
+- Codex asks you to trust the plugin's hooks before they run. Codex 0.175.0 defines no output format for a session-end hook, so on Codex the same warning also appears at the end of a turn while an unresolved registry entry exists or the registry check is incomplete. It appears once per session for each change in what it reports (an allocation, an endpoint, a candidate's state, or whether the check was complete), so a runtime left after an earlier warning, or an attempt that later records its runtime, is still named with its stop command, and it never blocks or continues the turn. Without Node.js the hooks cannot run, and both hosts say so at session start. The Codex turn-end warning and start message were checked against the hook output schemas in the Codex 0.175.0 binary, not in a live Codex session.
+
+## Known limitations
+
+Platforms and testing:
+
+- Native Windows is refused.
+- Live runs covered only macOS under Claude Code on a `T4`, before the last changes to locking, release and stopping. Those changes are covered only by tests against a fake CLI.
+- A full `/research:run --colab` campaign, TPU, the Codex approval path and Linux have not been run live.
+- The warning hook was run against a held runtime, but not by a real session end or Codex turn.
+- The approval check is not a security boundary; see [What you approve](#what-you-approve).
+
+Release and records:
+
+- `down` run while another call is active can stop a runtime without being able to update its record; the line then says `records=kept`. Run `down` again after the other call ends to confirm the release.
+- For a state file that does not exist, `down` in this plugin refuses, while Research without the plugin answers `RELEASE=none-held`.
+- Nothing cleans up `.temp/colab/`, so records, logs and results accumulate. Once a run's release is verified and you no longer need its results, you can delete `.temp/colab/<run>/` by hand. Keep `.temp/colab/registry/`, including `closed/`: it records what each run held and for how long.
+- Foundry versions before 0.90.3 delete files under `.temp/colab/` after 30 days, including the records of runtimes still held.
+
+Edge cases found by reading the code, with no test that reproduces them:
+
+- On Claude Code, an earlier `Approve` is still accepted while the same question has been asked again and not yet answered.
+- A balance reading that `preflight` takes before a new approval request, but saves after it, counts toward that request's unit limit.
+- A checkout whose folder name ends in whitespace is read under the wrong path.
+
+## Areas for improvement
+
+- Confirm a release in one `down` call, even while another call is active.
+- Give the same answer for a missing state file with and without this plugin.
+- Fix the three edge cases above and cover each with a test.
+- Add a command that removes the records and results of released runs.
+- Run live on the current code: a `T4`, a TPU, a full Research campaign, the Codex approval path, Linux and a real session end.
+
+## What is inside
+
+| Part                           | Purpose                                                                                             |
+| ------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `claude-skills/run/SKILL.md`   | the protocol: detect, ask, allocate, run, release                                                   |
+| `claude-skills/setup/SKILL.md` | check the machine, guide the sign-in, offer the permission rule                                     |
+| `codex-skills/`                | the same two skills for Codex                                                                       |
+| `bin/colab_run.py`             | the only caller of the pinned [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli) |
+| `bin/_colab/`                  | the helper's code, one module per concern; `colab_run.py` is the entry point                        |
+| `bin/_colab/cli-pin.json`      | the pinned CLI command and endpoint pattern, shared by the helper and the session-end warning       |
+| `bin/codex_approval.py`        | reads your answer from a Codex thread's record                                                      |
+| `bin/colab_vm_runner.py`       | runs on the Colab VM: executes jobs, redacts output, writes the result                              |
+| `hooks/colab-orphans.js`       | session-end warning; on Codex also the turn-end warning, once per change in what it reports         |
+| `hooks/colab-announce.js`      | tells each spawned agent how to reach Colab                                                         |
+| `references/perf-profiling.md` | handoff between a spawned agent and its lead                                                        |

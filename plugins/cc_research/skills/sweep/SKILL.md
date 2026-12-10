@@ -1,7 +1,7 @@
 ---
 name: sweep
 description: End-to-end pipeline with J4 per-command execution approval — auto-configure program.md (accept defaults), run judge+refine loop (up to 3 iterations), then run the campaign. Single command from goal to result.
-argument-hint: '"<goal>" [--team] [--compute=local|colab|docker] [--colab[=H100|L4|T4|A100]] [--codex] [--researcher] [--architect] [--journal] [--hypothesis <path>] [--skip-validation] [--out <path>] [--keep "<items>"]'
+argument-hint: '"<goal>" [--team] [--compute=local|colab|docker] [--colab[=<hardware>]] [--codex] [--researcher] [--architect] [--journal] [--hypothesis <path>] [--skip-validation] [--out <path>] [--keep "<items>"]'
 allowed-tools: Read, Write, Edit, Bash, Grep, Glob, Agent, Skill, TaskCreate, TaskUpdate, AskUserQuestion
 effort: medium
 disable-model-invocation: true
@@ -92,7 +92,7 @@ Extract `<goal>` — first positional argument (quoted or unquoted string descri
 
 Extract flags:
 
-- `--colab[=HW]` — passed to plan (Config.compute) and run; if `=HW` present, extract `colab_hw` <!-- policy-sibling: plugins/cc_research/skills/judge/SKILL.md, plugins/cc_research/skills/run/SKILL.md, plugins/cc_research/skills/run/modes/colab-setup.md, plugins/cc_research/skills/plan/SKILL.md — canonical colab_hw known-set {H100, L4, T4, A100}; this skill's argument-hint restates it, keep in sync (plugins/CLAUDE.md §Policy Duplication Marker). -->
+- `--colab[=HW]` — passed to plan (Config.compute) and run; if `=HW` present, it becomes the program's `accelerator`; bare `--colab` means `T4`. Run `colab_call.py hardware` to list supported names.
 - `--compute=local|colab|docker` — passed through
 - `--team` — passed through to run
 - `--codex` — passed through to run
@@ -170,12 +170,42 @@ echo "$_OUT" > "${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}"  # empty = P-P2b 
 
 - **P-P2b overwrite and advisor questions**: treat `OUTPUT_EXISTS` as false. An advisor `ok: false` → print `sweep: advisor note → <headline>` with the suggestions path and continue to P-P3; the S3 judge gate checks the written program.
 
+- **P-P2 compute route and device lack**: plan's accelerator rule and device-lack check apply with these changes: no question is asked (drop the `accelerator hint:` confirmation line), the resolver block below replaces plan's (it adds S1's flag), and device-lack evidence applies only when no S1 compute flag (`--colab`, `--compute`) was given and a keyword hint matched. For CUDA, check that the probe printed `LOCAL_ACCEL=none` and the failure output names the missing device. A TPU or XLA backend error meets plan's device-error criterion regardless of `LOCAL_ACCEL` and sets `accelerator` to `tpu`; an error specifically naming CUDA follows the CUDA rule. On either kind of device-lack evidence, write the accelerator for the missing family, apply plan's accelerator rule to `compute`, run the resolver block again and continue when it prints `COMPUTE=colab`. A local fallback keeps the dry-run failure, which stops as INCOMPLETE (the P-P2 dry-run failure bullet above).
+
 > Include P-P2b analysis in S2 synthesis — P-P2b findings are scoped hypotheses needing consolidation into program.md written by P-P3; skipping P-P2b drops hypothesis context from generated program.
+
+Compute resolves through `colab_call.py resolve-compute`: the CLI flag first, then the program `compute` other than the template default `local`, then the `accelerator` rule; `off`, declined and unavailable fall back to local with the one `WARNING=` line, and only an explicit flag or `compute: colab` makes Colab required. Sweep resolves at P-P2, before the evaluator dry-run, with S1's flag. <!-- policy-sibling: plugins/cc_research/skills/run/SKILL.md, plugins/cc_research/skills/plan/SKILL.md, plugins/cc_research/skills/judge/SKILL.md — resolver rule sentence restated verbatim in each; keep in sync, tests/skills/test_colab_compute_contract.py pins it (plugins/CLAUDE.md §Policy Duplication Marker). -->
+
+Substitute only closed-set values, never raw program text: `COMPUTE_FLAG` with the S1 token verbatim (`--colab`, `--colab=HW` or `--compute=local|docker|colab`; empty when none was given), and `PROGRAM_COMPUTE`, `ACCELERATOR`, `PREFERRED_HW` and `COLAB_AUTO_KEY` with the proposed program values as in plan. Skip the block when `accelerator` is `none` and `compute` is not `colab` and S1 gave no Colab flag (`--colab`, `--colab=HW`, `--compute=colab`): the route is the flag's or the proposed `compute` (`local` when neither), with no probe and no warning, so the default path runs no substituted block. For these refused inputs, run S5 exit cleanup after printing:
+
+- For `USAGE=error`, including unknown hardware or program values, print `! sweep: compute route refused — <the printed message>`.
+- For `AVAILABLE=0` when Colab is required, print `! sweep: Colab required but unavailable — see the guidance above.`
+
+> The resolver allocates and holds nothing, so never run `down` or a release step for it. For `NEXT=retry`, `NEXT=harvest-once` or a Bash timeout kill with no output, run the same resolver block once more before handling failure; a second such result, and every other `NEXT=`, is a resolver failure: apply this step's failure rules.
+
+On an automatic route, if the resolver still fails with a transport error or timeout, print one `WARNING=` naming the failure and continue the local dry-run. For other unresolved routes, report the failure, skip the dry-run and run S5 exit cleanup.
+
+On success, `COMPUTE=colab` → print `sweep: evaluator dry-run skipped (compute resolves to Colab)` and skip P-P2's dry-run; otherwise print any `WARNING=` line once and dry-run locally.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+COMPUTE_FLAG='<S1 flag or empty>'
+PROGRAM_COMPUTE='<proposed compute, empty when omitted>'
+ACCELERATOR='<proposed accelerator, none when unset>'
+PREFERRED_HW='<proposed colab_hw or empty>'
+COLAB_AUTO_KEY='<false when colab_auto is false, otherwise true>'
+case "$COMPUTE_FLAG|$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY" in *'<'*'>'*) echo "! BLOCKED — compute placeholders not substituted"; exit 1;; esac
+case "$COMPUTE_FLAG" in ''|--colab|--colab=*|--compute=local|--compute=docker|--compute=colab) ;; *) echo "! BLOCKED — unsupported compute flag"; exit 1;; esac
+case "$PROGRAM_COMPUTE" in ''|local|docker|colab) ;; *) echo "! BLOCKED — compute must be local, docker or colab"; exit 1;; esac
+case "$ACCELERATOR" in ''|*[!A-Za-z0-9]*) echo "! BLOCKED — accelerator must be none, gpu, tpu or a hardware name"; exit 1;; esac
+case "$PREFERRED_HW" in *[!A-Za-z0-9]*) echo "! BLOCKED — colab_hw must be a hardware name"; exit 1;; esac
+python -I "$PLUGIN_ROOT/bin/colab_call.py" resolve-compute ${COMPUTE_FLAG:+"$COMPUTE_FLAG"} ${PROGRAM_COMPUTE:+--program-compute "$PROGRAM_COMPUTE"} --accelerator "$ACCELERATOR" --colab-hw "$PREFERRED_HW" --colab-auto "$COLAB_AUTO_KEY"  # timeout: 180000 — availability probe runs one `colab usage` call, 60 s limit
+```
 
 **Mandatory P-P1 codebase scan** — sweep MUST execute P-P1 to derive `metric_cmd` and `guard_cmd` from codebase. Skipping P-P1 produces program.md with placeholder commands failing at run-time. P-P1 cannot complete (no detectable test runner, no benchmark scripts, no metric command candidates): mark program **INCOMPLETE**, do NOT proceed to S3 — print `! sweep: P-P1 codebase scan could not derive metric_cmd/guard_cmd from <project-root>. Program marked INCOMPLETE — manual configuration required. Run /research:plan "<goal>" interactively to configure.` and stop.
 
 - **P-P2 (config presentation)**: Accept all auto-detected defaults without prompting. Print proposed config as informational block prefixed `sweep: auto-config →` — do NOT wait for confirmation.
-- `--colab[=HW]` or `--compute=colab` passed → write `compute: colab` (and `colab_hw: <HW>` if provided) into Config block.
+- `--compute=local|docker|colab` → write the selected `compute` value into Config as an explicit choice under the P-P2 accelerator rule. For `--colab[=HW]`, write `compute: colab` and `accelerator: <HW>` from `HW=` (including `T4` for the bare flag) so Judge resolves the same hardware from the program.
 - **scope_files**: derive from goal string — extract domain-relevant file patterns (e.g. goal mentioning "neural network" → `["*.py", "models/**", "train*.py"]`; goal mentioning "config" or "YAML" → `["*.yaml", "*.yml", "*.json"]`). Default `["**/*.py"]` only when goal gives no domain signals, and never when it would cover an evaluator script (a file named by the derived `metric_cmd`/`guard_cmd`): scope has no exclusion syntax and run's Phase 3 rejects any iteration touching an evaluator file, so narrow the patterns to directories that omit it (e.g. `src/**/*.py`). **Multiple keyword matches**: merge (union) all matched patterns. Always include derived `scope_files` in `sweep: auto-config →` printout — users can't correct silently wrong scope without seeing it.
 - **agent_strategy**: set to value accepted by judge C9 (`auto` / `perf` / `code` / `ml` / `arch`). `--researcher`/`--architect`/`--team` control only run's R0 hypothesis passes and team dispatch — they never force a strategy (a non-ML goal with `--researcher` must not become `ml`; `arch` implementation is not a solution-architect task). Resolve from the goal and derived `metric_cmd` text, first match wins:
   - (1) goal/metric names coupling, cohesion or modularity → `"arch"`.

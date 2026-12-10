@@ -1,0 +1,37 @@
+{
+  "author": {
+    "name": "Jirka",
+    "url": "https://github.com/Borda/AI-Rig"
+  },
+  "description": "Run GPU and TPU work on Google Colab from Codex with user approval and verified runtime release",
+  "homepage": "https://github.com/Borda/AI-Rig",
+  "hooks": "./hooks/codex-hooks.json",
+  "interface": {
+    "capabilities": [
+      "Run a GPU or TPU command on Google Colab after your approval",
+      "Collect logs and output files, then release the runtime and verify it",
+      "Check that the Colab CLI and Google sign-in are ready"
+    ],
+    "category": "Productivity",
+    "defaultPrompt": [
+      "Use colab-session to run this GPU benchmark on Colab and bring back the logs.",
+      "Use colab-session setup to check whether this machine can reach Colab."
+    ],
+    "developerName": "Borda",
+    "displayName": "colab-session",
+    "longDescription": "Run GPU and TPU work on Google Colab from your machine when the device is not available locally: availability check, your approval before anything is allocated, upload, job, collected logs and artifacts, and a verified release of the runtime.",
+    "shortDescription": "GPU and TPU runs on Google Colab with approval",
+    "websiteURL": "https://github.com/Borda/AI-Rig"
+  },
+  "keywords": [
+    "colab",
+    "gpu",
+    "tpu",
+    "remote-compute"
+  ],
+  "license": "Apache-2.0",
+  "name": "colab-session",
+  "repository": "https://github.com/Borda/AI-Rig",
+  "skills": "./codex-skills/",
+  "version": "0.1.0"
+}

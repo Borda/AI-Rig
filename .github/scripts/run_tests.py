@@ -15,14 +15,19 @@ from collections.abc import Mapping
 
 #: Test paths of the two scopes that run whole directories.
 PATHS = {
-    "claude": ("plugins/cc_develop", "plugins/cc_foundry", "plugins/cc_oss", "plugins/cc_research"),
-    "shared": ("plugins/codemap-py", "plugins/bridge_cc-codex", "benchmarks", "tests"),
+    "claude": (
+        "plugins/cc_develop",
+        "plugins/cc_foundry",
+        "plugins/cc_oss",
+        "plugins/cc_research",
+    ),
+    "shared": ("plugins/codemap-py", "plugins/bridge_cc-codex", "plugins/colab-session", "benchmarks", "tests"),
 }
 #: Source directories each scope traces on the coverage leg.
 COVERAGE_SOURCES = {
     "codex": ("codex-rig/bin", "codex-rig/shared", "codex-rig/runtime", "codex-rig/scripts"),
     "claude": ("cc_develop/bin", "cc_foundry/bin", "cc_oss/bin", "cc_research/bin"),
-    "shared": ("codemap-py/bin", "codemap-py/src", "bridge_cc-codex/bin"),
+    "shared": ("codemap-py/bin", "codemap-py/src", "bridge_cc-codex/bin", "colab-session/bin"),
 }
 #: The two Codex scopes partition the suite on the `integration` marker.
 CODEX_MARKERS = {"codex-integration": "integration", "codex-unit": "not integration"}

@@ -1,6 +1,6 @@
 # Borda's AI-Rig
 
-> Independently installable Claude Code and Codex plugins for evidence-first Python, ML, and open-source maintenance. The suite exposes 39 Claude skills across five plugins, 20 Codex skills across two plugins, 16 Claude agents, and 15 Codex Rig role cards. Codemap-py's six skills are available in both host totals.
+> Independently installable Claude Code and Codex plugins for evidence-first Python, ML, and open-source maintenance. The plugins listed here expose 41 Claude skills across six plugins, 22 Codex skills across three plugins, 16 Claude agents, and 15 Codex Rig role cards. Both host totals include Codemap-py's six skills and colab-session's two skills.
 
 ## Documentation
 
@@ -11,6 +11,7 @@
 - [Research](https://borda.github.io/AI-Rig/cc_research/): 10 ML research skills, 2 agents, literature grounding, experiment planning and review, bounded runs, verification, ablation, retrospectives, and Kaggle notebooks
 - [Codemap-py](https://borda.github.io/AI-Rig/codemap-py/): 6 dual-runtime skills for static Python indexing, queries, test impact, renames, integration, and telemetry debriefs
 - [Codex Rig](https://borda.github.io/AI-Rig/codex-rig/): 13 evidence-first workflows, 1 lifecycle manager, 15 role cards, shared gates, artifacts, confidence contracts, and runtime fallbacks
+- [colab-session](https://borda.github.io/AI-Rig/colab-session/): 2 skills for Claude Code and Codex covering setup and GPU or TPU runs with approval before allocation and verified release
 
 ## Runtime guides
 

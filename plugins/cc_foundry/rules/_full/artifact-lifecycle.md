@@ -68,6 +68,7 @@ Completed run always has `result.jsonl`. Incomplete runs (crashed, timed out) la
 | `.plans/blueprint/` | 30 days | keyed on file mtime (flat spec/tree files) |
 | `.cache/` (every subdir, `gh/` included) | 30 days | keyed on file mtime — the SessionEnd sweep deletes any file under `.cache` older than 30 days, so nothing durable belongs there |
 | `.temp/` | 30 days | keyed on file mtime |
+| `.temp/colab/` | never | `colab-session` run records and results: they say which runtimes a run still holds, so the sweep skips the folder |
 | `.plans/active/`, `.plans/closed/` | manual | move to `closed/` when done; never auto-delete |
 | `.notes/` | manual | human-maintained |
 | `.evolution/` | manual | `/oss:analyse evolution` store: reruns resume from it; `--full` rebuilds only its `store/` subdir |

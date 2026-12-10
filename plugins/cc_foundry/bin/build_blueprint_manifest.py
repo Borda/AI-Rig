@@ -1048,6 +1048,8 @@ def _python_script(raw: str, word: str | None, words: Iterator[str], known: froz
 #: These names require a separate entry in :data:`_MUTATING_HELPERS` for admission; the name pattern alone would let
 #: them through unreviewed.
 _MUTATING_HELPER_NAMES = (
+    # Forwards to the colab-session helper, whose billable and uploading subcommands sit behind an approval check.
+    "colab_call.py",
     "dev_scope_findings.py",
     "evolution_scan.py",
     "heal_git_artifacts.py",
@@ -1072,6 +1074,11 @@ _MUTATING_HELPER = re.compile(
 #: only the command line, never what a script does, so a helper whose name matches :data:`_MUTATING_HELPER` stays out
 #: of the manifest until it is listed here with the reason its effect is safe to auto-allow.
 _MUTATING_HELPERS = {
+    "colab_call.py": (
+        "forwards to the colab-session helper, where `up`, `sync`, `setup`, `job`, `fetch` and `batch` refuse unless"
+        " the user answered the exact `colab-run` question, checked in the session transcript at every call, and `down` only"
+        " stops runtimes this run allocated; without that plugin it allocates and uploads nothing"
+    ),
     "commit_action_item.py": "oss:resolve per-item commit: stages only the files it is given, never pushes",
     "commit_all_items.py": "oss:resolve bulk commit of the resolved items, never pushes",
     "commit_lint_fixes.py": "commits only lint changes inside the branch's own changed files, never pushes",

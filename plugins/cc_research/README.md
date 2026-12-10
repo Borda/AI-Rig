@@ -183,7 +183,7 @@ Builds a `program.md` contract from a measurable goal. An existing runnable `*.p
 
 The wizard scans the codebase, proposes metric and guard commands, chooses a strategy, and asks before overwriting an existing output. It uses `foundry:solution-architect`, `foundry:perf-optimizer`, and `research:scientist` when available, with documented fallbacks.
 
-The output records `Goal`, `Metric`, `Guard`, `Config`, and optional `Notes`. `scope_files` constrain ideation, `max_iterations` is capped at 50, and `agent_strategy` accepts `auto`, `perf`, `code`, `ml`, or `arch`.
+The output records `Goal`, `Metric`, `Guard`, `Config`, and optional `Notes`. `scope_files` constrain ideation, `max_iterations` is capped at 50, and `agent_strategy` accepts `auto`, `perf`, `code`, `ml`, or `arch`. Setting `accelerator` preserves any explicit `compute` choice when writing the program.
 
 <a id="research-judge"></a>
 
@@ -217,8 +217,8 @@ A dry run checks that the metric emits a numeric value and the guard exits succe
 
 - Judge asks for per-command execution approval; each question carries the exact command, its directly invoked repository entry-point file, compute route, network setting and timeout.
 - Docker compute uses `docker_sandbox_run.py --mode verify` with a read-only project mount, writable `.experiments` and the resolved network isolation; it never falls back to host execution.
-- Local, absent or invalid compute uses the local route.
-- Colab validation is skipped with a medium finding.
+- Judge uses the same compute resolver as run. A local verdict uses the local route, and a resolver input error stops validation with a critical finding.
+- Colab validation is skipped with a medium finding; when the program resolves to Colab through `accelerator`, `plan`, `sweep` and `judge` skip the local dry run and say so.
 - Snapshots check Git-visible dirty paths and prior `.experiments/state/**` outside the current run dir; other ignored files are not checked.
 - Metric drift is reported as medium and the separately approved guard still runs.
 
@@ -287,7 +287,7 @@ Baseline: f1_score = 0.820
 [✓ Iter 2/20 — reverted · metric=0.818 (Δ-0.2%) · agent=codex]
 ```
 
-Supported flags are `--resume`, `--team`, `--compute=local|colab|docker`, `--colab[=H100|L4|T4|A100]`, `--codex`, `--researcher`, `--architect`, `--journal`, `--hypothesis <path>`, `--scientist`, `--codemap`, `--no-codemap`, and `--keep "<items>"`.
+Supported flags are `--resume`, `--team`, `--compute=local|colab|docker`, `--colab[=<hardware>]`, `--codex`, `--researcher`, `--architect`, `--journal`, `--hypothesis <path>`, `--scientist`, `--codemap`, `--no-codemap`, and `--keep "<items>"`.
 
 | Strategy | Agent                        | Typical goal signals              |
 | -------- | ---------------------------- | --------------------------------- |
@@ -303,7 +303,12 @@ The `ml` and `arch` specialists propose changes without modifying source; `found
 
 - Default execution is local.
 - `--compute=docker` requires a reachable Docker daemon and routes metric/guard verification through the sandbox.
-- `--colab` requires the `colab-mcp` runtime tool and a connected runtime; an optional hardware value is checked against the requested GPU.
+- `--colab[=HW]` measures each committed experiment on a Colab GPU or TPU through the [`colab-session`](../colab-session/README.md) plugin, which drives the pinned [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli) without a browser; it needs that plugin, `uv` and a one-time Google sign-in (see [Colab setup](#colab-setup)). Bare `--colab` now requests `T4` regardless of the program's accelerator preference; it used to accept whatever notebook was connected, so this is a breaking change. `HW` is a GPU (`T4`, `L4`, `G4`, `H100`, `A100`) or a TPU (`v5e1`, `v6e1`); the run compares the allocated hardware with the request and stops instead of silently using another device. Run `colab_call.py hardware` to list supported names. The resolver refuses an unknown name.
+- Colab can also start without the flag: when the program sets `accelerator: gpu`, `tpu` or a hardware name, the requested device family is unavailable locally, and Colab is installed and signed in, `resolve-compute` routes the run to Colab. `COLAB_AUTO=off` or `colab_auto: false` disables this automatic route; an explicit `--colab` or `--compute=colab` always means Colab and stops when it is unavailable. If the automatic route is off, declined or unavailable, or a fresh run's preflight refuses it (for example `metric_repeats` times `metric_timeout_sec` above 480 s), the run continues locally with one warning that names the reason, `accelerator: none` and `--compute=local`.
+- One Colab job runs all `metric_repeats` of a measurement; `metric_repeats` times `metric_timeout_sec` may not exceed 480 s, and guard and setup limits may not exceed 480 s either.
+- A change of environment stops the campaign. The first baseline metric records the environment fingerprint (compute, accelerator, GPU, driver, CUDA, Python, framework). Every later job, including the baseline guard, checks against it; on a difference the uncompared experiment commit is reverted with the decision `environment changed` and the run stops, so a new run measures a fresh baseline. Runs with the same fingerprint on different VMs count as comparable, with noise covered by `metric_repeats` and `min_delta_pct`.
+- Unless `colab_keep_runtime: true`, the lead attempts release after each measurement batch (all samples plus the guard). Idle time on a kept runtime costs compute units. The lead also checks release before questions and on campaign stops. At the `LOCKED=1` retry cutoff it skips `down` and reports release as unverified. When release remains unverified, the run stops and the report shows any stop and check commands exactly as the helper printed them.
+- Agents the campaign spawns are told the lead measures on Colab, so they never request Colab themselves and one approval covers the campaign. An experiment commit Colab cannot take (for example a file over 20 MB) is reverted as `not deployable` instead of stopping the campaign, and a refused runner upload is retried instead of being logged as a setup failure.
 - `--codex` requires `bridge@borda-ai-rig` installed and enabled; the bridge availability probe does not require a `claude` CLI in the current host.
 - `--codex` co-pilot deliberately builds on Claude's uncommitted Phase 2 edit as a sanctioned exception to the clean-tree step of the Write-Delegation Checklist, so both passes are reviewed as one combined change set under the existing scope, snapshot, diff-review, and bridge no-commit safeguards.
 - `--codex` co-pilot stops for the rest of the run, including R7 delegation, when a bridge call ends on a harness-classified `quota-exhausted` fault:
@@ -591,17 +596,26 @@ compute: local
 ```
 ````
 
-| Field                | Values                               | Default                     | Contract                                                                                             |
-| -------------------- | ------------------------------------ | --------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `max_iterations`     | 1–50                                 | 20                          | Hard ceiling; set deliberately before a campaign.                                                    |
-| `agent_strategy`     | `auto`, `perf`, `code`, `ml`, `arch` | `auto`                      | Auto infers from goal/metric keywords and warns on fallback.                                         |
-| `scope_files`        | paths or globs                       | required                    | Bounds what ideation may inspect and modify.                                                         |
-| `compute`            | `local`, `colab`, `docker`           | `local`                     | Routes metric and guard execution.                                                                   |
-| `colab_hw`           | `H100`, `L4`, `T4`, `A100`           | none                        | Hardware preference for Colab runs.                                                                  |
-| `sandbox_network`    | `none`, `bridge`                     | `none`                      | Network isolation for Docker sandbox execution.                                                      |
-| `metric_repeats`     | 1–10                                 | 1                           | Metric runs per measurement; above 1, keep only gains beyond noise.                                  |
-| `metric_timeout_sec` | positive integer seconds             | 120 local/Docker, 300 Colab | One per-measurement limit shared by plan, judge, run and fortify; `VERIFY_TIMEOUT_SEC` overrides it. |
-| `min_delta_pct`      | number ≥ 0                           | 0.1                         | Smallest kept gain, percent of the best metric.                                                      |
+| Field                       | Values                                      | Default                     | Contract                                                                                                                                                          |
+| --------------------------- | ------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `max_iterations`            | 1–50                                        | 20                          | Hard ceiling; set deliberately before a campaign.                                                                                                                 |
+| `agent_strategy`            | `auto`, `perf`, `code`, `ml`, `arch`        | `auto`                      | Auto infers from goal/metric keywords and warns on fallback.                                                                                                      |
+| `scope_files`               | paths or globs                              | required                    | Bounds what ideation may inspect and modify.                                                                                                                      |
+| `compute`                   | `local`, `colab`, `docker`                  | `local`                     | Routes metric and guard execution.                                                                                                                                |
+| `colab_hw`                  | hardware name from `colab_call.py hardware` | none                        | Legacy name for `accelerator`; `--colab=HW` overrides it, an `accelerator` that names a type wins over it, and `gpu` or `tpu` take it only from their own family. |
+| `accelerator`               | `none`, `gpu`, `tpu` or a hardware name     | `none`                      | Declares that the metric needs a GPU or TPU; with no local device it routes the run to Colab automatically (default hardware `T4` for a GPU, `v5e1` for a TPU).   |
+| `colab_auto`                | `true`, `false`                             | `true`                      | `false` disables the automatic Colab route; an explicit `--colab` still works.                                                                                    |
+| `colab_wait_minutes`        | positive integer                            | 10                          | How long `up` waits for a busy device before stopping with a capacity message.                                                                                    |
+| `colab_setup`               | shell command                               | none                        | Runs on the VM after every sync, for example `pip install -e .`.                                                                                                  |
+| `colab_setup_timeout_sec`   | positive integer up to 480                  | 480                         | Limit for the setup command.                                                                                                                                      |
+| `colab_env_file`            | path inside the repository                  | none                        | Untracked, Git-ignored `KEY=VALUE` file uploaded to the VM for secrets; output is redacted for values of 8 or more characters.                                    |
+| `colab_keep_runtime`        | `true`, `false`                             | `false`                     | Keep the runtime for the whole campaign instead of releasing it after each batch.                                                                                 |
+| `colab_max_units`           | number above 0                              | none                        | Paid compute units this run may spend after the newest approval.                                                                                                  |
+| `colab_max_runtime_minutes` | positive integer                            | 120                         | Total allocation time after the newest approval. Reaching the limit triggers a stop attempt. Renew approval only after release is established.                    |
+| `sandbox_network`           | `none`, `bridge`                            | `none`                      | Network isolation for Docker sandbox execution.                                                                                                                   |
+| `metric_repeats`            | 1–10                                        | 1                           | Metric runs per measurement; above 1, keep only gains beyond noise.                                                                                               |
+| `metric_timeout_sec`        | positive integer seconds                    | 120 local/Docker, 300 Colab | One per-measurement limit shared by plan, judge, run and fortify; `VERIFY_TIMEOUT_SEC` overrides it.                                                              |
+| `min_delta_pct`             | number ≥ 0                                  | 0.1                         | Smallest kept gain, percent of the best metric.                                                                                                                   |
 
 The metric command must exit zero and emit a finite numeric value, and the guard must exit successfully for a kept iteration. The effective metric timeout is persisted in `state.json` under `config.metric_timeout_sec`; the guard retains its separate timeout. A target is recommended because running only to the iteration ceiling can waste compute. Scope files, direction, baseline, controls, and stopping criteria should be reviewable before `/research:run`.
 
@@ -632,15 +646,17 @@ Reports disclose the metric, baseline, commands, changed scope, gate results, co
 .temp/state/                               short-lived cross-phase skill contracts
 ```
 
-### Colab MCP setup
+### Colab setup
 
-`--colab` routes metric verification and GPU testing to a connected Colab runtime through `colab-mcp`. Before invoking it:
+`--colab` and the automatic accelerator route use the separate [`colab-session`](../colab-session/README.md) plugin, the only caller of the pinned `google-colab-cli`. Without it, local and Docker runs work and a Colab request stops with the install command. The offline release check treats a runtime in the supplied state, an unreadable state file, a Colab state block the plugin would refuse (an unsupported schema or a field in a shape it never writes), and active registry entries as evidence that release is unverified. `down` checks entries for the run, including names with no attributable run, and stays unverified while the run is bound to another state file that still exists or its binding cannot be read. `orphans` checks the whole registry. Records under `registry/closed/` are excluded. Colab runs on Linux and macOS. Before the first use:
 
-1. Enable `colab-mcp` in `settings.local.json`.
-2. Ensure `colab-mcp` is defined in `.mcp.json` under `mcpServers`.
-3. Open a Colab notebook with a connected runtime and execute its MCP connection cell.
+1. Install the plugin with `claude plugin install colab-session@borda-ai-rig`, and `uv`, for example with `brew install uv` or `pip install uv`.
+2. For OAuth sign-in, run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab sessions` in a terminal and complete Google sign-in. It grants the `cloud-platform` and `drive.file` scopes.
+3. For application default credentials, set `COLAB_AUTH=adc` for the plugin. In a terminal, run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab --auth adc sessions`, follow the printed `gcloud` step, then run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab --auth adc usage` to confirm ADC. Set `COLAB_AUTO=off` to disable the automatic route.
 
-`--colab=H100` requests a specific hardware class; the run checks the observed GPU and reports a mismatch rather than silently treating another GPU as equivalent. `--colab` and `--compute=docker` are mutually exclusive.
+Every run asks a `colab-run` question before anything is uploaded or billed. It names the hardware, balance, files and bytes, secret-looking names, and the runtime policy, and the run continues only after `Approve`. This control is checked by the helper against the session transcript, which is weaker than the push and GitHub write approvals and is discipline, not a security boundary; the [colab-session README](../colab-session/README.md#what-you-approve) lists the limits. A free account works on a best-effort basis and availability is never guaranteed; `up` waits up to `colab_wait_minutes` for a device and never swaps the hardware on its own. `--colab` and `--compute=docker` are mutually exclusive.
+
+Print the metric near the end of stdout because Colab keeps only the head and tail of logs larger than 10 MiB.
 
 <a id="-workflow-overview"></a>
 
@@ -715,7 +731,7 @@ Optional integrations are capability-gated:
 - `foundry` (requires `foundry` plugin) supplies software, performance, architecture, and web-research agents. Most skills fall back to `general-purpose` role prompts when it is absent; Kaggle stops.
 - `codemap-py` (requires `codemap-py` plugin) supplies structural context to `run` and `verify` when enabled and indexed. `--no-codemap` opts out; `--codemap` makes a usable index mandatory. Missing or stale-index preparation follows the provider contract automatically by default; explicit `LAZY_CODEMAP` confirm-first and `SCAN_NO_AUTOBUILD=1` frozen preferences remain controlling.
 - `bridge@borda-ai-rig` enables `/research:run --codex`; it is never silently substituted when requested.
-- A connected `colab-mcp` runtime enables `--colab` for `run` and `sweep`.
+- The `colab-session` plugin, `uv` and a one-time Colab sign-in (see [Colab setup](#colab-setup)) enable `--colab` for `run` and `sweep`.
 - `scipy` enables Wilcoxon significance in `retro`; without it, the report uses descriptive statistics.
 - The authenticated Kaggle CLI is required for online competition grounding.
 
@@ -822,7 +838,7 @@ These are current constraints, not promises about future releases:
 
 **Guard command exited non-zero during judge**: fix the underlying current-code failure first, then rerun judge. An executed failing guard is a critical finding.
 
-**`--colab` stops**: enable `colab-mcp`, connect a Colab runtime, execute its connection cell, and use only one of `--colab` or `--compute=docker`.
+**`--colab` stops**: install the `colab-session` plugin and `uv`, complete the one-time sign-in in [Colab setup](#colab-setup), and use only one of `--colab` or `--compute=docker`. A `capacity` stop means the requested device is busy; retry later or ask for another type while no baseline exists. A stop for a changed environment means the allocated hardware differs from the baseline, so start a new run.
 
 **`--compute=docker` stops**: verify that a Docker daemon is reachable and that the metric/guard commands are valid inside the configured image.
 

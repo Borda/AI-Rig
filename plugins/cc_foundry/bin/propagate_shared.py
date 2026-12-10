@@ -102,6 +102,7 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/cc_oss/bin/merge_settings_permissions.py",
             "plugins/cc_develop/bin/merge_settings_permissions.py",
             "plugins/cc_research/bin/merge_settings_permissions.py",
+            "plugins/colab-session/bin/merge_settings_permissions.py",
         ],
     },
     {
@@ -411,6 +412,7 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/cc_develop/bin/resolve_plugin_root.py",
             "plugins/cc_research/bin/resolve_plugin_root.py",
             "plugins/codemap-py/bin/resolve_plugin_root.py",
+            "plugins/colab-session/bin/resolve_plugin_root.py",
         ],
     },
     {
@@ -432,6 +434,7 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/cc_develop/bin/python",
             "plugins/cc_research/bin/python",
             "plugins/codemap-py/bin/python",
+            "plugins/colab-session/bin/python",
             "plugins/bridge_cc-codex/bin/python",
             "plugins/codex-rig/bin/python",
         ],
@@ -443,6 +446,7 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/cc_develop/bin/python.cmd",
             "plugins/cc_research/bin/python.cmd",
             "plugins/codemap-py/bin/python.cmd",
+            "plugins/colab-session/bin/python.cmd",
             "plugins/bridge_cc-codex/bin/python.cmd",
             "plugins/codex-rig/bin/python.cmd",
         ],

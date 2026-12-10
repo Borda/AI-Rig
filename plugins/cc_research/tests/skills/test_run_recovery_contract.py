@@ -7,6 +7,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import textwrap
 from collections.abc import Callable
 from pathlib import Path
@@ -105,7 +106,7 @@ def test_resume_recovers_unlogged_commit_before_preconditions_and_team_dispatch(
     dispatch = next((i for i, line in enumerate(lines) if "**Continue restored mode**" in line), -1)
 
     assert 0 <= recovery < preconditions < dispatch
-    assert any("experiment(optimize/i<N>):" in line and "no row" in line for line in lines)
+    assert any("experiment(optimize/i<R>):" in line and "no row" in line for line in lines)
     assert any("revert_iteration_commit.py" in line and "--phase 5" in line for line in lines)
     assert any("delete only" in line and ".rec" in line and "before" in line.casefold() for line in lines)
     assert any("interrupted" in line and "metric: null" in line and "status: reverted" in line for line in lines)
@@ -165,7 +166,7 @@ def test_logged_iteration_finishes_pending_flush_before_team_reconciliation() ->
     """A logged iteration must finish its pending records before any mode can advance."""
     lines = _lines("modes/resume.md")
     recovery = next(i for i, line in enumerate(lines) if "**Recover interrupted iteration**" in line)
-    logged = next((i for i, line in enumerate(lines) if "**Logged outcome (any mode)**" in line), -1)
+    logged = next((i for i, line in enumerate(lines) if "**Logged outcome first (any mode)**" in line), -1)
     cleanup = next(i for i, line in enumerate(lines) if "delete only stale" in line)
     team = next(i for i, line in enumerate(lines) if "reconcile `team_mode.active_iteration`" in line)
 
@@ -174,8 +175,8 @@ def test_logged_iteration_finishes_pending_flush_before_team_reconciliation() ->
     assert "Phase 8 flush block once" in lines[logged]
     assert "never delete" in lines[logged]
     assert "never stage" in lines[logged]
-    assert "set `state.json.iteration = <N>`" in lines[logged]
-    assert "Never revert, re-measure or rerun `<N>`" in lines[logged]
+    assert "advance `state.json.iteration` to at least `<R>`" in lines[logged]
+    assert "Never revert, re-measure or rerun `<R>`" in lines[logged]
 
 
 def test_already_reverted_iteration_is_recovered_for_every_mode() -> None:
@@ -235,7 +236,16 @@ def resume_entry(tmp_path: Path) -> Callable[[str], subprocess.CompletedProcess[
 
     def run(typed: str) -> subprocess.CompletedProcess[str]:
         substituted = skill_block.replace('"$ARGUMENTS"', shlex.quote(typed))
-        script = f"(\n{substituted}\n) && (\n{restore_block}\n)"
+        provider = f"""python() {{
+            if [ "${{1##*/}}" = colab_call.py ]; then
+                [ "$2" = orphans ] || return 2
+                echo "ORPHAN=held-runtime stop=stop-test-runtime"
+            else
+                {shlex.quote(sys.executable)} -I "$@"
+            fi
+        }}
+        """
+        script = f"{provider}\n(\n{substituted}\n) && (\n{restore_block}\n)"
         return subprocess.run(
             [_BASH or "bash", "-c", render_shell(script, _PLUGIN, "research")],
             cwd=tmp_path,
@@ -283,6 +293,17 @@ def test_resume_with_strict_codemap_stops_before_restoring_the_run(
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert "! BLOCKED — --codemap (strict)" in result.stderr
     assert not (tmp_path / ".experiments/resume-run").exists()
+
+
+@pytest.mark.skipif(not _BASH, reason="run shell blocks require Bash")
+def test_resume_strict_codemap_failure_prints_orphan_stop_commands(
+    resume_entry: Callable[[str], subprocess.CompletedProcess[str]],
+) -> None:
+    """Strict codemap failure surfaces runtime stop commands before returning its blocked exit."""
+    result = resume_entry("--resume program.md --codemap")
+
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "ORPHAN=held-runtime stop=stop-test-runtime" in result.stdout.splitlines()
 
 
 def test_team_preserves_propose_only_routing_and_metric_reference() -> None:
@@ -345,6 +366,7 @@ def test_unlogged_recovery_discards_only_staged_records(tmp_path: Path, team: bo
     state = {"iteration": 2, **({"team_mode": {"run_dir": run_dir.as_posix()}} if team else {})}
     (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8", newline="\n")
     (tmp_path / "research-run-id-recovery").write_text("recovery-run\n", encoding="utf-8", newline="\n")
+    (tmp_path / "research-run-resume-iter-recovery").write_text("3\n", encoding="utf-8", newline="\n")
     ledgers = [state_dir / name for name in ("experiments.jsonl", "diary.md", "metric-runs.jsonl")] + [
         run_dir / name for name in ("checkpoint.jsonl", "journal.md", "team-results.jsonl")
     ]
@@ -411,6 +433,7 @@ def test_unlogged_recovery_rejects_unverified_revert(tmp_path: Path, result_subj
     state_dir.mkdir(parents=True)
     (state_dir / "state.json").write_text('{"iteration":2}', encoding="utf-8", newline="\n")
     (tmp_path / "research-run-id-recovery").write_text("recovery-run\n", encoding="utf-8", newline="\n")
+    (tmp_path / "research-run-resume-iter-recovery").write_text("3\n", encoding="utf-8", newline="\n")
     subject = tmp_path / "subject"
     subject.write_text("experiment(optimize/i3): interrupted", encoding="utf-8", newline="\n")
     env = dict(

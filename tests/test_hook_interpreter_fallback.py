@@ -259,7 +259,17 @@ class TestPythonLauncher:
 
     @_requires_posix_shell
     @pytest.mark.parametrize(
-        "plugin", ["cc_foundry", "cc_oss", "cc_develop", "cc_research", "codemap-py", "bridge_cc-codex", "codex-rig"]
+        "plugin",
+        [
+            "cc_foundry",
+            "cc_oss",
+            "cc_develop",
+            "cc_research",
+            "codemap-py",
+            "bridge_cc-codex",
+            "codex-rig",
+            "colab-session",
+        ],
     )
     def test_finds_versioned_only_runtime(self, plugin: str, tmp_path: Path) -> None:
         """An installed shim starts without bare python3, rejects a lying candidate name and preserves the workload.

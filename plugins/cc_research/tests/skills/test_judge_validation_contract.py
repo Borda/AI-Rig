@@ -455,9 +455,9 @@ def test_docker_tool_timeout_leaves_cleanup_headroom(seconds: str) -> None:
 
 
 def test_route_defaults_and_sweep_approval_reuse_are_explicit() -> None:
-    """Unknown compute stays local and sweep cannot silently approve changed commands."""
+    """Judge uses approved local routes and sweep cannot silently approve changed commands."""
     lines = _section("## Step J4:", "## Step J5a:")
-    assert any("local, absent or invalid" in line for line in lines)
+    assert any("For `COMPUTE=local` or the automatic transport fallback" in line for line in lines)
     assert any("none|bridge" in line and "unknown" in line and "none" in line for line in lines)
     assert any("SANDBOX_NETWORK" in line and "ambient" in line for line in lines)
     assert any("byte-identical" in line and "sweep" in line for line in lines)

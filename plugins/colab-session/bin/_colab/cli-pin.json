@@ -1,0 +1,12 @@
+{
+  "cli": [
+    "uvx",
+    "--exclude-newer",
+    "2026-12-06T00:00:00Z",
+    "--from",
+    "google-colab-cli==0.8.1",
+    "colab"
+  ],
+  "description": "Pinned Colab CLI invocation and the only endpoint text allowed into a printed command. Read by bin/_colab/constants.py and hooks/colab-orphans.js; edit here only.",
+  "endpoint": "[A-Za-z0-9][A-Za-z0-9._-]{0,199}"
+}

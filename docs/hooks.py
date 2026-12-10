@@ -232,7 +232,8 @@ _SCHEMA_JSON_LD = """\
           "Reviewable ML research planning, execution, verification, ablation, and retrospective workflows",
           "Static Python indexing, structural queries, test-impact analysis, and reference renames",
           "13 Codex workflows, one lifecycle manager, 15 role cards, and shared artifact gates",
-          "Bidirectional Claude Code and Codex bridge for bounded implement, advise, and review calls"
+          "Bidirectional Claude Code and Codex bridge for bounded implement, advise, and review calls",
+          "GPU and TPU runs on Google Colab with approval before allocation and verified release"
         ],
         "hasPart": [
           {
@@ -276,6 +277,12 @@ _SCHEMA_JSON_LD = """\
             "name": "bridge_CC-Codex",
             "description": "Bidirectional Claude Code and Codex bridge: bounded implement, advise, and review calls with explicit models, budgets, compact envelopes, and recursion safety.",
             "url": "https://borda.github.io/AI-Rig/bridge_cc-codex/"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "colab-session",
+            "description": "Two skills for Claude Code and Codex that run GPU and TPU work on Google Colab with approval before allocation and verified release.",
+            "url": "https://borda.github.io/AI-Rig/colab-session/"
           }
         ]
       }

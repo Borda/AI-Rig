@@ -1779,6 +1779,35 @@ def test_session_end_keeps_indexed_state_temporaries(expiry_repo: tuple[Path, di
 @_requires_node
 @_requires_git
 @pytest.mark.integration
+def test_session_end_keeps_colab_run_state_and_expires_other_temp_files(
+    expiry_repo: tuple[Path, dict[str, str]],
+) -> None:
+    """SessionEnd keeps old Colab run files, needed to stop a billed runtime, and expires similarly named siblings."""
+    project, env = expiry_repo
+    colab = project / ".temp" / "colab"
+    kept = [
+        colab / "demo" / "state.json",
+        colab / "demo" / "owner.json",
+        colab / "demo" / "call.lock",
+        colab / "registry" / "airig-demo-1.json",
+        colab / "registry" / "closed" / "airig-demo-2.json",
+    ]
+    expired = [project / ".temp" / "colab-build" / "notes.md", project / ".temp" / "other" / "colab" / "notes.md"]
+    for file in [*kept, *expired]:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"old")
+    _age_artifacts(project / ".temp")
+
+    stderr = _end_expiry_session(project, env)
+
+    assert [file for file in kept if not file.is_file()] == []
+    assert [file for file in expired if file.exists()] == []
+    assert stderr == ""
+
+
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 @pytest.mark.skipif(not _symlinks_supported(), reason="requires symlink capability")
 def test_session_end_preserves_state_inside_nested_linked_checkout(
     expiry_repo: tuple[Path, dict[str, str]],

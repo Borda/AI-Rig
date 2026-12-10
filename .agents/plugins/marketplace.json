@@ -39,6 +39,18 @@
         "path": "./plugins/bridge_cc-codex",
         "source": "local"
       }
+    },
+    {
+      "category": "Productivity",
+      "name": "colab-session",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/colab-session",
+        "source": "local"
+      }
     }
   ]
 }

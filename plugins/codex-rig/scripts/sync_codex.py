@@ -82,12 +82,23 @@ MARKETPLACE = "borda-ai-rig"
 #: GitHub repository (owner/name) the marketplace is added from.
 MARKETPLACE_SOURCE = "Borda/AI-Rig"
 #: Catalog and complete plugin payloads needed by the native filtered marketplace clone.
-MARKETPLACE_SPARSE_PATHS = (".agents/plugins", "plugins/codex-rig", "plugins/codemap-py", "plugins/bridge_cc-codex")
-#: Display name and plugin id of every plugin this script installs and verifies.
-MANAGED_PLUGINS = (
+MARKETPLACE_SPARSE_PATHS = (
+    ".agents/plugins",
+    "plugins/codex-rig",
+    "plugins/codemap-py",
+    "plugins/bridge_cc-codex",
+    "plugins/colab-session",
+)
+#: Display name and plugin id of the baseline plugins required on every supported ref.
+REQUIRED_PLUGINS = (
     ("Codex Rig", f"codex-rig@{MARKETPLACE}"),
     ("Codemap", f"codemap-py@{MARKETPLACE}"),
     ("Claude Code and Codex Bridge", f"bridge@{MARKETPLACE}"),
+)
+#: All plugins owned by sync, including additions that are absent from older catalogs.
+MANAGED_PLUGINS = (
+    *REQUIRED_PLUGINS,
+    ("Colab session", f"colab-session@{MARKETPLACE}"),
 )
 #: Seconds to wait before each retry of a failed marketplace refresh; the length sets the retry count.
 _UPGRADE_RETRY_DELAYS = (5.0, 15.0)
@@ -216,6 +227,35 @@ def _validate_selected_payload(root: Path) -> Path:
     return profile_installer
 
 
+def _selected_plugins(root: Path) -> tuple[tuple[str, str], ...]:
+    """Resolve the managed install set from the selected marketplace catalog before plugin changes."""
+    try:
+        catalog = read_safe_file(root, ".agents/plugins/marketplace.json", maximum=MAX_JSON_BYTES)
+        payload = json.loads(catalog.payload.decode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise SyncError("selected marketplace catalog is unreadable or invalid") from error
+    if (
+        not isinstance(payload, dict)
+        or payload.get("name") != MARKETPLACE
+        or not isinstance(payload.get("plugins"), list)
+    ):
+        raise SyncError("selected marketplace catalog is missing its identity or plugin list")
+
+    plugin_ids = set()
+    for entry in payload["plugins"]:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or not name:
+            raise SyncError("selected marketplace catalog contains an invalid plugin name")
+        plugin_id = f"{name}@{MARKETPLACE}"
+        if plugin_id in plugin_ids:
+            raise SyncError("selected marketplace catalog contains a duplicate plugin")
+        plugin_ids.add(plugin_id)
+    missing = [plugin_id for _, plugin_id in REQUIRED_PLUGINS if plugin_id not in plugin_ids]
+    if missing:
+        raise SyncError(f"selected marketplace catalog is missing required plugins: {', '.join(missing)}")
+    return tuple(plugin for plugin in MANAGED_PLUGINS if plugin[1] in plugin_ids)
+
+
 def _json_output(result: subprocess.CompletedProcess[str], label: str) -> dict[str, object]:
     """Decode one bounded command JSON object."""
     encoded = result.stdout.encode("utf-8")
@@ -275,15 +315,15 @@ def _configured_ref(root: Path) -> str | None:
     return value
 
 
-def _installed_versions(run: RunCommand) -> dict[str, str]:
-    """Return the enabled version of every managed Codex plugin."""
+def _installed_versions(run: RunCommand, plugins: tuple[tuple[str, str], ...]) -> dict[str, str]:
+    """Return the enabled version of each selected Codex plugin."""
     result = _run(run, ["codex", "plugin", "list", "--marketplace", MARKETPLACE, "--json"])
     payload = _json_output(result, "plugin list")
     installed = payload.get("installed")
     if not isinstance(installed, list):
         raise SyncError("plugin list is missing installed entries")
     versions: dict[str, str] = {}
-    for display_name, plugin_id in MANAGED_PLUGINS:
+    for display_name, plugin_id in plugins:
         matches = [
             item
             for item in installed
@@ -407,9 +447,9 @@ def _upgrade_marketplace(run: RunCommand, stdout: TextIO, sleep: Callable[[float
         )
 
 
-def _remove_managed_plugins(run: RunCommand, stdout: TextIO) -> None:
-    """Remove managed plugins while tolerating entries that are already absent."""
-    for _display_name, plugin_id in MANAGED_PLUGINS:
+def _remove_managed_plugins(run: RunCommand, stdout: TextIO, plugins: tuple[tuple[str, str], ...]) -> None:
+    """Remove the requested managed plugins while tolerating entries that are already absent."""
+    for _display_name, plugin_id in plugins:
         removed = _run(run, ["codex", "plugin", "remove", plugin_id], required=False)
         state = "removed" if removed.returncode == 0 else "not installed"
         print(f"  [ok] {plugin_id}: {state}", file=stdout)
@@ -426,7 +466,7 @@ def _clear(run: RunCommand, environ: Mapping[str, str], stdout: TextIO) -> int:
         result = _run(run, command)
         if result.stdout:
             print(result.stdout.rstrip(), file=stdout)
-    _remove_managed_plugins(run, stdout)
+    _remove_managed_plugins(run, stdout, MANAGED_PLUGINS)
     return 0
 
 
@@ -467,6 +507,7 @@ def sync_codex(
             )
         if requested_ref:
             _validate_selected_payload(root)
+            _selected_plugins(root)
 
     if root is not None:
         sparse_paths: set[str] = set()
@@ -491,6 +532,7 @@ def sync_codex(
     if root is None:
         raise SyncError("marketplace root is unavailable after refresh")
     profile_installer = _validate_selected_payload(root)
+    plugins = _selected_plugins(root)
     revision = _run(run, ["git", "-C", str(root), "rev-parse", "HEAD"], required=False)
     revision_text = revision.stdout.strip()
     if revision.returncode == 0 and revision_text:
@@ -521,12 +563,12 @@ def sync_codex(
             raise SyncError(f"global instruction preflight blocked ({preflight.returncode}): {detail}")
 
     if not args.no_clean:
-        _remove_managed_plugins(run, stdout)
+        _remove_managed_plugins(run, stdout, plugins)
 
-    for _display_name, plugin_id in MANAGED_PLUGINS:
+    for _display_name, plugin_id in plugins:
         _run(run, ["codex", "plugin", "add", plugin_id])
-    versions = _installed_versions(run)
-    for display_name, plugin_id in MANAGED_PLUGINS:
+    versions = _installed_versions(run, plugins)
+    for display_name, plugin_id in plugins:
         print(f"  [ok] {display_name} {versions[plugin_id]} installed", file=stdout)
 
     _run_bridge_static_diagnosis(root, run, stdout)

@@ -1110,6 +1110,8 @@ Activity state for task logging, the statusline and batch nudges lives under own
 
 The [checkout's project state directory](#foundry-session) holds `session-context.md`, the `session/` handover store including `LATEST`, `hook-errors.jsonl`, and `develop-review-state.md`. Hooks only read the project-local `.temp/state/skill-contract.md`. Subscription state stays in `~/.claude/state/subscription.json`. Hook expiry in the project store removes only abandoned `.state-<32 hex digits>` temporary files older than 30 days. Hooks leave the checkout's old `.claude/state/` intact.
 
+At session end `task-log.js` also expires project artifacts older than 30 days. It never touches `.temp/colab/`, where `colab-session` records which runtimes a run still holds.
+
 Automatic linting requires user-set absolute `FOUNDRY_LINT_CONFIG` before Claude starts; repository config alone does not opt in. External routing requires `AGENT_ROUTER_ALLOW_EXTERNAL=1`. Markdown normalization runs after Edit on regular in-project files, refuses symlinked targets, and grants no permission. Bash and Monitor share the rewritten-command and approval checks; RTK rewrites do not allow a command by themselves. Native PowerShell hook behavior remains unverified.
 
 Session-end artifact cleanup preserves files when Git cannot reliably enumerate tracked paths, including damaged repository metadata. The Foundry cleanup rule selects old loop runs by their `result.jsonl` age and old review runs at their respective run directory levels. For plan, cache and temp containers it removes aged files individually.

@@ -2,7 +2,7 @@
 
 ← [Back to root README](../README.md) · [Codex Rig deep reference](../plugins/codex-rig/README.md) · [OpenCode Rig deep reference](../plugins/opencode-rig/README.md)
 
-AI-Rig gives Claude Code five independently installable plugins for Python, ML, and open-source maintenance. Each one packages a bounded set of skills and, where useful, agents, rules, and hooks. Install the smallest set that solves today's problem; add the others when their workflow earns its place. For OpenCode, use the [OpenCode Rig](../plugins/opencode-rig/README.md) npm package instead.
+AI-Rig gives Claude Code seven independently installable plugins for Python, ML, and open-source maintenance. Each one packages a bounded set of skills and, where useful, agents, rules, and hooks. Install the smallest set that solves today's problem; add the others when their workflow earns its place. For OpenCode, use the [OpenCode Rig](../plugins/opencode-rig/README.md) npm package instead.
 
 Contributing or want internals? See [DEVELOPMENT.md](DEVELOPMENT.md).
 
@@ -40,13 +40,14 @@ Contributing or want internals? See [DEVELOPMENT.md](DEVELOPMENT.md).
 - **A practical installed-all experience.** Plugins remain independently installable, but Foundry specialists are available to sibling workflows when installed; absent optional agents and integrations follow each skill's documented fallback or stop condition.
 - **Operational context without silent authority.** Setup can link namespaced rules and merge the documented local settings, while hooks track session state and enforce narrow boundaries. Network access, credentials, releases, and remote GitHub writes remain explicit user decisions.
 
-| Plugin                                          | Problem it solves                                                                              | Shipped surface                                                             |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| [`foundry`](../plugins/cc_foundry/README.md)    | Configuration drift, unclear specialist ownership, and lessons that disappear between sessions | 11 skills, 10 agents, 18 rules, and 32 JavaScript hook modules              |
-| [`oss`](../plugins/cc_oss/README.md)            | Repeated issue, PR, feedback-resolution, and release-readiness work                            | 5 skills, 4 agents, 1 rule, and 4 active hook modules plus 1 shared helper  |
-| [`develop`](../plugins/cc_develop/README.md)    | Implementation that starts before scope, reproduction, or acceptance is clear                  | 7 skills, 1 rule, and 3 active hook modules plus 1 shared helper            |
-| [`research`](../plugins/cc_research/README.md)  | ML experiments that lack literature grounding, a methodology gate, or reviewable state         | 10 skills, 2 agents, 1 rule, and 3 active hook modules plus 1 shared helper |
-| [`codemap-py`](../plugins/codemap-py/README.md) | Expensive or incomplete structural exploration of Python repositories                          | 6 skills, 6 optional registered Python hooks, and 1 shared hook helper      |
+| Plugin                                                | Problem it solves                                                                              | Shipped surface                                                             |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| [`foundry`](../plugins/cc_foundry/README.md)          | Configuration drift, unclear specialist ownership, and lessons that disappear between sessions | 11 skills, 10 agents, 18 rules, and 32 JavaScript hook modules              |
+| [`oss`](../plugins/cc_oss/README.md)                  | Repeated issue, PR, feedback-resolution, and release-readiness work                            | 5 skills, 4 agents, 1 rule, and 4 active hook modules plus 1 shared helper  |
+| [`develop`](../plugins/cc_develop/README.md)          | Implementation that starts before scope, reproduction, or acceptance is clear                  | 7 skills, 1 rule, and 3 active hook modules plus 1 shared helper            |
+| [`research`](../plugins/cc_research/README.md)        | ML experiments that lack literature grounding, a methodology gate, or reviewable state         | 10 skills, 2 agents, 1 rule, and 3 active hook modules plus 1 shared helper |
+| [`codemap-py`](../plugins/codemap-py/README.md)       | Expensive or incomplete structural exploration of Python repositories                          | 6 skills, 6 optional registered Python hooks, and 1 shared hook helper      |
+| [`colab-session`](../plugins/colab-session/README.md) | GPU or TPU work on a machine that has no accelerator                                           | 2 skills and 2 JavaScript hook modules                                      |
 
 The counts above are source inventories, not marketing estimates. The complete names appear below so a missing README row is visible during review.
 
@@ -68,21 +69,24 @@ claude plugin install oss@borda-ai-rig
 claude plugin install develop@borda-ai-rig
 claude plugin install research@borda-ai-rig
 claude plugin install codemap-py@borda-ai-rig
+claude plugin install colab-session@borda-ai-rig
 ```
 
-Start a fresh Claude session or run `/reload-plugins`. Then run the setup skill for every installed plugin that ships rules:
+Start a fresh Claude session or run `/reload-plugins`. Run the corresponding setup skill for each installed plugin listed below:
 
 ```text
 /foundry:setup
 /oss:setup
 /develop:setup
 /research:setup
+/colab-session:setup
 ```
 
 Setup is per plugin, not a Foundry-only umbrella step:
 
 - Foundry performs the broader documented settings merge, links its namespaced rules, and installs `TEAM_PROTOCOL.md`.
 - OSS, Develop, and Research link only their own namespaced rules.
+- Colab Session checks local readiness, guides Google sign-in, and offers a Claude permission rule for its helper.
 - Codemap-py has no setup skill.
 
 ## ⚡ First useful session
@@ -98,7 +102,7 @@ Verify the configuration and choose one real task:
 /codemap-py:query-code rdeps mypackage.auth
 ```
 
-You do not need all five plugins. A bug fix can use Develop alone; a maintainer can install OSS without Research; Codemap-py is useful only while Python structure is unresolved. Companion workflows detect optional integrations and either use them, fall back transparently, or stop when the missing capability is essential.
+A bug fix can use Develop alone; a maintainer can install OSS without Research; Codemap-py is useful only while Python structure is unresolved. Companion workflows detect optional integrations and either use them, fall back transparently, or stop when the missing capability is essential.
 
 ## ♻️ Restore This Setup
 
@@ -106,11 +110,13 @@ The public install path restores plugin files through Claude Code. Setup is the 
 
 1. **Install the plugins you need** with the commands in [Install](#-install).
 2. **Start a fresh Claude session or reload plugins**, then run `/foundry:setup`, `/oss:setup`, `/develop:setup`, and `/research:setup` for every installed plugin that ships rules.
+3. **Check Colab readiness** with `/colab-session:setup` if Colab Session is installed.
 
 What setup writes:
 
 - `/oss:setup`, `/develop:setup`, and `/research:setup` deliver only that plugin's namespaced quality-gates rule.
 - `/foundry:setup` also backs up and merges its documented statusLine, permissions.allow, permissions.deny, enabledPlugins, and project-pinned advisorModel values into ~/.claude/settings.json, links TEAM_PROTOCOL.md, and purges orphaned Foundry cache versions.
+- `/colab-session:setup` can add `Bash(colab-session:*)` to `~/.claude/settings.json` with approval.
 - Rules share the flat ~/.claude/rules/ namespace, so setup prefixes source names (foundry-\*.md, oss-quality-gates.md, develop-quality-gates.md, research-quality-gates.md).
 - Setup replaces an existing destination only when ownership is provable; conflicts are reported and can be explicitly approved.
 - Agents, skills, hooks, and plugin CLAUDE.md content are exposed by Claude Code's plugin loader rather than copied into ~/.claude/skills/ or ~/.claude/agents/.
@@ -139,7 +145,7 @@ OSS, Develop, and Research follow the same plugin-loader pattern and link only t
 
 ## 📦 Plugin Architecture
 
-The six Claude plugins are peers with closed, documented responsibilities:
+The seven Claude plugins are peers with closed, documented responsibilities:
 
 | Plugin          | Owns                                                                                                                                                                                     | Optional relationship                                                                                                              |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -148,6 +154,7 @@ The six Claude plugins are peers with closed, documented responsibilities:
 | Develop         | 7 validate-first Python workflow skills; one quality-gates rule; 3 active hook handlers plus a shared helper                                                                             | Can use Foundry agents, Codemap-py structural context, and bridge_CC-Codex                                                         |
 | Research        | 10 experiment and evidence skills; 2 agents; one quality-gates rule; 3 active hook handlers plus a shared helper                                                                         | Requires explicit compute, Colab, Docker, bridge_CC-Codex, and Kaggle prerequisites for those paths; Foundry is required by Kaggle |
 | Codemap-py      | 6 shared Claude/Codex structural skills; 6 registered Python hooks plus one helper                                                                                                       | Supplies static structure to Foundry, OSS, Develop, Research, and Codex Rig; it does not prove runtime behavior                    |
+| Colab Session   | 2 shared Claude/Codex skills and 2 Claude hook modules                                                                                                                                   | Research can route GPU and TPU work through it when installed                                                                      |
 | bridge_CC-Codex | 7 Claude-side bridge skills for implement, advice, review, setup, and detached-job lifecycle; no hooks or loaded rules                                                                   | Calls Codex directly with explicit model, effort, budget, compact-envelope, and recursion contracts                                |
 
 Install independently. Foundry is a quality upgrade, not a prerequisite for the other plugins unless a specific skill says so. No plugin silently installs credentials, enables network access, publishes releases, or mutates remote GitHub state.
@@ -171,7 +178,7 @@ Start a fresh session or run `/reload-plugins`, then run `/bridge:setup`. Foundr
 
 | Integration                      | Requirement                                                                                             |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `/research:run --colab`          | The colab-mcp runtime tool and a connected runtime                                                      |
+| `/research:run --colab`          | The colab-session plugin, `uv` and a one-time Colab sign-in; each upload and spend needs your approval  |
 | `/research:run --compute=docker` | A reachable Docker daemon                                                                               |
 | `/research:kaggle`               | The authenticated Kaggle CLI and the Foundry plugin's foundry:sw-engineer; stops when either is missing |
 | Develop structural context       | Codemap-py (optional)                                                                                   |
@@ -256,6 +263,13 @@ Research keeps plans, evidence, and state reviewable; it cannot guarantee a metr
 | `/codemap-py:debrief-coding` | Report coding-session telemetry without running integration, indexing, or queries.                                   |
 
 Codemap is static AST evidence, not runtime proof. Dynamic dispatch, callbacks, string imports, inheritance, generated code, external consumers, and test outcomes still require source inspection or execution. [The Codemap-py README](../plugins/codemap-py/README.md) documents query grammar, index freshness, platform behavior, and safe fallbacks.
+
+### Colab Session
+
+| Skill                  | What it does                                                                                    |
+| ---------------------- | ----------------------------------------------------------------------------------------------- |
+| `/colab-session:setup` | Checks local readiness, guides Google sign-in, and offers a permission rule for the helper.     |
+| `/colab-session:run`   | Runs approved GPU or TPU work on Google Colab, downloads results, and verifies runtime release. |
 
 ### bridge_CC-Codex: bounded cross-host work
 
@@ -422,6 +436,8 @@ Skill-specific report-header gates (AskUserQuestion and Stop events):
 | [`record-exhausted.py`](../plugins/codemap-py/hooks/record-exhausted.py)         | Records exhausted query results                 |
 | [`seed-session.py`](../plugins/codemap-py/hooks/seed-session.py)                 | Seeds session state                             |
 
+**Colab Session** ships [`colab-announce.js`](../plugins/colab-session/hooks/colab-announce.js) for agent handoffs and [`colab-orphans.js`](../plugins/colab-session/hooks/colab-orphans.js) for warnings about assigned runtimes at session end.
+
 The plugin READMEs document event bindings, sentinels, timeouts, logs, and recovery steps.
 
 ### How rules are auto-loaded
@@ -478,10 +494,10 @@ The develop skills end with the quality stack: linting-expert, then qa-specialis
 
 # flags (run/sweep)
 /research:run "reduce training time by 20%" --team   # parallel exploration across axes
-/research:run "improve validation accuracy" --colab  # GPU workloads via Colab MCP (opt-in)
+/research:run "improve validation accuracy" --colab  # GPU or TPU workloads via the colab-session plugin (opt-in)
 ```
 
-> **Colab MCP is opt-in.** `.mcp.json` defines the server but does not start it. To enable: add `"colab-mcp"` to `enabledMcpjsonServers` in `.claude/settings.local.json`, then restart Claude Code.
+> **Colab is opt-in.** Install the [`colab-session`](../plugins/colab-session/README.md) plugin, which drives the pinned [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli); no MCP server is involved. Bare `--colab` requests a `T4`; a `colab-run` question must be answered `Approve` before anything is uploaded or billed.
 
 **`/oss:review` — Parallel PR review; `/develop:review` — local file/diff review**
 
@@ -612,14 +628,15 @@ Native research harness for questions needing real sourcing rather than a single
 <details>
 <summary><strong>Install and capability matrix</strong></summary>
 
-| Consumer   | Standalone install | Setup projection | Optional companion                                                         | Hard prerequisite called out by source                                                  |
-| ---------- | ------------------ | ---------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| foundry    | Yes                | /foundry:setup   | bridge_CC-Codex for selected audits/calibration; Node.js, Python, jq       | Claude Code plugin support; project repository for setup                                |
-| oss        | Yes                | /oss:setup       | Foundry agents, bridge_CC-Codex, Codemap-py, authenticated gh              | gh only for GitHub-backed modes                                                         |
-| develop    | Yes                | /develop:setup   | Foundry agents, Codemap-py, bridge_CC-Codex                                | Python project and executable verification for code workflows                           |
-| research   | Yes                | /research:setup  | Foundry agents, bridge_CC-Codex, Colab MCP, Docker, Kaggle CLI, Codemap-py | Clean Git worktree for /research:run; explicit runtime/credential requirements per flag |
-| codemap-py | Yes                | None             | Claude or Codex host                                                       | CPython >=3.11,\<3.15 for its dispatcher; optional coverage>=7.4 for coverage indexing  |
-| bridge     | Yes                | /bridge:setup    | Installed Codex and Claude Code CLIs                                       | Provider authentication, permission, budget, and workspace authority remain user-owned  |
+| Consumer      | Standalone install | Setup projection     | Optional companion                                                             | Hard prerequisite called out by source                                                  |
+| ------------- | ------------------ | -------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| foundry       | Yes                | /foundry:setup       | bridge_CC-Codex for selected audits/calibration; Node.js, Python, jq           | Claude Code plugin support; project repository for setup                                |
+| oss           | Yes                | /oss:setup           | Foundry agents, bridge_CC-Codex, Codemap-py, authenticated gh                  | gh only for GitHub-backed modes                                                         |
+| develop       | Yes                | /develop:setup       | Foundry agents, Codemap-py, bridge_CC-Codex                                    | Python project and executable verification for code workflows                           |
+| research      | Yes                | /research:setup      | Foundry agents, bridge_CC-Codex, colab-session, Docker, Kaggle CLI, Codemap-py | Clean Git worktree for /research:run; explicit runtime/credential requirements per flag |
+| codemap-py    | Yes                | None                 | Claude or Codex host                                                           | CPython >=3.11,\<3.15 for its dispatcher; optional coverage>=7.4 for coverage indexing  |
+| bridge        | Yes                | /bridge:setup        | Installed Codex and Claude Code CLIs                                           | Provider authentication, permission, budget, and workspace authority remain user-owned  |
+| colab-session | Yes                | /colab-session:setup | Research uses it when installed                                                | `uv`, a one-time Colab sign-in, Linux or macOS, your approval per upload and spend      |
 
 </details>
 
@@ -819,6 +836,7 @@ claude plugin update oss@borda-ai-rig
 claude plugin update develop@borda-ai-rig
 claude plugin update research@borda-ai-rig
 claude plugin update codemap-py@borda-ai-rig
+claude plugin update colab-session@borda-ai-rig
 ```
 
 Run `/foundry:setup`, `/oss:setup`, `/develop:setup`, or `/research:setup` again after updating the corresponding plugin. Remove a plugin with `claude plugin uninstall <plugin>` (for example, `claude plugin uninstall foundry`), then follow its README if you also want to remove setup-created links or settings.
@@ -832,6 +850,7 @@ Marketplace installation is the public path. A repository checkout also provides
 - [Develop workflow gates, flags, artifacts, and recovery](../plugins/cc_develop/README.md)
 - [Research experiment lifecycle, integrations, and limitations](../plugins/cc_research/README.md)
 - [Codemap-py query, indexing, runtime, and packaging reference](../plugins/codemap-py/README.md)
+- [Colab Session setup, approval, runtime, and release reference](../plugins/colab-session/README.md)
 - [Anthropic's plugin marketplace documentation](https://code.claude.com/docs/en/discover-plugins)
 
 License: [Apache-2.0](../LICENSE).

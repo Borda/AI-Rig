@@ -1,0 +1,393 @@
+"""Pinned values and limits every other module reads."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from enum import Enum, IntEnum
+from pathlib import Path, PurePosixPath
+
+#: Shipped file holding the CLI pin and the endpoint pattern. The ``SessionEnd`` hook (``hooks/colab-orphans.js``)
+#: reads the same file, so the helper and the hook can never print different commands.
+CLI_PIN_FILE = Path(__file__).resolve().with_name("cli-pin.json")
+
+
+def _load_cli_pin(path: Path) -> tuple[tuple[str, ...], str]:
+    """Read the CLI argv and the endpoint pattern from the shipped pin file.
+
+    Args:
+        path: The pin file, a JSON object with ``cli`` (list of non-empty strings) and ``endpoint`` (a regex).
+
+    Returns:
+        The argv prefix and the unanchored endpoint pattern.
+
+    Raises:
+        RuntimeError: When the file is missing or malformed; the plugin install is broken and nothing may run.
+
+    Examples:
+        >>> _load_cli_pin(CLI_PIN_FILE)[0][-1]
+        'colab'
+    """
+    try:
+        pin = json.loads(path.read_text(encoding="utf-8"))
+        cli, endpoint = pin["cli"], pin["endpoint"]
+        if not (isinstance(cli, list) and cli and all(isinstance(part, str) and part for part in cli)):
+            raise ValueError("cli must be a non-empty list of non-empty strings")
+        if not isinstance(endpoint, str):
+            raise ValueError("endpoint must be a string")
+        re.compile(endpoint)
+    except (OSError, ValueError, KeyError, TypeError, re.error) as error:
+        raise RuntimeError(f"colab-session install is broken: unreadable CLI pin {path}: {error}; reinstall") from error
+    return tuple(cli), endpoint
+
+
+#: Fixed invocation of the Colab CLI; the date and version pins keep every machine on the same build.
+CLI_PREFIX, ENDPOINT_PATTERN = _load_cli_pin(CLI_PIN_FILE)
+
+
+#: The same invocation as one shell command, printed in guidance and stop commands.
+CLI_COMMAND = " ".join(CLI_PREFIX)
+
+
+#: An endpoint as the CLI lists it; only text matching it in full (``fullmatch``) may enter a printed command.
+ENDPOINT = re.compile(ENDPOINT_PATTERN)
+
+
+#: Version of every record this helper writes or reads.
+SCHEMA = 1
+
+
+#: Accelerators the CLI accepts with ``--gpu``; policy-sibling copies live in the skills that name hardware and in
+#: the research plugin's ``bin/colab_call.py`` (``_HARDWARE``), whose test compares it with these two lists.
+GPU_TYPES = ("T4", "L4", "G4", "H100", "A100")
+
+
+#: Accelerators the CLI accepts with ``--tpu``.
+TPU_TYPES = ("v5e1", "v6e1")
+
+
+#: Hardware used when a need names no type.
+DEFAULT_HW = {"gpu": "T4", "tpu": "v5e1"}
+
+
+#: Every compute route a flag or a program's ``compute`` key may name.
+COMPUTE_ROUTES = ("local", "docker", "colab")
+
+
+#: Header and options of the approval question; the lead asks exactly these.
+QUESTION_HEADER = "colab-run"
+
+
+QUESTION_OPTIONS = ("Approve", "Decline")
+
+
+QUESTION_CAP = 1500
+
+
+LIST_SHOWN = 5
+
+
+NAME_SHOWN = 40
+
+
+#: Largest archive proven to upload through the CLI (bytes); 100 MB failed with HTTP 500.
+SIZE_CAP = 20 * 1024 * 1024
+
+
+#: Raw bytes one pack may read in total (commit, working tree, includes and env file together) before the archive is
+#: built; protects memory on very large or highly compressible inputs.
+RAW_GUARD = 8 * SIZE_CAP
+
+
+#: Mode the deploy cell gives the env file on the VM, whatever its local mode; part of the snapshot id as such.
+ENV_MODE = 0o600
+
+
+#: Exit status of the deploy cell when the uploaded VM runner does not match the helper's copy.
+RUNNER_MISMATCH_EXIT = 13
+
+
+#: Longest single remote step and longest block of repeated metric runs (seconds).
+STEP_CAP_S = 480
+
+
+#: Largest downloaded output file kept whole (bytes); larger keeps head and tail.
+LOG_CAP = 10 * 1024 * 1024
+
+
+SHORT_TIMEOUT_S = 60
+
+
+TRANSFER_TIMEOUT_S = 300
+
+
+EXEC_MARGIN_S = 60
+
+
+CELL_LIMIT_S = 120
+
+
+LOCAL_PROBE_TIMEOUT_S = 30
+
+
+GIT_TIMEOUT_S = 120
+
+
+#: Environment for ``new``: no CLI-side retry, and a request timeout below the 300 s local limit.
+NEW_ENV = {"COLAB_CLI_ASSIGN_RETRIES": "0", "COLAB_CLI_REQUEST_TIMEOUT": "240"}
+
+
+RETRY_DELAYS_S = (5, 10, 20)
+
+
+WAIT_STEPS_S = (30, 60, 120)
+
+
+#: Seconds one helper call may run (the Bash call hosting it is killed at 600 s): an ``up`` wait ends with exit 3 and
+#: saved state around this point, and every Colab CLI call has a local time limit within it.
+CALL_BUDGET_S = 540
+
+
+#: Time a call must still have when ``new`` starts: ``new``'s own limit plus the listing that has to follow it.
+NEW_RESERVE_S = TRANSFER_TIMEOUT_S + SHORT_TIMEOUT_S
+
+
+#: Shortest time limit a bounded CLI call is started with; with less time left in the call it is not started at all.
+CALL_FLOOR_S = 5
+
+
+#: A counting listing needs usage, sessions and usage. Keep room for it after a stop attempt.
+LISTING_FLOOR_S = 3 * CALL_FLOOR_S
+
+
+#: An unresolved allocation intent closes only after a counting listing this long after it shows nothing.
+INTENT_SETTLE_S = 600
+
+
+#: Deadline of a deploy cell's lease (seconds from its start): past it, with no barrier cell settling it, the hung rule.
+SYNC_BUDGET_S = 600
+
+
+#: Pause between two tries to save a finished job's result whose logs are not all there yet, before an owed stop.
+SAVE_POLL_S = 15
+
+
+REDACT_MIN_LEN = 8
+
+
+HEARTBEAT_S = 30
+
+
+CONSUMED_KEPT = 200
+
+
+VM_ROOT = PurePosixPath("/content/airig")
+
+
+VM_RUNNER = VM_ROOT / "colab_vm_runner.py"
+
+
+VM_SECRETS = VM_ROOT / "secrets"
+
+
+GRANTED_SCOPES = "cloud-platform and drive.file"
+
+
+HISTORY_DIR = "~/.config/colab-cli/history/"
+
+
+_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}")
+
+#: Folder names under ``.temp/colab/`` the helper keeps for itself (case-folded): a run directory of that name would put
+#: the run's files among the allocation records, where every file reads as an unreleased allocation.
+RESERVED_RUN_IDS = frozenset({"registry"})
+
+
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+_ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+_SECRET_NAMES = (".env*", "*.pem", "*credential*", "*secret*")
+
+
+_LFS_POINTER = b"version https://git-lfs.github.com/spec/v1"
+
+
+_GIT_STEER = frozenset(
+    {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_NAMESPACE"}
+)
+
+
+#: Bidirectional marks, embeddings, overrides and isolates (named by code point so the source holds none).
+_BIDI = frozenset(
+    chr(code)
+    for code in (0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069)
+)
+
+
+_HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Co", "Cs", "Zl", "Zp"})
+
+
+_SESSION_LINE = re.compile(
+    rf"^\[(?P<name>[^\r\n]*?)\] (?P<endpoint>{ENDPOINT_PATTERN}) \| Hardware: (?P<hw>[A-Za-z0-9]+)"
+    r"(?: \|.*)?$"
+)
+
+
+#: What ``sessions`` prints when the server lists no assignment.
+_NO_SESSIONS = "[colab] No active sessions found on server."
+
+
+_BALANCE = re.compile(r"^Current balance: (-?\d+(?:\.\d+)?) compute units\s*$", re.MULTILINE)
+
+
+_RATE = re.compile(r"^Usage rate: (-?\d+(?:\.\d+)?)/hr\s*$", re.MULTILINE)
+
+
+_AUTH_SIGNAL = re.compile(
+    r"^(?:To authorize colab-cli, visit this URL|No valid default credentials found)"
+    r"|\bResponse: (?:401|403)\b"
+    r"|Failed to issue request \S+ \S+: (?:Unauthorized|Forbidden)\b",
+    re.MULTILINE,
+)
+
+
+_REFRESH_TRANSPORT = re.compile(
+    r"Failed to refresh token: .*(?:Connection|Max retries exceeded|timed out|Temporary failure|"
+    r"Name or service not known|NameResolution|RemoteDisconnected|SSLError|TransportError|Network is unreachable)",
+    re.MULTILINE,
+)
+
+
+_LOG_LINE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+ - \S+ - (?:DEBUG|INFO) - ")
+
+
+_SECRET_PATTERNS = (
+    (re.compile(r"(colab-runtime-proxy-token['\"]?\s*[=:]\s*['\"]?)[^&\s'\",}]+"), r"\1<redacted>"),
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]+"), r"\1<redacted>"),
+    (re.compile(r"((?:access|refresh|id)_token['\"]?\s*[=:]\s*['\"]?)[^&\s'\",}]+"), r"\1<redacted>"),
+    (re.compile(r"ya29\.[A-Za-z0-9._-]+"), "<redacted>"),
+)
+
+
+_REQUEST_FILE = re.compile(r"request-(\d+)\.json")
+
+
+_ABSENT = "Download failed: File or directory not found"
+
+
+#: Files this helper and its ``SessionEnd`` orphan hook write under ``.temp/colab/`` (records, their atomic-write
+#: temporaries, the runtime leases, the run lock and its holder name, the logs, fetch, cells and staging trees of a run,
+#: and the hook's session-end and Codex turn-end warning markers). These are local-only and exempt from the
+#: untracked-file refusal.
+_HELPER_ARTIFACT = re.compile(
+    r"\.temp/colab/(?:registry(?:/.*)?|orphans-warned-[^/]+"
+    rf"|{_RUN_ID.pattern}/(?:(?:logs|fetch|cells|staging)(?:/.*)?"
+    r"|env-key|\.?(?:owner\.json|request-\d+(?:-lists)?\.json|question-\d+\.txt"
+    r"|runtime\.lock|call\.(?:lock|holder))"
+    r"(?:\.[0-9a-f]{32}\.tmp)?))",
+    re.IGNORECASE | re.ASCII | re.DOTALL,
+)
+
+
+#: Whether ``os.open`` takes ``dir_fd`` here (POSIX), so each path component is opened relative to its parent.
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+
+
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+_O_BINARY = getattr(os, "O_BINARY", 0)
+
+
+_OPEN_BENEATH = (
+    bool(_O_DIRECTORY and _O_NOFOLLOW) and {os.open, os.mkdir, os.rename, os.stat, os.unlink} <= os.supports_dir_fd
+)
+
+
+#: Flags of an intermediate directory and of the final file in a component-by-component open; ``O_NONBLOCK`` keeps a
+#: FIFO planted at a packed path from blocking the open (it is then refused as not a regular file).
+_DIR_FLAGS = os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW
+
+
+_FILE_FLAGS = os.O_RDONLY | _O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | _O_BINARY
+
+
+class Exit(IntEnum):
+    """Process exit codes every caller branches on."""
+
+    OK = 0
+    ERROR = 1
+    RUNNING = 3
+    INFRA = 4
+    REFUSED = 5
+
+
+class Fail(str, Enum):
+    """Infrastructure failure classes, printed as ``COLAB_FAIL=<value>``."""
+
+    AUTH = "auth"
+    QUOTA = "quota"
+    CAPACITY = "capacity"
+    TRANSPORT = "transport"
+    RUNTIME_LOST = "runtime-lost"
+    HUNG = "hung"
+    SETUP = "setup"
+    LIMIT = "limit"
+
+
+class Reason(str, Enum):
+    """Why Colab is not usable; each reason has one guidance text."""
+
+    NO_UVX = "no-uvx"
+    NOT_SIGNED_IN = "not-signed-in"
+    AUTH = "auth"
+    TRANSPORT = "transport"
+    WINDOWS = "windows"
+    OFF = "off"
+    QUOTA = "quota"
+    CAPACITY = "capacity"
+
+
+class Kind(str, Enum):
+    """Kinds of remote job the VM runner executes."""
+
+    METRIC = "metric"
+    GUARD = "guard"
+    SETUP = "setup"
+    PROFILE = "profile"
+
+
+class EntryState(str, Enum):
+    """Life of one registry entry, as the orphan hook reads it."""
+
+    OPEN = "open"
+    ACTIVE = "active"
+    CANDIDATES = "candidates"
+    CLOSED = "closed"
+
+
+class NewForm(Enum):
+    """How one ``new`` call ended, read from its anchored output."""
+
+    OK = "ok"
+    ENTITLEMENT = "entitlement"
+    TOO_MANY = "too-many"
+    CAPACITY = "capacity"
+    LOST = "lost"
+    AUTH = "auth"
+    OTHER = "other"
+
+
+#: Holder of the fence a runtime gets when its release could not be verified.
+UNRELEASED = "unreleased"
+
+
+FINGERPRINT_FIELDS = ("compute", "accelerator", "GPU", "driver", "CUDA", "Python", "framework")
+
+
+#: Longest fingerprint or remote marker value printed, in characters.
+FIELD_SHOWN = 120

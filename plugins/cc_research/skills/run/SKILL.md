@@ -1,7 +1,7 @@
 ---
 name: run
 description: Sustained metric-improvement loop with atomic commits, auto-rollback, and experiment logging. Iterates with specialist agents, commits atomically, auto-rolls back on regression. Accepts a program.md file path. Supports --resume, --team, --colab, --codex, --researcher, --architect, --journal, --hypothesis.
-argument-hint: <program.md> [clarification] [--resume <program.md>] [--team] [--compute=local|colab|docker] [--colab[=H100|L4|T4|A100]] [--codex] [--researcher] [--architect] [--journal] [--hypothesis <path>] [--scientist] [--codemap] [--no-codemap] [--keep "<items>"]
+argument-hint: <program.md> [clarification] [--resume <program.md>] [--team] [--compute=local|colab|docker] [--colab[=<hardware>]] [--codex] [--researcher] [--architect] [--journal] [--hypothesis <path>] [--scientist] [--codemap] [--no-codemap] [--keep "<items>"]
 effort: xhigh
 allowed-tools: Read, Write, Edit, Bash, Grep, Glob, Agent, TaskCreate, TaskUpdate, AskUserQuestion, Skill
 disable-model-invocation: true
@@ -26,8 +26,8 @@ MAX_ITERATIONS:             50 (hard cap); DEFAULT 20 when max_iterations unset 
 MAX_CODEX_RUNS:             10 (cost ceiling for --codex Phase 2c — disable Codex once exceeded)
 STUCK_THRESHOLD:            5 consecutive discards → escalation
 GUARD_REWORK_MAX:           2 attempts before revert
-VERIFY_TIMEOUT_SEC:         120 (local), 300 (--colab)
-COLAB_KNOWN_HW:             H100, L4, T4, A100
+VERIFY_TIMEOUT_SEC:         120 (local), 300 (Colab: remote limit per metric run; metric_repeats × it ≤ 480)
+COLAB_TIMEOUT_MS:           600000 (Bash timeout of every colab_call.py call but state bookkeeping)
 SUMMARY_INTERVAL:           10 iterations
 DIMINISHING_RETURNS_WINDOW: 5 iterations < 0.5% each → warn user and suggest stopping
 STATE_DIR:                  .experiments/state/<run-id>/  (timestamped dir per run — foundry artifact-lifecycle rule, requires foundry plugin)
@@ -35,13 +35,11 @@ METRIC_REPEATS_DEFAULT:     1 (metric runs per measurement; ## Config metric_rep
 MIN_DELTA_PCT:              0.1 (% of |best_metric|; ## Config min_delta_pct overrides — smallest gain kept when metric_repeats > 1, and the tiny-gain-on-large-change discard threshold)
 ```
 
-**Repeated measurement** (`metric_repeats` > 1 — opt-in, each iteration's metric cost × `metric_repeats`): R4 and Phase 5 run `metric_cmd` that many times, each run its own Bash/MCP call under its own `VERIFY_TIMEOUT_MS`, each staged as one line of `STATE_DIR/metric-runs.jsonl`; `bin/run_metric_stats.py status` is the cursor and `decide` is Phase 7's verdict — keep only a gain beyond `max(min_delta_pct, 2σΔ)`, the noise model `/research:fortify` ranks ablations with. Recorded metric = mean of the runs; scalar `metric` fields keep their meaning for every reader.
+**Repeated measurement** (`metric_repeats` > 1 — opt-in, each iteration's metric cost × `metric_repeats`): R4 and Phase 5 run `metric_cmd` that many times into `STATE_DIR/metric-runs.jsonl` rows `{iteration, metric, exit}` — local/Docker: each run its own Bash call under its own `VERIFY_TIMEOUT_MS`, staged one row at a time; Colab: one job runs them all, its rows staged in run order in one `.rec` and appended once. A restart marker `{"iteration": N, "restart": true}` (resume re-measure) starts N's blocks over. `bin/run_metric_stats.py status` is the cursor and `decide` is Phase 7's verdict — keep only a gain beyond `max(min_delta_pct, 2σΔ)`, the noise model `/research:fortify` ranks ablations with. Recorded metric = mean of the runs; scalar `metric` fields keep their meaning for every reader.
 
 <!-- Note: STATE_DIR (.experiments/state/) holds per-iteration artifacts (diary, experiments.jsonl).
      Hypothesis pipeline outputs (hypotheses.jsonl, checkpoint.jsonl, journal.md) go to .experiments/<run-id>/ (RUN_DIR).
      These are two separate directories by design — see protocol.md for layout. -->
-
-<!-- policy-sibling: plugins/cc_research/skills/run/modes/colab-setup.md, plugins/cc_research/skills/plan/SKILL.md, plugins/cc_research/skills/sweep/SKILL.md, plugins/cc_research/skills/judge/SKILL.md — COLAB_KNOWN_HW set restated in each; keep in sync (plugins/CLAUDE.md §Policy Duplication Marker). -->
 
 **Agent strategy mapping** (`agent_strategy` in config → ideation agent to spawn):
 
@@ -76,7 +74,7 @@ Bare tokens `eval`, `train`, `val` (without compound suffix) do NOT trigger `ml`
    | `arch` | `code` | `foundry:sw-engineer` (fallback `general-purpose` if sw-engineer unavailable) |
    | `auto` | infer from resolved strategy | follow rotation row for whichever concrete strategy `auto` heuristics resolved to at Step R3 (e.g. `auto` → resolved `ml` → next `perf` → `foundry:perf-optimizer`) |
 
-2. Spawn 2 agents parallel, competing strategies, **propose only** — both share one working tree, so neither edits project files. Each writes full analysis + one proposed change to `.experiments/state/<run-id>/stuck-escalation-<i>-<strategy>.md`, returns ONLY compact JSON envelope. Use this spawn prompt verbatim (substitute `<run-id>`, `<i>`, and strategy):
+2. Spawn 2 agents parallel, competing strategies, **propose only** — both share one working tree, so neither edits project files. Each writes full analysis + one proposed change to `.experiments/state/<run-id>/stuck-escalation-<i>-<strategy>.md`, returns ONLY compact JSON envelope. Use this spawn prompt verbatim (substitute `<run-id>`, `<i>`, and strategy; drop the Colab compute line off Colab):
 
    ```text
    <your-strategy> stuck-escalation proposal — iteration <i> after STUCK_THRESHOLD consecutive discards.
@@ -86,6 +84,7 @@ Bare tokens `eval`, `train`, `val` (without compound suffix) do NOT trigger `ml`
    Read `.experiments/state/<run-id>/context-<i>.md` for current iteration's context block.
    Continue from the last completed iteration (do NOT restart from iteration 0).
    Propose only: do NOT edit, create, or delete project files and do NOT run git — the lead applies and measures each proposal.
+   Colab compute: the lead measures every change on Colab — never call colab_call.py, never request Colab, never return needs_colab_approval.
    Write your full analysis and ONE proposed atomic change (files, exact edits) to `.experiments/state/<run-id>/stuck-escalation-<i>-<your-strategy>.md`.
    Return ONLY: {"strategy":"<your-strategy>","description":"...","files_modified":[],"proposed_changes":"<one-line description>","confidence":0.N,"file":".experiments/state/<run-id>/stuck-escalation-<i>-<your-strategy>.md"}
    ```
@@ -101,7 +100,8 @@ Bare tokens `eval`, `train`, `val` (without compound suffix) do NOT trigger `ml`
 - Key boundary: end of each Phase 8 in R5 iteration loop — staged records appended by the flush block and `state.json` updated. Overwrite each iteration; contract always reflects latest in-progress state. Long metric-improvement loops are the primary auto-compact risk.
 - Preserve at each boundary: RUN_ID (TMPDIR key), STATE_DIR path, program.md path, current iteration#, best metric, best-commit SHA, experiments.jsonl path.
 - Clear at R1 start (stale prior run) and at R6 wrap-up, before optional R7.
-- Repeated measurement (`metric_repeats` > 1) is resume-safe between runs: `metric-runs.jsonl` is the cursor, so `run_metric_stats.py status` names the next run after a compaction.
+- Repeated measurement (`metric_repeats` > 1) is resume-safe between runs: `metric-runs.jsonl` is the cursor, so `run_metric_stats.py status` names the next run after a compaction. A Colab block is appended whole, so it is never partial.
+- Colab in flight: `modes/colab-setup.md` §Approval writes a contract before each approval question, Phase 8 one after each iteration; both `next` fields check `state pending get` first, so a pending iteration is finished, and its runtime released, before new ideation.
 
 </compaction>
 
@@ -245,13 +245,13 @@ Follow Gate A and Gate B.
 4. Missing required fields (`command` under `## Metric`/`## Guard`) → stop with error.
 5. `agent_strategy: auto` (or omitted) → apply keyword heuristics from `<constants>` to `## Goal` text and metric command.
 6. `target` under `## Metric`: `direction: higher` → stop when kept `best_metric` ≥ target; `direction: lower` → stop when kept `best_metric` ≤ target. If `target` omitted, run until `max_iterations`. `direction` omitted → `higher`, print `⚠ ## Metric has no direction — assuming higher`. Any value other than exact `higher` or `lower` → warn once and default to `higher` before serializing configuration.
-7. Recognized keys: `## Metric` `command`, `direction`, `target`; `## Guard` `command`; `## Config` `max_iterations`, `agent_strategy`, `scope_files`, `compute`, `colab_hw`, `sandbox_network`, `metric_repeats`, `min_delta_pct`, `metric_timeout_sec`. Unrecognized keys/headings → warn once, ignore. `metric_timeout_sec` must be a positive integer; absent → 120 local/Docker or 300 Colab. Apply `VERIFY_TIMEOUT_SEC` when set and persist the effective limit in `config.metric_timeout_sec`.
+7. Recognized keys: `## Metric` `command`, `direction`, `target`; `## Guard` `command`; `## Config` `max_iterations`, `agent_strategy`, `scope_files`, `compute`, `colab_hw`, `sandbox_network`, `metric_repeats`, `min_delta_pct`, `metric_timeout_sec`, and the Colab keys `accelerator`, `colab_auto`, `colab_wait_minutes`, `colab_setup`, `colab_setup_timeout_sec`, `colab_env_file`, `colab_keep_runtime`, `colab_max_units`, `colab_max_runtime_minutes` — persisted in `config` (template defaults). Preserve supplied values as JSON data, including unrecognized values of recognized keys, for the R2 Config check, except `metric_repeats` as specified in step 9. If the program sets `colab_setup_mode`, ignore it and print once: `⚠ colab_setup_mode is retired — setup runs after every sync`. Other unrecognized keys/headings → warn once, ignore. `metric_timeout_sec` absent → `null`, and R2's init block applies 120 local/Docker or 300 Colab by the resolved route. Apply `VERIFY_TIMEOUT_SEC` when set and persist the effective limit in `config.metric_timeout_sec`.
 8. `## Notes` and `# Program:` title never parsed — human-only. (`# Campaign:` accepted as alias.)
-9. `metric_repeats` (integer 1–10, default `METRIC_REPEATS_DEFAULT`) and `min_delta_pct` (number ≥ 0, default `MIN_DELTA_PCT`): invalid value → print `⚠ metric_repeats '<value>' invalid (1–10) — using 1` / `⚠ min_delta_pct '<value>' invalid (≥ 0) — using 0.1` and use the default. `metric_repeats` > 1 turns on repeated measurement (R4, Phase 5, Phase 7 — see `<constants>`).
+9. `metric_repeats` (integer 1–10, default `METRIC_REPEATS_DEFAULT`) and `min_delta_pct` (number ≥ 0, default `MIN_DELTA_PCT`): invalid value → print `⚠ metric_repeats '<value>' invalid (1–10) — using 1` / `⚠ min_delta_pct '<value>' invalid (≥ 0) — using 0.1` and use the default. For `metric_repeats`, write the effective integer to `config.metric_repeats` before R2: a valid parsed integer from 1 to 10, or `METRIC_REPEATS_DEFAULT` when absent or invalid. Strings, booleans and floats are invalid. R2 admission, the Colab request and metric statistics all read this field. `metric_repeats` > 1 turns on repeated measurement (R4, Phase 5, Phase 7 — see `<constants>`).
 
-**`--colab[=HW]` parsing**: `--colab` (no `=`) → `compute = "colab"`, `colab_hw = null`. `--colab=<value>` → `compute = "colab"`, `colab_hw = <value>` (uppercased). Unknown `<value>` (not in `{H100, L4, T4, A100}`) → print `"⚠ Unknown Colab hardware '<value>' — proceeding with default GPU. Known: H100, L4, T4, A100"`, set `colab_hw = null`. `--compute=colab` (no HW) → `compute = "colab"`, `colab_hw = null`.
+**`--colab[=HW]` parsing** (typed inputs only; R2 check 5 resolves the route): `--colab`, `--colab=<value>` and `--compute=colab` set `flags.compute_requested = "colab"`. Set `flags.colab` to `""` for bare `--colab`, to the typed hardware value for `--colab=<value>`, or to `null` when no `--colab` was typed. `--compute=local|docker` sets `flags.compute_requested = <value>`. Print `! BLOCKED — --colab= requires a hardware name` and stop on an explicit empty `--colab=`. Bare `--colab` requests `T4`. Run `colab_call.py hardware` to list supported names. R2's helper resolves the spelling and refuses unknown hardware.
 
-`colab_hw` in `## Config` sets hardware preference (`H100`, `L4`, `T4`, `A100`); CLI `--colab=HW` overrides.
+`colab_hw` in `## Config` → `config.colab_hw`, a hardware preference for Colab runs; `--colab=HW` and an `accelerator` naming a type win over it.
 
 **`sandbox_network` persistence** — `## Config` `sandbox_network` (closed set `none` | `bridge`) is read by R2 and Phase 5 through a sentinel, since shell variables die between Bash calls. Run exactly one block matching the parsed value; key absent → `none`; any other value → print `⚠ sandbox_network '<value>' unknown — using none` and run the `none` block. The `SANDBOX_NETWORK` environment variable still overrides the sentinel.
 
@@ -304,12 +304,22 @@ Write initial `state.json` (`program_file` = absolute path to the existing `.md`
     "metric": {"direction": "higher", "target": null},
     "scope_files": [],
     "compute": "local",
-    "metric_timeout_sec": 120,
+    "metric_timeout_sec": null,
     "agent_strategy": "auto",
     "max_iterations": 20,
     "sandbox_network": "none",
     "metric_repeats": 1,
-    "min_delta_pct": 0.1
+    "min_delta_pct": 0.1,
+    "colab_hw": null,
+    "accelerator": "none",
+    "colab_auto": true,
+    "colab_wait_minutes": 10,
+    "colab_setup": null,
+    "colab_setup_timeout_sec": 480,
+    "colab_env_file": null,
+    "colab_keep_runtime": false,
+    "colab_max_units": null,
+    "colab_max_runtime_minutes": 120
   },
   "program_file": "<absolute path to program.md>",
   "program_sha256": "<SHA256 captured before initialization>",
@@ -326,33 +336,38 @@ Write initial `state.json` (`program_file` = absolute path to the existing `.md`
   "clarification_prompt": null,
   "colab_hw": null,
   "sandbox_mode": "local",
-  "flags": {"team": false, "compute": "local", "codex": false, "researcher": false, "architect": false, "journal": false, "hypothesis": null, "scientist": false}
+  "flags": {"team": false, "compute": null, "compute_requested": null, "colab": null, "colab_auto": false, "codex": false, "researcher": false, "architect": false, "journal": false, "hypothesis": null, "scientist": false}
 }
 ```
 
-`config` holds the parsed program — never written as `{}`. Its shape is fixed by its readers, so keep it exactly: `/research:fortify` reads flat `metric_cmd`, `guard_cmd` and `compute`; `/research:retro` reads `metric_cmd` and the nested `metric.direction`. Keys absent from the program take the defaults shown (`max_iterations` clamped to 50; `compute` = the resolved compute route). `best_metric_sigma` and `best_metric_runs` stay `null` unless `metric_repeats` > 1.
+`config` holds the parsed program — never written as `{}`. Its shape is fixed by its readers, so keep it exactly: `/research:fortify` reads flat `metric_cmd`, `guard_cmd` and `compute`; `/research:retro` reads `metric_cmd` and the nested `metric.direction`. Keys absent from the program take the defaults shown (`max_iterations` clamped to 50; `compute` = the program's value until R2 check 5 writes the resolved route). `best_metric_sigma` and `best_metric_runs` stay `null` unless `metric_repeats` > 1. `state.json.colab` (added later by `colab_call.py`) belongs to the helper: never write, edit or drop it — edit other keys in place (Edit tool or `jq`), never re-Write the whole file from memory.
 
-`flags` records the parsed CLI flags of this invocation (`compute` = resolved `local`|`colab`|`docker`; `hypothesis` = path or `null`); `--resume` restores them and flags passed with the resume override them. Re-write `flags` whenever R2 or R3 changes a value.
+`flags` records the parsed CLI flags of this invocation (`compute_requested` and `colab` = typed route inputs, see `--colab[=HW]` parsing; `compute` = the resolved `local`|`colab`|`docker` and `colab_auto` = route chosen automatically, both written by R2 check 5; `hypothesis` = path or `null`); `--resume` restores them and flags passed with the resume override them. Top-level `colab_hw` = the resolved Colab hardware (R2 check 5), `null` off Colab. Re-write `flags` whenever R2 or R3 changes a value.
 
 Note: status is `"initializing"` until all R2 precondition checks pass — resume treats `"initializing"` as failed-init, not active run. Update to `"running"` at end of R2 (after all checks pass).
 
 ### Step R2: Precondition checks
 
-Run all checks before touching code. Fail fast with clear message. First validate `program_file` from the active state: it must name an existing file, including on resume; otherwise print `! BLOCKED — an existing program file is required; use /research:sweep to build one` and stop. **Order**: checks 1–2 and 5–11, then the sandbox/timeout init and `sandbox_mode` blocks below, then checks 3–4 (they need the compute route), then R0 when active, then R3.
+Run all checks before touching code. Fail fast with clear message. After Colab allocation, every stop or user question follows `modes/colab-setup.md` Batch step 6, including a failed metric or guard during R2. First validate `program_file` from the active state: it must name an existing file, including on resume; otherwise print `! BLOCKED — an existing program file is required; use /research:sweep to build one` and stop. **Order**: checks 1–2, 8 and 11, then check 5's route block, then checks 6–7 and 9–10 (7 and 9 read the resolved route), then check 5's Colab approval, then the sandbox/timeout init and `sandbox_mode` blocks below, then checks 3–4 (they need the compute route), then R0 when active, then R3.
 
 01. **Clean git**: `git status --porcelain` → must be empty except run artifacts and the unchanged program input. If dirty: print dirty files and stop. Use `git status --porcelain -- . ':(exclude).experiments' ':(exclude).temp' ':(exclude).reports' ':(top,exclude,literal)<repo-relative program_file>'`, substituting the exact resolved program path. Before excluding the program, compare its current `find_judge_verdict.py --hash-program` result with `state.program_sha256`; mismatch → stop. Phase 3 applies the same snapshot exemption, so campaign inputs are never staged as experiment changes.
 02. **Not detached HEAD**: `git rev-parse --abbrev-ref HEAD` → must not be `HEAD`.
-03. **Metric command numeric**: run `metric_cmd` once through the Phase 5 compute route (`modes/phase5-metric.md`: docker sandbox, Colab MCP, or local) — same environment as iterations (with `--colab`, the Phase 5 code-identity check runs first). Docker image is `python:3.11-slim` without project deps (`modes/compute-docker.md`) — a metric needing them fails here, not at iteration 1. Handle the result in this order:
+03. **Metric command numeric**: run `metric_cmd` once through the Phase 5 compute route (`modes/phase5-metric.md`: docker sandbox, Colab helper, or local) — same environment as iterations. Colab: checks 3–4 are one batch (`modes/colab-setup.md` §Batch) whose metric job runs all `metric_repeats` runs, each needing exit 0 and a finite float; on a fresh run that batch is R4's baseline. Docker image is `python:3.11-slim` without project deps (`modes/compute-docker.md`) — a metric needing them fails here, not at iteration 1. Handle the result in this order:
     - Docker wrapper exit 2 accompanied by its own `docker_sandbox_run.py: verify-mode command ...` rejection diagnostic → print `! UNSUPPORTED — Docker verify rejected the command; use a script entry point for shell pipelines`, show wrapper output and stop before parsing.
     - Other wrapper preparation errors → show the diagnostic and stop as `! BLOCKED`.
     - A container command's own exit 2 is a failed metric, even with a usable float; exit code alone does not identify a wrapper rejection.
     - Require exit 0, then parse stdout for a finite float. If non-zero or no finite float: show output and stop.
 04. **Guard passes**: run `guard_cmd` once through the same route; for Docker, use the R2 guard block below. Must exit 0. If fails: show output and stop.
-05. **`--colab` check**: verify `mcp__colab-mcp__runtime_execute_code` available. If not, print setup instructions (see Colab MCP section) and stop. If `--colab=HW` (`colab_hw` non-null): print: `  Hardware requested: --colab=<colab_hw>. Ensure your Colab notebook running with <colab_hw> GPU.`
+05. **Compute route** (every run, after checks 1–2, 8 and 11; the Colab approval after checks 6–7 and 9–10): Compute resolves through `colab_call.py resolve-compute`: the CLI flag first, then the program `compute` other than the template default `local`, then the `accelerator` rule; `off`, declined and unavailable fall back to local with the one `WARNING=` line, and only an explicit flag or `compute: colab` makes Colab required. <!-- policy-sibling: plugins/cc_research/skills/plan/SKILL.md, plugins/cc_research/skills/sweep/SKILL.md, plugins/cc_research/skills/judge/SKILL.md — resolver rule sentence restated verbatim in each; keep in sync (plugins/CLAUDE.md §Policy Duplication Marker). --> The route block below applies it (accelerator rule: need declared, no local CUDA device, Colab installed and signed in → Colab with `AUTO=1`) and writes the route to `flags.compute`, `config.compute`, `flags.colab_auto` and `colab_hw`. With a baseline it also compares the known route with the baseline fingerprint. Then:
+    - Follow the final `NEXT=` per `modes/colab-setup.md`. Use one harvest retry for a Bash timeout kill with no output. For required Colab with `AVAILABLE=0`, print the guidance unchanged and stop. For `USAGE=error`, including unknown hardware, print the helper's message and stop.
+    - `COLAB_HW_IGNORED=<hw> accelerator=<family>` → show the ignored preference and use the resolved `HW=`.
+    - `FINGERPRINT=different` → the comparability stop (`modes/colab-setup.md`), with no measurement and no spend.
+    - `WARNING=` with `COMPUTE=local` (automatic route off or unavailable) → print the resolver warning once and continue R2 on the stored local route.
+    - `COMPUTE=colab` → load `## Mode: colab` and run its §Approval once checks 6–7 and 9–10 pass. Automatic failures use the local fallback block there.
 06. **`--codex` check**: distinguish the installed-and-enabled bridge target from absence. `claude` CLI not needed — run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/check_bridge.py" --status` (`timeout: 5000`; reads plugin registry + settings). `absent` → print `⚠ bridge@borda-ai-rig not installed. Install it from the Borda AI Rig marketplace.` and **stop**. `disabled` → print `⚠ bridge@borda-ai-rig is disabled. Enable it and reload plugins.` and **stop**. `available` → continue.
-07. **`compute: docker` check**: run `docker ps` via Bash (`timeout: 5000`). If non-zero: print `⚠ Docker daemon not running. Start Docker Desktop and retry.` and **stop**.
+07. **Docker check** (resolved route `docker`): run `docker ps` via Bash (`timeout: 5000`). If non-zero: print `⚠ Docker daemon not running. Start Docker Desktop and retry.` and **stop**.
 08. **Flag conflict**: if `--colab` and `--compute=docker` both active: print `⚠ --colab and --compute=docker are mutually exclusive. Use one or the other.` and **stop**.
-09. **`--colab` + `--codex` compatibility note** (non-blocking): if both flags active, print `ℹ --colab + --codex active: Codex Phase 2c will receive colab_hw context so generated code can target the right GPU (H100/T4 bf16 vs fp16). Phase 5 metric verification runs through Colab MCP as usual.` and continue. Pass `colab_hw` to Codex spawn prompt (Phase 2c — see `modes/codex-copilot.md`).
+09. **`--colab` + `--codex` compatibility note** (non-blocking): if the resolved route is `colab` and `--codex` is active, print `ℹ --colab + --codex active: Codex Phase 2c will receive colab_hw context so generated code can target the right GPU (H100/T4 bf16 vs fp16). Phase 5 metric verification runs through the Colab helper as usual.` and continue. Pass `colab_hw` to Codex spawn prompt (Phase 2c — see `modes/codex-copilot.md`).
 10. **`--journal` prerequisite**: verify `--researcher`/`--architect` also set. If neither: print `⚠ --journal requires --researcher or --architect — omit --journal or add a hypothesis pipeline flag.` and **stop**.
 11. **`jq` on PATH**: run `command -v jq` via Bash (`timeout: 5000`). Empty → print `! MISSING — jq not on PATH; run reads state.json with jq (Phase 0 iteration counter, Phase 8 contract). Install jq and retry.` and **stop** — without it Phase 0 misreports the missing tool as `state.json unreadable`.
 
@@ -366,7 +381,47 @@ IFS= read -r _RESEARCH_SHARED < "${TMPDIR:-/tmp}/research-shared-${CSID}" 2>/dev
 
 Set `CODEX_DELEGATION_AVAILABLE=true` if found, `false` otherwise. Continue regardless.
 
-**Initialize sandbox + timeout variables** (after checks 1–2 and 5–11, before checks 3–4 — constants YAML block not auto-exported to bash; assign explicitly with `${VAR:-default}` to honour environment overrides):
+**Route block** (check 5; Bash `timeout: 600000`) — run the same `colab_call.py check-config` admission check as judge before resolving compute. Print `CONFIG_ERROR=` lines and stop on exit 1. `CONFIG_WARNING=` lines explain which Colab settings need correction and disable automatic Colab. Pass the accelerator and preferred hardware separately. With a baseline, compare the route before allocating. <!-- policy-sibling: plugins/cc_research/skills/judge/SKILL.md — both pass the four program settings as data to the resolver; tests/skills/test_colab_compute_contract.py compares the arguments. -->
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
+[ -n "$RUN_ID" ] || { echo "! BLOCKED — R2 route: research run-id sentinel missing"; exit 1; }
+STATE=".experiments/state/$RUN_ID/state.json"
+CHECK=$(python -I "$PLUGIN_ROOT/bin/colab_call.py" check-config "$STATE"); CHECK_RC=$?  # timeout: 5000
+if [ "$CHECK" != 'CONFIG=ok' ]; then printf '%s\n' "$CHECK"; fi
+[ "$CHECK_RC" -eq 0 ] || exit "$CHECK_RC"
+REQUESTED=$(jq -b -r '.flags.compute_requested // empty' "$STATE") || { echo "! BLOCKED — R2 route: state.json unreadable"; exit 1; }
+COLAB_FLAG=$(jq -b -r 'if .flags.colab == "" then "--colab" elif .flags.colab then "--colab=" + .flags.colab else empty end' "$STATE") || exit 1
+PROGRAM_COMPUTE=$(jq -b -r '.config.compute // "local"' "$STATE")
+PREFERRED_HW=$(jq -b -r '.config.colab_hw // empty' "$STATE")
+ACCELERATOR=$(jq -b -r '.config.accelerator // "none"' "$STATE")
+# not COLAB_AUTO: that name would overwrite a user's exported COLAB_AUTO=off before the helper reads it
+COLAB_AUTO_KEY=$(jq -b -r 'if .config.colab_auto == false then "false" else "true" end' "$STATE")
+if printf '%s\n' "$CHECK" | grep -q '^CONFIG_WARNING='; then COLAB_AUTO_KEY=false; fi
+set -- --program-compute "$PROGRAM_COMPUTE" --accelerator "$ACCELERATOR" --colab-hw "$PREFERRED_HW" --colab-auto "$COLAB_AUTO_KEY"
+if [ -n "$COLAB_FLAG" ]; then
+    set -- "$@" "$COLAB_FLAG"
+elif [ -n "$REQUESTED" ]; then
+    set -- "$@" "--compute=$REQUESTED"
+fi
+ROUTE=$(python -I "$PLUGIN_ROOT/bin/colab_call.py" resolve-compute "$@"); ROUTE_RC=$?  # timeout: 600000
+printf '%s\n' "$ROUTE"
+[ "$ROUTE_RC" -eq 0 ] || exit "$ROUTE_RC"
+COMPUTE=$(printf '%s\n' "$ROUTE" | sed -n 's/^COMPUTE=//p')
+HW=$(printf '%s\n' "$ROUTE" | sed -n 's/^HW=//p')
+AUTO=$(printf '%s\n' "$ROUTE" | sed -n 's/^AUTO=//p')
+# staged beside state.json and renamed over it: a kill never leaves a truncated state holding the helper's records
+jq -b --arg compute "$COMPUTE" --arg hw "$HW" --arg auto "$AUTO" '.flags.compute = $compute | .config.compute = $compute | .flags.colab_auto = ($auto == "1") | .colab_hw = (if $compute == "colab" then $hw else null end)' "$STATE" > "$STATE.route" || exit 1
+python -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$STATE.route" "$STATE" || exit 1
+[ -n "$(jq -b -r '.baseline_commit // .best_commit // empty' "$STATE")" ] || exit 0
+STORED=$(python -I "$PLUGIN_ROOT/bin/colab_call.py" --state-file "$STATE" state fingerprint get) || exit 1
+[ "$COMPUTE" = colab ] || [ "$STORED" != "FINGERPRINT=none" ] || exit 0
+python -I "$PLUGIN_ROOT/bin/colab_call.py" --state-file "$STATE" state fingerprint check --compute "$COMPUTE" --accelerator "$HW"
+```
+
+**Initialize sandbox + timeout variables** (after check 5, before checks 3–4 — constants YAML block not auto-exported to bash; assign explicitly with `${VAR:-default}` to honour environment overrides):
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
@@ -433,7 +488,7 @@ Apply `agent_strategy` mapping from `<constants>`. If `auto`, apply keyword heur
 Measure and record the baseline:
 
 - Run `metric_cmd` and `guard_cmd` through the same compute route as Phases 5–6 (`modes/phase5-metric.md`) — a host baseline against sandboxed iterations measures the environment, not the change.
-- With `--colab`, run Phase 5's code-identity check (`modes/phase5-metric.md`) before the baseline `metric_cmd` — a stale runtime checkout would record a baseline for unrelated code; mismatch → `! BLOCKED`, stop.
+- Colab: no second job — record from R2's batch (its metric job ran every `metric_repeats` run on this HEAD; its job block already stored the baseline fingerprint). Batch lost to a compaction → run the batch again.
 - Parse metric value.
 - Create `experiments.jsonl` with the Write tool holding this baseline record as its only line — the file does not exist yet. Every later record goes through Phase 8's `.rec` staging and flush block; this file is never rewritten:
 
@@ -457,7 +512,7 @@ Measure and record the baseline:
 
 Update `state.json`: `best_metric = <baseline>`, `best_commit = <HEAD sha>`, `baseline_commit = <HEAD sha>`.
 
-**`metric_repeats` > 1** — measure the baseline that many times. After each `metric_cmd` run (same route, its own call), Write one line `{"iteration":0,"metric":<float or null>,"exit":<code>}` to `.experiments/state/<run-id>/metric-runs.jsonl.rec` with the Write tool, then run the block below. Its printed status decides the next step:
+**`metric_repeats` > 1** — measure the baseline that many times. Local/Docker: after each `metric_cmd` run (same route, its own call), Write one line `{"iteration":0,"metric":<float or null>,"exit":<code>}` to `.experiments/state/<run-id>/metric-runs.jsonl.rec` with the Write tool, then run the block below. Colab: Write all rows of R2's metric job in run order to that `.rec` in one Write, then run the block once. Its printed status decides the next step:
 
 - `RUN_METRIC_NEXT_RUN=<k>` → run again.
 - `RUN_METRIC_FAILED` → stop the run (an unmeasurable baseline cannot anchor Phase 7).
@@ -610,6 +665,7 @@ Spawn selected specialist agent with `name="improve-metric-<i>"`, `description="
 Goal: <goal>
 Run clarification: <clarification_prompt>  ← omit entirely if clarification_prompt null
 Colab hardware: <colab_hw>  ← omit entirely if colab_hw null; include to tailor code to GPU architecture (e.g., bf16/flash-attention on H100, standard fp16 on T4/L4)
+Colab compute: the lead measures every change on Colab — never call colab_call.py, never request Colab, never return needs_colab_approval.  ← omit entirely if colab_hw null
 Current metric: <metric_cmd key> = <current value> (baseline: <baseline>, direction: <higher|lower>)
 Experiment history: read `.experiments/state/<run-id>/context-<i>.md` for full context block.
 Scope files (read and modify only these): <scope_files>
@@ -632,15 +688,16 @@ Read the proposal in `.experiments/state/<run-id>/ideation-<i>.md` (read-only).
 Apply exactly that change to source files. Do not propose an alternative.
 Scope files (read and modify only these): <scope_files>
 Never run `git add`/`git commit`.
+Colab compute: the lead measures every change on Colab — never call colab_call.py, never request Colab, never return needs_colab_approval.  ← omit entirely if colab_hw null
 Write implementation notes to `.experiments/state/<run-id>/apply-<i>.md`.
 Return ONLY: {"files_modified":[...]}
 ```
 
 For Docker, run Phase 2a validation before Phase 2b implementation. Guard rework also goes to the implementing engineer.
 
-For `--colab` runs: the ideation agent cannot call `mcp__colab-mcp__runtime_execute_code` — no ideation agent's tools list grants it — so it proposes GPU code without prototyping it on the runtime; Phase 5 measures the committed change through Colab MCP.
+Colab runs: ideation, apply, rework and escalation agents never call `colab_call.py` (`modes/colab-setup.md` §Rules) — every prompt they get carries the Colab compute line above; they propose GPU code without prototyping it on the runtime, and the lead measures the committed change in Phase 5.
 
-**Agent selection with `--colab`**:
+**Agent selection with Colab compute**:
 
 - if task rooted in a research paper (goal references paper, model architecture from literature, or `--researcher` flag set) → use `research:scientist` to propose and `foundry:sw-engineer` to implement;
 - if task is general empirical experiment NOT rooted in a paper → use `foundry:sw-engineer` for experiment implementation (standard agent_strategy mapping still applies; `--colab` alone does not force `research:scientist`).
@@ -697,6 +754,8 @@ The JSON line's `changed` comes from `git status --porcelain` (tracked edits and
 
 #### Phase 4 — Commit change
 
+Colab compute: run the pending-set block (`modes/colab-setup.md` §Pending iteration) right before this commit.
+
 Stage only the Phase 3 porcelain paths (never `git add -A`; never the agent's `files_modified` alone — it can omit created files). `<N>` is the `iteration=` value the Phase 0 block printed — the revert guard compares the subject against that sentinel and stops with `! BLOCKED` on any other number:
 
 ```bash
@@ -745,7 +804,9 @@ SANDBOX_NETWORK="${SANDBOX_NETWORK:-${_CFG_NET:-none}}" python -I "$PLUGIN_ROOT/
 
 Reload `research-run-guard-timeout-ms-${CSID}` from TMPDIR and use that printed value as Bash tool `timeout: $GUARD_TIMEOUT_MS`; stop if missing. The program's metric timeout does not change the guard budget.
 
-**If `sandbox_mode = "local"`**: run `guard_cmd` directly.
+**If `compute = colab`**: the guard job and release, `modes/colab-setup.md` §Batch steps 5–6.
+
+**If `sandbox_mode = "local"`** (not Colab): run `guard_cmd` directly.
 
 Record pass (exit 0) or fail (non-zero).
 
@@ -755,7 +816,7 @@ Top-to-bottom; **first match wins**.
 
 | Condition | Action |
 | -- | -- |
-| metric improved AND guard fail | Rework: re-spawn the implementing agent with guard failure output. Max `GUARD_REWORK_MAX` (2) attempts. Run the rework scope gate below after EVERY attempt, before staging or amending. A passing attempt folds into the iteration commit — `git add -- <checked changed paths>` + `git commit --amend --no-edit` (one `experiment(optimize/i<N>)` commit per iteration, so one revert undoes every attempt) — then re-runs Phases 5–6 and re-enters this table: the kept metric is the post-rework one. If still failing after all rework attempts: revert (`git revert HEAD --no-edit`); diary status = `"reverted"`, decision = `"Guard failed after GUARD_REWORK_MAX rework attempts — reverted"`. |
+| metric improved AND guard fail | Rework: re-spawn the implementing agent with guard failure output (Colab: plus the Phase 2 Colab compute line). Max `GUARD_REWORK_MAX` (2) attempts. Run the rework scope gate below after EVERY attempt, before staging or amending. A passing attempt folds into the iteration commit — `git add -- <checked changed paths>` + `git commit --amend --no-edit` (one `experiment(optimize/i<N>)` commit per iteration, so one revert undoes every attempt) — then re-runs Phases 5–6 and re-enters this table: the kept metric is the post-rework one. If still failing after all rework attempts: revert (`git revert HEAD --no-edit`); diary status = `"reverted"`, decision = `"Guard failed after GUARD_REWORK_MAX rework attempts — reverted"`. |
 | metric improved AND gain < `min_delta_pct` AND change > 50 lines | Refresh sentinel; discard: `git revert HEAD --no-edit`. (Line count computed via `CHANGE_LINES` — see note below table.) |
 | metric improved AND guard pass | Keep commit. Update `state.json`: `best_metric`, `best_commit` (`metric_repeats` > 1: also `best_metric_sigma`, `best_metric_runs` from the decide line). "Improved" = `new_metric > best_metric` when `direction: higher`; `new_metric < best_metric` when `direction: lower`; with `metric_repeats` > 1, only when the decide block below prints `RUN_METRIC_IMPROVED=1`. |
 | no improvement | Refresh sentinel; revert: `git revert HEAD --no-edit`. |
@@ -780,7 +841,7 @@ IFS= read -r REWORK_SHA < "${TMPDIR:-/tmp}/research-run-rework-sha-${CSID}" 2>/d
 python -I "$PLUGIN_ROOT/bin/check_iteration_scope.py" --state-json ".experiments/state/${RUN_ID}/state.json"  # timeout: 15000
 ```
 
-Exit 0 with `checked: true` → stage only the returned changed paths, amend, then re-run Phases 5–6. Exit 3 → clean the rework's tracked changes with `git restore --staged --worktree -- <tracked changed paths>`, delete only agent-reported untracked paths as in Phase 3, then use the Phase 7 double-revert guard to revert the experiment commit; set `status: scope-violation` and skip to Phase 7a. Exit 1 or `checked: false` → stop without amending; never accept an unchecked rework.
+Exit 0 with `checked: true` → stage only the returned changed paths, run the pending-rework block (Colab only), then amend, then re-run Phases 5–6. Exit 3 → clean the rework's tracked changes with `git restore --staged --worktree -- <tracked changed paths>`, delete only agent-reported untracked paths as in Phase 3, then use the Phase 7 double-revert guard to revert the experiment commit; set `status: scope-violation` and skip to Phase 7a. Exit 1 or `checked: false` → stop without amending; never accept an unchecked rework.
 
 **`metric_repeats` > 1 — decide before the table** (and again after every rework's re-measurement). `metric_repeats` = 1 skips this block: one sample against `best_metric`, as above.
 
@@ -897,6 +958,8 @@ for _LEDGER in ".experiments/state/$_RUN_ID/experiments.jsonl" ".experiments/sta
 done
 ```
 
+Colab compute: after this flush succeeds, run the pending-clear block (`modes/colab-setup.md` §Pending iteration).
+
 Update `state.json`: `iteration = i`, `status = running`.
 
 Print iteration summary:
@@ -916,7 +979,7 @@ _STATE_JSON=".experiments/state/${_RUN_ID}/state.json"
 _ITER=$(jq -b -r '.iteration // 0' "$_STATE_JSON" 2>/dev/null || echo "?")
 _BEST=$(jq -b -r '.best_metric // "?"' "$_STATE_JSON" 2>/dev/null || echo "?")
 _PROG=$(jq -b -r '.program_file // ""' "$_STATE_JSON" 2>/dev/null || echo "")
-python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel research-run-keep-items "research:run" "iteration-loop (after iter ${_ITER})" ".experiments/${_RUN_ID}" "state-json=${_STATE_JSON}, program=${_PROG}, iter=${_ITER}, best-metric=${_BEST}, cat-once-files=_shared/codemap-context.md + modes/compute-docker.md + modes/codex-copilot.md + modes/phase5-metric.md (re-cat after compaction only)" "continue R5 from iter $(( _ITER + 1 )) or proceed to R6 when loop done" -- calls_ahead=30 "drop=iteration diff, metric and guard output, ideation prompts"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel research-run-keep-items "research:run" "iteration-loop (after iter ${_ITER})" ".experiments/${_RUN_ID}" "state-json=${_STATE_JSON}, program=${_PROG}, iter=${_ITER}, best-metric=${_BEST}, cat-once-files=_shared/codemap-context.md + modes/compute-docker.md + modes/codex-copilot.md + modes/phase5-metric.md + modes/colab-setup.md (re-cat after compaction only)" "continue R5 from iter $(( _ITER + 1 )) or proceed to R6 when loop done; Colab compute: first \`state pending get\` (modes/resume.md Colab state block) — PENDING or STOP set → finish recovery in resume.md step 5 order on the standing approval, then down block before ideation" -- calls_ahead=30 "drop=iteration diff, metric and guard output, ideation prompts"  # timeout: 5000
 python -I "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints the Boundary step, then the foundry gate decision; follow it
 ```
 
@@ -941,6 +1004,8 @@ BRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')  # t
 OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "run-$BRANCH-$(date +%Y-%m-%d)")  # timeout: 5000
 echo "OUT=$OUT"
 ```
+
+Colab compute (`flags.compute`) → apply `modes/colab-setup.md` Batch step 6 before writing. Report the final `RELEASE=`, unproven candidates with their stop commands and how to check, per §Report.
 
 Write full report to the printed `OUT` via Write tool. Do not print to terminal.
 
@@ -1010,14 +1075,17 @@ python -I "$PLUGIN_ROOT/bin/codex_state.py" bump --state ".experiments/state/${R
 >
 > Follow and execute `modes/resume.md`.
 
-**Read this request's flags** first, on every resume: the host substitutes this request's own arguments here, never inside `modes/resume.md`, so this block records whether the user typed `--codex` (the lift block there reads that record), persists `--keep` items for Phase 8 and resolves `--codemap` / `--no-codemap`. It prints the codemap mode; `--codemap` without a usable index prints `! BLOCKED` and exits 1 → stop before loading `modes/resume.md`:
+**Read this request's flags** first, on every resume: the host substitutes this request's own arguments here, never inside `modes/resume.md`, so this block records whether the user typed `--codex` (the lift block there reads that record), persists `--keep` items for Phase 8 and resolves `--codemap` / `--no-codemap`. It prints the codemap mode. If strict `--codemap` fails, the block lists Colab orphans before exiting 1. Show every orphan and candidate with its `stop=` command, and every pending intent with its check command. If the check fails or prints `REGISTRY_SKIPPED=`, show its output and report that release could not be verified. Then stop before loading `modes/resume.md`:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/codex_state.py" arm -- "$ARGUMENTS"  # timeout: 5000 — typed --codex arms this session's lift record (create-only); none clears it
 python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" research-run "$ARGUMENTS"  # timeout: 5000 — keep-items sentinel for Phase 8
-python -I "$PLUGIN_ROOT/bin/codemap-flag.py" research-run "$ARGUMENTS" || exit 1  # timeout: 5000 — last, so strict exit skips no other flag; codemap-enabled sentinel; prints mode
+python -I "$PLUGIN_ROOT/bin/codemap-flag.py" research-run "$ARGUMENTS" || {
+    python -I "$PLUGIN_ROOT/bin/colab_call.py" orphans || echo "! Colab orphan check failed; release not verified"  # timeout: 600000
+    exit 1
+}
 ```
 
 ```bash
@@ -1031,12 +1099,13 @@ python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$CLAUDE_SKILL_DIR/modes/resu
 
 > loads: colab-setup.md
 >
-> Execute only when `--colab` flag active. Follow and execute `modes/colab-setup.md`.
+> Load for R2's Colab route and for recovering a stored Colab route. Follow `modes/colab-setup.md`. Cat once; re-cat only after a compaction.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CLAUDE_SKILL_DIR < "${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}" 2>/dev/null || CLAUDE_SKILL_DIR=""
-cat "$CLAUDE_SKILL_DIR/modes/colab-setup.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$CLAUDE_SKILL_DIR/modes/colab-setup.md"  # timeout: 5000
 ```
 
 </workflow>
@@ -1058,7 +1127,7 @@ cat "$CLAUDE_SKILL_DIR/modes/colab-setup.md"  # timeout: 5000
 - **State persistence enables resume** — if loop crashes/times out, `resume` picks up exactly where it stopped.
 - **Safety break**: hard cap = 50 iterations (values above 50 in program.md clamped to 50 with a warning); default 20 when max_iterations unset in program.md; skill never exceeds MAX_ITERATIONS.
 - **Unbounded cross-skill chain**: `run` → `/research:retro` → `/research:run --hypothesis` / `/research:fortify` → re-run `/research:run` has no campaign-level iteration cap (unlike `sweep`'s `MAX_REFINE = 3` or `run`'s own `MAX_ITERATIONS`). Human-gated each hop — cannot spin autonomously. No counter by design — would need `retro` to write `.experiments/state/`, breaking its read-only invariant.
-- **Explicit flags = hard requirements**: all flags (`--colab`, `--compute=docker`, `--codex`, `--researcher`, `--architect`) must be available at R2. If unavailable, stop — never silently degrade.
+- **Explicit flags = hard requirements**: all flags (`--colab`, `--compute=docker`, `--codex`, `--researcher`, `--architect`) must be available at R2. If unavailable, stop — never silently degrade. Only the automatic `accelerator` route falls back: off, declined, unavailable, or refused by preflight on a fresh run, it runs locally with one warning naming `accelerator: none` and `--compute=local`.
 - R7 Codex delegation needs no other plugin — `codex-delegation.md` ships in this plugin's own `skills/_shared/` and resolves via `bin/resolve_shared.py`. R7 is silently skipped only if that file is missing (broken install).
 - **Dry-run / walkthrough requests** (trace steps, execute nothing): report only what the step contract decides. That means R1 parse results and printed warnings, R2 blocking checks with their stop messages, R3 resolved agent and reason, `state.json` fields, and the Phase 7 row matched by any outcome the request supplies. Trace only the steps the request names; never simulate phases or iterations it excludes. Advice outside the contract (measurement tuning, cost caps, environment drift, leftover state) → at most one trailing `Suggestions:` line, never in the findings list.
 - **Confidence on traced outcomes** (walkthrough/report contexts only): parse, routing, precondition and Phase 7 outcomes follow deterministically from the step text. Deduct only for inputs the request leaves unknown, such as unrun command output or unread file contents. Exact warning wording that the skill does not fix is `(-0.00)`, not a gap.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.90.3
+
+- Research's Colab commands (`colab_call.py`) run without a permission prompt, while billing and uploads still need the `colab-run` approval, and `/foundry:audit` no longer reports Research's use of the `colab-session` plugin as a cross-plugin violation.
+- The session-end cleanup no longer deletes `colab-session` run files under `.temp/colab/` after 30 days. Without them a run could lose track of a runtime that was still billing.
+
 ## 0.90.2
 
 - Status line context bar shows the share of the model's full context window again. Claude Code 2.1.336 started computing its percentage fields against the auto-compact window, so a 1M model with a 400k window read 54% at 217k tokens instead of 22%. Running agents also stay listed when the auto-compact window is used up, which no longer counts as a cleared session.

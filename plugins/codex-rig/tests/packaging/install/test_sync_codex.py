@@ -26,13 +26,25 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10/3.11 compatibility
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
 SYNC_SCRIPT = PLUGIN_ROOT / "scripts" / "sync_codex.py"
-_PLUGIN_IDS = ("codex-rig@borda-ai-rig", "codemap-py@borda-ai-rig", "bridge@borda-ai-rig")
+_PLUGIN_IDS = (
+    "codex-rig@borda-ai-rig",
+    "codemap-py@borda-ai-rig",
+    "bridge@borda-ai-rig",
+    "colab-session@borda-ai-rig",
+)
 _ALL_INSTALLED = [
     {"pluginId": _PLUGIN_IDS[0], "enabled": True, "version": "0.3.0"},
     {"pluginId": _PLUGIN_IDS[1], "enabled": True, "version": "0.28.8"},
     {"pluginId": _PLUGIN_IDS[2], "enabled": True, "version": "0.1.0"},
+    {"pluginId": _PLUGIN_IDS[3], "enabled": True, "version": "0.1.0"},
 ]
-_SPARSE_PATHS = (".agents/plugins", "plugins/codex-rig", "plugins/codemap-py", "plugins/bridge_cc-codex")
+_SPARSE_PATHS = (
+    ".agents/plugins",
+    "plugins/codex-rig",
+    "plugins/codemap-py",
+    "plugins/bridge_cc-codex",
+    "plugins/colab-session",
+)
 _SPARSE_ARGS = tuple(argument for path in _SPARSE_PATHS for argument in ("--sparse", path))
 Calls = list[tuple[str, ...]]
 Runner = Callable[..., subprocess.CompletedProcess[str]]
@@ -80,9 +92,18 @@ def _write_fixture_package_manifest(root: Path, version: str) -> None:
     )
 
 
-def _marketplace_fixture(tmp_path: Path) -> Path:
+def _marketplace_fixture(tmp_path: Path, *, with_colab: bool = True) -> Path:
     """Create a complete selected marketplace payload for sync acceptance checks."""
     root = tmp_path / "marketplace"
+    catalog = root / ".agents" / "plugins" / "marketplace.json"
+    catalog.parent.mkdir(parents=True)
+    entries = [
+        {"name": plugin_id.split("@")[0], "source": {"source": "local", "path": f"./{path}"}}
+        for plugin_id, path in zip(_PLUGIN_IDS, _SPARSE_PATHS[1:], strict=True)
+    ]
+    catalog.write_text(
+        json.dumps({"name": "borda-ai-rig", "plugins": entries if with_colab else entries[:-1]}), encoding="utf-8"
+    )
     plugin = root / "plugins" / "codex-rig"
     bridge_doctor = root / "plugins" / "bridge_cc-codex" / "bin" / "bridge_diagnose.py"
     for directory in ("assets", "scripts", ".codex-plugin", "shared"):
@@ -639,7 +660,7 @@ class TestRefreshAndInstall:
         """Reject a partial restore that enables Codex Rig without Codemap.
 
         After install the marketplace lists only the first managed plugin. Sync must fail naming Codemap as not uniquely
-        enabled, because the three managed plugins are meant to be installed together.
+        enabled, because the four managed plugins are meant to be installed together.
         """
         root = _marketplace_fixture(tmp_path)
         run = _fake_runner(root, [], installed=_ALL_INSTALLED[:1])
@@ -650,6 +671,52 @@ class TestRefreshAndInstall:
 
 class TestPinnedRef:
     """A pinned `--codex-ref` is verified against the selected payload before anything is removed."""
+
+    @pytest.mark.parametrize("first_listing_empty", [False, True])
+    def test_pre_colab_catalog_syncs_only_selected_plugins(
+        self, sync: ModuleType, tmp_path: Path, first_listing_empty: bool
+    ) -> None:
+        """A previous catalog restores its plugins, profile and global instructions without requiring Colab."""
+        root = _marketplace_fixture(tmp_path, with_colab=False)
+        calls: Calls = []
+        ref = "codex-rig-v0.2.4"
+        run = _intercept(
+            _fake_runner(
+                root, calls, configured_ref=ref, installed=_ALL_INSTALLED[:-1], first_listing_empty=first_listing_empty
+            ),
+            calls,
+            lambda cmd: cmd == ["codex", "plugin", "add", _PLUGIN_IDS[-1]],
+            _fixed(1, stderr="plugin unavailable in selected marketplace"),
+        )
+
+        assert _run_sync(sync, ["--codex-ref", ref], run, environ={"CODEX_HOME": str(tmp_path / "home")}) == 0
+        plugin_calls = {call for call in calls if call[1:3] in {("plugin", "remove"), ("plugin", "add")}}
+        assert plugin_calls == {
+            ("codex", "plugin", verb, plugin_id) for verb in ("remove", "add") for plugin_id in _PLUGIN_IDS[:-1]
+        }
+        assert any(_is_rules_helper(list(call)) for call in calls)
+        assert any(_is_instruction_installer(list(call)) and "--check" not in call for call in calls)
+
+    @pytest.mark.parametrize(
+        ("entries", "diagnostic"),
+        [
+            pytest.param([{"name": "codex-rig"}], "missing required plugins", id="missing-core"),
+            pytest.param([{"name": "colab-session"}] * 2, "duplicate plugin", id="duplicate-plugin"),
+        ],
+    )
+    def test_rejects_bad_catalog_before_plugin_changes(
+        self, sync: ModuleType, tmp_path: Path, entries: list[dict[str, str]], diagnostic: str
+    ) -> None:
+        """A bad selected catalog cannot cause removals or plugin adds."""
+        root = _marketplace_fixture(tmp_path)
+        catalog = root / ".agents" / "plugins" / "marketplace.json"
+        catalog.write_text(json.dumps({"name": "borda-ai-rig", "plugins": entries}), encoding="utf-8")
+        calls: Calls = []
+
+        with pytest.raises(sync.SyncError, match=diagnostic):
+            _run_sync(sync, ["--no-codex-global-agents"], _fake_runner(root, calls))
+
+        assert not any(call[1:3] in {("plugin", "remove"), ("plugin", "add")} for call in calls)
 
     def test_adds_marketplace_at_ref_when_absent(self, sync: ModuleType, tmp_path: Path) -> None:
         """Forward one explicit ref without relying on shell quoting.

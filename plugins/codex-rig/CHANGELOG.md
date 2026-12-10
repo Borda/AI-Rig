@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.57.0
+
+- `make sync-codex` installs the new `colab-session` plugin together with the other managed plugins, so GPU and TPU work on Google Colab is available in Codex after one sync.
+
 ## 0.56.5
 
 - Code Remediate starts a fresh Code Review for `+review` when no earlier review is known. After a known standalone interruption of the same PR, it asks whether to resume, start fresh, or stop, even if the interruption happened before run allocation. The review request persists through selection and finalization. Proceeding with available findings requires a native answer bound to the exact run, PR revision and admission failure, and preliminary source evidence is checked before selection and edits. The Stop hook follows the same joined review through allocation, promotion and completion, including after failed checks or a missing promotion receipt. It recognizes a combined remediation start and linked allocation and keeps tracking through read-only web lookups. When an unfinished newer review blocks finalization, the recovery points to that producer and preserves valid remediation checks.

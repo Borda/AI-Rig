@@ -10,6 +10,7 @@ Loaded by Step R6 at end of campaign run. Report structure and terminal summary 
 > - Agents lists agents actually dispatched this run, from the R3 strategy resolution and any R0/team spawns; never emit the placeholder verbatim.
 > - Summarize successful strategies, failed strategies, and next experiments in two to three sentences.
 > - Omit the Codex co-pilot line when `--codex` was not used. Say “active (ran every iteration)” only when the recorded passes support it.
+> - Colab compute only: report R6's final `RELEASE=` per `modes/colab-setup.md` §Report. List every `CANDIDATE=` as unproven with its `stop=` command. Include how to check.
 > - Percentages use the record's `baseline_delta_pct`; best improvement uses the best record's value with its sign reversed for `direction: lower`. Render `null` percentages as unavailable.
 
 ```markdown
@@ -35,6 +36,7 @@ Path:        → .reports/research/run-<branch>-<date>.md
 **Best**: [Metric] = [Best value] ([baseline_delta_pct]% improvement)
 **Best commit**: [Commit SHA]
 **Diary**: ".experiments/state/<run-id>/diary.md"
+**Colab runtime**: [release status per §Report, then each command as the helper printed it: every `STOP_CMD=`, `stop=`, `check=` and `CHECK_CMD=` value, unproven candidates marked]
 **Codex co-pilot**: [Co-pilot status] — [Codex pass count] Codex passes run
 **Codex wins**: [Codex kept count] Codex proposals kept vs [Claude kept count] Claude proposals kept
 
@@ -60,6 +62,7 @@ Iterations: [Total iterations]  Kept: [Kept count]  Reverted: [Reverted count]
 Baseline:   [Metric key] = [Baseline value]
 Best:       [Metric key] = [Best value] ([baseline_delta_pct]% improvement, commit [Commit SHA])
 Agent:      [Agent used]
+Colab:      [release status and any unverified releases or unproven candidates with stop commands]
 → saved to .reports/research/run-<branch>-<date>.md
 → diary: .experiments/state/<run-id>/diary.md
 ---

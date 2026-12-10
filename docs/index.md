@@ -8,7 +8,7 @@ AI-Rig packages recurring Python, ML, and open-source work as explicit Claude Co
 
 The plugins are used daily in active development and maintenance, which gives their workflow contracts and recovery paths sustained operational exercise. Foundry and Codex Rig calibration use synthetic instruction cases; operational use and synthetic calibration are complementary strengths, not guarantees that every model output is correct.
 
-Eight packages serve three runtimes: six marketplace plugins for Claude Code, three for Codex, and one npm plugin for OpenCode, with Codemap-py and bridge_CC-Codex shared by two hosts each. Install the smallest set that solves the current task.
+Nine packages serve three runtimes: seven marketplace plugins for Claude Code, four for Codex, and one npm plugin for OpenCode, with Codemap-py, bridge_CC-Codex, and colab-session shared by Claude Code and Codex. Install the smallest set that solves the current task.
 
 ## Choose a package
 
@@ -22,6 +22,7 @@ Eight packages serve three runtimes: six marketplace plugins for Claude Code, th
 | Run evidence-first engineering workflows in Codex                              | [🤖 Codex Rig](codex-rig.md)             | 13 workflow skills, 1 lifecycle manager, and 15 role cards                                                            |
 | Run evidence-first workflows, gates, and Git guardrails in OpenCode            | [⚡ OpenCode Rig](opencode-rig.md)       | 11 workflow skills, 10 tools, 8 role agents, an adversarial loop, and an npm-installable TypeScript package           |
 | Hand bounded implement, advise, and review calls between Claude Code and Codex | [🌉 bridge_CC-Codex](bridge_cc-codex.md) | 3 bridge verbs in both directions with explicit models, budgets, compact envelopes, and recursion safety              |
+| Run GPU or TPU work on Google Colab when this machine has no accelerator       | [☁️ colab-session](colab-session.md)     | 2 skills: setup, and runs with your approval before allocation and a verified release                                 |
 
 ## Complete skill inventory
 
@@ -35,6 +36,7 @@ Eight packages serve three runtimes: six marketplace plugins for Claude Code, th
 | 🤖 Codex Rig       | `assess`, `audit`, `calibrate`, `code-remediate`, `code-review`, `implement`, `investigate`, `kaggle`, `manage`, `optimize`, `release`, `research`, `sync`, `agent-shims`               |
 | ⚡ OpenCode Rig    | `/rig-plan`, `/rig-investigate`, `/rig-research`, `/rig-implement`, `/code-review`, `/code-remediate`, `/rig-challenge`, `/rig-optimize`, `/rig-distill`, `/rig-release`, `/rig-health` |
 | 🌉 bridge_CC-Codex | `implement`, `advise`, `review`, `setup`, plus Claude-side detached-job `status`, `result`, `cancel`                                                                                    |
+| ☁️ colab-session   | `setup`, `run`                                                                                                                                                                          |
 
 The package pages document every skill's arguments, prerequisites, outputs, stopping conditions, fallbacks, and known boundaries. The repository's [Claude guide](../.claude/README.md) also inventories all Claude agents, rules, and hooks; the [Codex Rig role-card reference](../plugins/codex-rig/roles/README.md) inventories all Codex specialist roles.
 
@@ -50,6 +52,7 @@ claude plugin install develop@borda-ai-rig
 claude plugin install research@borda-ai-rig
 claude plugin install codemap-py@borda-ai-rig
 claude plugin install bridge@borda-ai-rig
+claude plugin install colab-session@borda-ai-rig
 ```
 
 Start a new session or run `/reload-plugins`. Then run setup for each installed plugin that ships rules:
@@ -62,6 +65,8 @@ Start a new session or run `/reload-plugins`. Then run setup for each installed 
 ```
 
 Codemap-py needs no setup skill. Build its first project index with `/codemap-py:scan-codebase`. bridge_CC-Codex ships no rules either; its `/bridge:setup` is a free static check of the local `codex` and `claude` CLIs.
+
+Run `/colab-session:setup` to check Colab readiness and get sign-in guidance.
 
 Useful first commands:
 
@@ -82,6 +87,7 @@ codex plugin marketplace add Borda/AI-Rig
 codex plugin add codex-rig@borda-ai-rig
 codex plugin add codemap-py@borda-ai-rig
 codex plugin add bridge@borda-ai-rig
+codex plugin add colab-session@borda-ai-rig
 codex plugin list
 ```
 
@@ -114,7 +120,7 @@ Develop requires the proof appropriate to the change: an acceptance demo for a f
 
 ### 🔬 Research
 
-Research keeps literature, experiment intent, methodology review, measured changes, and retrospective evidence in the project. It cannot guarantee improvement or repair weak data, metrics, splits, baselines, compute, or credentials. Optional Colab, Docker, Codex, Kaggle, Foundry, and Codemap routes have their own preconditions and fallbacks. [Read the full Research reference.](cc_research.md)
+Research keeps literature, experiment intent, methodology review, measured changes, and retrospective evidence in the project. It cannot guarantee improvement or repair weak data, metrics, splits, baselines, compute, or credentials. Optional Colab (GPU or TPU through the `colab-session` plugin after a one-time sign-in and a per-run `Approve` answer), Docker, Codex, Kaggle, Foundry, and Codemap routes have their own preconditions and fallbacks. [Read the full Research reference.](cc_research.md)
 
 ### 🗂️ Codemap-py
 
@@ -127,6 +133,10 @@ Codex Rig gives native Codex workflows a shared input, gate, artifact, and confi
 ### 🌉 bridge_CC-Codex
 
 bridge_CC-Codex lets each host hand the other a bounded implement, advise, or review request with an explicit model, effort, and wall-clock budget, returning a compact validated envelope instead of a raw transcript. It does not install or authenticate either CLI, retry write-capable work automatically, or allow recursive cross-host loops; provider cost, credentials, and permissions stay operator-owned. [Read the full bridge_CC-Codex reference.](bridge_cc-codex.md)
+
+### ☁️ Colab Session
+
+Colab Session checks local readiness for GPU and TPU work on Google Colab. The run skill asks for approval before allocation or upload, downloads results, and verifies runtime release. [Read the full Colab Session reference.](colab-session.md)
 
 ## Practical sequences
 

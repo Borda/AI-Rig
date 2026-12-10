@@ -81,6 +81,7 @@ codex plugin marketplace add Borda/AI-Rig
 codex plugin add codex-rig@borda-ai-rig
 codex plugin add codemap-py@borda-ai-rig
 codex plugin add bridge@borda-ai-rig
+codex plugin add colab-session@borda-ai-rig
 codex plugin list
 ```
 
@@ -544,6 +545,7 @@ codex plugin marketplace upgrade borda-ai-rig
 codex plugin add codex-rig@borda-ai-rig
 codex plugin add codemap-py@borda-ai-rig
 codex plugin add bridge@borda-ai-rig
+codex plugin add colab-session@borda-ai-rig
 ```
 
 - Direct plugin updates leave existing legacy GitHub allow rules untouched. The update commands above do not run profile migration: afterwards, run the [installed profile setup helper](../plugins/codex-rig/scripts/README.md#install_github_read_rulespy) or repository sync to migrate recognized plugin-owned grants and install the opt-in profile, then restart Codex.

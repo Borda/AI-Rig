@@ -35,7 +35,7 @@ SHELL := /bin/bash
 .NOTPARALLEL:
 .DEFAULT_GOAL := sync-all
 
-PLUGINS := foundry oss develop research codemap-py bridge
+PLUGINS := foundry oss develop research codemap-py bridge colab-session
 EXTERNAL_PLUGINS := caveman@caveman
 # OpenCode installs one package straight from the repository subdirectory. The package is
 # not on npm yet, so the Git specifier is the supported route; replace it with
@@ -437,7 +437,7 @@ prune-claude-cache:
 	echo "  $$pruned orphaned version dir(s) removed"
 
 # Folds install + purge + setup-skills into one target (blueprint constraint 4) — one
-# shell invocation, so the bridge-purge guard (constraint 6) and the try-all-6-then-report
+# shell invocation, so the bridge-purge guard (constraint 6) and the try-all-then-report
 # contract (constraint 3) both stay local bash state, no relay file needed.
 install-claude-plugins:
 	@$(call stage,Install marketplace plugins); \

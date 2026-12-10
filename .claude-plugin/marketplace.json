@@ -34,6 +34,11 @@
       "description": "bridge_CC-Codex: guided setup plus bounded implementation, advice, and review across Claude Code and Codex.",
       "name": "bridge",
       "source": "./plugins/bridge_cc-codex"
+    },
+    {
+      "description": "Run GPU and TPU work on Google Colab from your machine: availability check, your approval before allocation, upload, job, verified release",
+      "name": "colab-session",
+      "source": "./plugins/colab-session"
     }
   ]
 }

@@ -88,6 +88,7 @@ nav:
   - OpenCode Rig: opencode-rig.md
   - Codemap-py: codemap-py.md
   - bridge_CC-Codex: bridge_cc-codex.md
+  - colab-session: colab-session.md
   - Developer docs:
       - Repository: repository/DEVELOPMENT.md
       - Claude config (.claude): repository/.claude/DEVELOPMENT.md

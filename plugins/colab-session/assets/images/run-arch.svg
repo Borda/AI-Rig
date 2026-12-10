@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 1000" width="960" height="1000" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="One colab-session run: detect, request, approve, allocate, upload, run, then keep the runtime if approved or attempt release">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+  </defs>
+  <rect width="960" height="1000" fill="#ffffff"/>
+  <text x="480" y="34" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">colab-session · one GPU or TPU run</text>
+
+  <!-- flow arrows -->
+  <g stroke="#64748b" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <path d="M480 138V172"/>
+    <path d="M480 242V276"/>
+    <path d="M480 358V402"/>
+    <path d="M480 472V506"/>
+    <path d="M480 576V610"/>
+    <path d="M480 680V718"/>
+    <path d="M330 645H310"/>
+    <path d="M410 800L300 850"/>
+    <path d="M550 800L660 850"/>
+    <path d="M630 103H700"/>
+    <path d="M330 103H260"/>
+    <path d="M590 317H700"/>
+  </g>
+
+  <!-- detect -->
+  <rect x="330" y="62" width="300" height="76" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+  <text x="480" y="88" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">DETECT</text>
+  <text x="480" y="108" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">local-accel</tspan> · CUDA device here?</text>
+  <text x="480" y="125" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">available</tspan> · uv and sign-in work?</text>
+
+  <rect x="56" y="76" width="204" height="54" rx="27" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="158" y="99" text-anchor="middle" font-size="11.5" font-weight="700" fill="#334155">Local device · automatic route</text>
+  <text x="158" y="116" text-anchor="middle" font-size="11.5" font-style="italic" fill="#475569">run locally</text>
+
+  <rect x="700" y="76" width="204" height="54" rx="27" fill="#fef3c7" stroke="#d97706"/>
+  <text x="802" y="94" text-anchor="middle" font-size="11.5" font-weight="700" fill="#92400e">Colab unavailable</text>
+  <text x="802" y="108" text-anchor="middle" font-size="11.5" fill="#92400e">show guidance</text>
+  <text x="802" y="122" text-anchor="middle" font-size="11.5" font-style="italic" fill="#92400e">run locally or stop</text>
+
+  <!-- request -->
+  <rect x="330" y="172" width="300" height="70" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+  <text x="480" y="198" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">REQUEST</text>
+  <text x="480" y="218" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">preflight · request</tspan> · nothing billed</text>
+  <text x="480" y="234" text-anchor="middle" font-size="12" fill="#334155">writes the question: hardware, cost, files</text>
+
+  <!-- approval gate -->
+  <polygon points="370,276 590,276 620,317 590,358 370,358 340,317" fill="#fdf2f8" stroke="#db2777" stroke-width="1.8"/>
+  <text x="480" y="303" text-anchor="middle" font-size="14" font-weight="700" fill="#9d174d">YOUR APPROVAL</text>
+  <text x="480" y="323" text-anchor="middle" font-size="12" fill="#334155">question <tspan font-weight="700">colab-run</tspan></text>
+  <text x="480" y="341" text-anchor="middle" font-size="12" fill="#334155">checked again at every later call</text>
+
+  <rect x="700" y="291" width="204" height="52" rx="26" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="802" y="313" text-anchor="middle" font-size="11.5" font-weight="700" fill="#334155">Decline</text>
+  <text x="802" y="330" text-anchor="middle" font-size="11.5" font-style="italic" fill="#475569">nothing allocated</text>
+  <text x="494" y="385" font-size="11.5" font-style="italic" fill="#475569">Approve · run batch</text>
+
+  <!-- allocate -->
+  <rect x="330" y="402" width="300" height="70" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <text x="480" y="428" text-anchor="middle" font-size="14" font-weight="700" fill="#065f46">ALLOCATE</text>
+  <text x="480" y="448" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">up</tspan> · name recorded before the call</text>
+  <text x="480" y="464" text-anchor="middle" font-size="12" fill="#334155">batch starts here · approved hardware only</text>
+
+  <!-- upload -->
+  <rect x="330" y="506" width="300" height="70" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <text x="480" y="532" text-anchor="middle" font-size="14" font-weight="700" fill="#065f46">UPLOAD</text>
+  <text x="480" y="552" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">sync</tspan> · the approved files</text>
+  <text x="480" y="568" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">setup</tspan> · if approved</text>
+
+  <!-- run -->
+  <rect x="330" y="610" width="300" height="70" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <text x="480" y="636" text-anchor="middle" font-size="14" font-weight="700" fill="#065f46">RUN</text>
+  <text x="480" y="656" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">job</tspan> · the approved command</text>
+  <text x="480" y="672" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">fetch</tspan> · listed outputs, size capped</text>
+  <rect x="50" y="622" width="260" height="46" rx="22" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="180" y="641" text-anchor="middle" font-size="11.5" font-weight="700" fill="#475569">keep runtime</text>
+  <text x="180" y="657" text-anchor="middle" font-size="11.5" fill="#475569">successful batch with keep-runtime approval</text>
+  <text x="493" y="701" font-size="11.5" fill="#475569">stop owed</text>
+
+  <!-- wait and failure pills -->
+  <rect x="50" y="402" width="260" height="70" rx="22" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="180" y="419" text-anchor="middle" font-size="11.5" font-style="italic" fill="#475569">NEXT=retry · resume batch</text>
+  <text x="180" y="434" text-anchor="middle" font-size="11" font-style="italic" fill="#475569">3× LOCKED=1 · same other holder</text>
+  <text x="180" y="449" text-anchor="middle" font-size="11" font-style="italic" fill="#475569">no down · release unverified</text>
+  <text x="180" y="464" text-anchor="middle" font-size="11" font-style="italic" fill="#475569">setup/sync after release: stop</text>
+  <path d="M330 437H310" stroke="#64748b" stroke-width="1.4" stroke-dasharray="5 4" fill="none"/>
+  <path d="M630 437H760V738H596" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6 4" fill="none" marker-end="url(#a)"/>
+  <path d="M630 541H760" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6 4" fill="none"/>
+  <path d="M630 645H760" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6 4" fill="none"/>
+  <rect x="776" y="560" width="150" height="44" rx="22" fill="#fee2e2" stroke="#dc2626"/>
+  <text x="851" y="579" text-anchor="middle" font-size="11.5" font-weight="700" fill="#991b1b">final failure</text>
+  <text x="851" y="595" text-anchor="middle" font-size="11.5" font-style="italic" fill="#991b1b">attempt owed stop</text>
+
+  <!-- release gate -->
+  <polygon points="380,718 580,718 610,759 580,800 380,800 350,759" fill="#fdf2f8" stroke="#db2777" stroke-width="1.8"/>
+  <text x="480" y="745" text-anchor="middle" font-size="14" font-weight="700" fill="#9d174d">RELEASE</text>
+  <text x="480" y="765" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">batch</tspan> · stop this run's runtimes</text>
+  <text x="480" y="783" text-anchor="middle" font-size="12" fill="#334155">confirm from a server listing</text>
+
+  <rect x="120" y="850" width="300" height="54" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <text x="270" y="873" text-anchor="middle" font-size="12" font-weight="700" fill="#065f46">RELEASE=verified · none-held</text>
+  <text x="270" y="891" text-anchor="middle" font-size="12" fill="#334155">done, results are local</text>
+
+  <rect x="540" y="850" width="300" height="54" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="1.6"/>
+  <text x="690" y="873" text-anchor="middle" font-size="12" font-weight="700" fill="#991b1b">RELEASE=unverified</text>
+  <text x="690" y="891" text-anchor="middle" font-size="12" fill="#334155">follow NEXT= · stop if still unverified</text>
+
+  <!-- hooks -->
+  <rect x="56" y="922" width="848" height="32" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="480" y="943" text-anchor="middle" font-size="11.5" fill="#334155"><tspan font-weight="700">hooks</tspan> · agent starts: told how to hand GPU work back · session ends <tspan font-style="italic">(Codex: also turn ends, once per change)</tspan>: runtimes still assigned named</text>
+
+  <text x="480" y="980" text-anchor="middle" font-size="10.5" font-style="italic" fill="#64748b">Documentation only, not a contract: update it with any change to step order or gates. Source of truth: claude-skills/run/SKILL.md</text>
+</svg>

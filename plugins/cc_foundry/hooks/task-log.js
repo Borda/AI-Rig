@@ -286,7 +286,13 @@ function hasGitMarker(directory) {
   return Boolean(fs.lstatSync(path.join(directory, ".git"), { throwIfNoEntry: false }));
 }
 
-/** Inventory artifact descendants without following links or descending into Git checkouts. */
+/**
+ * Folders under a project that never expire, however old. colab-session records there which runtimes a run
+ * still holds; without those records a billed runtime cannot be found and stopped by its run.
+ */
+const KEPT_ARTIFACTS = new Set([path.join(".temp", "colab")]);
+
+/** Inventory artifact descendants without following links or descending into Git checkouts or kept folders. */
 function artifactTree(root, file, tracked, budget) {
   if (--budget.left < 0 || Date.now() > budget.deadline) {
     budget.exhausted = true;
@@ -296,8 +302,10 @@ function artifactTree(root, file, tracked, budget) {
   const children = [];
   // Check before visiting any child so a partial scan cannot expose files inside the checkout.
   const checkout = stat.isDirectory() && hasGitMarker(file);
+  // A kept folder is not listed either, so its growth never spends the scan budget of its siblings.
+  const kept = KEPT_ARTIFACTS.has(path.relative(root, file));
   let incomplete = false;
-  if (stat.isDirectory() && !checkout) {
+  if (stat.isDirectory() && !checkout && !kept) {
     for (const name of fs.readdirSync(file)) {
       const childPath = path.join(file, name);
       try {
@@ -325,6 +333,7 @@ function artifactTree(root, file, tracked, budget) {
     tracked: tracked.has(file),
     newest: Math.max(stat.mtimeMs, ...children.map((child) => child.newest)),
     protected:
+      kept ||
       checkout ||
       incomplete ||
       tracked.has(file) ||

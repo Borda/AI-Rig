@@ -88,9 +88,11 @@ PROGRAM_FILE="<resolved program.md path>"
 case "$PROGRAM_FILE" in *'<'*'>'*|"") echo "! BLOCKED — program path not substituted in J1"; exit 1;; esac
 [ -f "$PROGRAM_FILE" ] || { echo "! BLOCKED — program file not found: $PROGRAM_FILE"; exit 1; }
 echo "$PROGRAM_FILE" > "${TMPDIR:-/tmp}/judge-program-file-${CSID}"  # J3 pre-spawn block reads it back
+rm -f "${TMPDIR:-/tmp}/judge-compute-${CSID}.json" "${TMPDIR:-/tmp}/judge-compute-${CSID}.check"  # an earlier judge run in this session left them
+echo "COMPUTE_INPUT=${TMPDIR:-/tmp}/judge-compute-${CSID}.json"  # J2 writes the parsed Config here
 ```
 
-**Parsing** — find `## <Section>` headings in program.md, extract first fenced code block per section, parse as `key: value` lines, warn on unrecognized keys. `--skip-validation` and `colab_hw` judge-specific, extracted independently.
+**Parsing** — find `## <Section>` headings in program.md, extract first fenced code block per section, parse as `key: value` lines, warn on unrecognized keys. `--skip-validation`, `colab_hw`, `accelerator` and the Colab keys (`colab_auto`, `colab_wait_minutes`, `colab_setup`, `colab_setup_timeout_sec`, `colab_env_file`, `colab_keep_runtime`, `colab_max_units`, `colab_max_runtime_minutes`) judge-specific, extracted independently.
 
 **No placeholder substitution** — `metric_cmd` and `guard_cmd` are validated exactly as written: run executes them literally (R1 resolves no `{field_name}` tokens), so substituting here would approve a command run never executes. A `{field_name}` token naming a `## Config` field is flagged at J2. No `clarification_prompt` in judge.
 
@@ -99,6 +101,19 @@ Extract `<program_title>` from `# Program: <title>` line for reports (fallback `
 ## Step J2: Completeness audit
 
 Check C1–C13 plus C2b, C6b and C9b (16 items total). Produce findings list with severity. Each finding has: `id`, `check`, `status` (pass/fail/warn), `severity`, `detail`. **Unverified-check rule**: a `warn` emitted only because a check could not be verified (C6 with filesystem unavailable and no non-existence signal word) is not a finding — keep it out of the findings list, the Completeness Audit table, the severity counts and Required Changes; record it in both J6 `Unverified checks:` fields (full report and terminal summary) instead.
+
+**Config admission** — always run this check in J2, including with `--skip-validation`. Write the parsed program Config, with the Write tool, to the absolute path J1 printed as `COMPUTE_INPUT=`, as `{"config":{...}}`, preserving supplied values as JSON data, including unrecognized text, and omitting absent keys. Run the fixed block once. Keep its diagnostics for C10/C11 and continue the audit on exit 1. Treat a missing verdict as a blocked audit.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+INPUT="${TMPDIR:-/tmp}/judge-compute-${CSID}.json"
+CHECK="${INPUT%.json}.check"
+python -I "$PLUGIN_ROOT/bin/colab_call.py" check-config "$INPUT" > "$CHECK"  # timeout: 5000
+CHECK_RC=$?
+cat "$CHECK"
+exit "$CHECK_RC"
+```
 
 | ID | Check | Severity if failing | Description |
 | -- | -- | -- | -- |
@@ -112,8 +127,8 @@ Check C1–C13 plus C2b, C6b and C9b (16 items total). Produce findings list wit
 | C8 | `max_iterations` in bounds (1–50) | medium | Missing defaults to 20 (acceptable); >50 violates SKILL.md constants. Additionally: if value is within bounds but >20 AND combined with risk factors (C4 fails / guard empty, OR C6 fails / scope non-existent), add a separate `low` finding: "max_iterations=N is elevated; with no functioning guard/scope, runaway iterations amplify risk — consider reducing to ≤15 until guard/scope is fixed" |
 | C9 | `agent_strategy` is valid (`auto`/`perf`/`code`/`ml`/`arch`) | medium | Invalid value silently falls back to `auto` |
 | C9b | `## Config` `metric_repeats` (integer 1–10) and `min_delta_pct` (number ≥ 0) valid when present; advisory when `agent_strategy` is literally `perf` or `ml` and `metric_repeats` is absent or 1 | low | Invalid value: run warns and uses the default (1 / 0.1). Advisory detail: `"single-sample keep rule — run keeps any measured gain; a timing or stochastic metric needs metric_repeats ≥ 3 (metric cost × metric_repeats)"`. Repeats are an opt-in cost the user decides, so the advisory is listed under findings, never under Required Changes. |
-| C10 | `compute` is valid (`local`/`colab`/`docker`) | low | Invalid defaults to `local` |
-| C11 | `colab_hw` valid (if present) | low | `colab_hw` absent OR is one of `H100, L4, T4, A100` — fail detail: `"colab_hw '<value>' is not in known set {H100, L4, T4, A100} — run mode will warn and null this value to the default GPU"`. Note: this check is a minimum-capability floor — new Colab hardware tiers may exist beyond this list; unknown values are flagged for user verification, not blocked. <!-- policy-sibling: plugins/cc_research/skills/run/SKILL.md, plugins/cc_research/skills/run/modes/colab-setup.md, plugins/cc_research/skills/plan/SKILL.md, plugins/cc_research/skills/sweep/SKILL.md — canonical colab_hw known-set {H100, L4, T4, A100}; keep judge's C11 set in sync with these four. --> |
+| C10 | Config limits and Colab options | critical for `CONFIG_ERROR=`, low for `CONFIG_WARNING=` | Use J2's diagnostics for all keys outside C11. No applicable diagnostic means pass. A warning disables automatic Colab. |
+| C11 | Compute admission for `compute`, `accelerator` and `colab_hw` | critical for `CONFIG_ERROR=` | Use J2's diagnostics for these three keys. No applicable diagnostic means pass. |
 | C12 | `## Notes` section present | low | Notes optional but improve ideation quality |
 | C13 | No `scope_files` entry covers an evaluator file — an existing *file* named by the `## Metric`/`## Guard` command (directories such as `tests/` are not evaluators) | high | run Phase 3 flags any iteration touching an evaluator file as `scope-violation`, so overlapping scope lets the agent edit the evaluator and wastes iterations; narrow `scope_files` to omit it. If the command names no resolvable file, `pass` |
 
@@ -227,7 +242,36 @@ python -I "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints
 
 > Skip if `$SKIP_VALIDATION` is `true` (parsed in J1). Print: `→ Validation skipped (--skip-validation passed)` and continue to J5. Add a `medium` finding: "Executability unverified — metric_cmd and guard_cmd not tested (--skip-validation)." Disclose it in J6 findings, Dry-Run Results and terminal Validation; exclude this explicit skip from Required Changes. It does not by itself prevent APPROVED.
 
-> Skip also when `compute` in `## Config` is `colab`: the commands target the Colab runtime and cannot run here. Print `→ Validation skipped (compute: colab — commands run only on the Colab runtime)`, continue to J5, add a `medium` finding "Executability unverified — compute: colab; first Colab run is the first test". Medium (not `high`) keeps a remote-compute program APPROVED-able; Docker commands use the sandbox route below.
+**Compute resolution** — once per judge run, before the approval request, unless `$SKIP_VALIDATION` is `true`.
+
+Compute resolves through `colab_call.py resolve-compute`: the CLI flag first, then the program `compute` other than the template default `local`, then the `accelerator` rule; `off`, declined and unavailable fall back to local with the one `WARNING=` line, and only an explicit flag or `compute: colab` makes Colab required. Judge has no flag. It reads `compute`, `accelerator`, `colab_hw` and `colab_auto` from the program. <!-- policy-sibling: plugins/cc_research/skills/run/SKILL.md, plugins/cc_research/skills/plan/SKILL.md, plugins/cc_research/skills/sweep/SKILL.md — resolver rule sentence restated verbatim in each; keep in sync, tests/skills/test_colab_compute_contract.py pins it (plugins/CLAUDE.md §Policy Duplication Marker). -->
+
+When J2 reported any `CONFIG_ERROR=`, show both commands as `not run (compute refused)` and continue to J5 with the critical audit findings. Otherwise run the fixed block for every configuration, including the default route. It reads J2's exact Config input and passes the same program arguments and defaults as run's R2 route block. A `CONFIG_WARNING=` disables automatic Colab in both blocks. <!-- policy-sibling: plugins/cc_research/skills/run/SKILL.md (route block) — both pass the four program settings as data to the resolver; tests/skills/test_colab_compute_contract.py compares the arguments. -->
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+command -v jq >/dev/null 2>&1 || { echo "! MISSING — jq not on PATH; install jq and retry"; exit 1; }
+IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/judge-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
+[ -n "$RUN_DIR" ] || { echo "! BLOCKED — judge: run-directory sentinel missing"; exit 1; }
+INPUT="${TMPDIR:-/tmp}/judge-compute-${CSID}.json"
+CHECK="${INPUT%.json}.check"
+[ -s "$CHECK" ] || { echo "! BLOCKED — judge: J2 config verdict missing"; exit 1; }
+grep -q '^CONFIG_ERROR=' "$CHECK" && { cat "$CHECK"; exit 1; }
+jq -b -e '.config | type == "object"' "$INPUT" >/dev/null || { echo "! BLOCKED — judge: Config JSON unreadable"; exit 1; }
+PROGRAM_COMPUTE=$(jq -b -r '.config.compute // "local"' "$INPUT") || exit 1
+ACCELERATOR=$(jq -b -r '.config.accelerator // "none"' "$INPUT") || exit 1
+PREFERRED_HW=$(jq -b -r '.config.colab_hw // empty' "$INPUT") || exit 1
+COLAB_AUTO_KEY=$(jq -b -r 'if .config.colab_auto == false then "false" else "true" end' "$INPUT") || exit 1
+if grep -q '^CONFIG_WARNING=' "$CHECK"; then COLAB_AUTO_KEY=false; fi
+python -I "$PLUGIN_ROOT/bin/colab_call.py" resolve-compute --program-compute "$PROGRAM_COMPUTE" --accelerator "$ACCELERATOR" --colab-hw "$PREFERRED_HW" --colab-auto "$COLAB_AUTO_KEY"  # timeout: 180000 — availability probe runs one `colab usage` call, 60 s limit
+```
+
+On success, read `COMPUTE=`, `HW=`, `REQUIRED=`, `AUTO=` and any `WARNING=` (print it once for J6). Show `COLAB_HW_IGNORED=<hw> accelerator=<family>` when printed and use the resolved `HW=`. The resolver allocates and holds nothing, so never run `down` or a release step for it. For `NEXT=retry`, `NEXT=harvest-once` or a Bash timeout kill with no output, run the same resolver block once more before handling failure; a second such result, and every other `NEXT=`, is a resolver failure: apply this step's failure rules. For `USAGE=error` (including unknown hardware) or `AVAILABLE=0` for required Colab, relay the guidance, add a `critical` finding that run stops at R2, show both commands as `not run (compute refused)` and continue to J5.
+
+On an automatic route, if the resolver still fails with a transport error or timeout, print one `WARNING=` naming the failure and continue the local dry-run. Use `local` for the execution approval and record the warning in J6. For other unresolved routes, relay any printed guidance, add a `medium` finding "Executability unverified — compute route unresolved (<first printed line>)", show both commands as `not run (compute unresolved)` and continue to J5.
+
+> `COMPUTE=colab` → skip: the commands target the Colab runtime and cannot run here, so no local dry-run. Print `→ Validation skipped (compute resolves to Colab — commands run only on the Colab runtime)`, continue to J5, add a `medium` finding "Executability unverified — compute resolves to Colab; first Colab run is the first test". Medium (not `high`) keeps a remote-compute program APPROVED-able; Docker commands use the sandbox route below.
 
 Execute each command once. **Non-blocking** — program failures become `critical` findings, not hard stops.
 
@@ -263,7 +307,7 @@ python -I "$PLUGIN_ROOT/bin/judge_tree_snapshot.py" "$RUN_DIR" before || exit 1
 # timeout: 10000
 ```
 
-**Compute route** — `compute: docker` must use `docker_sandbox_run.py --mode verify`, exactly as run R2/Phase 5. Resolve network before approval as in `run/modes/phase5-metric.md`: honour ambient `SANDBOX_NETWORK` over parsed `sandbox_network`, default `none`; accept only the closed set `none|bridge`, mapping any unknown value to `none`. Substitute the approved command, resolved network and printed timeout seconds, quoting embedded single quotes as `'\''`. Preserve the command as one literal argument; never interpolate its contents as host shell code:
+**Compute route** — `COMPUTE=docker` (resolved above) must use `docker_sandbox_run.py --mode verify`, exactly as run R2/Phase 5. Resolve network before approval as in `run/modes/phase5-metric.md`: honour ambient `SANDBOX_NETWORK` over parsed `sandbox_network`, default `none`; accept only the closed set `none|bridge`, mapping any unknown value to `none`. Substitute the approved command, resolved network and printed timeout seconds, quoting embedded single quotes as `'\''`. Preserve the command as one literal argument; never interpolate its contents as host shell code:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
@@ -276,7 +320,7 @@ SANDBOX_NETWORK="$SANDBOX_NETWORK" SANDBOX_TIMEOUT_SEC="$SECONDS_CAP" python -I 
 
 Run that block once for the approved metric and once for the approved guard, each in its own call. The wrapper uses `python:3.11-slim` without project dependencies, a read-only project mount and writable `.experiments`, preserving the configured network isolation. Apply the failure classes above to wrapper rejection, unavailable Docker, missing dependencies or timeout; never fall back to host execution. Parse only the command's stdout as the metric, retaining stderr separately for diagnostics.
 
-For compute local, absent or invalid, use the local route (matching C10) and fill both command lines below with the approved program text. Each aborts when the token survives unsubstituted — an empty guard would otherwise exit 0 and pass. Write embedded single quotes as `'\''`. The markers show the default; use the printed `VERIFY_TIMEOUT_MS` override as the actual tool timeout:
+For `COMPUTE=local` or the automatic transport fallback above, fill both command lines below with the approved program text. Each aborts when the token survives unsubstituted — an empty guard would otherwise exit 0 and pass. Write embedded single quotes as `'\''`. The markers show the default; use the printed `VERIFY_TIMEOUT_MS` override as the actual tool timeout:
 
 ```bash
 case '${metric_cmd}' in '${'*|'') echo "! BLOCKED — metric_cmd not substituted"; exit 1;; esac
@@ -445,6 +489,12 @@ Path:          → .reports/research/judge-<branch>-<date>.md
 
 Unverified checks: <id> — <reason> | none
 
+### Compute
+Accelerator: <accelerator value | none>
+Route: <local | docker | colab (<HW>)> — resolved by J4 (`REQUIRED=`/`AUTO=` shown), or `unresolved (<reason>)` | not resolved (--skip-validation)
+Colab keys: <colab_* keys set in program.md with values | none>
+Warning: <WARNING= line printed by the resolver | none>
+
 ### Methodology Review
 **Rating**: sound | needs-refinement | fundamentally-flawed | timed-out | unrecognized (unreviewed)
 Read full review: <RUN_DIR>/methodology.md
@@ -512,6 +562,7 @@ Scientific:   sound | needs-refinement | fundamentally-flawed | timed-out | unre
 Review fields: <rating/goodhart value and source per dimension; unreviewed with reason for unresolved fields>
 Findings:     <N> critical · <N> high · <N> medium · <N> low | Unverified checks: <id> — <reason> | none
 Protocol gaps: <N>
+Compute:      <local | docker | colab (<HW>) | unresolved | not resolved> · accelerator <value | none> · Colab keys <N set | none>
 Validation:   metric=<value>|fail|not run (<reason>)|unverified (<reason>); guard=pass|fail|not run (<reason>)|unverified (<reason>); evidence=<non-program reasons or none>
 Codex:        reviewed | skipped | codex-blocked:quota
 → saved to .reports/research/judge-<branch>-<date>.md

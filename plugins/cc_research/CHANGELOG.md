@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.39.0
+
+- Run research campaigns on Colab with the separate `colab-session` plugin (`claude plugin install colab-session@borda-ai-rig`), which replaces the colab-mcp server. ! BREAKING: bare `--colab` now requests a `T4`.
+- Programs that need a missing local GPU or TPU can use Colab automatically. Fresh automatic runs can fall back to local compute when Colab is unavailable, declined, or refused. A plan that keeps an explicit `compute: local` with an accelerator also writes `colab_auto: false`, so later runs do not route it to Colab.
+- Judge checks the same compute settings and Colab limits as run, including with `--skip-validation`. Plan, judge and sweep follow the compute resolver's next action themselves with one retry.
+- Colab runtimes are released after each measurement batch unless `colab_keep_runtime: true`. The campaign stops if release remains unverified, and shows the printed stop and check commands along with any warning or unsaved result.
+- A held-back Colab step retries its own job through its deadline. After three held-back replies in a row from other holders, Research reports release as unverified and gives the check command and `/research:run --resume`.
+- Without `colab-session`, Research can still check release: `down` and `orphans` keep it unverified while the active registry holds any entry that applies, or the state file records a runtime or cannot be read.
+- Colab campaigns stop when resuming would mix measurements from different environments.
+- Repeated metric runs on Colab are recorded together. An interrupted iteration can be remeasured without counting its earlier samples.
+- Colab workflows follow the helper's next action and use it to list supported hardware and check for runtimes still assigned.
+
 ## 0.38.1
 
 - Quality-gate rules: beside foundry's rules, `research-quality-gates.md` no longer repeats the adversarial-loop trigger and the Codex quota stop that foundry's copy already carries, cutting about 2K characters from every session's startup context. `/research:setup` installs that shorter form only when foundry's rule actually contains both blocks, and keeps the complete rule beside an older foundry release, so no omitted rule is lost at install time; after foundry's rules are later upgraded, removed or downgraded, re-run `/research:setup` so the link switches to the matching form. (unmeasured) Setup judges foundry's rule through the installed link itself, and the complete rule grows by about 190 characters of maintainer comments naming the installer copies that repeat the loop text. (unmeasured)

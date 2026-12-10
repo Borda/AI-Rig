@@ -1,0 +1,40 @@
+{
+  "hooks": {
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "command": "for n in node /opt/homebrew/bin/node /usr/local/bin/node; do command -v \"$n\" >/dev/null 2>&1 && exec \"$n\" \"$PLUGIN_ROOT/hooks/colab-orphans.js\" codex; done; exit 0",
+            "commandWindows": "exit 0",
+            "timeout": 3,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "for n in node /opt/homebrew/bin/node /usr/local/bin/node; do command -v \"$n\" >/dev/null 2>&1 && exit 0; done; printf '%s\\n' '{\"systemMessage\":\"colab-session plugin hooks are inactive: Node.js not found on PATH, in /opt/homebrew/bin or in /usr/local/bin, so no warning about a Colab runtime left allocated can be shown; install Node.js\"}'",
+            "commandWindows": "exit 0",
+            "timeout": 3,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "for n in node /opt/homebrew/bin/node /usr/local/bin/node; do command -v \"$n\" >/dev/null 2>&1 && exec \"$n\" \"$PLUGIN_ROOT/hooks/colab-orphans.js\" codex; done; exit 0",
+            "commandWindows": "exit 0",
+            "timeout": 3,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

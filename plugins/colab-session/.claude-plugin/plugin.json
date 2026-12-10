@@ -1,0 +1,20 @@
+{
+  "author": {
+    "name": "Jirka",
+    "url": "https://github.com/Borda/AI-Rig"
+  },
+  "description": "Run GPU and TPU work on Google Colab from your machine: availability check, your approval before allocation, upload, job, verified release",
+  "homepage": "https://github.com/Borda/AI-Rig",
+  "hooks": "./hooks/claude-hooks.json",
+  "keywords": [
+    "colab",
+    "gpu",
+    "tpu",
+    "remote-compute"
+  ],
+  "license": "Apache-2.0",
+  "name": "colab-session",
+  "repository": "https://github.com/Borda/AI-Rig",
+  "skills": "./claude-skills/",
+  "version": "0.1.0"
+}

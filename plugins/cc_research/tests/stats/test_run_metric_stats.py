@@ -1,8 +1,9 @@
 """Tests for ``bin/run_metric_stats.py`` — repeated metric runs and the noise-aware keep decision of research:run.
 
-Covers the ``status`` cursor over ``metric-runs.jsonl`` (next run, done, failed, other iterations ignored), the
-``decide`` verdict against ``best_metric`` (noise threshold, minimum-delta floor, direction, zero best), and the fail-
-closed paths (invalid repeat count, incomplete runs, missing best metric, bad arguments).
+Covers the ``status`` cursor over ``metric-runs.jsonl`` (next run, done, failed, other iterations ignored), the restart
+marker that starts an iteration's blocks over, the ``decide`` verdict against ``best_metric`` (noise threshold, minimum-
+delta floor, direction, zero best), and the fail-closed paths (invalid repeat count, incomplete runs, missing best
+metric, bad arguments).
 """
 
 from __future__ import annotations
@@ -26,6 +27,12 @@ def _runs(state_dir: Path, iteration: int, *metrics: float | None, exit_code: in
     with (state_dir / "metric-runs.jsonl").open("a", encoding="utf-8") as ledger:
         for metric in metrics:
             ledger.write(json.dumps({"iteration": iteration, "metric": metric, "exit": exit_code}) + "\n")
+
+
+def _restart(state_dir: Path, iteration: int | str) -> None:
+    """Append one restart marker line for ``iteration``."""
+    with (state_dir / "metric-runs.jsonl").open("a", encoding="utf-8") as ledger:
+        ledger.write(json.dumps({"iteration": iteration, "restart": True}) + "\n")
 
 
 class TestStatus:
@@ -113,6 +120,140 @@ class TestStatus:
         _state(tmp_path, repeats=11)
         assert rms.main(["status", str(tmp_path), "--iteration", "1"]) == 1
         assert "! BLOCKED — config.metric_repeats must be an integer from 1 to 10" in capsys.readouterr().out
+
+
+class TestRestartMarker:
+    """A ``{"iteration": N, "restart": true}`` row starts iteration N's blocks over."""
+
+    @pytest.mark.parametrize(
+        ("after_marker", "expected"),
+        [
+            pytest.param((105.0,), "RUN_METRIC_NEXT_RUN=2 — 1/3 runs recorded", id="one-run-after"),
+            pytest.param((105.0, 106.0, 107.0), "RUN_METRIC_DONE=1 runs=3 mean=106 sigma=1", id="full-block-after"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "marker_iteration", [pytest.param(4, id="int-iteration"), pytest.param("4", id="str-iteration")]
+    )
+    def test_marker_mid_ledger_drops_earlier_runs(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        marker_iteration: int | str,
+        after_marker: tuple[float, ...],
+        expected: str,
+    ) -> None:
+        """One run staged, then a marker: the block is counted from the marker, not by position in the ledger.
+
+        Counted by position, the marker row and the stale run would shift every later run out of its block of three, so
+        a full new block would read as a partial one.
+        """
+        _state(tmp_path)
+        _runs(tmp_path, 4, 101.0)
+        _restart(tmp_path, marker_iteration)
+        _runs(tmp_path, 4, *after_marker)
+        assert rms.main(["status", str(tmp_path), "--iteration", "4"]) == 0
+        assert capsys.readouterr().out.startswith(expected)
+
+    def test_marker_for_another_iteration_is_ignored(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """A marker for iteration 5 leaves iteration 4's runs, and its block position, untouched.
+
+        Iteration 4's three runs straddle the foreign marker; they stay one complete block, while iteration 5 itself
+        starts at run 1.
+        """
+        _state(tmp_path)
+        _runs(tmp_path, 4, 101.0, 102.0)
+        _restart(tmp_path, 5)
+        _runs(tmp_path, 4, 103.0)
+        assert rms.main(["status", str(tmp_path), "--iteration", "4"]) == 0
+        assert capsys.readouterr().out.strip() == "RUN_METRIC_DONE=1 runs=3 mean=102 sigma=1"
+        assert rms.main(["status", str(tmp_path), "--iteration", "5"]) == 0
+        assert capsys.readouterr().out.startswith("RUN_METRIC_NEXT_RUN=1 — 0/3 runs recorded for iteration 5")
+
+    def test_only_the_last_of_two_markers_counts(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """Two restarts of one iteration: a full block and a partial block before the last marker are both dropped.
+
+        The first restart's block is complete (50s) and the second's is partial (60s); neither reaches the mean.
+        """
+        _state(tmp_path)
+        _runs(tmp_path, 4, 50.0, 50.0, 50.0)
+        _restart(tmp_path, 4)
+        _runs(tmp_path, 4, 60.0, 60.0)
+        _restart(tmp_path, 4)
+        _runs(tmp_path, 4, 105.0, 106.0, 107.0)
+        assert rms.main(["status", str(tmp_path), "--iteration", "4"]) == 0
+        assert capsys.readouterr().out.strip() == "RUN_METRIC_DONE=1 runs=3 mean=106 sigma=1"
+
+    def test_marker_as_last_row_asks_for_run_one(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """A marker with no run after it leaves nothing recorded: ``status`` asks for run 1, ``decide`` blocks.
+
+        This is the state right after an interrupted iteration is resumed and before its first re-measured run.
+        """
+        _state(tmp_path)
+        _runs(tmp_path, 4, 101.0, 102.0, 103.0)
+        _restart(tmp_path, 4)
+        assert rms.main(["status", str(tmp_path), "--iteration", "4"]) == 0
+        assert capsys.readouterr().out.startswith("RUN_METRIC_NEXT_RUN=1 — 0/3 runs recorded for iteration 4")
+        assert rms.main(["decide", str(tmp_path), "--iteration", "4"]) == 1
+        assert "has no 3 complete metric runs" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        ("command", "expected"),
+        [
+            pytest.param("status", "RUN_METRIC_DONE=1 runs=3 mean=101 sigma=0.2", id="status-done"),
+            pytest.param("decide", "RUN_METRIC_IMPROVED=1", id="decide-improved"),
+        ],
+    )
+    def test_failed_run_before_marker_does_not_fail_new_block(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str, expected: str
+    ) -> None:
+        """A failed run staged before the marker belongs to the dropped block.
+
+        The block after the marker is clean, so ``status`` reports it done and ``decide`` judges it instead of blocking
+        on the stale failure.
+        """
+        _state(tmp_path)
+        _runs(tmp_path, 4, 101.0, exit_code=1)
+        _restart(tmp_path, 4)
+        _runs(tmp_path, 4, 101.0, 101.2, 100.8)
+        assert rms.main([command, str(tmp_path), "--iteration", "4"]) == 0
+        assert capsys.readouterr().out.startswith(expected)
+
+    def test_failed_run_after_marker_still_fails(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """A failure staged after the marker is part of the new block and is reported against its own run number."""
+        _state(tmp_path)
+        _runs(tmp_path, 4, 101.0)
+        _restart(tmp_path, 4)
+        _runs(tmp_path, 4, 101.0)
+        _runs(tmp_path, 4, 101.0, exit_code=1)
+        assert rms.main(["status", str(tmp_path), "--iteration", "4"]) == 0
+        assert capsys.readouterr().out.startswith("RUN_METRIC_FAILED=1 — run 2 of iteration 4")
+
+    def test_marker_rows_are_neither_runs_nor_malformed(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """``iteration_runs`` returns only run rows and prints no malformed-line warning for markers.
+
+        A marker has no ``metric`` or ``exit``; counted as a run it would read as a failed one, and counted as malformed
+        it would put a spurious warning on stderr every time the ledger is read.
+        """
+        _runs(tmp_path, 4, 90.0)
+        _restart(tmp_path, 4)
+        _runs(tmp_path, 4, 101.0, 102.0)
+        _restart(tmp_path, 5)
+        assert [run["metric"] for run in rms.iteration_runs(tmp_path, 4)] == [101.0, 102.0]
+        assert rms.iteration_runs(tmp_path, 5) == []
+        assert capsys.readouterr().err == ""
+
+    def test_ledger_without_marker_keeps_every_run(self, tmp_path: Path) -> None:
+        """With no marker every run of the iteration is returned in append order, and other iterations stay out.
+
+        This is the pre-marker behaviour: the guard-rework blocks of an iteration are told apart by position alone.
+        """
+        _runs(tmp_path, 3, 50.0)
+        _runs(tmp_path, 4, 101.0, 102.0, 103.0)
+        _runs(tmp_path, 4, 105.0)
+        assert [run["metric"] for run in rms.iteration_runs(tmp_path, 4)] == [101.0, 102.0, 103.0, 105.0]
 
 
 class TestDecide:

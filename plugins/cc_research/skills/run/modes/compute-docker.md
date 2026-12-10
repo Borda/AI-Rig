@@ -46,5 +46,6 @@ Read proposed change in `.experiments/state/<run-id>/ideation-<i>.md`.
 Apply proposed change to source files.
 Use Write and Edit tools ONLY — no Bash execution on codebase files.
 Scope files (read and modify only these): <scope_files>
+Colab compute: the lead measures every change on Colab — never call colab_call.py, never request Colab, never return needs_colab_approval.  ← omit entirely if colab_hw null
 Return ONLY: {"files_modified":[...]}
 ```

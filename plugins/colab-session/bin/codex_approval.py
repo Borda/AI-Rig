@@ -1,0 +1,192 @@
+"""Read the user's Colab approval from a local Codex rollout.
+
+Purpose: Bind a billable Colab step to the user's answer to the exact rendered question. Scope: Read only the newest
+matching rollout under the Codex home. Only questions asked with     ``request_user_input_async`` are supported. A tool
+output acknowledges display and carries no answer. Usage: Call ``read_answer(environ, home, question)`` with the calling
+thread's environment, the user's home     directory, and the unchanged question rendered for the current Colab request.
+Outputs: A frozen ``CodexAnswer`` gives a state and a plain sentence without echoing transcript contents. Failure:
+Missing, unreadable, malformed, or inapplicable evidence cannot grant approval. Spawned threads     identified by
+opening session metadata cannot grant approval either. Used by: The Codex approval path for the Colab session helper's
+gated operations.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from stat import S_ISREG
+from typing import Any, BinaryIO
+
+_THREAD_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_QUESTION_TOOL = "request_user_input_async"
+_REPLY_OPEN = "<send_user_message_question_reply>"
+_REPLY_CLOSE = "</send_user_message_question_reply>"
+
+
+class CodexState(str, Enum):
+    """Possible outcomes of reading the approval evidence."""
+
+    APPROVED = "approved"
+    DECLINED = "declined"
+    MISSING = "missing"
+    INVALID = "invalid"
+    NO_SESSION = "no-session"
+    NO_TRANSCRIPT = "no-transcript"
+
+
+@dataclass(frozen=True)
+class CodexAnswer:
+    """An approval outcome and its user-facing explanation."""
+
+    state: CodexState
+    reason: str
+
+
+@dataclass
+class _Asked:
+    """A matching question's position, options, and reply status."""
+
+    line: int
+    standard_options: bool
+    answered: bool = False
+
+
+def _newest_rollout(sessions: Path, thread_id: str) -> Path | None:
+    """Select the newest matching regular file by modification time."""
+    candidates = ((path.stat(), path) for path in sessions.glob(f"**/rollout-*{thread_id}*.jsonl"))
+    newest = max(((info.st_mtime_ns, path) for info, path in candidates if S_ISREG(info.st_mode)), default=None)
+    return newest[1] if newest is not None else None
+
+
+def _decode(raw: object) -> Any:
+    """Decode a JSON string or line, returning None for malformed data."""
+    if not isinstance(raw, (str, bytes)):
+        return None
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _spawned(record: dict[str, Any]) -> bool:
+    """Recognize the recorded source of a spawned Codex thread."""
+    payload = record.get("payload")
+    if record.get("type") != "session_meta" or not isinstance(payload, dict):
+        return False
+    source = payload.get("source")
+    subagent = source.get("subagent") if isinstance(source, dict) else None
+    return isinstance(subagent, dict) and isinstance(subagent.get("thread_spawn"), dict)
+
+
+def _matching_questions(arguments: dict[str, Any], question: str, line: int) -> dict[int, _Asked]:
+    """Keep every matching title at its original index, noting whether it offered exactly Approve and Decline.
+
+    An ask with changed, missing or malformed options still counts as the newest ask: its reply must be able to replace
+    an older approval.
+    """
+    return {
+        index: _Asked(line, item.get("options") == ["Approve", "Decline"])
+        for index, item in enumerate(arguments["questions"])
+        if isinstance(item, dict) and item.get("title") == question
+    }
+
+
+def _user_replies(item: dict[str, Any], question: str) -> Iterator[tuple[str, int, str]]:
+    """Yield exact-text replies and their call bindings from a whole user message."""
+    if item.get("type") != "message" or item.get("role") != "user":
+        return
+    content = item.get("content")
+    if not isinstance(content, list) or len(content) != 1 or not isinstance(content[0], dict):
+        return
+    block = content[0]
+    text = block.get("text")
+    if block.get("type") != "input_text" or not isinstance(text, str):
+        return
+    text = text.strip()
+    if not (text.startswith(_REPLY_OPEN) and text.endswith(_REPLY_CLOSE)):
+        return
+    replies = _decode(text[len(_REPLY_OPEN) : -len(_REPLY_CLOSE)])
+    if not isinstance(replies, list):
+        return
+    for reply in replies:
+        if not isinstance(reply, dict) or reply.get("question") != question:
+            continue
+        answer = reply.get("answer")
+        binding = _decode(reply.get("questionItemId"))
+        if not isinstance(answer, str) or not isinstance(binding, list) or len(binding) != 3:
+            continue
+        tool, call_id, index = binding
+        if tool == _QUESTION_TOOL and isinstance(call_id, str) and type(index) is int:
+            yield call_id, index, answer
+
+
+def _read_rollout(rollout: BinaryIO, question: str) -> CodexAnswer:
+    """Track replies to prior matching questions and reject an approval superseded by a pending ask."""
+    calls: dict[str, dict[int, _Asked]] = {}
+    questions: list[_Asked] = []
+    repeated_ids: set[str] = set()
+    latest: tuple[str, _Asked, str] | None = None
+    for line, raw in enumerate(rollout):
+        record = _decode(raw)
+        if not isinstance(record, dict):
+            continue
+        if line == 0 and _spawned(record):
+            return CodexAnswer(CodexState.NO_SESSION, "A spawned Codex thread cannot approve Colab use.")
+        item = record.get("payload")
+        if record.get("type") != "response_item" or not isinstance(item, dict):
+            continue
+        if item.get("type") == "function_call" and item.get("name") == _QUESTION_TOOL:
+            call_id = item.get("call_id")
+            arguments = _decode(item.get("arguments"))
+            if not isinstance(call_id, str) or not call_id or not isinstance(arguments, dict):
+                continue
+            if not isinstance(arguments.get("questions"), list):
+                continue
+            # A reused call ID cannot distinguish which call the user answered.
+            if call_id in calls:
+                repeated_ids.add(call_id)
+            matches = _matching_questions(arguments, question, line)
+            calls[call_id] = matches
+            # Keep pending questions even when a later call reuses their ID.
+            questions.extend(matches.values())
+            continue
+        for call_id, index, answer in _user_replies(item, question):
+            asked = calls.get(call_id, {}).get(index)
+            if asked is not None and call_id not in repeated_ids:
+                asked.answered = True
+                latest = call_id, asked, answer
+
+    if latest is None or latest[0] in repeated_ids:
+        return CodexAnswer(CodexState.MISSING, "The Codex transcript has no matching user answer.")
+    _, asked, answer = latest
+    if not asked.standard_options:
+        return CodexAnswer(CodexState.INVALID, "The recorded question options differ from Approve and Decline.")
+    if answer == "Decline":
+        return CodexAnswer(CodexState.DECLINED, "The user declined the Colab request.")
+    if answer != "Approve":
+        return CodexAnswer(CodexState.INVALID, "The recorded answer differs from Approve and Decline.")
+    if any(other.line > asked.line and not other.answered for other in questions):
+        return CodexAnswer(CodexState.MISSING, "A newer matching question has no user answer yet.")
+    return CodexAnswer(CodexState.APPROVED, "The user approved the exact Colab question.")
+
+
+def read_answer(environ: Mapping[str, str], home: Path, question: str) -> CodexAnswer:
+    """Return the Codex thread's evidence for the exact Colab question."""
+    thread_id = environ.get("CODEX_THREAD_ID")
+    if not isinstance(thread_id, str) or not _THREAD_ID.fullmatch(thread_id):
+        return CodexAnswer(CodexState.NO_SESSION, "There is no usable Codex thread ID.")
+    if not isinstance(question, str):
+        return CodexAnswer(CodexState.MISSING, "The Colab question is missing or malformed.")
+    try:
+        codex_home = Path(environ.get("CODEX_HOME") or home / ".codex")
+        path = _newest_rollout(codex_home / "sessions", thread_id)
+        if path is not None:
+            with path.open("rb") as rollout:
+                return _read_rollout(rollout, question)
+    except (OSError, ValueError, TypeError, RecursionError):
+        return CodexAnswer(CodexState.NO_TRANSCRIPT, "The Codex transcript could not be read.")
+    return CodexAnswer(CodexState.NO_TRANSCRIPT, "No matching Codex transcript was found.")
