@@ -94,12 +94,6 @@ def _hash_verifies(row: dict) -> bool:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest() == row["record_hash"]
 
 
-@pytest.fixture(name="env")
-def _env(tmp_path: Path) -> AuditEnv:
-    """Return an isolated plugin root and home with no blueprint manifest installed."""
-    return install(tmp_path)
-
-
 @pytest.fixture(name="blueprint_env")
 def _blueprint_env(tmp_path: Path) -> AuditEnv:
     """Return an isolated plugin root whose manifest blesses ``BLUEPRINT_ALLOWED``."""

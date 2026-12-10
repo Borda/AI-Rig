@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from _scan_helpers import git_output, init_repo
 from codemap_py import index_paths, rwgate
 from codemap_py.scanner.discovery import fingerprint_file_hashes
 
@@ -26,12 +27,6 @@ _INDEXED_PATHSPEC = ("*.py", "*.pyi", "*.rst", "docs/**/*.md")
 
 # Document states for the excluded-document test: absent file, a file with no cross-reference, one with a reference.
 _ABSENT, _CLEAN, _REFERENCING = "absent", "clean", "referencing"
-
-
-def _git(root: Path, *args: str) -> str:
-    """Run Git against a disposable repository and return stdout."""
-    result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=True)
-    return result.stdout.strip()
 
 
 def _full_scan(scan_index: Path, root: Path) -> None:
@@ -60,7 +55,7 @@ def _unlink(root: Path, *names: str) -> None:
 def _stage(root: Path, *paths: str) -> None:
     """Stage the given paths in the repository at *root*."""
     for path in paths:
-        _git(root, "add", path)
+        git_output(root, "add", path)
 
 
 def _set_document(doc: Path, text: str | None) -> None:
@@ -74,7 +69,7 @@ def _set_document(doc: Path, text: str | None) -> None:
 
 def _legacy_blob_shas(root: Path) -> dict[str, str]:
     """Return ``path -> git blob sha`` for every indexed kind, the shape older indexes stored."""
-    records = _git(root, "ls-files", "-s", "-z", "--", *_INDEXED_PATHSPEC)
+    records = git_output(root, "ls-files", "-s", "-z", "--", *_INDEXED_PATHSPEC)
     return {path: meta.split()[1] for meta, path in (record.split("\t") for record in records.split("\0") if record)}
 
 
@@ -88,14 +83,12 @@ def _working_tree(tmp_path: Path, scan_index: Path) -> tuple[Path, Path]:
     """Create an indexed committed graph with no importers of the leaf."""
     root = tmp_path / "project"
     root.mkdir()
-    _git(root, "init", "-q")
-    _git(root, "config", "user.email", "test@example.invalid")
-    _git(root, "config", "user.name", "Test")
+    init_repo(root)
     (root / ".gitignore").write_text(".cache/\n.worktrees/\n", encoding="utf-8")
     (root / "leaf.py").write_text("def target():\n    return 1\n", encoding="utf-8")
     (root / "caller.py").write_text("VALUE = 1\n", encoding="utf-8")
-    _git(root, "add", ".")
-    _git(root, "commit", "-qm", "initial")
+    git_output(root, "add", ".")
+    git_output(root, "commit", "-qm", "initial")
     _full_scan(scan_index, root)
     return root, root / ".cache" / "codemap" / f"{root.name}.json"
 
@@ -147,14 +140,14 @@ def test_query_refreshes_unstaged_and_new_importers(working_tree, scan_query: Pa
     """
     root, _ = working_tree
     _write_files(root, {"caller.py": b"import leaf\n", "new.py": b"import leaf\n"})
-    before = _git(root, "status", "--porcelain")
+    before = git_output(root, "status", "--porcelain")
 
     result = _query(scan_query, root, "rdeps", "leaf")
 
     assert set(result["imported_by"]) == {"caller", "new"}
     assert result["index"]["stale"] is False
     assert result["index"]["query_complete"] is True
-    assert _git(root, "status", "--porcelain") == before
+    assert git_output(root, "status", "--porcelain") == before
 
 
 @pytest.mark.parametrize(
@@ -210,8 +203,8 @@ def test_legacy_git_blob_hashes_do_not_exhaust_heal_cap(working_tree, scan_index
     """
     root, index_path = working_tree
     _write_files(root, {f"other_{number}.py": b"VALUE = 1\n" for number in range(60)})
-    _git(root, "add", ".")
-    _git(root, "commit", "-qm", "wide graph")
+    git_output(root, "add", ".")
+    git_output(root, "commit", "-qm", "wide graph")
     _full_scan(scan_index, root)
     index = _load(index_path)
     index["file_shas"] = {**_legacy_blob_shas(root), "__coverage_mtime__": "123"}
@@ -233,7 +226,7 @@ def test_nested_worktree_bootstraps_its_own_index(working_tree, scan_query: Path
     """
     root, parent_index = working_tree
     nested = root / ".worktrees" / "review"
-    _git(root, "worktree", "add", "--detach", str(nested), "HEAD")
+    git_output(root, "worktree", "add", "--detach", str(nested), "HEAD")
     (nested / "caller.py").write_text("import leaf\n", encoding="utf-8")
     before = parent_index.read_bytes()
 
@@ -294,7 +287,7 @@ def test_missing_nested_index_respects_frozen_mode(working_tree, scan_query: Pat
     """
     root, index_path = working_tree
     nested = root / ".worktrees" / "frozen"
-    _git(root, "worktree", "add", "--detach", str(nested), "HEAD")
+    git_output(root, "worktree", "add", "--detach", str(nested), "HEAD")
     before = index_path.read_bytes()
     tree_before = _tree_snapshot(nested)
     env = {**os.environ, "SCAN_NO_AUTOBUILD": "1" if mode == "environment" else "0"}
@@ -444,7 +437,7 @@ def test_explicit_root_coverage_ignores_invoking_checkout(working_tree, tmp_path
     root, _ = working_tree
     unrelated = tmp_path / "unrelated"
     unrelated.mkdir()
-    _git(unrelated, "init", "-q")
+    git_output(unrelated, "init", "-q")
     (unrelated / "rogue.py").write_bytes(b"VALUE = 1\n")
     expected = _query(scan_query, root, "rdeps", "leaf")
 

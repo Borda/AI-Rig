@@ -11,6 +11,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import commit_action_item as cai
 import pytest
@@ -135,11 +136,18 @@ class TestArgs:
         assert rc == 1
         assert "--files requires" in capsys.readouterr().err
 
-    def test_git_missing_raises(self, msg_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(cai, "which", autospec=True, return_value=None)
+    def test_git_missing_raises(self, mock_which, msg_file: Path, tmp_path: Path) -> None:
         """A missing ``git`` binary raises ``FileNotFoundError`` naming git."""
-        monkeypatch.setattr(cai, "which", lambda _: None)
         with pytest.raises(FileNotFoundError, match="git"):
             cai.main(["--message-file", str(msg_file), "--files", str(tmp_path / "f.py")])
+
+
+def _time_out_on_commit(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    """Answer add and diff normally, then time out on commit."""
+    if _subcommand(cmd) == "commit":
+        raise cai.subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs["timeout"])
+    return subprocess.CompletedProcess(cmd, 0 if _subcommand(cmd) == "add" else 1, stdout="")
 
 
 class TestCommit:
@@ -260,23 +268,16 @@ class TestCommit:
         assert len(commit_calls) == 1
         assert "-F" in commit_calls[0]
 
+    @mock.patch.object(cai.subprocess, "run", autospec=True, side_effect=_time_out_on_commit)
+    @mock.patch.object(cai, "which", autospec=True, return_value="/fake/git")
     def test_git_timeout_exits_1_without_traceback(
-        self, monkeypatch: pytest.MonkeyPatch, msg_file: Path, capsys: pytest.CaptureFixture[str]
+        self, mock_which: mock.Mock, mock_run: mock.Mock, msg_file: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A git call that exceeds its timeout becomes exit 1 plus one stderr line, not an uncaught exception.
 
         A pre-commit hook or signing prompt that waits on input never returns; the bounded commit turns that hang into a
         reportable failure instead of stalling the resolve run.
         """
-
-        def _hang(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-            """Answer add and diff normally, then time out on commit."""
-            if _subcommand(cmd) == "commit":
-                raise cai.subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs["timeout"])
-            return subprocess.CompletedProcess(cmd, 0 if _subcommand(cmd) == "add" else 1, stdout="")
-
-        monkeypatch.setattr(cai, "which", lambda _: "/fake/git")
-        monkeypatch.setattr(cai.subprocess, "run", _hang)
         rc = cai.main(["--message-file", str(msg_file), "--files", "a.py"])
         assert rc == 1
         assert f"git timed out after {cai._COMMIT_TIMEOUT} s" in capsys.readouterr().err

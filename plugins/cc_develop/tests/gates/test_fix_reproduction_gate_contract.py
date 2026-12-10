@@ -15,11 +15,11 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
 from _develop_shell_plugin import render_shell
+from _develop_symlinks import requires_symlinks
 from _develop_text import bash_blocks
 
 _PLUGIN = Path(__file__).resolve().parents[2]
@@ -35,19 +35,6 @@ _BROKEN_PYTHON = (
 )
 
 _skip_no_bash = pytest.mark.skipif(_BASH is None, reason="bash unavailable")
-
-
-def _symlinks_supported() -> bool:
-    """Report whether this host lets an unprivileged user create a symlink (Windows may not)."""
-    with tempfile.TemporaryDirectory() as directory:
-        try:
-            os.symlink(directory, os.path.join(directory, "probe"))
-        except OSError:
-            return False
-    return True
-
-
-_skip_no_symlink = pytest.mark.skipif(not _symlinks_supported(), reason="symlinks unavailable")
 
 
 def _block(*markers: str) -> str:
@@ -234,7 +221,7 @@ class TestPartBReproductionGate:
         assert ("GATE OK" in result.stdout, _gate_sentinels(tmp_path)) == (False, ("70", "70"))
         assert (stop.returncode, "! GATE ERROR:" in stop.stdout) == (1, True)
 
-    @_skip_no_symlink
+    @requires_symlinks
     def test_planted_verdict_symlink_target_is_never_written(self, tmp_path: Path) -> None:
         """A symlink planted at the verdict path never lets the gate or the wrapper write through to its target.
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest import mock
 
 import fetch_pr_intel as fpi
 import pytest
@@ -398,16 +399,14 @@ class TestMain:
         assert fpi.main(["--pr", "7", "--repo", REPO, "--out", str(tmp_path)]) == 2
         assert not (tmp_path / fpi.RAW_NAME).exists()
 
-    def test_exhausted_time_budget_exits_two(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    @mock.patch.object(fpi, "_BUDGET", -1)
+    def test_exhausted_time_budget_exits_two(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """A run past its time budget fails closed instead of running into the caller's timeout.
 
         The caller's Bash timeout kills the process silently; the script's own deadline turns that into exit 2 with a
         blocked message, so no stale or partial file is read. The real runner is used: the deadline check comes before
         any ``gh`` process starts, so nothing is executed.
         """
-        monkeypatch.setattr(fpi, "_BUDGET", -1)
         assert fpi.main(["--pr", "7", "--repo", REPO, "--out", str(tmp_path)]) == 2
         assert "time budget" in capsys.readouterr().err
         assert not (tmp_path / fpi.RAW_NAME).exists()

@@ -367,14 +367,13 @@ class TestGitFailureIsUndetermined:
 
         assert "UNDETERMINED" in capsys.readouterr().err
 
-    def test_absent_repository_is_not_an_error(self, reset_query_caches, monkeypatch, capsys) -> None:
+    @mock.patch.object(query.index_io, "_get_git_root_cached", autospec=True, return_value=None)
+    def test_absent_repository_is_not_an_error(self, mock_get_git_root_cached, reset_query_caches, capsys) -> None:
         """Outside a repository there is no git failure to report — the path stays quiet.
 
         A plain directory has no repository to be undetermined about, so it resolves to the no-repo status without any
         stderr noise.
         """
-        monkeypatch.setattr(query.index_io, "_get_git_root_cached", lambda: None)
-
         resolved = query._current_file_shas()
 
         assert resolved.status == query._SHAS_NO_REPO
@@ -404,16 +403,15 @@ class TestGitFailureIsUndetermined:
 
         assert verdict == (False, "stale_undetermined")
 
+    @mock.patch.object(query.index_io, "_get_git_root_cached", autospec=True, return_value=None)
     def test_absent_repository_keeps_the_legacy_block(
-        self, reset_query_caches, monkeypatch, no_untracked_files
+        self, mock_get_git_root_cached, reset_query_caches, no_untracked_files
     ) -> None:
         """Without a repository the coverage block gains no new key (non-git trees unchanged).
 
         The undetermined flag only exists for a git failure inside a repository; trees that were never repositories must
         keep returning the block they always did.
         """
-        monkeypatch.setattr(query.index_io, "_get_git_root_cached", lambda: None)
-
         base = query._coverage({"modules": [], "file_shas": {"a.py": "deadbeef"}})
 
         assert "stale_undetermined" not in base
@@ -457,16 +455,15 @@ class TestWriterReaderFileSetParity:
     @mock.patch(
         "codemap_py.query.subprocess.run", autospec=True, return_value=subprocess.CompletedProcess([], 0, "", "")
     )
+    @mock.patch.object(query.index_io, "_get_git_root_cached", autospec=True, side_effect=lambda: Path("/repo"))
     def test_timestamp_fallback_passes_the_shared_pathspec(
-        self, mock_run: mock.Mock, reset_query_caches, monkeypatch
+        self, mock_get_git_root_cached, mock_run: mock.Mock, reset_query_caches
     ) -> None:
         """The v2 fallback asks git for the same file set, not a narrower hand-written one.
 
         Only the argument vector handed to git matters here, so the subprocess is replaced; the real-git behaviour of
         the same fallback is covered by the stub-only-commit case below.
         """
-        monkeypatch.setattr(query.index_io, "_get_git_root_cached", lambda: Path("/repo"))
-
         query.check_staleness("2020-01-01T00:00:00+00:00")
 
         command = list(mock_run.call_args.args[0])
@@ -479,6 +476,7 @@ class TestWriterReaderFileSetParity:
             pytest.param(_AFTER_ALL_COMMITS, False, id="window-after-every-commit"),
         ],
     )
+    @mock.patch.object(query.index_io, "_git_root_resolved", True)
     def test_timestamp_fallback_sees_a_stub_only_commit(
         self, dated_repo, monkeypatch, window_start, expected_stale
     ) -> None:
@@ -490,7 +488,6 @@ class TestWriterReaderFileSetParity:
         """
         monkeypatch.chdir(dated_repo)
         monkeypatch.setattr(query.index_io, "_git_root_cache", dated_repo)
-        monkeypatch.setattr(query.index_io, "_git_root_resolved", True)
         assert query.check_staleness(window_start) is expected_stale
 
 

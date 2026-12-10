@@ -70,7 +70,10 @@ def test_diagnostic_hides_paths_and_bare_names(field: str) -> None:
     assert "private_symbol" not in json.dumps(result)
 
 
-def test_locator_rejects_foreign_absolute_plugin_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(locate_scan_query.shutil, "which", autospec=True, return_value=None)
+def test_locator_rejects_foreign_absolute_plugin_root(
+    mock_which, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An absolute environment path cannot nominate a foreign executable."""
     exe = tmp_path / "foreign" / "bin" / "scan-query"
     exe.parent.mkdir(parents=True)
@@ -79,7 +82,6 @@ def test_locator_rejects_foreign_absolute_plugin_root(tmp_path: Path, monkeypatc
     monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(exe.parent.parent))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.setattr(locate_scan_query.shutil, "which", lambda _name: None)
     with pytest.raises(FileNotFoundError):
         locate_scan_query.locate_scan_query()
 
@@ -239,10 +241,10 @@ def test_debrief_staging_caps_records(tmp_path: Path, monkeypatch: pytest.Monkey
         debrief_stats.stage_filtered_copy(tmp_path, tmp_path / "staged", debrief_stats.DebriefOptions())
 
 
-def test_debrief_caps_single_record_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(debrief_stats, "MAX_DATASET_BYTES", 16)
+def test_debrief_caps_single_record_bytes(tmp_path: Path) -> None:
     """A single large record cannot bypass the record-count ceiling."""
     (tmp_path / "cli_a.jsonl").write_text('{"cmd":"' + "x" * 30 + '"}\n', encoding="utf-8")
-    monkeypatch.setattr(debrief_stats, "MAX_DATASET_BYTES", 16)
     with pytest.raises(debrief_stats.OptionsError, match="byte limit"):
         debrief_stats.load_dataset(tmp_path)
 

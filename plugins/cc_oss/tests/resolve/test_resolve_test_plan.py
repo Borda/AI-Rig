@@ -9,20 +9,15 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import resolve_test_plan as rtp
+from _plan_files import write_file as _write
 from _process import requires_git
 
 #: The nested ``index`` block real ``codemap-py query test-impact`` output carries for a fresh, complete index.
 _FRESH = {"total_modules": 12, "degraded": 0, "stale": False, "query_complete": True, "has_call_graph": True}
-
-
-def _write(root: Path, relative: str, text: str) -> None:
-    """Write one fixture file, creating parent directories."""
-    path = root / relative
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def _write_all(root: Path, files: dict[str, str]) -> None:
@@ -112,23 +107,25 @@ class TestPlanTargeted:
         assert rtp.plan_targeted(repo, ["tests/test_unrelated.py"])["sources"] == {"tests/test_unrelated.py": "changed"}
 
     @pytest.mark.usefixtures("codemap_installed")
-    def test_complete_codemap_answer_is_used_as_is(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(
+        rtp, "codemap_tests", autospec=True, side_effect=lambda _module, _repo: ["tests/test_unrelated.py"]
+    )
+    def test_complete_codemap_answer_is_used_as_is(self, mock_codemap_tests, repo: Path) -> None:
         """A complete codemap answer is taken as is, so impact through indirect imports is not missed.
 
         Codemap names a test the heuristics would never pick; the plan must contain exactly that test and count it as a
         codemap hit.
         """
-        monkeypatch.setattr(rtp, "codemap_tests", lambda _module, _repo: ["tests/test_unrelated.py"])
         plan = rtp.plan_targeted(repo, ["src/pkg/core.py"])
         assert (plan["tests"], plan["codemap"]) == (["tests/test_unrelated.py"], {"used": 1, "fell_back": 0})
 
     @pytest.mark.usefixtures("codemap_installed")
-    def test_failed_codemap_query_falls_back_to_heuristics(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(rtp, "codemap_tests", autospec=True, return_value=None)
+    def test_failed_codemap_query_falls_back_to_heuristics(self, mock_codemap_tests, repo: Path) -> None:
         """A failed codemap query is never read as "no affected tests"; that module falls back to heuristics.
 
         Treating a failed query as an empty answer would silently skip every test for the changed module.
         """
-        monkeypatch.setattr(rtp, "codemap_tests", lambda _module, _repo: None)
         plan = rtp.plan_targeted(repo, ["src/pkg/core.py"])
         assert (plan["tests"], plan["codemap"]["fell_back"]) == (["tests/test_core.py", "tests/test_uses_core.py"], 1)
 

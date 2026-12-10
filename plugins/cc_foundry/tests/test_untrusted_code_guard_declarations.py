@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
 import untrusted_code_guard as guard
+from _guard_repo import commit_files, git
 
-_GIT_ENV = {
-    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-}  # fmt: skip
 _DIRECT = "numpy @ git+https://example.invalid/numpy.git\n"
 
 
@@ -140,76 +135,51 @@ def test_pip_config_marks_normalized_options_without_values(path: str) -> None:
     assert "secret" not in fingerprint
 
 
-def _git(repo: Path, *args: str) -> str:
-    """Run git in ``repo`` with a fixed identity and no user configuration."""
-    done = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        env={**os.environ, **_GIT_ENV},
-    )
-    return done.stdout.strip()
-
-
-def _commit(repo: Path, files: dict[str, str]) -> str:
-    """Write ``files``, commit them and return the new commit SHA."""
-    for name, text in files.items():
-        path = repo / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8", newline="\n")
-    _git(repo, "add", "--all")
-    _git(repo, "commit", "-q", "-m", "change")
-    return _git(repo, "rev-parse", "HEAD")
-
-
 def _report(tmp_path: Path, base_files: dict[str, str], head_files: dict[str, str]) -> dict[str, object]:
     """Build a base and a head commit and return the dependency report between them."""
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-q", "-b", "main")
-    base = _commit(repo, base_files)
-    head = _commit(repo, head_files)
-    tree = _git(repo, "ls-tree", "-r", "--name-only", head).splitlines()
+    git(repo, "init", "-q", "-b", "main")
+    base = commit_files(repo, base_files)
+    head = commit_files(repo, head_files)
+    tree = git(repo, "ls-tree", "-r", "--name-only", head).splitlines()
     changed = {name: "M" for name in head_files}
     return guard._dependency_report(str(repo), base, head, tree, changed)[0]
 
 
-def test_direct_reference_in_an_earlier_file_is_not_overwritten_by_a_plain_spec(tmp_path: Path) -> None:
-    """The plain ``requirements.txt`` line sorts after the dev file and must not erase its direct reference."""
-    report = _report(
-        tmp_path,
-        {"requirements.txt": "numpy>=1.0\n", "requirements-dev.txt": "numpy>=1.0\n"},
-        {"requirements.txt": "numpy>=1.0\n", "requirements-dev.txt": _DIRECT},
-    )
+@pytest.mark.parametrize(
+    ("base_files", "head_files", "expected"),
+    [
+        # The plain ``requirements.txt`` line sorts after the dev file and must not erase its direct reference.
+        pytest.param(
+            {"requirements.txt": "numpy>=1.0\n", "requirements-dev.txt": "numpy>=1.0\n"},
+            {"requirements.txt": "numpy>=1.0\n", "requirements-dev.txt": _DIRECT},
+            {"non_index_references": ["numpy"], "trusted_unchanged": 0},
+            id="direct-reference-not-overwritten-by-plain-spec",
+        ),
+        # An unchanged plain declaration is not a direct reference.
+        pytest.param(
+            {"requirements.txt": "numpy>=1.0\n", "requirements-dev.txt": "numpy>=1.0\n"},
+            {"requirements.txt": "numpy>=1.1\n", "requirements-dev.txt": "numpy>=1.0\n"},
+            {"non_index_references": [], "trusted_unchanged": 1},
+            id="plain-in-both-manifests-stays-trusted",
+        ),
+        # An unchanged npm dependency does not make a new Python dependency trusted.
+        pytest.param(
+            {"package.json": '{"devDependencies": {"demo": "^1"}}'},
+            {"requirements.txt": "demo>=2\n"},
+            {"added": ["demo"], "trusted_unchanged": 1},
+            id="same-name-in-another-ecosystem-is-new",
+        ),
+    ],
+)
+def test_trust_follows_each_declaration(
+    tmp_path: Path, base_files: dict[str, str], head_files: dict[str, str], expected: dict[str, object]
+) -> None:
+    """A name is trusted only through an unchanged plain declaration in the same ecosystem."""
+    report = _report(tmp_path, base_files, head_files)
 
-    assert report["non_index_references"] == ["numpy"]
-    assert report["trusted_unchanged"] == 0
-
-
-def test_a_name_declared_plainly_in_both_manifests_stays_trusted(tmp_path: Path) -> None:
-    """An unchanged plain declaration is not a direct reference."""
-    report = _report(
-        tmp_path,
-        {"requirements.txt": "numpy>=1.0\n", "requirements-dev.txt": "numpy>=1.0\n"},
-        {"requirements.txt": "numpy>=1.1\n", "requirements-dev.txt": "numpy>=1.0\n"},
-    )
-
-    assert report["non_index_references"] == []
-    assert report["trusted_unchanged"] == 1
-
-
-def test_same_name_in_a_different_ecosystem_is_new(tmp_path: Path) -> None:
-    """An unchanged npm dependency does not make a new Python dependency trusted."""
-    report = _report(
-        tmp_path,
-        {"package.json": '{"devDependencies": {"demo": "^1"}}'},
-        {"requirements.txt": "demo>=2\n"},
-    )
-
-    assert report["added"] == ["demo"]
-    assert report["trusted_unchanged"] == 1
+    assert {key: report[key] for key in expected} == expected
 
 
 def test_direct_reference_cannot_inherit_trust_across_ecosystems(tmp_path: Path) -> None:

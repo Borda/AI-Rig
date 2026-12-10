@@ -20,10 +20,12 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import codemap_cache
 import pytest
 from _oss_shell_plugin import render_shell
+from _text_io import write_lf
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SESSION = "test-session"
@@ -55,11 +57,6 @@ def _skip_unless_shell(name: str) -> pytest.MarkDecorator:
     )
 
 
-def _write_lf(path: Path, text: str) -> None:
-    """Write UTF-8 text with LF endings so the shell reads the same bytes on every host."""
-    path.write_text(text, encoding="utf-8", newline="\n")
-
-
 @functools.cache
 def _shipped_blocks() -> tuple[str, str]:
     """Return the shipped pre-loop block and the structural-map block from the resolve dispatch modes."""
@@ -77,14 +74,14 @@ def _prepare_session(tmp_path: Path) -> Path:
     """Create the resolve session sentinels and a codemap index; return the index file."""
     impl = tmp_path / "impl"
     impl.mkdir()
-    _write_lf(impl / "selected-items.txt", "1 2 3 4 5\n")
-    _write_lf(
+    write_lf(impl / "selected-items.txt", "1 2 3 4 5\n")
+    write_lf(
         impl / "action-items.jsonl",
         "".join(json.dumps({"id": item, "file": "pkg/mod.py"}) + "\n" for item in range(1, 6)),
     )
-    _write_lf(tmp_path / f"resolve-impl-dir-{_SESSION}", f"{impl}\n")
-    _write_lf(tmp_path / f"resolve-codemap-enabled-{_SESSION}", "true\n")
-    _write_lf(tmp_path / f"resolve-codemap-currency-{_SESSION}", "current\n")
+    write_lf(tmp_path / f"resolve-impl-dir-{_SESSION}", f"{impl}\n")
+    write_lf(tmp_path / f"resolve-codemap-enabled-{_SESSION}", "true\n")
+    write_lf(tmp_path / f"resolve-codemap-currency-{_SESSION}", "current\n")
     index_dir = tmp_path / "index with spaces"
     index_dir.mkdir()
     index = index_dir / f"{tmp_path.name}.json"
@@ -105,7 +102,7 @@ def _seed_cache(tmp_path: Path, index: Path, mutate: Callable[[dict], None]) -> 
     with contextlib.redirect_stdout(io.StringIO()):
         written = codemap_cache.main(["write", "--batch", str(batch), "--index", str(index), "--cache-dir", str(cache)])
     assert written == 0
-    _write_lf(tmp_path / f"resolve-codemap-cache-dir-{_SESSION}", f"{cache}\n")
+    write_lf(tmp_path / f"resolve-codemap-cache-dir-{_SESSION}", f"{cache}\n")
     artifact_path = cache / "pkg.mod.json"
     artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
     mutate(artifact["prefix"]["answers"]["rdeps"])
@@ -169,7 +166,7 @@ def _write_script(tmp_path: Path, index: Path, line_endings: str, refresh: bool)
     central = json.dumps({"central": [{"name": "pkg.mod", "path": "pkg/mod.py", "rdep_count": 0}]})
     answer = json.dumps({"module": "pkg.mod", "imported_by": []})
     native_output = tmp_path / "native_output.py"
-    _write_lf(native_output, _RELAY_SOURCE)
+    write_lf(native_output, _RELAY_SOURCE)
     # The relay is harness-only and imports nothing beyond the standard library, so it runs on the base interpreter in
     # isolated, site-free mode: no venv launcher process on Windows and no site start-up per relayed command. The
     # relayed `python` itself stays `sys.executable`, so the shipped commands still run in the project environment.
@@ -195,7 +192,7 @@ codemap-py() {{
     between = '\nprintf "%s" "$BLAST_RADIUS_CONTEXT"\n' + refresh * refresh_step
     # A file avoids Windows command-line quoting of the entire multi-line shell program.
     script = tmp_path / "preloop.sh"
-    _write_lf(script, render_shell(prelude + preloop + between + structural, _PLUGIN, "oss"))
+    write_lf(script, render_shell(prelude + preloop + between + structural, _PLUGIN, "oss"))
     return script
 
 
@@ -206,9 +203,9 @@ codemap-py() {{
 @pytest.mark.parametrize(
     "shell", [pytest.param(name, id=name, marks=_skip_unless_shell(name)) for name in ("bash", "zsh")]
 )
+@mock.patch.object(io, "text_encoding", lambda encoding, stacklevel=2: encoding or "cp1252")
 def test_one_query_per_module_in_shipped_preloop(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     shell: str,
     seed_cache: Callable[[Path, Path], None],
     reusable: bool,
@@ -222,7 +219,6 @@ def test_one_query_per_module_in_shipped_preloop(
     missing, wrong, stale or incomplete must not. An index refreshed mid-run adds one central query and nothing else.
     """
     # Exercise the Windows default codec on every host, without changing the real shell or cache helper.
-    monkeypatch.setattr(io, "text_encoding", lambda encoding, stacklevel=2: encoding or "cp1252")
     index = _prepare_session(tmp_path)
     seed_cache(tmp_path, index)
     script = _write_script(tmp_path, index, line_endings, refresh)

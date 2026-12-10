@@ -12,6 +12,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import evolution_releases as releases_mod
 import pytest
@@ -704,13 +705,13 @@ class TestResolveTarget:
         _commit(evo_repo, "one", 1)
         assert resolve_target(None, evo_repo.path / "src")["checkout"] == str(evo_repo.path.resolve())
 
-    def test_non_github_origin_skips_gh(self, evo_repo: RepoBuilder, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(releases_mod, "_run_gh", pytest.fail)
+    def test_non_github_origin_skips_gh(self, evo_repo: RepoBuilder) -> None:
         """A non-GitHub ``origin`` gives host/owner/repo parts and never calls gh.
 
         The gh stub fails the test if reached.
         """
         evo_repo.git("remote", "add", "origin", "https://example.invalid/acme/widget.git")
-        monkeypatch.setattr(releases_mod, "_run_gh", pytest.fail)
         result = resolve_target(None, evo_repo.path)
         assert (result["parts"], result["upstream_url"], result["warnings"]) == (
             ["example.invalid", "acme", "widget"],
@@ -718,13 +719,13 @@ class TestResolveTarget:
             [],
         )
 
-    def test_github_fork_resolves_parent(self, evo_repo: RepoBuilder, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(releases_mod, "_run_gh", _fork_gh({"name": "widget", "owner": {"login": "upstream-org"}}))
+    def test_github_fork_resolves_parent(self, evo_repo: RepoBuilder) -> None:
         """A GitHub fork's parent becomes the upstream URL, and the read-only checkout is warned about.
 
         gh reports ``upstream-org/widget`` as the parent of ``acme/widget``.
         """
         evo_repo.git("remote", "add", "origin", "git@github.com:acme/widget.git")
-        monkeypatch.setattr(releases_mod, "_run_gh", _fork_gh({"name": "widget", "owner": {"login": "upstream-org"}}))
         result = resolve_target(None, evo_repo.path)
         assert result["upstream_url"] == "https://github.com/upstream-org/widget.git"
         assert result["warnings"] == ["target is a fork; upstream tags are not fetched into the read-only checkout"]
@@ -876,13 +877,13 @@ _RELEASES = [{"version": f"1.{day}.0", "date": _iso(day)} for day in (0, 4, 6, 8
 class TestOpenBugSeries:
     """Open-bug counts per release from a monkeypatched GraphQL transport."""
 
-    def test_series_replays_close_and_reopen(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(releases_mod, "_gh_graphql", _fake_graphql())
+    def test_series_replays_close_and_reopen(self) -> None:
         """Open counts follow creation, close, reopen and closedAt fallback across every paginated page.
 
         Labels and issues each span two pages, issue 2 carries both bug labels and is reopened on day 6, issue 4 has
         only ``closedAt``, and issue 5 needs a second timeline page to see its reopen and final close.
         """
-        monkeypatch.setattr(releases_mod, "_gh_graphql", _fake_graphql())
         result = fetch_open_bug_series("acme", "widget", _RELEASES, DEFAULT_BUG_LABELS)
         assert [point["open"] for point in result["series"]] == [0, 1, 2, 1, 2]
         assert (result["labels"], result["issue_count"], result["approximate"]) == (["Bug", "Type: Bug"], 5, True)
@@ -903,12 +904,12 @@ class TestOpenBugSeries:
         monkeypatch.setattr(releases_mod, "_gh_graphql", _fake_graphql(missing))
         assert fetch_open_bug_series("acme", "widget", _RELEASES, DEFAULT_BUG_LABELS) is None
 
-    def test_no_matching_label_gives_zero_series(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(releases_mod, "_gh_graphql", _fake_graphql())
+    def test_no_matching_label_gives_zero_series(self) -> None:
         """When no repository label matches the set, every count is zero and a warning says why.
 
         The requested label ``defect`` does not exist in the repository.
         """
-        monkeypatch.setattr(releases_mod, "_gh_graphql", _fake_graphql())
         result = fetch_open_bug_series("acme", "widget", _RELEASES[:2], ["defect"])
         assert ([point["open"] for point in result["series"]], result["labels"]) == ([0, 0], [])
         assert result["warnings"] == ["no repository label matches the bug label set; the series is all zeros"]

@@ -9,13 +9,15 @@ equivalence claim.
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any, ClassVar
+from unittest import mock
 
 import evolution_scan
 import pytest
 from _evolution_common import read_jsonl, resolve_store_root
-from _evolution_repos import ChangelogSection, RepoBuilder
+from _evolution_repos import ChangelogSection, RepoBuilder, isolated_git_env
 from evolution_store import acquire_lock
 
 #: Exit code the orchestrator uses for a ``! BLOCKED`` stop.
@@ -59,10 +61,27 @@ def _changelog(repo: RepoBuilder, shas: dict[str, str], extra: ChangelogSection 
     repo.write_changelog(([extra] if extra else []) + sections)
 
 
+@pytest.fixture(scope="module")
+def history_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, str]]:
+    """Build the three-release history once; tests copy it and never touch this one."""
+    base = tmp_path_factory.mktemp("evo-history")
+    repo = RepoBuilder.create(base / "repo", base / "gitcfg")
+    return repo.path, _history(repo)
+
+
 @pytest.fixture
-def scanned(evo_repo: RepoBuilder, tmp_sentinels: Path) -> dict[str, object]:
+def history_repo(history_template: tuple[Path, dict[str, str]], tmp_path: Path) -> tuple[RepoBuilder, dict[str, str]]:
+    """Return a private copy of the three-release history and its named SHAs."""
+    template, shas = history_template
+    path = tmp_path / "repo"
+    shutil.copytree(template, path)
+    return RepoBuilder(path, isolated_git_env(tmp_path / "gitcfg")), dict(shas)
+
+
+@pytest.fixture
+def scanned(history_repo: tuple[RepoBuilder, dict[str, str]], tmp_sentinels: Path) -> dict[str, object]:
     """Return a fixture repo with its first full scan already run (scope: all)."""
-    shas = _history(evo_repo)
+    evo_repo, shas = history_repo
     # Later fixture commits stage the whole tree; generated scan state must remain untracked for resumed runs.
     with (evo_repo.path / ".git/info/exclude").open("a", encoding="utf-8") as handle:
         handle.write("\n.evolution/\n.reports/\n")
@@ -276,35 +295,37 @@ class TestGuards:
         assert "LOCK_HELD=" in out
         assert "! BLOCKED" in out
 
-    def test_missing_scope_blocks_run(self, evo_repo: RepoBuilder, tmp_sentinels: Path) -> None:
+    def test_missing_scope_blocks_run(
+        self, history_repo: tuple[RepoBuilder, dict[str, str]], tmp_sentinels: Path
+    ) -> None:
         """Without a range and without a saved scope the run stops instead of guessing a scope.
 
         A background run must never pick the scan scope on the user's behalf.
         """
-        _history(evo_repo)
+        evo_repo, _ = history_repo
         assert evolution_scan.main(["scope", "--args", "evolution", "--project-root", str(evo_repo.path)]) == 0
         root = Path(_sentinel_value(tmp_sentinels, "analyse-evo-root"))
         assert _run(root, evo_repo.path) == _BLOCKED
 
     def test_scope_asks_when_no_range_given(
-        self, evo_repo: RepoBuilder, tmp_sentinels: Path, capsys: pytest.CaptureFixture[str]
+        self, history_repo: tuple[RepoBuilder, dict[str, str]], tmp_sentinels: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """The scope step reports the release count and asks for the scope when none was given.
 
         The skill asks the user only when ``ASK_SCOPE=true``.
         """
-        _history(evo_repo)
+        evo_repo, _ = history_repo
         assert evolution_scan.main(["scope", "--args", "evolution", "--project-root", str(evo_repo.path)]) == 0
         lines = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines() if "=" in line)
         assert (lines["ASK_SCOPE"], lines["RELEASES"], lines["LAST"]) == ("true", "3", "0.3.0")
 
 
-def test_scope_answer_file_drives_run(evo_repo: RepoBuilder, tmp_sentinels: Path) -> None:
+def test_scope_answer_file_drives_run(history_repo: tuple[RepoBuilder, dict[str, str]], tmp_sentinels: Path) -> None:
     """The user's answer written to ``scope-choice.txt`` is used and saved in the manifest.
 
     This is the path the skill takes after the ``evolution-scope`` question.
     """
-    _history(evo_repo)
+    evo_repo, _ = history_repo
     assert evolution_scan.main(["scope", "--args", "evolution", "--project-root", str(evo_repo.path)]) == 0
     root = Path(_sentinel_value(tmp_sentinels, "analyse-evo-root"))
     (root / "scope-choice.txt").write_text("last:2\n", encoding="utf-8")
@@ -323,8 +344,9 @@ class TestAdjudicationPlan:
             pytest.param({"p1": 18, "a1": 1}, ["1.3/F"], id="blame-reaches-feature"),
         ],
     )
+    @mock.patch.object(evolution_scan, "load_adjudications", autospec=True, side_effect=lambda paths: {})
     def test_requests_follow_blame_reach(
-        self, monkeypatch: pytest.MonkeyPatch, blamed: dict[str, int], requested: list[str]
+        self, mock_load: mock.Mock, blamed: dict[str, int], requested: list[str]
     ) -> None:
         """A weakly scored row is requested only when some blamed line belongs to a feature.
 
@@ -363,7 +385,6 @@ class TestAdjudicationPlan:
             "evidence": evidence,
             "score_kw": {"weights": dict(evolution_scan.DEFAULT_WEIGHTS)},
         }
-        monkeypatch.setattr(evolution_scan, "load_adjudications", lambda paths: {})
 
         verdicts, requests = evolution_scan._adjudication_plan(rows, ctx)
 

@@ -12,6 +12,7 @@ import json
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import detect_thread_type as dtt
 import pytest
@@ -141,15 +142,15 @@ class TestMain:
         """
         assert dtt.main([]) != 0
 
+    @mock.patch.object(dtt, "which", autospec=True, return_value=None)
     def test_missing_gh_emits_unknown(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self, mock_which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """An absent ``gh`` binary yields ``TYPE=unknown`` in the temp file, exit 0, and an error on stderr.
 
         Later skill steps read the temp files, so they must exist even when detection cannot run.
         """
         monkeypatch.setenv("TMPDIR", str(tmp_path))
-        monkeypatch.setattr(dtt, "which", lambda _: None)
         rc = dtt.main(["--number", "123"])
         assert rc == 0
         assert (tmp_path / "oss-detect-type-shared").read_text() == "unknown"

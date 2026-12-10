@@ -10,6 +10,7 @@ import json
 import os
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import codemap_cache  # type: ignore[import-not-found]
 import pytest
@@ -364,13 +365,13 @@ def _deny_replace(source: object, destination: object) -> None:
     raise OSError("replacement denied")
 
 
+@mock.patch.object(os, "replace", _deny_replace)
 def test_failed_atomic_write_preserves_existing_artifact(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], seeded_cache: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], seeded_cache: Path
 ) -> None:
     """A failed replacement leaves the old artifact intact and removes the temporary file."""
     target = seeded_cache / "pkg.mod.json"
     target.write_text("original", encoding="utf-8")
-    monkeypatch.setattr(os, "replace", _deny_replace)
     args = ["write", "--batch", str(_write_batch(tmp_path)), "--index", str(_write_index(tmp_path))]
     assert codemap_cache.main([*args, "--cache-dir", str(seeded_cache)]) == 1
     assert target.read_text(encoding="utf-8") == "original"

@@ -1,6 +1,7 @@
 """Exercise default artifact authorization through the ledger CLI entrypoint."""
 
 from pathlib import Path
+from unittest import mock
 
 import append_ledger as al
 import pytest
@@ -198,12 +199,12 @@ def test_explicit_run_root_replaces_default_roots(
     assert stage.read_bytes() == b"record\n"
 
 
+@mock.patch.object(al, "MAX_INPUT_BYTES", 8)
 def test_default_mode_preserves_shared_read_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Default authorization retains the input cap before appending or deleting stages."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(al, "MAX_INPUT_BYTES", 8)
     ledger = tmp_path / ".reports/events.jsonl"
     ledger.parent.mkdir()
     ledger.write_bytes(b"earlier\n")

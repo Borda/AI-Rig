@@ -54,10 +54,38 @@ def _git(cwd: Path, env: dict[str, str], *args: str) -> str:
     return result.stdout.strip()
 
 
+_GIT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+}
+
+
+@pytest.fixture(scope="module")
+def campaign_history(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str, str]:
+    """Three-commit metric repository built once, copied per test; returns it with the best and first revert ids."""
+    root = tmp_path_factory.mktemp("campaign-history")
+    origin = root / "origin"
+    origin.mkdir()
+    env = {**os.environ, **_GIT_IDENTITY}
+    _git(origin, env, "init", "--template=")
+    _git(origin, env, "config", "core.hooksPath", str(root / "no-hooks"))
+    (origin / ".gitignore").write_text(".experiments/\n.reports/\n", encoding="utf-8", newline="\n")
+    for value in (8, 9, 10):
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = f"2000-01-{value - 7:02d}T00:00:00+00:00"
+        (origin / "m.txt").write_text(f"{value}\n", encoding="utf-8", newline="\n")
+        _git(origin, env, "add", ".gitignore", "m.txt")
+        _git(origin, env, "commit", "-m", f"Metric {value}")
+    return origin, _git(origin, env, "rev-parse", "HEAD"), _git(origin, env, "rev-parse", "HEAD^")
+
+
 @pytest.fixture
-def campaign(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
+def campaign(tmp_path: Path, campaign_history: tuple[Path, str, str]) -> tuple[Path, Path, dict[str, str]]:
     """Prepare a real repository and detached variant worktree entirely under tmp_path."""
+    template, best, first = campaign_history
     origin = tmp_path / "project with spaces"
+    shutil.copytree(template, origin)
     run = origin / ".experiments/fortify-test"
     run.mkdir(parents=True)
     variant = run / "worktrees/variant-no-component"
@@ -98,21 +126,13 @@ def campaign(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
         TEST_PYTHON=Path(sys.executable).as_posix(),
         PYTHONIOENCODING="cp1252",
         ARGUMENTS="source --runs 1",
-        GIT_AUTHOR_NAME="Test",
-        GIT_AUTHOR_EMAIL="test@example.invalid",
-        GIT_COMMITTER_NAME="Test",
-        GIT_COMMITTER_EMAIL="test@example.invalid",
+        # tests that commit later reuse the identity and the date of the template's last commit
+        **_GIT_IDENTITY,
+        GIT_AUTHOR_DATE="2000-01-03T00:00:00+00:00",
+        GIT_COMMITTER_DATE="2000-01-03T00:00:00+00:00",
     )
-    _git(origin, env, "init", "--template=")
-    _git(origin, env, "config", "core.hooksPath", str(tmp_path / "no-hooks"))
-    (origin / ".gitignore").write_text(".experiments/\n.reports/\n", encoding="utf-8", newline="\n")
-    for value in (8, 9, 10):
-        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = f"2000-01-{value - 7:02d}T00:00:00+00:00"
-        (origin / "m.txt").write_text(f"{value}\n", encoding="utf-8", newline="\n")
-        _git(origin, env, "add", ".gitignore", "m.txt")
-        _git(origin, env, "commit", "-m", f"Metric {value}")
-    best = _git(origin, env, "rev-parse", "HEAD")
-    first = _git(origin, env, "rev-parse", "HEAD^")
+    # the copied index carries the template's stat data
+    _git(origin, env, "update-index", "--refresh")
     (sentinels / "fortify-best-commit-test").write_text(best + "\n", encoding="utf-8", newline="\n")
     (run / "variants.jsonl").write_text(
         json.dumps({"variant_name": "no-component", "revert_commits": [first, best]}) + "\n",

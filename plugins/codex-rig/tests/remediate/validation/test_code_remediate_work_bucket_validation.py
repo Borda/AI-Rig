@@ -16,6 +16,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from _fixture_files import file_sha256
 from _modules import load_module
 from _platform import FILE_SYMLINKS_AVAILABLE
 
@@ -54,11 +55,6 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def _sha256(path: Path) -> str:
-    """Return the SHA-256 digest of one file's bytes."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _write_workplan(metadata: dict[str, Any], out_dir: Path) -> None:
     """Write plan, approval, context, and human-readable binding evidence."""
     workplan = metadata["resolution_workplan"]
@@ -69,11 +65,11 @@ def _write_workplan(metadata: dict[str, Any], out_dir: Path) -> None:
         if bucket["owner"] != "parent":
             context_path = out_dir / bucket["context_pack_path"]
             context_path.write_text("# Context\n", encoding="utf-8")
-            bucket["context_sha256"] = _sha256(context_path)
+            bucket["context_sha256"] = file_sha256(context_path)
 
     plan_path = out_dir / "work-bucket-plan.json"
     _write_json(plan_path, {"schema_version": 1, "work_buckets": buckets})
-    plan_sha256 = _sha256(plan_path)
+    plan_sha256 = file_sha256(plan_path)
     response = {"approved": "approve", "parent-only": "parent-only", "not-required": "not-required"}[
         workplan["parallel_approval_status"]
     ]
@@ -243,7 +239,7 @@ def _write_completed_production_lifecycle(
             "status": "frozen-awaiting-explicit-approval",
         },
     )
-    plan_sha256 = _sha256(plan_path)
+    plan_sha256 = file_sha256(plan_path)
     workplan["bucket_plan_sha256"] = plan_sha256
     workplan["approved_plan_sha256"] = plan_sha256
     _write_json(
@@ -271,7 +267,7 @@ def _write_completed_production_lifecycle(
                 "node_id": bucket["bucket_id"],
                 "owned_paths": bucket["owned_paths"],
                 "patch_path": f"{evidence_root}/{bucket['output']}",
-                "patch_sha256": _sha256(patch_path),
+                "patch_sha256": file_sha256(patch_path),
             }
         )
     source_patch_path = out_dir / "source-application.patch"
@@ -310,9 +306,9 @@ def _write_completed_production_lifecycle(
                 "status": "applied",
                 "applied_paths": ["docs/feature.md", "src/feature.py"],
                 "patch_path": source_patch_path.name,
-                "patch_sha256": _sha256(source_patch_path),
+                "patch_sha256": file_sha256(source_patch_path),
                 "rollback_patch_path": "rollback.patch",
-                "rollback_patch_sha256": _sha256(rollback_path),
+                "rollback_patch_sha256": file_sha256(rollback_path),
             },
             "cleanup": {"status": "removed", "force": False},
             "containment": {"mode": "parent-authoritative-worktrees", "capability_sandbox_verified": False},
@@ -320,7 +316,7 @@ def _write_completed_production_lifecycle(
     )
     workplan["production_lifecycle"] = {
         "path": lifecycle_path.name,
-        "sha256": _sha256(lifecycle_path),
+        "sha256": file_sha256(lifecycle_path),
         "status": "completed",
     }
     if grouped:
@@ -364,19 +360,22 @@ def _write_completed_production_lifecycle(
                             "command": worker_commands[0],
                             "exit_code": 0,
                             "stdout": output.name,
-                            "stdout_sha256": _sha256(output),
+                            "stdout_sha256": file_sha256(output),
                         }
                     ],
                 },
             )
             node["commit_oid"] = oid
             node["verification_commands"] = worker_commands
-            node["handover"] = {"commit_oid": oid, "verification": {"path": receipt.name, "sha256": _sha256(receipt)}}
+            node["handover"] = {
+                "commit_oid": oid,
+                "verification": {"path": receipt.name, "sha256": file_sha256(receipt)},
+            }
             joined["commit_oid"] = oid
         lifecycle["source"]["applied_head"] = lifecycle["integration_head"]
         gates_path = out_dir / "gates.json"
         _write_grouped_gates(gates_path, lifecycle)
-        lifecycle["source_application"].update(gates_path=gates_path.name, gates_sha256=_sha256(gates_path))
+        lifecycle["source_application"].update(gates_path=gates_path.name, gates_sha256=file_sha256(gates_path))
         _rewrite_lifecycle(metadata, lifecycle_path, lifecycle)
     return lifecycle_path
 
@@ -406,7 +405,7 @@ def _write_grouped_gates(path: Path, lifecycle: dict[str, Any]) -> None:
                     **source,
                     "before": snapshot,
                     "after": snapshot,
-                    "artifacts": {name: _sha256(path.parent / name) for name in logs.values()},
+                    "artifacts": {name: file_sha256(path.parent / name) for name in logs.values()},
                 },
                 **logs,
             }
@@ -422,7 +421,7 @@ def _read_lifecycle(lifecycle_path: Path) -> dict[str, Any]:
 def _rewrite_lifecycle(metadata: dict[str, Any], lifecycle_path: Path, lifecycle: dict[str, Any]) -> None:
     """Persist a deliberately mutated lifecycle and rebind the fixture metadata to its new digest."""
     _write_json(lifecycle_path, lifecycle)
-    metadata["resolution_workplan"]["production_lifecycle"]["sha256"] = _sha256(lifecycle_path)
+    metadata["resolution_workplan"]["production_lifecycle"]["sha256"] = file_sha256(lifecycle_path)
 
 
 def _insert_after_approval_heading(out_dir: Path, text: str) -> None:
@@ -624,7 +623,7 @@ def test_grouped_lifecycle_rejects_unverified_gate_source(
     gates = _read_lifecycle(gates_path)
     gates["checks"][3]["source"]["after"][field] = value
     _write_json(gates_path, gates)
-    lifecycle["source_application"]["gates_sha256"] = _sha256(gates_path)
+    lifecycle["source_application"]["gates_sha256"] = file_sha256(gates_path)
     _rewrite_lifecycle(parallel_metadata, path, lifecycle)
     with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}gates-source-mismatch$"):
         _validate(parallel_metadata, tmp_path)
@@ -647,7 +646,7 @@ def test_grouped_lifecycle_requires_executed_tests(parallel_metadata: dict[str, 
     gates = _read_lifecycle(gates_path)
     gates["checks"][3].update(status="not-applicable", reason="tests skipped")
     _write_json(gates_path, gates)
-    lifecycle["source_application"]["gates_sha256"] = _sha256(gates_path)
+    lifecycle["source_application"]["gates_sha256"] = file_sha256(gates_path)
     _rewrite_lifecycle(parallel_metadata, path, lifecycle)
     with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}gates-mismatch$"):
         _validate(parallel_metadata, tmp_path)
@@ -1202,7 +1201,7 @@ class TestReconciliationRecord:
         lifecycle_path, lifecycle, record, claim = _reconciliation_parts(parallel_metadata, tmp_path)
         record_path = tmp_path / "reconciliation.json"
         record_path.write_text(json.dumps(record), encoding="utf-8")
-        lifecycle["reconciliation"] = claim | {"record_sha256": _sha256(record_path)}
+        lifecycle["reconciliation"] = claim | {"record_sha256": file_sha256(record_path)}
         _rewrite_lifecycle(parallel_metadata, lifecycle_path, lifecycle)
 
         assert _validate(parallel_metadata, tmp_path) is None
@@ -1230,7 +1229,7 @@ class TestReconciliationRecord:
         tamper(record, claim)
         record_path = tmp_path / "reconciliation.json"
         record_path.write_text(json.dumps(record), encoding="utf-8")
-        lifecycle["reconciliation"] = claim | {"record_sha256": _sha256(record_path)}
+        lifecycle["reconciliation"] = claim | {"record_sha256": file_sha256(record_path)}
         _rewrite_lifecycle(parallel_metadata, lifecycle_path, lifecycle)
 
         with pytest.raises(SystemExit, match=f"{LIFECYCLE_ERROR}reconciliation"):

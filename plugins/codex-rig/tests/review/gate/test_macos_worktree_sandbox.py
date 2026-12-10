@@ -236,21 +236,21 @@ def test_final_probe_launch_errors_stop_the_selected_gate(
 
 
 @pytest.mark.parametrize("gate", ["lint", "tests"])
-def test_missing_optional_native_input_uses_one_standard_launch(native_probe_inputs: tuple, gate: str) -> None:
+@mock.patch.object(builder.subprocess, "run", autospec=True)
+def test_missing_optional_native_input_uses_one_standard_launch(
+    mock_probe: mock.Mock, native_probe_inputs: tuple, gate: str
+) -> None:
     """An absent optional profile input leaves the original gate eligible before any native probe."""
     runner, root, head, worktree, scratch, paths, commands = native_probe_inputs
     command, optional_input = commands[gate]
     optional_input.unlink()
-    with (
-        mock.patch.object(builder.subprocess, "run", autospec=True) as probe,
-        mock.patch.object(runner, "execute_command", autospec=True, return_value=(0, 0.0)) as workload,
-    ):
+    with mock.patch.object(runner, "execute_command", autospec=True, return_value=(0, 0.0)) as workload:
         code, _, route = runner._launch_gate(
             gate, command, 5, paths, root, head, worktree, {}, scratch, True, sandbox_policy="contributor"
         )
     assert route == {"mode": "standard", "reason": f"worktree sandbox declined: {builder.INPUT_MISSING}"}
     assert code == 0
-    probe.assert_not_called()
+    mock_probe.assert_not_called()
     workload.assert_called_once()
     assert workload.call_args.args[0] == command
 
@@ -987,15 +987,15 @@ def _crossed_registration(root: Path) -> Path:
         pytest.param(_crossed_registration, "unexpected worktree registration", id="crossed-registration"),
     ],
 )
+@mock.patch.object(builder, "native_available", autospec=True, return_value=True)
 def test_unverifiable_worktree_registration_declines_with_its_reason(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arrange: Callable[[Path], Path], reason: str
+    mock_native_available: mock.Mock, tmp_path: Path, arrange: Callable[[Path], Path], reason: str
 ) -> None:
     """A checkout whose Git registration cannot be proven reciprocal keeps its standard route under a named reason."""
     root = tmp_path.resolve()
     work = arrange(root)
     scratch = root / "scratch"
     scratch.mkdir(mode=0o700)
-    monkeypatch.setattr(builder, "native_available", lambda: True)
     assert builder.prepare_ruff(root / "ruff", ["check", "--no-fix", "."], work, scratch, {}) == reason
 
 

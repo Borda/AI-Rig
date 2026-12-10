@@ -9,22 +9,15 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script
+from _markdown_text import agent_section
 
 _AGENTS = Path(__file__).resolve().parents[2] / "agents"
 _requires_bash = pytest.mark.skipif(not _bash_runs_posix_script(), reason="requires Bash executing POSIX scripts")
 
 
-def _section(agent: str, start: str, end: str) -> list[str]:
-    """Read one agent section without depending on prose wrapping."""
-    lines = (_AGENTS / f"{agent}.md").read_text(encoding="utf-8").splitlines()
-    first = next(index for index, line in enumerate(lines) if line.startswith(start))
-    last = next(index for index in range(first + 1, len(lines)) if lines[index].startswith(end))
-    return lines[first:last]
-
-
 def test_engineering_review_skips_mutating_steps_and_handoffs() -> None:
     """Keep review dispatches from writing tests, applying fixes or requesting fix agents."""
-    lines = _section("sw-engineer", "<workflow>", "</workflow>")
+    lines = agent_section("sw-engineer", "<workflow>", "</workflow>")
     gate = next(index for index, line in enumerate(lines) if "**Task mode**" in line)
     preflight = next(index for index, line in enumerate(lines) if line.startswith("00."))
     assert gate < preflight
@@ -36,7 +29,7 @@ def test_engineering_review_skips_mutating_steps_and_handoffs() -> None:
 
 def test_engineering_diagnostics_use_pinned_targeted_hooks() -> None:
     """Prevent repository-wide autofixes and bypassing pinned tool versions."""
-    lines = _section("sw-engineer", "<workflow>", "</workflow>")
+    lines = agent_section("sw-engineer", "<workflow>", "</workflow>")
     check = next(line for line in lines if line.startswith("07."))
     assert "pre-commit run <hook-id> --files <changed>" in check
     assert "do not bypass" in check
@@ -59,13 +52,13 @@ def test_engineering_diagnostics_use_pinned_targeted_hooks() -> None:
 
 def test_engineering_preserves_lines_present_before_its_first_edit() -> None:
     """Distinguish user changes before diagnostics or cleanup can modify a dirty file."""
-    lines = _section("sw-engineer", "<workflow>", "</workflow>")
+    lines = agent_section("sw-engineer", "<workflow>", "</workflow>")
     baseline = next(line for line in lines if line.startswith("02."))
     assert "git status --porcelain" in baseline
     assert "git diff --name-only HEAD" in baseline
     assert "before any edit" in baseline
     assert "user-edited" in baseline
-    antipatterns = _section("sw-engineer", "<antipatterns-to-flag>", "</antipatterns-to-flag>")
+    antipatterns = agent_section("sw-engineer", "<antipatterns-to-flag>", "</antipatterns-to-flag>")
     cleanup = next(line for line in antipatterns if "**Opportunistic side-editing**" in line)
     assert "revert only lines you added outside the target" in cleanup
     assert "never revert lines present before your first edit" in cleanup
@@ -74,7 +67,7 @@ def test_engineering_preserves_lines_present_before_its_first_edit() -> None:
 
 def test_engineering_blocker_substeps_preserve_the_ordered_actions() -> None:
     """Keep nested blocker actions distinct from the top-level workflow numbers."""
-    lines = _section("sw-engineer", "<workflow>", "</workflow>")
+    lines = agent_section("sw-engineer", "<workflow>", "</workflow>")
     first = next(index for index, line in enumerate(lines) if line.startswith("10."))
     assert lines[first + 1].startswith("    - a. State blocker explicitly.")
     assert lines[first + 2].startswith("    - b. Think creatively:")
@@ -83,7 +76,7 @@ def test_engineering_blocker_substeps_preserve_the_ordered_actions() -> None:
 
 def test_engineering_validation_conditions_bin_checks_on_plugin_edits() -> None:
     """Keep generic implementations and reviews from running plugin-only wiring checks."""
-    lines = _section("sw-engineer", "<workflow>", "</workflow>")
+    lines = agent_section("sw-engineer", "<workflow>", "</workflow>")
     check = next(line for line in lines if line.startswith("08."))
     assert "before handing back" in check
     assert "before committing" not in check
@@ -94,7 +87,7 @@ def test_engineering_validation_conditions_bin_checks_on_plugin_edits() -> None:
 
 def test_engineering_handoffs_have_an_ordered_return_field() -> None:
     """Make QA then linting actionable by the caller after implementation returns."""
-    lines = _section("sw-engineer", "<output-format>", "</output-format>")
+    lines = agent_section("sw-engineer", "<output-format>", "</output-format>")
     handoff = next(line for line in lines if "**handoff**" in line)
     assert "return envelope" in handoff
     assert handoff.index("foundry:qa-specialist") < handoff.index("foundry:linting-expert")
@@ -108,7 +101,7 @@ def test_engineering_handoffs_have_an_ordered_return_field() -> None:
     assert "Return ONLY" in handoff
     assert "caller may decline" in handoff
     assert "required return envelope field" not in handoff
-    workflow = _section("sw-engineer", "<workflow>", "</workflow>")
+    workflow = agent_section("sw-engineer", "<workflow>", "</workflow>")
     qa = next(line for line in workflow if line.startswith("11."))
     lint = next(line for line in workflow if line.startswith("12."))
     assert "Recommend" in qa
@@ -120,7 +113,7 @@ def test_engineering_handoffs_have_an_ordered_return_field() -> None:
     assert "caller may decline" in lint
     assert "must spawn" not in qa
     assert "must spawn" not in lint
-    notes = _section("sw-engineer", "<notes>", "</notes>")
+    notes = agent_section("sw-engineer", "<notes>", "</notes>")
     qa_scope = next(line for line in notes if line.startswith("- `foundry:qa-specialist`"))
     lint_scope = next(line for line in notes if line.startswith("- `foundry:linting-expert`"))
     assert "recommended" in qa_scope
@@ -131,7 +124,7 @@ def test_engineering_handoffs_have_an_ordered_return_field() -> None:
 
 def test_engineering_precommit_protocol_reference_resolves() -> None:
     """Point setup instructions at the shipped version-pinning protocol."""
-    lines = _section("sw-engineer", "<notes>", "</notes>")
+    lines = agent_section("sw-engineer", "<notes>", "</notes>")
     reference = next(line for line in lines if line.startswith("**pre-commit versioning**"))
     target = "references/linting-expert/precommit-patterns.md"
     assert target in reference
@@ -143,7 +136,7 @@ def test_web_url_questions_require_fetched_content() -> None:
     """Do not skip URL fetches or API verification based on recalled knowledge."""
     lines = (_AGENTS / "web-explorer.md").read_text(encoding="utf-8").splitlines()
     description = next(line for line in lines if line.startswith("description:"))
-    routing = _section("web-explorer", "<routing-boundaries>", "</routing-boundaries>")
+    routing = agent_section("web-explorer", "<routing-boundaries>", "</routing-boundaries>")
     assert "page content already fetched in context" in description
     assert any("user pastes a URL" in line for line in routing)
     assert not any("training knowledge" in line for line in routing)
@@ -151,12 +144,12 @@ def test_web_url_questions_require_fetched_content() -> None:
 
 def test_web_scope_allows_manifest_pins_and_external_readmes() -> None:
     """Allow version pin lookup and external README extraction without local code analysis."""
-    lines = _section("web-explorer", "<routing-boundaries>", "</routing-boundaries>")
+    lines = agent_section("web-explorer", "<routing-boundaries>", "</routing-boundaries>")
     assert any("Exception" in line and "pyproject.toml" in line and "uv.lock" in line for line in lines)
     assert any("NOT for code implementation" in line for line in lines)
     assert any("local README" in line and "foundry:doc-scribe" in line for line in lines)
     assert any("external README" in line and "in scope" in line for line in lines)
-    workflow = _section("web-explorer", "<workflow>", "</workflow>")
+    workflow = agent_section("web-explorer", "<workflow>", "</workflow>")
     scope = next(line for line in workflow if line.startswith("1."))
     assert "<routing-boundaries>" in scope
     assert "Stop" in scope
@@ -165,18 +158,18 @@ def test_web_scope_allows_manifest_pins_and_external_readmes() -> None:
 
 def test_web_package_release_lookup_uses_pypi_json() -> None:
     """Use supported release and project URL fields instead of nonexistent uv subcommands."""
-    lines = _section("web-explorer", "<oss-python-patterns>", "</oss-python-patterns>")
+    lines = agent_section("web-explorer", "<oss-python-patterns>", "</oss-python-patterns>")
     assert any("https://pypi.org/pypi/<package>/json" in line and "WebFetch" in line for line in lines)
     assert any("info.version" in line and "releases" in line for line in lines)
     assert not any("uv pip index" in line for line in lines)
-    lookup = _section("web-explorer", "## Finding Docs Pages", "## Search Queries")
+    lookup = agent_section("web-explorer", "## Finding Docs Pages", "## Search Queries")
     assert any("info.project_urls" in line and "not installed" in line for line in lookup)
     assert not any("uv pip show" in line for line in lookup)
 
 
 def _metadata_recipe() -> str:
     """Read the executable metadata block without substituting runtime values."""
-    lines = _section("web-explorer", "## Finding Docs Pages", "## Search Queries")
+    lines = agent_section("web-explorer", "## Finding Docs Pages", "## Search Queries")
     first = lines.index("```bash") + 1
     last = lines.index("```", first)
     return "\n".join(lines[first:last])
@@ -211,7 +204,7 @@ def test_web_installed_metadata_recipe_reads_all_project_urls(tmp_path: Path, pr
 
 def test_web_release_comparison_paginates_and_handles_access_failure() -> None:
     """Require full release history and a fetch fallback when CLI access is unavailable."""
-    lines = _section("web-explorer", "## GitHub Release Notes Extraction", "## Ecosystem")
+    lines = agent_section("web-explorer", "## GitHub Release Notes Extraction", "## Ecosystem")
     assert any("command -v gh" in line and "gh api" in line for line in lines)
     assert any("gh api --paginate" in line and "/releases" in line for line in lines)
     assert any("WebFetch" in line and "authentication" in line for line in lines)
@@ -221,7 +214,7 @@ def test_web_release_comparison_paginates_and_handles_access_failure() -> None:
 
 def _release_recipe() -> str:
     """Read the executable release block without substituting runtime values."""
-    lines = _section("web-explorer", "## GitHub Release Notes Extraction", "## Ecosystem")
+    lines = agent_section("web-explorer", "## GitHub Release Notes Extraction", "## Ecosystem")
     first = lines.index("```bash") + 1
     last = lines.index("```", first)
     return "\n".join(lines[first:last])
@@ -364,5 +357,5 @@ def test_web_release_recipe_bounds_index_before_reading_selected_tag(tmp_path: P
         "api --paginate repos/example/library/releases --jq .[] | [.tag_name, .published_at, .prerelease] | @tsv",
         "release view v1.2.3 --repo example/library",
     ]
-    lines = _section("web-explorer", "## GitHub Release Notes Extraction", "## Ecosystem")
+    lines = agent_section("web-explorer", "## GitHub Release Notes Extraction", "## Ecosystem")
     assert any("only for tags inside the requested range" in line for line in lines)

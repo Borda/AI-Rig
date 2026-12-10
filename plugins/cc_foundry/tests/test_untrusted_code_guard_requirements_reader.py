@@ -14,11 +14,7 @@ from pathlib import Path
 import _env_plan as env_plan
 import pytest
 import untrusted_code_guard as guard
-
-_GIT_ENV = {
-    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-}  # fmt: skip
+from _guard_repo import GIT_ENV
 
 
 def _commit(repo: Path, files: dict[str, str]) -> str:
@@ -26,7 +22,7 @@ def _commit(repo: Path, files: dict[str, str]) -> str:
     for name, text in files.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(text, encoding="utf-8")
-    env = {**os.environ, **_GIT_ENV}
+    env = {**os.environ, **GIT_ENV}
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "c"], check=True, env=env)
     return subprocess.run(
@@ -46,7 +42,7 @@ def _repo(tmp_path: Path) -> Path:
     """Create an empty repository with a fixed identity."""
     repo = tmp_path / "repo"
     repo.mkdir()
-    subprocess.run(["git", "init", "-q", str(repo)], check=True, env={**os.environ, **_GIT_ENV})
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, env={**os.environ, **GIT_ENV})
     return repo
 
 

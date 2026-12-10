@@ -13,6 +13,7 @@ import json
 import os
 import stat
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _file_modes import _file_modes_supported
@@ -62,13 +63,13 @@ def _write(path: Path, text: str) -> None:
 
 
 @pytest.mark.skipif(not _symlinks_supported(), reason="symlink creation unavailable")
-def test_jsonl_replaces_symlink_without_touching_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(aud, "CHECKS", [])
+def test_jsonl_replaces_symlink_without_touching_target(tmp_path: Path) -> None:
     """A planted report symlink cannot redirect report bytes into another file."""
     target = tmp_path / "instructions.md"
     target.write_bytes(b"preserve\n")
     output = tmp_path / "report.jsonl"
     output.symlink_to(target)
-    monkeypatch.setattr(aud, "CHECKS", [])
     assert aud.main(["--scan-dir", str(tmp_path), "--jsonl", str(output)]) == 0
     assert target.read_bytes() == b"preserve\n"
     assert not output.is_symlink()
@@ -76,6 +77,7 @@ def test_jsonl_replaces_symlink_without_touching_target(tmp_path: Path, monkeypa
 
 
 @pytest.mark.skipif(not _symlinks_supported(), reason="symlink creation unavailable")
+@mock.patch.object(aud, "CHECKS", [])
 def test_jsonl_refuses_symlinked_report_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A tracked report-directory link cannot redirect an output into the instruction tree."""
     source = tmp_path / "plugins"
@@ -85,7 +87,6 @@ def test_jsonl_refuses_symlinked_report_directory(tmp_path: Path, monkeypatch: p
     reports = tmp_path / ".reports"
     reports.symlink_to(source, target_is_directory=True)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(aud, "CHECKS", [])
     assert aud.main(["--scan-dir", ".", "--jsonl", str(reports / target.name)]) == 2
     assert target.read_bytes() == b"preserve\n"
 
@@ -250,6 +251,7 @@ def test_single_plugin_scope_reports_real_findings(
     )
 
 
+@mock.patch.object(aud, "CHECKS", [{"id": "usage", "kind": "whole", "script": "usage_error.py"}])
 def test_checker_usage_error_is_reported_as_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A checker that exits non-zero without printing findings is an ``error`` row naming its stderr, not a FAIL.
 
@@ -258,7 +260,6 @@ def test_checker_usage_error_is_reported_as_error(tmp_path: Path, monkeypatch: p
     """
     _write(tmp_path / "usage_error.py", "import sys\nsys.stderr.write('usage: bad scope\\n')\nsys.exit(2)\n")
     monkeypatch.setattr(aud, "BIN", tmp_path)
-    monkeypatch.setattr(aud, "CHECKS", [{"id": "usage", "kind": "whole", "script": "usage_error.py"}])
 
     result = aud.run_checks(tmp_path)[0]
 

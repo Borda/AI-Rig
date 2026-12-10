@@ -8,11 +8,15 @@ import itertools
 import json
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+from unittest import mock
 
 import consolidate_inventory as ci
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
+
+#: Decorator for tests whose tree declares no shared-file copies, so no section is blocked as propagated.
+_EMPTY_MANIFEST = mock.patch.object(ci, "MANIFEST", [])
 
 
 def _write(root: Path, rel: str, text: str) -> None:
@@ -362,12 +366,10 @@ class TestInventory:
         loaded_kind, load = ci.classify(rel, "## H\n\nbody\n")
         assert (loaded_kind, load.hierarchy) == (kind, hierarchy)
 
-    def test_scoped_groups_distinguish_a_comma_inside_a_glob(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_scoped_groups_distinguish_a_comma_inside_a_glob(self, tmp_path: Path) -> None:
         """``paths`` of ``['a,b']`` (one glob) and ``['a', 'b']`` (two) do not share a group; glob order does not
         matter."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         head = "---\ndescription: d\npaths:\n"
         _write(tmp_path, "plugins/cc_a/rules/one.md", head + "  - 'a,b'\n---\n\n## One\n\nbody\n")
         _write(tmp_path, "plugins/cc_a/rules/two.md", head + "  - 'a'\n  - 'b'\n---\n\n## Two\n\nbody\n")
@@ -403,15 +405,13 @@ class TestInventory:
             "Steps": True,
         }
 
-    def test_skill_documents_are_examined_by_directory_and_docs_are_listed_as_excluded(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_skill_documents_are_examined_by_directory_and_docs_are_listed_as_excluded(self, tmp_path: Path) -> None:
         """Every Markdown a skill can load is inventoried wherever it sits; the skill's own docs are reported skipped.
 
         A glob over ``modes/`` and ``templates/`` missed a root-level ``protocol.md`` and a ``guidelines/`` file that a
         skill loads, so they never reached clustering or the not-examined accounting.
         """
-        monkeypatch.setattr(ci, "MANIFEST", [])
         names = ("SKILL.md", "protocol.md", "guidelines/writing.md", "modes/m.md", "ARCH.md", "README.md")
         _write_many(tmp_path, [f"plugins/cc_a/skills/s/{rel}" for rel in names], "## H\n\nbody\n")
         inventory = ci.build_inventory(tmp_path, ci.ALL_KINDS)
@@ -430,11 +430,9 @@ class TestInventory:
         assert after["digests"] == before["digests"]
         assert after["citation_digest"] != before["citation_digest"]
 
-    def test_flow_list_scopes_on_their_own_line_are_distinct_groups(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_flow_list_scopes_on_their_own_line_are_distinct_groups(self, tmp_path: Path) -> None:
         """Two rules scoped by differently written flow lists land in different scoped groups, never in ``always``."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/rules/src.md", '---\npaths:\n  ["src/**"]\n---\n\n## Src\n\nbody\n')
         _write(tmp_path, "plugins/cc_a/rules/docs.md", '---\npaths:\n  ["docs/**"]\n---\n\n## Docs\n\nbody\n')
         groups = {
@@ -445,11 +443,9 @@ class TestInventory:
         assert groups["Src"] != groups["Docs"]
         assert all(g.startswith("scoped:") for g in groups.values())
 
-    def test_citation_to_a_level_five_heading_protects_its_section(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_citation_to_a_level_five_heading_protects_its_section(self, tmp_path: Path) -> None:
         """A citation of ``§CI`` where ``CI`` is a level-5 heading is attributed to the section that contains it."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/rules/target.md", "## Parent\n\ntext\n\n##### CI\n\nchild\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Step\n\nsee target.md §CI\n")
         items = {i["section"]: i for i in ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]}  # type: ignore[attr-defined]
@@ -584,29 +580,40 @@ class TestValidate:
         assert result["ok"] is False
         assert len(result["mixed_scopes"]) == 2
 
-    def test_install_alternatives_are_rejected_together(self, inventory: dict[str, object]) -> None:
-        """A merge across a rule and its delta variant would delete text from a copy no user loads alongside the
-        other."""
-        ids = [
-            _id(inventory, "plugins/cc_a/rules/quality-gates.md", "Gate Full"),
-            _id(inventory, "plugins/cc_a/rules/quality-gates-delta.md", "Gate Delta"),
-        ]
-        assert _vet(inventory, ids)["ok"] is False
-
-    def test_claude_md_and_rule_are_rejected_together(self, inventory: dict[str, object]) -> None:
-        """A rule obligation moved into the copied ``CLAUDE.md`` would vanish for users who edited their copy."""
-        ids = [
-            _id(inventory, "plugins/cc_a/CLAUDE.src.md", "Top"),
-            _id(inventory, "plugins/cc_a/rules/always.md", "One"),
-        ]
-        assert _vet(inventory, ids)["ok"] is False
-
-    def test_cross_skill_lazy_cluster_is_rejected(self, inventory: dict[str, object]) -> None:
-        """Sections of two different skills load on different triggers, so merging them changes when they load."""
-        ids = [
-            _id(inventory, "plugins/cc_a/skills/demo/SKILL.md", "Steps"),
-            _id(inventory, "plugins/cc_a/skills/other/SKILL.md", "Steps"),
-        ]
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            # merge across a rule and its delta variant would delete text from a copy no user loads alongside the other
+            pytest.param(
+                ("plugins/cc_a/rules/quality-gates.md", "Gate Full"),
+                ("plugins/cc_a/rules/quality-gates-delta.md", "Gate Delta"),
+                id="install-alternatives",
+            ),
+            # rule obligation moved into the copied CLAUDE.md would vanish for users who edited their copy
+            pytest.param(
+                ("plugins/cc_a/CLAUDE.src.md", "Top"),
+                ("plugins/cc_a/rules/always.md", "One"),
+                id="claude-md-with-rule",
+            ),
+            # sections of two skills load on different triggers, so merging them changes when they load
+            pytest.param(
+                ("plugins/cc_a/skills/demo/SKILL.md", "Steps"),
+                ("plugins/cc_a/skills/other/SKILL.md", "Steps"),
+                id="cross-skill-lazy",
+            ),
+            # frontmatter holds routing description; clustering it with prose would put routing at risk
+            pytest.param(
+                ("plugins/cc_a/skills/demo/SKILL.md", "(frontmatter)"),
+                ("plugins/cc_a/skills/demo/modes/extra.md", "Extra"),
+                id="frontmatter-section",
+            ),
+        ],
+    )
+    def test_unmergeable_pair_is_rejected(
+        self, inventory: dict[str, object], first: tuple[str, str], second: tuple[str, str]
+    ) -> None:
+        """A cluster whose members must never be merged with each other is refused outright."""
+        ids = [_id(inventory, *first), _id(inventory, *second)]
         assert _vet(inventory, ids)["ok"] is False
 
     def test_skill_and_its_mode_file_cluster_but_never_merge(self, inventory: dict[str, object]) -> None:
@@ -647,14 +654,6 @@ class TestValidate:
         result = _vet(inventory, ids)
         assert result["ok"] is False
         assert list(result["blocked_members"]) == [ids[1]]
-
-    def test_frontmatter_section_is_rejected(self, inventory: dict[str, object]) -> None:
-        """A skill's frontmatter holds its routing description; clustering it with prose would put routing at risk."""
-        ids = [
-            _id(inventory, "plugins/cc_a/skills/demo/SKILL.md", "(frontmatter)"),
-            _id(inventory, "plugins/cc_a/skills/demo/modes/extra.md", "Extra"),
-        ]
-        assert _vet(inventory, ids)["ok"] is False
 
     def test_stub_with_its_full_side_is_flagged_as_flattening(self, inventory: dict[str, object]) -> None:
         """Merging a stub into its own ``_full`` body is reported as pair flattening."""
@@ -821,135 +820,150 @@ class TestCitations:
         ]
         assert self._inbound(tree, "plugins/cc_a/skills/two/SKILL.md", "Gate Step") == []
 
-    def test_delivered_name_resolves_to_the_plugin_it_names(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("files", "expected"),
+        [
+            # ``a-gate.md §Heading`` cites plugin a's ``gate.md`` and never plugin b's, wherever it is written. The
+            # setup skill delivers a plugin's rules as ``<plugin>-<name>.md``. Stripping the prefix alone loses which
+            # plugin was meant, so a rule of the same name in the citing plugin would be mistaken for the target and
+            # the real target would look uncited.
+            pytest.param(
+                {
+                    "plugins/cc_a/rules/gate.md": "## Shared Heading\n\nbody\n",
+                    "plugins/cc_b/rules/gate.md": "## Shared Heading\n\nbody\n",
+                    "plugins/cc_b/skills/s/SKILL.md": "## Step\n\ncites `a-gate.md` §Shared Heading\n",
+                },
+                {
+                    ("plugins/cc_a/rules/gate.md", "Shared Heading"): ["plugins/cc_b/skills/s/SKILL.md"],
+                    ("plugins/cc_b/rules/gate.md", "Shared Heading"): [],
+                },
+                id="delivered-name-resolves-to-named-plugin",
+            ),
+            # ``../rules/target.md §Heading`` names the file two directories up from the citing file, not any
+            # ``target.md``.
+            pytest.param(
+                {
+                    "plugins/cc_a/rules/target.md": "## Wanted Heading\n\nbody\n",
+                    "plugins/cc_b/rules/target.md": "## Wanted Heading\n\nbody\n",
+                    "plugins/cc_a/skills/s/SKILL.md": "## Step\n\nsee ../../rules/target.md §Wanted Heading\n",
+                },
+                {
+                    ("plugins/cc_a/rules/target.md", "Wanted Heading"): ["plugins/cc_a/skills/s/SKILL.md"],
+                    ("plugins/cc_b/rules/target.md", "Wanted Heading"): [],
+                },
+                id="relative-path-from-citing-file",
+            ),
+            # With plugins ``a`` and ``a-b``, ``a-b-gate.md`` names ``a-b``'s ``gate.md`` because ``a`` has no
+            # ``b-gate.md``. Reading the prefix off the name alone cannot tell the two plugins apart; looking up which
+            # candidate files exist can, and it never credits a plugin that has no such file.
+            pytest.param(
+                {
+                    "plugins/cc_a/rules/gate.md": "## Shared Heading\n\nbody\n",
+                    "plugins/cc_a-b/rules/gate.md": "## Shared Heading\n\nbody\n",
+                    "plugins/cc_c/skills/s/SKILL.md": "## Step\n\ncites `a-b-gate.md` §Shared Heading\n",
+                },
+                {
+                    ("plugins/cc_a-b/rules/gate.md", "Shared Heading"): ["plugins/cc_c/skills/s/SKILL.md"],
+                    ("plugins/cc_a/rules/gate.md", "Shared Heading"): [],
+                },
+                id="overlapping-plugin-prefixes",
+            ),
+            # ``a-gate.md`` cited from a plugin that owns a file of exactly that name means that file, not a's
+            # ``gate.md``.
+            pytest.param(
+                {
+                    "plugins/cc_a/rules/gate.md": "## Shared Heading\n\nbody\n",
+                    "plugins/cc_b/rules/a-gate.md": "## Shared Heading\n\nbody\n",
+                    "plugins/cc_b/skills/s/SKILL.md": "## Step\n\ncites a-gate.md §Shared Heading\n",
+                },
+                {
+                    ("plugins/cc_b/rules/a-gate.md", "Shared Heading"): ["plugins/cc_b/skills/s/SKILL.md"],
+                    ("plugins/cc_a/rules/gate.md", "Shared Heading"): [],
+                },
+                id="real-prefixed-file-name-wins",
+            ),
+            # ``./target.md`` from a mode file names the neighbour in its directory, not a same-named rule elsewhere.
+            pytest.param(
+                {
+                    "plugins/cc_a/rules/target.md": "## Wanted Heading\n\nbody\n",
+                    "plugins/cc_a/skills/s/modes/target.md": "## Wanted Heading\n\nbody\n",
+                    "plugins/cc_a/skills/s/modes/m.md": "## Mode\n\nsee ./target.md §Wanted Heading\n",
+                },
+                {
+                    ("plugins/cc_a/skills/s/modes/target.md", "Wanted Heading"): ["plugins/cc_a/skills/s/modes/m.md"],
+                    ("plugins/cc_a/rules/target.md", "Wanted Heading"): [],
+                },
+                id="dot-slash-means-own-directory",
+            ),
+            # A Windows-style ``rules\target.md`` is read as ``rules/target.md``, not collapsed to a bare file name.
+            pytest.param(
+                {
+                    "plugins/cc_a/rules/target.md": "## Wanted Heading\n\nbody\n",
+                    "plugins/cc_a/skills/s/modes/target.md": "## Wanted Heading\n\nbody\n",
+                    "plugins/cc_a/skills/t/SKILL.md": "## Step\n\nsee rules\\target.md §Wanted Heading\n",
+                },
+                {
+                    ("plugins/cc_a/rules/target.md", "Wanted Heading"): ["plugins/cc_a/skills/t/SKILL.md"],
+                    ("plugins/cc_a/skills/s/modes/target.md", "Wanted Heading"): [],
+                },
+                id="backslash-separators-keep-directory",
+            ),
+            # A written-out ``plugins/cc_b/rules/a-gate.md`` that does not exist credits nothing, not plugin a's
+            # ``gate.md``.
+            pytest.param(
+                {
+                    "plugins/cc_a/rules/gate.md": "## Shared Heading\n\nbody\n",
+                    "plugins/cc_c/skills/s/SKILL.md": "## Step\n\nsee plugins/cc_b/rules/a-gate.md §Shared Heading\n",
+                },
+                {("plugins/cc_a/rules/gate.md", "Shared Heading"): []},
+                id="explicit-missing-path-credits-nothing",
+            ),
+            # ``./target.md`` naming a real neighbour the inventory skips is not rerouted to a rule of the same name.
+            pytest.param(
+                {
+                    "plugins/cc_a/rules/target.md": "## Wanted Heading\n\nbody\n",
+                    "plugins/cc_a/skills/s/notes/target.md": "## Wanted Heading\n\nbody\n",
+                    "plugins/cc_a/skills/s/SKILL.md": "## Step\n\nsee ./notes/target.md §Wanted Heading\n",
+                },
+                {("plugins/cc_a/rules/target.md", "Wanted Heading"): []},
+                id="uninventoried-neighbour",
+            ),
+            # A short heading such as ``CI`` is cited by an equal title, never by a longer title that merely starts
+            # with it.
+            pytest.param(
+                {
+                    "plugins/cc_a/rules/target.md": "## CI\n\nbody\n\n## CI Setup Notes\n\nbody\n",
+                    "plugins/cc_a/skills/s/SKILL.md": "## Step\n\nsee target.md §CI\n",
+                },
+                {
+                    ("plugins/cc_a/rules/target.md", "CI"): ["plugins/cc_a/skills/s/SKILL.md"],
+                    ("plugins/cc_a/rules/target.md", "CI Setup Notes"): [],
+                },
+                id="two-letter-heading-matches-only-exactly",
+            ),
+            # A bare name found in two other plugins is not guessed onto either of them.
+            pytest.param(
+                {
+                    "plugins/cc_a/rules/target.md": "## Wanted Heading\n\nbody\n",
+                    "plugins/cc_b/rules/target.md": "## Wanted Heading\n\nbody\n",
+                    "plugins/cc_c/skills/s/SKILL.md": "## Step\n\nsee target.md §Wanted Heading\n",
+                },
+                {
+                    ("plugins/cc_a/rules/target.md", "Wanted Heading"): [],
+                    ("plugins/cc_b/rules/target.md", "Wanted Heading"): [],
+                },
+                id="ambiguous-bare-name-credits-nothing",
+            ),
+        ],
+    )
+    @_EMPTY_MANIFEST
+    def test_citation_credits_only_the_file_it_names(
+        self, tmp_path: Path, files: dict[str, str], expected: dict[tuple[str, str], list[str]]
     ) -> None:
-        """``a-gate.md §Heading`` cites plugin a's ``gate.md`` and never plugin b's, wherever it is written.
-
-        The setup skill delivers a plugin's rules as ``<plugin>-<name>.md``. Stripping the prefix alone loses which
-        plugin was meant, so a rule of the same name in the citing plugin would be mistaken for the target and the real
-        target would look uncited.
-        """
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/rules/gate.md", "## Shared Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_b/rules/gate.md", "## Shared Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_b/skills/s/SKILL.md", "## Step\n\ncites `a-gate.md` §Shared Heading\n")
-        assert self._inbound(tmp_path, "plugins/cc_a/rules/gate.md", "Shared Heading") == [
-            "plugins/cc_b/skills/s/SKILL.md"
-        ]
-        assert self._inbound(tmp_path, "plugins/cc_b/rules/gate.md", "Shared Heading") == []
-
-    def test_relative_path_is_resolved_against_the_citing_file(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``../rules/target.md §Heading`` names the file two directories up from the citing file, not any
-        ``target.md``."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/rules/target.md", "## Wanted Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_b/rules/target.md", "## Wanted Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Step\n\nsee ../../rules/target.md §Wanted Heading\n")
-        assert self._inbound(tmp_path, "plugins/cc_a/rules/target.md", "Wanted Heading") == [
-            "plugins/cc_a/skills/s/SKILL.md"
-        ]
-        assert self._inbound(tmp_path, "plugins/cc_b/rules/target.md", "Wanted Heading") == []
-
-    def test_plugin_prefixes_that_start_each_other_resolve_by_which_file_exists(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """With plugins ``a`` and ``a-b``, ``a-b-gate.md`` names ``a-b``'s ``gate.md`` because ``a`` has no
-        ``b-gate.md``.
-
-        Reading the prefix off the name alone cannot tell the two plugins apart; looking up which candidate files exist
-        can, and it never credits a plugin that has no such file.
-        """
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/rules/gate.md", "## Shared Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_a-b/rules/gate.md", "## Shared Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_c/skills/s/SKILL.md", "## Step\n\ncites `a-b-gate.md` §Shared Heading\n")
-        assert self._inbound(tmp_path, "plugins/cc_a-b/rules/gate.md", "Shared Heading") == [
-            "plugins/cc_c/skills/s/SKILL.md"
-        ]
-        assert self._inbound(tmp_path, "plugins/cc_a/rules/gate.md", "Shared Heading") == []
-
-    def test_a_file_really_named_with_a_plugin_prefix_wins_over_the_delivered_reading(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``a-gate.md`` cited from a plugin that owns a file of exactly that name means that file, not a's
-        ``gate.md``."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/rules/gate.md", "## Shared Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_b/rules/a-gate.md", "## Shared Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_b/skills/s/SKILL.md", "## Step\n\ncites a-gate.md §Shared Heading\n")
-        assert self._inbound(tmp_path, "plugins/cc_b/rules/a-gate.md", "Shared Heading") == [
-            "plugins/cc_b/skills/s/SKILL.md"
-        ]
-        assert self._inbound(tmp_path, "plugins/cc_a/rules/gate.md", "Shared Heading") == []
-
-    def test_dot_slash_path_means_the_citing_files_own_directory(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``./target.md`` from a mode file names the neighbour in its directory, not a same-named rule elsewhere."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/rules/target.md", "## Wanted Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/modes/target.md", "## Wanted Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/modes/m.md", "## Mode\n\nsee ./target.md §Wanted Heading\n")
-        assert self._inbound(tmp_path, "plugins/cc_a/skills/s/modes/target.md", "Wanted Heading") == [
-            "plugins/cc_a/skills/s/modes/m.md"
-        ]
-        assert self._inbound(tmp_path, "plugins/cc_a/rules/target.md", "Wanted Heading") == []
-
-    def test_backslash_separators_keep_their_directory(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A Windows-style ``rules\\target.md`` is read as ``rules/target.md``, not collapsed to a bare file name."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/rules/target.md", "## Wanted Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/modes/target.md", "## Wanted Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/t/SKILL.md", "## Step\n\nsee rules\\target.md §Wanted Heading\n")
-        assert self._inbound(tmp_path, "plugins/cc_a/rules/target.md", "Wanted Heading") == [
-            "plugins/cc_a/skills/t/SKILL.md"
-        ]
-        assert self._inbound(tmp_path, "plugins/cc_a/skills/s/modes/target.md", "Wanted Heading") == []
-
-    def test_explicit_path_that_names_no_file_is_a_miss_not_a_delivered_guess(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A written-out ``plugins/cc_b/rules/a-gate.md`` that does not exist credits nothing, not plugin a's
-        ``gate.md``."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/rules/gate.md", "## Shared Heading\n\nbody\n")
-        _write(
-            tmp_path, "plugins/cc_c/skills/s/SKILL.md", "## Step\n\nsee plugins/cc_b/rules/a-gate.md §Shared Heading\n"
-        )
-        assert self._inbound(tmp_path, "plugins/cc_a/rules/gate.md", "Shared Heading") == []
-
-    def test_dot_slash_neighbour_that_exists_but_is_not_inventoried_credits_nothing(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``./target.md`` naming a real neighbour the inventory skips is not rerouted to a rule of the same name."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/rules/target.md", "## Wanted Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/notes/target.md", "## Wanted Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Step\n\nsee ./notes/target.md §Wanted Heading\n")
-        assert self._inbound(tmp_path, "plugins/cc_a/rules/target.md", "Wanted Heading") == []
-
-    def test_two_letter_heading_matches_only_exactly(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A short heading such as ``CI`` is cited by an equal title, never by a longer title that merely starts with
-        it."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/rules/target.md", "## CI\n\nbody\n\n## CI Setup Notes\n\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Step\n\nsee target.md §CI\n")
-        assert self._inbound(tmp_path, "plugins/cc_a/rules/target.md", "CI") == ["plugins/cc_a/skills/s/SKILL.md"]
-        assert self._inbound(tmp_path, "plugins/cc_a/rules/target.md", "CI Setup Notes") == []
-
-    def test_ambiguous_bare_name_outside_the_citing_tree_credits_nothing(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A bare name found in two other plugins is not guessed onto either of them."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/rules/target.md", "## Wanted Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_b/rules/target.md", "## Wanted Heading\n\nbody\n")
-        _write(tmp_path, "plugins/cc_c/skills/s/SKILL.md", "## Step\n\nsee target.md §Wanted Heading\n")
-        assert self._inbound(tmp_path, "plugins/cc_a/rules/target.md", "Wanted Heading") == []
-        assert self._inbound(tmp_path, "plugins/cc_b/rules/target.md", "Wanted Heading") == []
+        """Each ``(file, heading)`` lists exactly the files whose written citation resolves to it."""
+        for rel, text in files.items():
+            _write(tmp_path, rel, text)
+        assert {key: self._inbound(tmp_path, *key) for key in expected} == expected
 
 
 class TestSelect:
@@ -1899,41 +1913,30 @@ class TestScopeGlobs:
     @pytest.mark.parametrize(
         "frontmatter",
         [
+            # A block or folded scalar, anchor, tag, duplicate key or nested list is never guessed at.
             pytest.param("paths: >-\n  src/**", id="folded-scalar"),
             pytest.param("paths: |\n  src/**", id="literal-scalar"),
             pytest.param("paths: &anchor src/**", id="anchor"),
             pytest.param("paths: !!str src/**", id="tag"),
             pytest.param("paths: src/**\npaths: docs/**", id="duplicate-key"),
             pytest.param("paths: [a/**, [b/**]]", id="nested-flow"),
-        ],
-    )
-    def test_yaml_spellings_this_reader_does_not_read_fail_closed(self, frontmatter: str) -> None:
-        """A block or folded scalar, anchor, tag, duplicate key or nested list is never guessed at."""
-        assert ci.parse_paths(f"---\n{frontmatter}\n---\nbody") == [ci.UNPARSED_PATHS]
-
-    @pytest.mark.parametrize(
-        "frontmatter",
-        [
+            # Valid YAML can put the key where the column-0 reader does not look; that must not mean 'always
+            # loaded'.
             pytest.param("  paths: src/**", id="indented-key"),
             pytest.param("{paths: [src/**]}", id="flow-mapping-root"),
             pytest.param("name: x\nmeta: {a: 1, paths: src/**}", id="key-inside-a-flow-mapping"),
-        ],
-    )
-    def test_a_paths_key_the_reader_did_not_account_for_is_never_read_as_no_scope(self, frontmatter: str) -> None:
-        """Valid YAML can put the key where the column-0 reader does not look; that must not mean 'always loaded'."""
-        assert ci.parse_paths(f"---\n{frontmatter}\n---\nbody") == [ci.UNPARSED_PATHS]
-
-    @pytest.mark.parametrize(
-        "frontmatter",
-        [
+            # Only bare ``key:`` lines are read; a key spelled any other way could be a scope, so it is never
+            # skipped.
             pytest.param('"paths": "src/**"', id="quoted-key"),
             pytest.param("? paths\n: src/**", id="explicit-key"),
             pytest.param('"\\u0070aths": src/**', id="escaped-key"),
             pytest.param("description: d\n'paths': src/**", id="single-quoted-key"),
+            # A flow list that never closes is not guessed at.
+            pytest.param("paths: [a/**, b/**", id="unterminated-flow-list"),
         ],
     )
-    def test_frontmatter_outside_the_closed_key_grammar_is_unreadable(self, frontmatter: str) -> None:
-        """Only bare ``key:`` lines are read; a key spelled any other way could be a scope, so it is never skipped."""
+    def test_unreadable_paths_spelling_fails_closed(self, frontmatter: str) -> None:
+        """A ``paths:`` scope the reader cannot account for is never guessed at or read as no scope."""
         assert ci.parse_paths(f"---\n{frontmatter}\n---\nbody") == [ci.UNPARSED_PATHS]
 
     def test_unreadable_scopes_never_share_a_merge_group(self) -> None:
@@ -1943,10 +1946,6 @@ class TestScopeGlobs:
             for name in ("a", "b")
         }
         assert len(groups) == 2
-
-    def test_unterminated_flow_list_fails_closed(self) -> None:
-        """A flow list that never closes is not guessed at; the rule is not taken for an unscoped one."""
-        assert ci.parse_paths("---\npaths: [a/**, b/**\n---\nbody") == [ci.UNPARSED_PATHS]
 
 
 class TestGuardedHeadings:
@@ -2391,11 +2390,11 @@ class TestCitationLists:
             pytest.param("a.md §*Alpha*", {"a.md": ["Alpha"]}, id="emphasis"),
         ],
     )
+    @_EMPTY_MANIFEST
     def test_each_heading_is_attributed_to_its_own_file(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line: str, expected: dict[str, list[str]]
+        self, tmp_path: Path, line: str, expected: dict[str, list[str]]
     ) -> None:
         """A heading cited after one file name never lands on the previous file; quotes are not part of a title."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         assert self._cited(tmp_path, line) == expected
 
 
@@ -2511,20 +2510,18 @@ class TestHeadingEdgeCases:
         """``## Alpha#`` is the title ``Alpha#``; only a run after whitespace is a closing sequence."""
         assert ci._headings(text) == [(title, 1)]
 
-    def test_code_quoted_citation_is_found(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_EMPTY_MANIFEST
+    def test_code_quoted_citation_is_found(self, tmp_path: Path) -> None:
         """A heading cited in backticks guards the heading just as the plain spelling does."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/rules/a.md", "## Alpha\n\ntext\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\ncites a.md §`Alpha`\n")
         inventory = ci.build_inventory(tmp_path, ci.ALL_KINDS)
         guarded = [g["title"] for i in inventory["items"] if i["file"].endswith("a.md") for g in i["guarded"]]  # type: ignore[attr-defined]
         assert guarded == ["Alpha"]
 
-    def test_symlink_pointing_outside_the_tree_is_not_inventoried(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_symlink_pointing_outside_the_tree_is_not_inventoried(self, tmp_path: Path) -> None:
         """A source symlinked from outside the tree cannot be read as part of it, so it is listed as excluded."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         root = tmp_path / "repo"
         outside = tmp_path / "elsewhere.md"
         outside.write_text("## Out\n\ntext\n", encoding="utf-8")
@@ -2598,9 +2595,9 @@ class TestMergeOccurrenceCount:
 class TestQuotedHeadingLists:
     """Covers a citation that names several code-quoted headings after one file."""
 
-    def test_each_quoted_heading_of_a_list_is_a_mention(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_EMPTY_MANIFEST
+    def test_each_quoted_heading_of_a_list_is_a_mention(self, tmp_path: Path) -> None:
         """``a.md §`Alpha`, §`Beta``` gives Alpha and Beta, not only the first."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\nsee a.md §`Alpha`, §`Beta` for both\n")
         assert [(m.path, m.heading) for m in ci._mentions(tmp_path)] == [("a.md", "alpha"), ("a.md", "beta")]
 
@@ -2707,11 +2704,9 @@ class TestRound13Readers:
             pytest.param("a.md §*CI*, §*QA*", ["ci", "qa"], id="emphasised-short-titles"),
         ],
     )
-    def test_closing_marks_are_not_part_of_the_title(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, citation: str, headings: list[str]
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_closing_marks_are_not_part_of_the_title(self, tmp_path: Path, citation: str, headings: list[str]) -> None:
         """A quote or emphasis mark closing a cited title before a comma is dropped from the title."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\nsee {citation} here\n")
         assert [m.heading for m in ci._mentions(tmp_path)] == headings
 
@@ -2769,17 +2764,15 @@ class TestHtmlBlocksAndSetextRuns:
         edit = {"file": "f.md", "action": "add", "lines": "1", "before": "", "after": "<pre>"}
         assert ci._lost_headings([guard], [edit], "## CI\nbody\n") == [guard]
 
-    def test_quoted_title_may_hold_a_file_name(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_EMPTY_MANIFEST
+    def test_quoted_title_may_hold_a_file_name(self, tmp_path: Path) -> None:
         """``a.md §"CI.md"`` cites a heading called CI.md; the dot-md inside the quotes is not the next file."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", '## Steps\n\nsee a.md §"CI.md" here\n')
         assert [(m.path, m.heading) for m in ci._mentions(tmp_path)] == [("a.md", "ci")]
 
-    def test_next_file_with_its_own_citation_still_splits(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_next_file_with_its_own_citation_still_splits(self, tmp_path: Path) -> None:
         """``a.md §A, b.md §B`` still gives A to a.md and B to b.md."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\nsee a.md §Alpha, b.md §Beta.\n")
         assert [(m.path, m.heading) for m in ci._mentions(tmp_path)] == [("a.md", "alpha"), ("b.md", "beta")]
 
@@ -3383,11 +3376,9 @@ class TestRoundTwentyRoutes:
         quoted = ci.parse_paths('---\npaths: ["- a"]\n---\n')
         assert nested != quoted
 
-    def test_registered_skills_of_another_plugin_are_inventoried(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_registered_skills_of_another_plugin_are_inventoried(self, tmp_path: Path) -> None:
         """A Claude plugin outside ``cc_*`` contributes the skill directory its manifest registers, and only that."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\nrun\n")
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", '{"name": "other", "skills": "./claude-skills/"}')
         _write(tmp_path, "plugins/other/claude-skills/q/SKILL.md", "## Query\n\nask\n")
@@ -3407,11 +3398,9 @@ class TestRoundTwentyRoutes:
             pytest.param(".", id="plugin-root"),
         ],
     )
-    def test_a_manifest_cannot_point_the_inventory_elsewhere(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registered: str
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_manifest_cannot_point_the_inventory_elsewhere(self, tmp_path: Path, registered: str) -> None:
         """A registered skill path that leaves the plugin directory is ignored."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\nrun\n")
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"skills": registered}))
         assert [p.relative_to(tmp_path).as_posix() for p in ci.discover(tmp_path, ci.ALL_KINDS)] == [
@@ -3489,22 +3478,18 @@ class TestRoundTwentyOneRoutes:
             pytest.param(["./other/", "./extra/"], id="list-with-a-missing-directory"),
         ],
     )
-    def test_registered_skills_add_to_the_default_directory(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registered: object
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_registered_skills_add_to_the_default_directory(self, tmp_path: Path, registered: object) -> None:
         """A manifest ``skills`` value, a path or a list, adds directories; the default ``skills/`` is still read."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"skills": registered}))
         _write(tmp_path, "plugins/other/skills/a/SKILL.md", "## A\n\nrun\n")
         _write(tmp_path, "plugins/other/extra/b/SKILL.md", "## B\n\nrun\n")
         found = [p.relative_to(tmp_path).as_posix() for p in ci.discover(tmp_path, ci.ALL_KINDS)]
         assert found == ["plugins/other/skills/a/SKILL.md", "plugins/other/extra/b/SKILL.md"]
 
-    def test_a_registered_directory_is_named_skills_in_its_groups(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_registered_directory_is_named_skills_in_its_groups(self, tmp_path: Path) -> None:
         """A skill under a registered directory is grouped like one under ``skills/``."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"skills": ["./extra/"]}))
         _write(tmp_path, "plugins/other/extra/b/SKILL.md", "## B\n\nrun\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
@@ -3518,11 +3503,9 @@ class TestRoundTwentyOneRoutes:
             pytest.param([3, None, {"path": "./extra"}], id="not-text"),
         ],
     )
-    def test_malformed_registrations_are_ignored(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registered: object
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_malformed_registrations_are_ignored(self, tmp_path: Path, registered: object) -> None:
         """Only a ``./`` path inside the plugin is a registration; anything else leaves the default directory alone."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\nrun\n")
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"skills": registered}))
         _write(tmp_path, "plugins/other/extra/b/SKILL.md", "## B\n\nrun\n")
@@ -3541,11 +3524,11 @@ class TestRoundTwentyOneRoutes:
             pytest.param([], ["plugins/other/b/SKILL.md"], id="root-folder-holds-skill-folders"),
         ],
     )
+    @_EMPTY_MANIFEST
     def test_a_plugin_root_registration_names_only_skill_files(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root_skills: list[str], expected: list[str]
+        self, tmp_path: Path, root_skills: list[str], expected: list[str]
     ) -> None:
         """Registering ``.`` reads the root skill with its fragments, or the ``SKILL.md`` files one level down."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"skills": ["."]}))
         _write(tmp_path, "plugins/other/b/SKILL.md", "## B\n\nrun\n")
         _write(tmp_path, "plugins/other/README.md", "## Readme\n\nnot a skill\n")
@@ -3555,11 +3538,9 @@ class TestRoundTwentyOneRoutes:
         found = sorted(p.relative_to(tmp_path).as_posix() for p in ci.discover(tmp_path, ci.ALL_KINDS))
         assert found == expected
 
-    def test_a_plugin_with_only_a_root_skill_is_one_skill(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_plugin_with_only_a_root_skill_is_one_skill(self, tmp_path: Path) -> None:
         """A Claude plugin with ``SKILL.md`` at its root and no skill directory loads as a single skill."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"name": "other"}))
         _write(tmp_path, "plugins/other/SKILL.md", "## Root\n\nrun\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
@@ -3635,11 +3616,9 @@ class TestRoundTwentyTwoRoutes:
             pytest.param('see x.md §"Alpha", §"Beta;Gamma"', ["alpha", "beta;gamma"], id="quoted-list"),
         ],
     )
-    def test_quoted_cited_title_keeps_its_separators(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, citing: str, headings: list[str]
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_quoted_cited_title_keeps_its_separators(self, tmp_path: Path, citing: str, headings: list[str]) -> None:
         """A title in quotes or code ticks may hold ``;`` and ``|``; outside quotes they still end a citation."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\n{citing}\n")
         assert [m.heading for m in ci._mentions(tmp_path)] == headings
 
@@ -3653,15 +3632,15 @@ class TestRoundTwentyTwoRoutes:
             pytest.param(["../cc_a/agents/x.md"], [], id="parent-directory-loads-nothing-and-still-replaces"),
         ],
     )
+    @_EMPTY_MANIFEST
     def test_registered_agents_replace_the_default_directory(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registered: object, expected: list[str]
+        self, tmp_path: Path, registered: object, expected: list[str]
     ) -> None:
         """An agent file named by the manifest is inventoried and the displaced ``agents/`` scan is not.
 
         The plugin reference says the key replaces the default scan and a path that is not a ``./`` path inside the
         plugin does not load, so an invalid list leaves no agents rather than falling back to the folder.
         """
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"agents": registered}))
         _write(tmp_path, "plugins/other/special.md", "## Special\n\nagent\n")
         _write(tmp_path, "plugins/other/notes.txt", "not markdown\n")
@@ -3669,21 +3648,17 @@ class TestRoundTwentyTwoRoutes:
         found = [p.relative_to(tmp_path).as_posix() for p in ci.discover(tmp_path, ("agents",))]
         assert found == expected
 
-    def test_a_registered_agent_is_an_agent_of_its_plugin(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_registered_agent_is_an_agent_of_its_plugin(self, tmp_path: Path) -> None:
         """A registered agent outside ``agents/`` is classified like one inside it, in a plugin outside ``cc_*``."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"agents": ["./sub/special.md"]}))
         _write(tmp_path, "plugins/other/sub/special.md", "## Special\n\nagent\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
         assert [(item["kind"], item["group"]) for item in items] == [("agent", "lazy:other:agents")]
 
-    def test_a_folder_holding_skill_md_is_one_skill_with_its_fragments(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_folder_holding_skill_md_is_one_skill_with_its_fragments(self, tmp_path: Path) -> None:
         """A registered folder with ``SKILL.md`` directly in it is one skill: entrypoint and fragments share a group."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"skills": ["./one"]}))
         _write(tmp_path, "plugins/other/one/SKILL.md", "## One\n\nrun\n")
         _write(tmp_path, "plugins/other/one/modes/task.md", "## Task\n\nrun\n")
@@ -3693,11 +3668,9 @@ class TestRoundTwentyTwoRoutes:
             ("plugins/other/one/modes/task.md", "skill-fragment", "lazy:other:skills/one"),
         ]
 
-    def test_a_plugin_that_is_one_skill_is_grouped_under_its_name(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_plugin_that_is_one_skill_is_grouped_under_its_name(self, tmp_path: Path) -> None:
         """A plugin with ``SKILL.md`` at its root and no skill directory is a skill named after the plugin."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"name": "other"}))
         _write(tmp_path, "plugins/other/SKILL.md", "## Root\n\nrun\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
@@ -3733,21 +3706,19 @@ class TestRoundTwentyThreeRoutes:
             pytest.param("CI;CD", "see tgt.md §`CI;CD`", id="ticked-semicolon"),
         ],
     )
+    @_EMPTY_MANIFEST
     def test_a_heading_is_guarded_by_text_that_begins_with_its_title(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, title: str, citing: str
+        self, tmp_path: Path, title: str, citing: str
     ) -> None:
         """A heading is found in the cited text however its separators are written; no title is cut out of the text."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", f"## Wrap\n\n##### {title}\nbody\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\n{citing}\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
         assert [g["title"] for item in items for g in item["guarded"]] == [title]
 
-    def test_every_common_citation_form_guards_every_title(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_every_common_citation_form_guards_every_title(self, tmp_path: Path) -> None:
         """Titles with separators and punctuation, cited exactly in each usual spelling, are all guarded."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         titles = ["CI", "CI;CD", "CI|CD", "CI §CD", "A, B", "A (v2)", "A: B", "Plan — Do", "a/b", "C++", "Q&A"]
         forms = [
             "§{t}", '§"{t}"', "§`{t}`", "§{t} and more", "§{t}.", "§{t}, then", "(§{t})",
@@ -3755,9 +3726,9 @@ class TestRoundTwentyThreeRoutes:
         ]  # fmt: skip
         assert _unguarded_citations(tmp_path, titles, forms) == []
 
-    def test_an_unrelated_citation_guards_nothing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_EMPTY_MANIFEST
+    def test_an_unrelated_citation_guards_nothing(self, tmp_path: Path) -> None:
         """A citation of another heading does not guard this one."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## Wrap\n\n##### Cinema\nbody\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\nsee tgt.md §CI;CD\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
@@ -3783,20 +3754,18 @@ class TestRoundTwentyThreeRoutes:
         index = {"f.md": [("ci", "x.md")]}
         assert ci.inbound_refs("f.md", ["CI"], index) == ["x.md"]
 
-    def test_nested_agents_are_inventoried(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_EMPTY_MANIFEST
+    def test_nested_agents_are_inventoried(self, tmp_path: Path) -> None:
         """A subfolder of ``agents/`` is part of an agent's name, so its files are agents too."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"name": "other"}))
         _write(tmp_path, "plugins/other/agents/top.md", "## Top\n\nagent\n")
         _write(tmp_path, "plugins/other/agents/team/nested.md", "## Nested\n\nagent\n")
         found = [p.relative_to(tmp_path).as_posix() for p in ci.discover(tmp_path, ("agents",))]
         assert found == ["plugins/other/agents/team/nested.md", "plugins/other/agents/top.md"]
 
-    def test_a_root_skill_brings_its_fragments_but_not_other_components(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_root_skill_brings_its_fragments_but_not_other_components(self, tmp_path: Path) -> None:
         """A skill kept at the plugin root includes its Markdown fragments and leaves tests, docs and READMEs out."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"name": "other"}))
         _write(tmp_path, "plugins/other/SKILL.md", "## Root\n\nrun\n")
         _write(tmp_path, "plugins/other/modes/task.md", "## Task\n\nfragment\n")
@@ -3810,22 +3779,18 @@ class TestRoundTwentyThreeRoutes:
             ("plugins/other/reference.md", "lazy:other:skills/other"),
         ]
 
-    def test_a_registered_default_directory_holding_skill_md_is_one_skill(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_registered_default_directory_holding_skill_md_is_one_skill(self, tmp_path: Path) -> None:
         """``skills: ["./skills"]`` with ``skills/SKILL.md`` directly in it is one skill with its fragments."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"skills": ["./skills"]}))
         _write(tmp_path, "plugins/other/skills/SKILL.md", "## One\n\nrun\n")
         _write(tmp_path, "plugins/other/skills/modes/task.md", "## Task\n\nrun\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
         assert sorted({item["group"] for item in items}) == ["lazy:other:skills/skills"]
 
-    def test_install_alternatives_with_one_scope_stay_in_separate_groups(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_install_alternatives_with_one_scope_stay_in_separate_groups(self, tmp_path: Path) -> None:
         """A scoped rule and its ``-delta`` variant are delivered one or the other, so they never share a group."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         front = "---\npaths:\n  - src/**\n---\n\n"
         _write(tmp_path, "plugins/cc_demo/rules/a.md", front + "## A\n\nrule\n")
         _write(tmp_path, "plugins/cc_demo/rules/a-delta.md", front + "## A delta\n\nrule\n")
@@ -3932,45 +3897,34 @@ class TestRoundTwentyFourRoutes:
         assert _read_but_yaml_refuses(yaml, _continuation_fronts(starts, pieces)) == []
 
     @pytest.mark.parametrize(
-        ("heading", "citing"),
+        ("target", "heading", "citing", "guarded"),
         [
-            pytest.param("CI CD", "see tgt.md §CI\nCD later", id="title-wrapped-onto-the-next-line"),
-            pytest.param("CI;" + "x" * 400, "see tgt.md §CI;" + "x" * 400, id="title-longer-than-the-old-cap"),
+            # long title, or one wrapped across lines, is still found after the section sign
+            pytest.param("tgt.md", "CI CD", "see tgt.md §CI\nCD later", ["CI CD"], id="title-wrapped-onto-next-line"),
+            pytest.param(
+                "tgt.md",
+                "CI;" + "x" * 400,
+                "see tgt.md §CI;" + "x" * 400,
+                ["CI;" + "x" * 400],
+                id="title-longer-than-old-cap",
+            ),
+            # text after a blank line is another paragraph and cites nothing
+            pytest.param("tgt.md", "CI CD", "see tgt.md §CI\n\nCD is unrelated", [], id="blank-line-ends-cited-text"),
+            # ``my rules.md`` is the file name; the lead-in word is not part of it
+            pytest.param("my rules.md", "CI", "see my rules.md §CI now", ["CI"], id="file-name-with-spaces"),
+            # no file is named ``see tgt.md``, so ``tgt.md`` resolves
+            pytest.param("tgt.md", "CI", "please see tgt.md §CI now", ["CI"], id="lead-in-word-before-file"),
         ],
     )
-    def test_cited_text_runs_to_the_end_of_the_paragraph(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, heading: str, citing: str
+    @_EMPTY_MANIFEST
+    def test_cited_text_guards_matching_heading(
+        self, tmp_path: Path, target: str, heading: str, citing: str, guarded: list[str]
     ) -> None:
-        """A long title, or one wrapped across lines, is still found in the text after the section sign."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", f"## Wrap\n\n##### {heading}\nbody\n")
+        """The text after a section sign, up to the end of its paragraph, guards the heading it names."""
+        _write(tmp_path, f"plugins/cc_a/skills/t/{target}", f"## Wrap\n\n##### {heading}\nbody\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\n{citing}\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
-        assert [g["title"] for item in items for g in item["guarded"]] == [heading]
-
-    def test_a_blank_line_ends_the_cited_text(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Text after a blank line is another paragraph and cites nothing."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## Wrap\n\n##### CI CD\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\nsee tgt.md §CI\n\nCD is unrelated\n")
-        items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
-        assert [g["title"] for item in items for g in item["guarded"]] == []
-
-    def test_a_file_name_with_spaces_is_resolved(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """``my rules.md §CI`` names the file ``my rules.md``; a lead-in word is not part of the name."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/skills/t/my rules.md", "## Wrap\n\n##### CI\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\nsee my rules.md §CI now\n")
-        items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
-        assert [g["title"] for item in items for g in item["guarded"]] == ["CI"]
-
-    def test_a_lead_in_word_does_not_hide_the_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """``see tgt.md §CI`` still resolves ``tgt.md`` when no file is named ``see tgt.md``."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
-        _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## Wrap\n\n##### CI\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\nplease see tgt.md §CI now\n")
-        items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
-        assert [g["title"] for item in items for g in item["guarded"]] == ["CI"]
+        assert [g["title"] for item in items for g in item["guarded"]] == guarded
 
     @pytest.mark.parametrize(
         ("wanted", "cited"),
@@ -3990,11 +3944,9 @@ class TestRoundTwentyFourRoutes:
         """
         assert ci._same_heading(wanted, cited) is True
 
-    def test_a_child_skill_of_a_registered_root_brings_its_fragments(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_child_skill_of_a_registered_root_brings_its_fragments(self, tmp_path: Path) -> None:
         """With ``skills: ["."]``, a folder holding ``SKILL.md`` is one skill together with its Markdown fragments."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"skills": ["."]}))
         _write(tmp_path, "plugins/other/b/SKILL.md", "## B\n\nrun\n")
         _write(tmp_path, "plugins/other/b/modes/task.md", "## Task\n\nfragment\n")
@@ -4043,11 +3995,9 @@ class TestRoundTwentyFiveRoutes:
             pytest.param("see tgt.md §First,\nother.md §Second", ["First"], id="next-line-cites-another-file"),
         ],
     )
-    def test_a_wrapped_list_of_sections_is_one_citation(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, citing: str, expected: list[str]
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_wrapped_list_of_sections_is_one_citation(self, tmp_path: Path, citing: str, expected: list[str]) -> None:
         """Section signs on the following lines of the same paragraph are cited like those on the first line."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## First\n\nx\n\n## Second\n\ny\n\n## Third\n\nz\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\n{citing}\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
@@ -4116,11 +4066,9 @@ class TestRoundTwentyFiveRoutes:
         extras = ["", "  more", "  - i", "  k: v", "- i", " x: y", "  # c", "   deeper", "oops"]
         assert _read_but_yaml_refuses(yaml, _beside_paths_fronts(values, extras)) == []
 
-    def test_a_registered_child_skill_is_found_whatever_the_folder_is_called(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_registered_child_skill_is_found_whatever_the_folder_is_called(self, tmp_path: Path) -> None:
         """With ``skills: ["."]``, a folder named ``docs`` that holds ``SKILL.md`` is a skill with its fragments."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"skills": ["."]}))
         _write(tmp_path, "plugins/other/docs/SKILL.md", "## Docs\n\nrun\n")
         _write(tmp_path, "plugins/other/docs/modes/task.md", "## Task\n\nfragment\n")
@@ -4147,21 +4095,19 @@ class TestRoundTwentySixRoutes:
             pytest.param("see tgt.md §First,\n> §Second", ["First"], id="unquoted-then-quote"),
         ],
     )
+    @_EMPTY_MANIFEST
     def test_a_wrapped_list_inside_a_blockquote_is_one_citation(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, citing: str, expected: list[str]
+        self, tmp_path: Path, citing: str, expected: list[str]
     ) -> None:
         """Quote markers at the start of the following lines are container syntax, not a new block."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## First\n\nx\n\n## Second\n\ny\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\n{citing}\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
         assert sorted(g["title"] for item in items for g in item["guarded"]) == expected
 
-    def test_a_title_wrapped_inside_a_blockquote_is_found(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_title_wrapped_inside_a_blockquote_is_found(self, tmp_path: Path) -> None:
         """``> tgt.md §CI`` then ``> CD`` cites the heading ``CI CD`` without the quote marker in the title."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## Wrap\n\n##### CI CD\nbody\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\n> see tgt.md §CI\n> CD later\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
@@ -4190,36 +4136,31 @@ class TestRoundTwentySixRoutes:
             pytest.param({}, ["commands/notes.txt"], [], id="other-extensions-are-not-commands"),
         ],
     )
+    @_EMPTY_MANIFEST
     def test_command_files_are_inventoried_as_lazy_skill_text(
         self,
         tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
         manifest: dict[str, object],
         files: list[str],
         expected: list[str],
     ) -> None:
         """A command is loaded when invoked, like a skill: it is covered, in one lazy group, and never merged."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"name": "other", **manifest}))
         _write_many(tmp_path, [f"plugins/other/{name}" for name in files], "## Run\n\nbody\n")
         items = ci.build_inventory(tmp_path, ("skills",))["items"]
         assert sorted(item["file"].removeprefix("plugins/other/") for item in items) == expected
         assert {item["group"] for item in items} <= {"lazy:other:skills/_commands"}
 
-    def test_commands_are_left_out_when_skills_are_not_asked_for(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_commands_are_left_out_when_skills_are_not_asked_for(self, tmp_path: Path) -> None:
         """Only the skills kind covers command files."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"name": "other"}))
         _write(tmp_path, "plugins/other/commands/run.md", "## Run\n\nbody\n")
         assert ci.build_inventory(tmp_path, ("rules",))["items"] == []
 
-    def test_a_root_skill_and_its_child_skills_are_all_covered(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_root_skill_and_its_child_skills_are_all_covered(self, tmp_path: Path) -> None:
         """With ``skills: ["."]``, a root ``SKILL.md`` does not hide a child folder's ``SKILL.md`` and fragments."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/other/.claude-plugin/plugin.json", json.dumps({"skills": ["."]}))
         _write(tmp_path, "plugins/other/SKILL.md", "## Root\n\nrun\n")
         _write(tmp_path, "plugins/other/docs/SKILL.md", "## Docs\n\nrun\n")
@@ -4251,29 +4192,27 @@ class TestRoundTwentySevenRoutes:
             pytest.param("- see tgt.md §First,\n  > §Second", ["First"], id="quote-inside-the-item-is-a-new-block"),
         ],
     )
+    @_EMPTY_MANIFEST
     def test_a_wrapped_list_in_any_container_is_one_citation(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, citing: str, expected: list[str]
+        self, tmp_path: Path, citing: str, expected: list[str]
     ) -> None:
         """The container markers of the following lines are not text: the paragraph decides what is one citation."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## First\n\nx\n\n## Second\n\ny\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\n{citing}\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
         assert sorted(g["title"] for item in items for g in item["guarded"]) == expected
 
-    def test_a_title_wrapped_inside_a_list_item_is_found(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_title_wrapped_inside_a_list_item_is_found(self, tmp_path: Path) -> None:
         """``- tgt.md §CI`` then ``  CD`` cites ``CI CD`` without the item's indent in the title."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## Wrap\n\n##### CI CD\nbody\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\n- see tgt.md §CI\n  CD later\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
         assert [g["title"] for item in items for g in item["guarded"]] == ["CI CD"]
 
-    def test_a_file_name_and_its_section_sign_on_two_quoted_lines_are_one_citation(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_file_name_and_its_section_sign_on_two_quoted_lines_are_one_citation(self, tmp_path: Path) -> None:
         """``> tgt.md`` then ``> §CI`` names the file and the section across the quote marker."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## Wrap\n\n##### CI\nbody\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\n> see tgt.md\n> §CI\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
@@ -4296,11 +4235,9 @@ class TestRoundTwentySevenRoutes:
 class TestRoundTwentyEightRoutes:
     """Covers wrapped file names, container-free code blocks, heading units, long titles and unloadable typed values."""
 
-    def test_a_file_name_wrapped_over_a_line_break_is_resolved(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_file_name_wrapped_over_a_line_break_is_resolved(self, tmp_path: Path) -> None:
         """``see my`` then ``rules.md §Target`` names the file ``my rules.md``, as it does on one line."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/t/my rules.md", "## Target\n\nx\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\nsee my\nrules.md §Target\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
@@ -4322,22 +4259,20 @@ class TestRoundTwentyEightRoutes:
             pytest.param("tgt.md §First\n===\n# §Second", ["First"], id="setext-heading-then-heading"),
         ],
     )
+    @_EMPTY_MANIFEST
     def test_a_citation_never_runs_across_leaf_blocks_and_always_across_container_markers(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, citing: str, expected: list[str]
+        self, tmp_path: Path, citing: str, expected: list[str]
     ) -> None:
         """Code inside a container is read without its markers; one heading is never the rest of the one above."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## First\n\nx\n\n## Second\n\ny\n")
         _write(tmp_path, "plugins/cc_a/skills/t/my rules.md", "## First\n\nx\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\n{citing}\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
         assert sorted({g["title"] for item in items for g in item["guarded"]}) == expected
 
-    def test_a_title_longer_than_the_default_tail_is_still_guarded(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_EMPTY_MANIFEST
+    def test_a_title_longer_than_the_default_tail_is_still_guarded(self, tmp_path: Path) -> None:
         """A heading of 2,100 characters is found: the cited text is kept as long as the longest heading needs."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         title = "CI;" + "x" * 2100
         _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", f"## Wrap\n\n##### {title}\nbody\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\nsee tgt.md §{title}\n")

@@ -7,10 +7,10 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
+from _develop_symlinks import requires_symlinks
 from _develop_text import bash_blocks
 
 _PLUGIN = Path(__file__).resolve().parents[2]
@@ -626,19 +626,9 @@ def test_diff_partition_paths_resolve_from_codex_workspace(
     assert all((workspace / path).is_file() for path in scope["paths"])
 
 
-def _symlinks_supported() -> bool:
-    """Probe whether this process can create file symlinks."""
-    with tempfile.TemporaryDirectory() as directory:
-        try:
-            (Path(directory) / "link").symlink_to(Path(directory) / "missing")
-        except (OSError, NotImplementedError):
-            return False
-    return True
-
-
 @_NEEDS_SHELL
 @_SHELLS
-@pytest.mark.skipif(not _symlinks_supported(), reason="symlink creation unavailable to this process")
+@requires_symlinks
 def test_scope_staging_refuses_planted_symlink(tmp_path: Path, shell: str) -> None:
     """Refuse the pre-existing output link and preserve the bytes of its target."""
     (tmp_path / "example.py").touch()

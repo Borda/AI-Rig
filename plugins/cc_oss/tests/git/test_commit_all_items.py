@@ -10,6 +10,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import commit_all_items as cai
 import pytest
@@ -88,11 +89,19 @@ class TestArgs:
         assert exc.value.code == 0
         assert called == []
 
-    def test_git_missing_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(cai, "which", autospec=True, return_value=None)
+    def test_git_missing_raises(self, mock_which) -> None:
         """A missing ``git`` binary raises ``FileNotFoundError`` naming git instead of failing later."""
-        monkeypatch.setattr(cai, "which", lambda _: None)
         with pytest.raises(FileNotFoundError, match="git"):
             cai.main(["42", "3", "1", "0"])
+
+
+def _time_out_on_commit(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    """Report staged changes, then time out on commit."""
+    cmd = [cmd[0], *cmd[3:]] if cmd[1:2] == ["-c"] else cmd
+    if cmd[1] == "commit":
+        raise cai.subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs["timeout"])
+    return subprocess.CompletedProcess(cmd, 1, stdout="")
 
 
 class TestCommit:
@@ -170,24 +179,16 @@ class TestCommit:
         assert "3 as-suggested, 1 self-resolved, 0 rejected" in msg
         assert "Co-authored-by: Codex <codex@openai.com>" in msg
 
+    @mock.patch.object(cai.subprocess, "run", autospec=True, side_effect=_time_out_on_commit)
+    @mock.patch.object(cai, "which", autospec=True, return_value="/fake/git")
     def test_commit_timeout_exits_1_without_traceback(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self, mock_which: mock.Mock, mock_run: mock.Mock, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A ``git commit`` that exceeds its timeout becomes exit 1 plus one stderr line, not an uncaught exception.
 
         A pre-commit hook or signing prompt waiting on input never returns; the bound turns that hang into a reportable
         failure of the bulk commit.
         """
-
-        def _hang(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-            """Report staged changes, then time out on commit."""
-            cmd = [cmd[0], *cmd[3:]] if cmd[1:2] == ["-c"] else cmd
-            if cmd[1] == "commit":
-                raise cai.subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs["timeout"])
-            return subprocess.CompletedProcess(cmd, 1, stdout="")
-
-        monkeypatch.setattr(cai.subprocess, "run", _hang)
-        monkeypatch.setattr(cai, "which", lambda _: "/fake/git")
         rc = cai.main(["#42", "3", "1", "0"])
         assert rc == 1
         assert f"git timed out after {cai._COMMIT_TIMEOUT} s" in capsys.readouterr().err

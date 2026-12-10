@@ -8,7 +8,6 @@ Step 11 resume never confirmed the run-push grant was retired. Each test runs th
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -23,22 +22,18 @@ from _fence_harness import (
     needs_shell_tools,
     record,
 )
+from _process import git_stdout
 
 pytestmark = needs_shell_tools
 _CHECK = 'run_record.py" check --run-dir'
-
-
-def _git(repo: Path, *args: str) -> str:
-    """Run git in ``repo`` and return its stripped stdout."""
-    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def _repo(tmp_path: Path) -> Path:
     """Return a git repository with one commit on branch ``feature``."""
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-q", "-b", "feature")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "--allow-empty", "-m", "c")
+    git_stdout(repo, "init", "-q", "-b", "feature")
+    git_stdout(repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "--allow-empty", "-m", "c")
     return repo
 
 
@@ -168,14 +163,14 @@ def test_group_close_out_records_the_commit_receipt(tmp_path: Path) -> None:
     done = harness.run(fence_containing(RESOLVE_MODES / "dispatch-phase3.md", "--close-out"), cwd=repo)
     assert done.returncode == 0, done.stdout + done.stderr
     assert record(impl)["commit_receipt"] == {
-        "sha": _git(repo, "rev-parse", "HEAD"),
+        "sha": git_stdout(repo, "rev-parse", "HEAD"),
         "branch": "feature",
         "items": ["3", "5"],
     }
     assert record(impl)["decisions"]["commit_receipt"]["value"] == [
         {
             "group": "docs",
-            "sha": _git(repo, "rev-parse", "HEAD"),
+            "sha": git_stdout(repo, "rev-parse", "HEAD"),
             "branch": "feature",
             "items": ["3", "5"],
         }

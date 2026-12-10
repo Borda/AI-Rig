@@ -216,22 +216,27 @@ class TestPosixLookup:
         monkeypatch.setenv("PATH", os.pathsep.join(("", ".", "relative", str(tmp_path / "trusted"))))
         (tmp_path / "trusted").mkdir()
 
-    def test_returns_absolute_executable_path(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(bridge_call.os, "name", "posix")
+    def test_returns_absolute_executable_path(
+        self,
+        tmp_path: Path,
+    ) -> None:
         """An absolute PATH entry returns its executable without searching cwd entries."""
         executable = tmp_path / "trusted" / "peer"
         executable.touch()
         executable.chmod(0o755)
-        monkeypatch.setattr(bridge_call.os, "name", "posix")
 
         assert bridge_call._resolve_executable("peer") == str(executable)
 
     @mock.patch("bridge_call.os.access", autospec=True, return_value=False)
+    @mock.patch.object(bridge_call.os, "name", "posix")
     def test_ignores_non_executable_file(
-        self, mock_access: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        mock_access: mock.MagicMock,
+        tmp_path: Path,
     ) -> None:
         """A file the OS reports as not executable is not returned as the peer."""
         (tmp_path / "trusted" / "peer").touch()
-        monkeypatch.setattr(bridge_call.os, "name", "posix")
 
         assert bridge_call._resolve_executable("peer") is None
         mock_access.assert_called()

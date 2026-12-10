@@ -12,6 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 import resolve_preflight as rp
@@ -88,17 +89,18 @@ def stub_tools(monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[str, tuple[int
     return install
 
 
+_EXTERNAL_OPERATION = AssertionError("no external operation may run on --help")
+
+
 class TestToolChecks:
     """``main`` — the gh presence and authentication gate."""
 
-    def test_missing_gh_exits_1(
-        self, preflight_env: Path, monkeypatch: pytest.MonkeyPatch, stub_tools: Callable, capsys: pytest.CaptureFixture
-    ) -> None:
+    @mock.patch.object(rp, "which", lambda cmd: None if cmd == "gh" else "/fake/" + cmd)
+    def test_missing_gh_exits_1(self, preflight_env: Path, stub_tools: Callable, capsys: pytest.CaptureFixture) -> None:
         """No gh on PATH → exit 1 with 'gh not found' on stderr.
 
         Without gh nothing in the resolve flow can run, so the failure is reported up front rather than mid-run.
         """
-        monkeypatch.setattr(rp, "which", lambda cmd: None if cmd == "gh" else "/fake/" + cmd)
         stub_tools({})
         assert rp.main([]) == 1
         assert "gh not found" in capsys.readouterr().err
@@ -111,21 +113,16 @@ class TestToolChecks:
         assert rp.main([]) == 1
         assert "gh found but not authenticated" in capsys.readouterr().err
 
+    @mock.patch.object(rp.subprocess, "run", autospec=True, side_effect=_EXTERNAL_OPERATION)
+    @mock.patch.object(rp, "which", autospec=True, side_effect=_EXTERNAL_OPERATION)
     def test_help_exits_0_without_running_tools(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self, mock_which: mock.MagicMock, mock_run: mock.MagicMock, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """Print usage and exit 0 WITHOUT running gh auth / git pull.
 
         Regression guard for the pre-argparse hazard where the script executed its full preflight (network + working-
         tree mutation) even when given ``--help``.
         """
-
-        def _forbidden(*_a: Any, **_k: Any) -> None:
-            """Fail the test if help handling performs any external operation."""
-            raise AssertionError("no external operation may run on --help")
-
-        monkeypatch.setattr(rp.subprocess, "run", _forbidden)
-        monkeypatch.setattr(rp, "which", _forbidden)
         with pytest.raises(SystemExit) as exc:
             rp.main(["--help"])
         assert exc.value.code == 0
@@ -150,6 +147,7 @@ class TestSentinels:
         assert (tmp_path / _CODEX_SENTINEL).read_bytes() == b"false\n"
         assert (tmp_path / _GH_SENTINEL).read_bytes() == b"true\n"
 
+    @mock.patch.object(rp.sys, "platform", "win32")
     def test_windows_uses_native_tempdir(
         self, preflight_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stub_tools: Callable
     ) -> None:
@@ -159,7 +157,6 @@ class TestSentinels:
         sentinels land where the Windows shell does not look.
         """
         monkeypatch.setenv("TMPDIR", "/tmp")
-        monkeypatch.setattr(rp.sys, "platform", "win32")
         monkeypatch.setattr(rp.tempfile, "gettempdir", lambda: str(tmp_path))
         stub_tools(_GH_OK)
         assert rp.main([]) == 0

@@ -61,7 +61,10 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, NamedTuple
 
 # A source file cannot contain a bytecode cache directory.
-sys.pycache_prefix = str(Path(__file__).resolve())
+# Only a test run names a cache directory; bytecode beside the source is never read either way.
+sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX_RIG_PYCACHE_DIR")) or str(
+    Path(__file__).resolve()
+)
 
 #: Keep the installed skill helper importable when pytest loads this validator by file path.
 SKILL_DIRECTORY = Path(__file__).resolve().parent
@@ -3708,8 +3711,9 @@ def _batch_provenance_header(out_dir: Path, manifest: dict[str, Any], item: dict
         or len(entries) != 1
         or attempt["attempt"] != item["selected_attempt"]
         or entries[0]["context_sha256"] != attempt["context_sha256"]
-        or _resolve_path(out_dir, attempt["context_path"]) != _resolve_path(out_dir, entries[0]["context_path"])
-        or _sha256(_resolve_path(out_dir, entries[0]["context_path"])) != entries[0]["context_sha256"]
+        or _resolve_path(out_dir, attempt["context_path"])
+        != (context_path := _resolve_path(out_dir, entries[0]["context_path"]))
+        or _sha256(context_path) != entries[0]["context_sha256"]
     ):
         raise SystemExit(f"review-batch-provenance-identity-invalid:{item['role']}")
     return render_read_output(

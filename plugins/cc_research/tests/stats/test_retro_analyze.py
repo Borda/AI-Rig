@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import retro_analyze as ra
@@ -262,12 +263,12 @@ class TestMainCLI:
         assert exit_code in (0, 1)
         assert out["n"] == 7
 
+    @mock.patch.object(ra, "MAX_JSONL_BYTES", 16)
     def test_oversized_file_exits_two_before_reading(
-        self, write_ledger: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self, write_ledger: Callable[[str], Path], capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A file over the size cap is rejected with an input error instead of being loaded into memory."""
         ledger = write_ledger(_jsonl([{"status": "baseline", "metric": 1.0}, {"status": "kept", "metric": 1.1}]))
-        monkeypatch.setattr(ra, "MAX_JSONL_BYTES", 16)
 
         exit_code = ra.main(["--jsonl", str(ledger)])
 

@@ -136,7 +136,10 @@ class TestLaunch:
         ("tail", "streamed"),
         [pytest.param([], "1 failed in 0.01s\nfirst\n", id="stream"), pytest.param(["--tail", "2"], "", id="tail")],
     )
-    def test_passes_argv_inertly_and_preserves_child_exit(self, session, monkeypatch, capsys, tail, streamed):
+    @mock.patch.object(dev_run_tests, "which", autospec=True, return_value=sys.executable)
+    def test_passes_argv_inertly_and_preserves_child_exit(
+        self, mock_which, session, monkeypatch, capsys, tail, streamed
+    ):
         """Quoted paths and shell syntax arrive as literal argv; the failing child stays failing.
 
         A real child prints its own argv as JSON, so the check proves nothing was expanded or split by a shell.
@@ -149,7 +152,6 @@ class TestLaunch:
         )
         command = "python " + shlex.quote(script.as_posix())
         monkeypatch.setattr(dev_run_tests, "_PYTEST_ALLOWLIST", frozenset({command}))
-        monkeypatch.setattr(dev_run_tests, "which", lambda name: sys.executable)
         dev_run_dir.write_sentinel("dev-pytest-cmd", command)
         args = ["space path::test_case", "$(touch pwned)", "-v"]
         assert dev_run_tests.main(["pytest", *tail, "--", *args]) == 1
@@ -324,7 +326,8 @@ class TestVerdictSentinel:
         assert dev_run_dir.read_sentinel(dev_run_tests.VERDICT_SENTINEL) == "failed 123.45.67"
 
     @mock.patch("dev_run_tests.run_tail", autospec=True, return_value=(1, ["1 failed in 0.01s"]))
-    def test_non_canonical_session_id_records_no_verdict(self, mock_run_tail, session, monkeypatch):
+    @mock.patch.object(dev_run_tests, "which", autospec=True, return_value=sys.executable)
+    def test_non_canonical_session_id_records_no_verdict(self, mock_which, mock_run_tail, session, monkeypatch):
         """A session id that Python would strip writes no verdict, so the gate (which uses the raw id) fails closed.
 
         ``review.a`` names ``dev-tests-verdict-review.a`` in the shell but ``…-reviewa`` in Python, a file another
@@ -332,6 +335,5 @@ class TestVerdictSentinel:
         """
         monkeypatch.setenv("CSID", "review.a")
         dev_run_dir.write_sentinel("dev-pytest-cmd", "pytest")
-        monkeypatch.setattr(dev_run_tests, "which", lambda name: sys.executable)
         dev_run_tests.main(["pytest", "--tail", "5"])
         assert sorted(p.name for p in session.glob("dev-tests-verdict-*")) == []

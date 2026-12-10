@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import _fence_harness
 import pytest
@@ -236,9 +237,14 @@ class TestClassifyContext:
         assert rit.classify_context(record)[0] == "LIGHT"
         assert calls == [("pkg.core::_prep", ("--index", "/tmp/ctx/abc/proj.json", "--root", "/work/wt", "--no-heal"))]
 
-    def test_record_without_index_never_queries_another_index(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(
+        rit,
+        "run_fn_blast",
+        autospec=True,
+        side_effect=lambda *_a, **_k: pytest.fail("queried an index the record lacks"),
+    )
+    def test_record_without_index_never_queries_another_index(self, mock_run_fn_blast) -> None:
         """A record naming no index cannot be paired with callers from elsewhere: the symbol stays unknown."""
-        monkeypatch.setattr(rit, "run_fn_blast", lambda *_a, **_k: pytest.fail("queried an index the record lacks"))
         diff_impact = _CORE | {
             "changed_modules": [_CORE["changed_modules"][0] | {"changed_symbols": ["pkg.core::_prep"]}]
         }

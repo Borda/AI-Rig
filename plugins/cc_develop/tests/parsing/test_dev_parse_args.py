@@ -357,47 +357,49 @@ class TestWriteSkillFiles:
         names = [f"{legacy}-shared" for _spec, legacy in SKILL_SPECS[skill] if legacy is not None]
         assert _missing_files(tmp_path, names) == []
 
-    def test_persists_feature_flag_values(self, tmp_path: Path):
-        """Feature skill: representative flags persist their parsed values under per-skill and legacy names.
-
-        One invocation sets a bool, a negated bool and the codemap pair; every sentinel must mirror the same value in
-        both naming schemes.
-        """
-        write_skill_files("feature", "--team --no-challenge --codemap fix auth.py", tmp_dir=tmp_path)
-        names = [
-            "dev-feature-team-shared",
-            "dev-feature-no-challenge-shared",
-            "dev-feature-codemap-shared",
-            "dev-team-mode-shared",
-            "dev-challenge-enabled-shared",
-            "dev-codemap-raw-shared",
-        ]
-        assert _read_files(tmp_path, names) == {
-            "dev-feature-team-shared": "true\n",
-            "dev-feature-no-challenge-shared": "false\n",
-            "dev-feature-codemap-shared": "strict\n",
-            "dev-team-mode-shared": "true\n",
-            "dev-challenge-enabled-shared": "false\n",
-            "dev-codemap-raw-shared": "strict\n",
-        }
-
-    def test_persists_debug_codemap_off(self, tmp_path: Path):
-        """Debug skill: ``--no-codemap`` writes 'off' to both the per-skill and the legacy CODEMAP_RAW file."""
-        write_skill_files("debug", "--no-codemap symptom", tmp_dir=tmp_path)
-        names = ["dev-debug-codemap-shared", "dev-codemap-raw-shared"]
-        assert _read_files(tmp_path, names) == {"dev-debug-codemap-shared": "off\n", "dev-codemap-raw-shared": "off\n"}
-
-    def test_applies_defaults_for_absent_flags(self, tmp_path: Path):
-        """Absent flags fall back to their declared defaults in both file flavours.
-
-        A plain goal with no flags must still leave readable sentinels (``false`` for bools, empty for strings).
-        """
-        write_skill_files("refactor", "tidy module", tmp_dir=tmp_path)
-        names = ["dev-refactor-team-shared", "dev-team-mode-shared"]
-        assert _read_files(tmp_path, names) == {
-            "dev-refactor-team-shared": "false\n",
-            "dev-team-mode-shared": "false\n",
-        }
+    @pytest.mark.parametrize(
+        ("skill", "arguments", "expected"),
+        [
+            # A bool, a negated bool and the codemap pair mirror one value in both naming schemes.
+            pytest.param(
+                "feature",
+                "--team --no-challenge --codemap fix auth.py",
+                {
+                    "dev-feature-team-shared": "true\n",
+                    "dev-feature-no-challenge-shared": "false\n",
+                    "dev-feature-codemap-shared": "strict\n",
+                    "dev-team-mode-shared": "true\n",
+                    "dev-challenge-enabled-shared": "false\n",
+                    "dev-codemap-raw-shared": "strict\n",
+                },
+                id="feature-flag-values",
+            ),
+            pytest.param(
+                "debug",
+                "--no-codemap symptom",
+                {"dev-debug-codemap-shared": "off\n", "dev-codemap-raw-shared": "off\n"},
+                id="debug-codemap-off",
+            ),
+            # A plain goal with no flags must still leave readable sentinels.
+            pytest.param(
+                "refactor",
+                "tidy module",
+                {"dev-refactor-team-shared": "false\n", "dev-team-mode-shared": "false\n"},
+                id="defaults-for-absent-flags",
+            ),
+            # A ``--no-challenge`` file holds the enabled value, so it is also mirrored under ``challenge-enabled``.
+            pytest.param(
+                "review",
+                "--no-challenge src/x.py",
+                {"dev-review-no-challenge-shared": "false\n", "dev-review-challenge-enabled-shared": "false\n"},
+                id="negated-bool-mirrored-under-variable-name",
+            ),
+        ],
+    )
+    def test_persists_flag_values(self, tmp_path: Path, skill: str, arguments: str, expected: dict[str, str]):
+        """Parsed flags persist their values under both per-skill and legacy sentinel names."""
+        write_skill_files(skill, arguments, tmp_dir=tmp_path)
+        assert _read_files(tmp_path, list(expected)) == expected
 
     def test_refactor_does_not_persist_unused_repository_flag(self, tmp_path: Path):
         """Refactor has no issue fetch and must not advertise or persist an unused repository override."""
@@ -477,15 +479,6 @@ class TestWriteSkillFiles:
         values = write_skill_files(skill, 'src/x.py --keep "use --team b"', tmp_dir=tmp_path)
         assert (tmp_path / f"dev-{skill}-clean-args-shared").read_text() == "src/x.py\n"
         assert values.get("TEAM_MODE", "false") == "false"
-
-    def test_mirrors_negated_bool_under_its_variable_name(self, tmp_path: Path):
-        """A ``--no-challenge`` file holds the enabled value, so it is also mirrored under ``challenge-enabled``."""
-        write_skill_files("review", "--no-challenge src/x.py", tmp_dir=tmp_path)
-        names = ["dev-review-no-challenge-shared", "dev-review-challenge-enabled-shared"]
-        assert _read_files(tmp_path, names) == {
-            "dev-review-no-challenge-shared": "false\n",
-            "dev-review-challenge-enabled-shared": "false\n",
-        }
 
 
 @pytest.mark.usefixtures("shared_csid")

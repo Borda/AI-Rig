@@ -9,6 +9,8 @@ from __future__ import annotations
 import io
 import json
 import sys
+from functools import partial
+from unittest import mock
 
 import extract_json_field  # type: ignore[import-not-found]
 import pytest
@@ -37,28 +39,22 @@ class TestRecoveryIsBounded:
 
         assert recover_json_object(opened) is None
 
-    def test_input_over_the_cap_is_refused(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    @mock.patch.object(extract_json_field, "_MAX_INPUT_CHARS", 10)
+    @mock.patch.object(sys, "stdin", new_callable=partial(io.StringIO, '{"a":1}' + " " * 4))
+    def test_input_over_the_cap_is_refused(self, mock_stdin: io.StringIO, capsys: pytest.CaptureFixture[str]) -> None:
         """Stdin longer than the cap exits 1 with a diagnostic; the cap is read from one character past it.
 
         The cap is lowered to ten characters so the oversize path needs no megabyte payload.
         """
-        monkeypatch.setattr(extract_json_field, "_MAX_INPUT_CHARS", 10)
-        monkeypatch.setattr(sys, "stdin", io.StringIO('{"a":1}' + " " * 4))
-
         assert (extract_json_field.main(["a", "-"]), "exceeds" in capsys.readouterr().err) == (1, True)
 
-    def test_input_at_the_cap_is_accepted(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    @mock.patch.object(extract_json_field, "_MAX_INPUT_CHARS", 7)
+    @mock.patch.object(sys, "stdin", new_callable=partial(io.StringIO, '{"a":1}'))
+    def test_input_at_the_cap_is_accepted(self, mock_stdin: io.StringIO, capsys: pytest.CaptureFixture[str]) -> None:
         """Input exactly at the cap still parses.
 
         Together with the over-the-cap case this pins the boundary at ``cap`` characters, not ``cap - 1``.
         """
-        monkeypatch.setattr(extract_json_field, "_MAX_INPUT_CHARS", 7)
-        monkeypatch.setattr(sys, "stdin", io.StringIO('{"a":1}'))
-
         assert (extract_json_field.main(["a", "-"]), capsys.readouterr().out) == (0, "1\n")
 
 
@@ -190,14 +186,12 @@ class TestMain:
     @pytest.mark.parametrize(
         "argv", [pytest.param(["verdict", "-"], id="explicit-stdin"), pytest.param(["verdict"], id="implicit-stdin")]
     )
-    def test_reads_stdin(
-        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, argv: list[str]
-    ) -> None:
+    @mock.patch.object(sys, "stdin", new_callable=partial(io.StringIO, '{"verdict":"approved"}'))
+    def test_reads_stdin(self, mock_stdin: io.StringIO, capsys: pytest.CaptureFixture[str], argv: list[str]) -> None:
         """Reads JSON from stdin when the second argument is ``-`` or omitted.
 
         Callers pipe a long agent reply through stdin to stay under the argv length limit.
         """
-        monkeypatch.setattr(sys, "stdin", io.StringIO('{"verdict":"approved"}'))
         rc = extract_json_field.main(argv)
         assert (rc, capsys.readouterr().out.strip()) == (0, "approved")
 

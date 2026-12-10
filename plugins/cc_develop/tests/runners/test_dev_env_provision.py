@@ -9,38 +9,12 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import dev_env_provision as provision
 import pytest
 
 _ROUTING_CASES = json.loads(Path(__file__).with_name("routing_cases.json").read_bytes())
-
-
-@pytest.fixture
-def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Create a project with its own user config and temporary environment directories."""
-    repo = tmp_path / "project"
-    repo.mkdir()
-    home = tmp_path / "home"
-    home.mkdir()
-    for key in tuple(os.environ):
-        if key.startswith(("PIP_", "UV_")):
-            monkeypatch.delenv(key)
-    for key, path in {
-        "HOME": home,
-        "USERPROFILE": home,
-        "XDG_CONFIG_HOME": home / ".config",
-        "XDG_CONFIG_DIRS": home / "xdg-system",
-        "APPDATA": home / "app-data",
-        "PROGRAMDATA": home / "program-data",
-    }.items():
-        monkeypatch.setenv(key, str(path))
-    monkeypatch.setenv("TMPDIR", str(tmp_path))
-    prefix = tmp_path / "python-prefix"
-    prefix.mkdir()
-    monkeypatch.setattr(sys, "prefix", str(prefix))
-    monkeypatch.setattr(provision.shutil, "which", lambda name: None)
-    return repo
 
 
 @pytest.fixture
@@ -86,7 +60,13 @@ def test_plan_respects_routing(project, routing_files, capsys):
     assert receipt["skipped"] == [{"requirement": spec, "cause": "index-routing"} for spec in skipped]
 
 
-def test_plan_reads_selected_declarations_without_running(project, monkeypatch, capsys):
+@mock.patch.object(
+    provision,
+    "_run",
+    autospec=True,
+    side_effect=lambda *args, **kwargs: pytest.fail("plan launched the installer runner"),
+)
+def test_plan_reads_selected_declarations_without_running(mock_run, project, capsys):
     """Plan only reports safe specs without running an installer or creating an environment."""
     (project / "pyproject.toml").write_text(
         '[project]\nname = "local"\ndependencies = ["base>=1"]\n'
@@ -100,8 +80,6 @@ def test_plan_reads_selected_declarations_without_running(project, monkeypatch, 
     (project / "requirements.txt").write_text("runtime-dep # comment\n", encoding="utf-8")
     (project / "requirements" / "requirements-dev.txt").write_text("pytest\n", encoding="utf-8")
     (project / "requirements-docs.txt").write_text("sphinx\n", encoding="utf-8")
-    monkeypatch.setattr(provision, "_run", lambda *args, **kwargs: pytest.fail("plan launched the installer runner"))
-
     assert provision.main(["--repo", str(project), "--plan-only"]) == 0
     receipt = json.loads(capsys.readouterr().out)
 
@@ -716,9 +694,9 @@ def test_pip_probe_refuses_project_site_packages(project: Path, monkeypatch: pyt
     assert "pip configuration discovery would load code from the reviewed tree" in failures[0].stderr
 
 
-def test_no_toml_reader_is_unavailable(project, monkeypatch, capsys):
+@mock.patch.object(provision, "tomllib", None)
+def test_no_toml_reader_is_unavailable(project, capsys):
     """Report inability to read TOML without attempting to provision guessed requirements."""
-    monkeypatch.setattr(provision, "tomllib", None)
     assert provision.main(["--repo", str(project)]) == 0
     receipt = json.loads(capsys.readouterr().out)
     assert receipt["status"] == "unavailable"

@@ -7,6 +7,7 @@ counting, and the report layout.
 from __future__ import annotations
 
 from pathlib import Path
+from unittest import mock
 
 import list_audit_files as inventory
 import pytest
@@ -202,9 +203,9 @@ class TestCli:
         assert inventory.main() == 0
         assert capsys.readouterr().out == f"{(tmp_path / 'cc_x' / 'agents' / 'a.md').as_posix()}\0"
 
-    def test_null_without_paths_only_is_an_argument_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch("sys.argv", ["list_audit_files.py", "-0"])
+    def test_null_without_paths_only_is_an_argument_error(self) -> None:
         """``-0`` alone is rejected with exit 2 instead of silently printing the table."""
-        monkeypatch.setattr("sys.argv", ["list_audit_files.py", "-0"])
         with pytest.raises(SystemExit) as exc:
             inventory.main()
         assert exc.value.code == 2

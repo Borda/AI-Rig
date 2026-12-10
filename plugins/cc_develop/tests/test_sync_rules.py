@@ -423,11 +423,6 @@ class TestVariantSelection:
         sync(PLUGIN, root, home)
         assert _plugin_rule_links(home) == [_DEST_NAME]
 
-    def test_canonical_is_delivered_accepts_an_owner_declared_manifest(self, home: Path) -> None:
-        """Provenance comes from the target's own manifest, so a checkout-installed owner counts too."""
-        _deliver_canonical(home, _canonical_source(home))
-        assert sync_rules.canonical_is_delivered(home / ".claude" / "rules", VARIANT)
-
     @pytest.mark.parametrize(
         "plant",
         [
@@ -499,7 +494,10 @@ class TestCanonicalAnchors:
         assert any(anchor.startswith("A request to repeat review and fix") for anchor in VARIANT.anchors)
 
     def test_canonical_carrying_every_anchor_counts_as_delivered(self, home: Path) -> None:
-        """An owner release that carries every anchor line supplies the shared body."""
+        """An owner release that carries every anchor line supplies the shared body.
+
+        Provenance comes from the target's own manifest, so a checkout-installed owner counts too.
+        """
         _deliver_canonical(home, _canonical_source(home))
         assert sync_rules.canonical_is_delivered(home / ".claude" / "rules", VARIANT)
 

@@ -471,15 +471,13 @@ class TestWalk:
         assert list(find_module_refs.iter_files(str(alias / ".." / "main.py"), ("*.py",))) == []
 
     @mock.patch("find_module_refs.os.walk", autospec=True)
-    def test_windows_walk_paths_use_posix_separators(
-        self, mock_walk: mock.Mock, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch.object(find_module_refs.os, "sep", ntpath.sep)
+    def test_windows_walk_paths_use_posix_separators(self, mock_walk: mock.Mock) -> None:
         """Native Windows walk paths keep the leading dot and reach consumers with ``/`` separators.
 
         ``os.walk`` on Windows joins with ``\\``; the grep pipeline this script replaced printed ``./pkg/x.py``, which
         every consumer parses. The scope prefix stays verbatim, as ``grep -r`` prints it.
         """
-        monkeypatch.setattr(find_module_refs.os, "sep", ntpath.sep)
         mock_walk.return_value = iter([(ntpath.join(".", "pkg"), [], ["a.py"])])
 
         assert list(find_module_refs.iter_files(".", ())) == ["./pkg/a.py"]

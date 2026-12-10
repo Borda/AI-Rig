@@ -228,6 +228,7 @@ class TestTmpdirSafety:
         assert (reason is not None) is unsafe
 
     @_posix_modes
+    @mock.patch.object(tempfile, "tempdir", None)
     def test_world_writable_tmpdir_is_rejected_and_not_reread(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -236,7 +237,6 @@ class TestTmpdirSafety:
         base.mkdir()
         base.chmod(0o777)
         monkeypatch.setenv("TMPDIR", str(base))
-        monkeypatch.setattr(tempfile, "tempdir", None)
 
         resolved = _mod._resolve_tmpdir()
 

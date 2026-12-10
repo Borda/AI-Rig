@@ -99,13 +99,14 @@ class TestUserMapping:
 
         assert "--user" not in argv
 
+    @mock.patch("docker_sandbox_run.os.access", autospec=True, return_value=False)
     @mock.patch("docker_sandbox_run.subprocess.run", autospec=True)
     def test_verify_warns_on_unwritable_experiments_dir(
         self,
         mock_run: mock.MagicMock,
+        mock_access: mock.MagicMock,
         posix_ids: None,
         tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         """Verify mode names the chown fix when ``.experiments`` is not writable by the invoking user.
@@ -115,7 +116,6 @@ class TestUserMapping:
         stubbed because only the warning, not the container run, is under test.
         """
         mock_run.return_value = subprocess.CompletedProcess([], 0)
-        monkeypatch.setattr(ds.os, "access", lambda *_args: False)
 
         ds.main(["--mode", "verify", "pytest -q"], env={}, cwd=str(tmp_path))
 

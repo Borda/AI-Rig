@@ -769,22 +769,21 @@ def _write_cuda_limit(records: ModuleType, tmp_path: Path) -> str:
     return reason
 
 
-def test_documented_known_limit_line_preserves_waiver(records: ModuleType, tmp_path: Path, cuda_limit: str) -> None:
-    """Strip the presentation ID and marker before checking the registry's full reason."""
-    run = _pr_run(tmp_path, "run-001", gaps=[f"(-0.00) cuda-absent: {cuda_limit} (known limit)"], inventory=True)
+@pytest.mark.parametrize(
+    "gap",
+    [
+        pytest.param("(-0.00) cuda-absent: {limit} (known limit)", id="documented-line"),
+        pytest.param("(-0.00) cuda-absent: Test runner: no NVIDIA GPU (known limit).", id="final-punctuation"),
+        pytest.param("(-0.00) cuda-absent: {limit}", id="unmarked-zero-deduction"),
+    ],
+)
+def test_listed_hardware_limit_preserves_waiver(records: ModuleType, tmp_path: Path, cuda_limit: str, gap: str) -> None:
+    """A listed hardware reason keeps its waiver however the zero-deduction gap line spells it.
 
-    summary = records.record_promoted_run(run, "code-review")
-
-    assert summary["status"] == "recorded", summary
-    (record,) = _ledger(records, run)
-    assert (record.get("known_limit"), record["deduction"], record["reason"]) == (True, None, cuda_limit)
-
-
-def test_known_limit_marker_allows_final_punctuation(records: ModuleType, tmp_path: Path, cuda_limit: str) -> None:
-    """A period after the confidence marker leaves the observed hardware reason eligible for the waiver."""
-    run = _pr_run(
-        tmp_path, "run-001", gaps=["(-0.00) cuda-absent: Test runner: no NVIDIA GPU (known limit)."], inventory=True
-    )
+    The presentation ID and marker are stripped before the registry's full reason is checked, a period after the marker
+    is allowed, and a zero deduction without any marker needs the same registry match.
+    """
+    run = _pr_run(tmp_path, "run-001", gaps=[gap.format(limit=cuda_limit)], inventory=True)
 
     summary = records.record_promoted_run(run, "code-review")
 
@@ -983,17 +982,6 @@ def test_scoped_confidence_uses_current_limit_rationale(records: ModuleType, tmp
     assert summary["status"] == "recorded", summary
     (record,) = _ledger(records, run)
     assert (record.get("known_limit"), record["deduction"], record["reason"]) == (True, None, cuda_limit)
-
-
-def test_unmarked_zero_deduction_matches_listed_waiver(records: ModuleType, tmp_path: Path, cuda_limit: str) -> None:
-    """A zero hardware deduction requires the same registry match as an explicit waiver."""
-    run = _pr_run(tmp_path, "run-001", gaps=[f"(-0.00) cuda-absent: {cuda_limit}"], inventory=True)
-
-    summary = records.record_promoted_run(run, "code-review")
-
-    assert summary["status"] == "recorded", summary
-    (record,) = _ledger(records, run)
-    assert (record.get("known_limit"), record["deduction"]) == (True, None)
 
 
 @pytest.mark.parametrize("prefix", ["(-0.00) ", ""])

@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from unittest import mock
 from unittest.mock import Mock
 
 import pytest
@@ -242,6 +243,7 @@ def test_live_timeout_reports_failed_windows_tree_cleanup_and_bounds_drain(
         pytest.param([subprocess.TimeoutExpired("example", 2)], [(789, 15), (789, 9)], [2, 2], id="hard-kill"),
     ],
 )
+@mock.patch.object(sys, "platform", "linux")
 def test_live_timeout_preserves_posix_soft_then_hard_group_cleanup(
     live_cli: tuple[Any, Path, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -255,7 +257,6 @@ def test_live_timeout_preserves_posix_soft_then_hard_group_cleanup(
     is escalated to SIGKILL.
     """
     runner, _, _ = live_cli
-    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(runner.signal, "SIGTERM", 15, raising=False)
     monkeypatch.setattr(runner.signal, "SIGKILL", 9, raising=False)
     kill_group = Mock()

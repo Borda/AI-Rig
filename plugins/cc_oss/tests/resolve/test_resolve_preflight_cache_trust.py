@@ -10,6 +10,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 import resolve_preflight as rp
@@ -86,16 +87,19 @@ class TestPreflightDir:
 class TestFailedPreflightWritesNoSentinel:
     """A failed gh check must leave no GH_OK sentinel behind for the caller's default to mask."""
 
-    def test_unauthenticated_gh_writes_no_gh_ok(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(rp, "which", autospec=True, side_effect=lambda cmd: "/fake/" + cmd)
+    @mock.patch.object(
+        rp.subprocess, "run", autospec=True, return_value=SimpleNamespace(returncode=1, stdout="", stderr="")
+    )
+    def test_unauthenticated_gh_writes_no_gh_ok(
+        self, mock_run: mock.MagicMock, mock_which: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Failed auth returns 1 before any output sentinel is written.
 
         The caller defaults a missing ``GH_OK`` to true, so the failure path must exit before the sentinel is written.
         """
-        failed = SimpleNamespace(returncode=1, stdout="", stderr="")
         monkeypatch.setenv("TMPDIR", str(tmp_path))
         monkeypatch.setenv("CSID", "failed-gh")
-        monkeypatch.setattr(rp, "which", lambda cmd: "/fake/" + cmd)
-        monkeypatch.setattr(rp.subprocess, "run", lambda *_args, **_kwargs: failed)
         monkeypatch.chdir(tmp_path)
         assert rp.main([]) == 1
         assert not (tmp_path / "resolve-preflight-GH_OK-failed-gh").exists()

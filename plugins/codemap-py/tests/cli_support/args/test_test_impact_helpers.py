@@ -6,6 +6,7 @@ import io
 import json
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import parse_test_impact_args
 import pytest
@@ -232,14 +233,13 @@ class TestSummarizeMain:
         assert "- tests/test_b.py" in out
         assert json.loads((sentinel_dir / "codemap-p-ti-test-files-s1").read_text()) == payload["test_files"]
 
-    def test_non_json_success_fails_loudly(self, sentinel_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch("sys.stdin", new_callable=io.StringIO, initial_value="garbage")
+    def test_non_json_success_fails_loudly(self, mock_stdin, sentinel_dir: Path) -> None:
         """Exit 0 with unparsable stdout is a failure, never an empty test set.
 
         Treating garbage as "no impacted tests" would tell the user nothing needs running; exit 1 and no total sentinel
         keep the report honest.
         """
-        monkeypatch.setattr("sys.stdin", io.StringIO("garbage"))
-
         assert summarize_test_impact.main(["--rc", "0", "--output-prefix", "codemap-p"]) == 1
         assert not (sentinel_dir / "codemap-p-ti-total-s1").exists()
 

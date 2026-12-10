@@ -175,12 +175,12 @@ class TestMainExitPaths:
         assert cs.main([]) == 1
         assert "--source=find|diff required" in capsys.readouterr().err
 
-    def test_missing_scan_query_exits_0_silently(self, in_tmp_cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(cs.shutil, "which", autospec=True, return_value=None)
+    def test_missing_scan_query_exits_0_silently(self, mock_which, in_tmp_cwd: Path) -> None:
         """Without ``codemap-py`` on ``PATH`` the scan is skipped with exit 0.
 
         The scan is an optional enrichment; a machine without the provider must not fail the calling skill.
         """
-        monkeypatch.setattr(cs.shutil, "which", lambda name: None)
         assert cs.main(["--source=diff"]) == 0
 
     @pytest.mark.usefixtures("in_tmp_cwd", "codemap_on_path")

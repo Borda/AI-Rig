@@ -7,6 +7,7 @@ switch.
 from __future__ import annotations
 
 from pathlib import Path
+from unittest import mock
 
 import measure_config_size as mcs
 import pytest
@@ -159,9 +160,9 @@ class TestOverhead:
 class TestCli:
     """Covers argument handling."""
 
-    def test_mode_required(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch("sys.argv", ["measure_config_size.py"])
+    def test_mode_required(self) -> None:
         """Omitting --mode is an argparse error, not a silent default."""
-        monkeypatch.setattr("sys.argv", ["measure_config_size.py"])
         with pytest.raises(SystemExit):
             mcs.main()
 

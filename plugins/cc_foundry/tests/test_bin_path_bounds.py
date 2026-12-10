@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path, PureWindowsPath
+from unittest import mock
 
 import compaction_boundary as cb
 import find_polluter
@@ -41,13 +42,13 @@ class _ResolvedWindowsPath(PureWindowsPath):
         pytest.param(r"tests\test_case.py", r"tests\unit", "pytest not found", id="native-relative-paths"),
     ],
 )
+@mock.patch.object(find_polluter, "Path", _ResolvedWindowsPath)
+@mock.patch.object(find_polluter, "_BACKSLASH_IS_SEPARATOR", True)
+@mock.patch.object(find_polluter, "_resolve_pytest_cmd", autospec=True, return_value=None)
 def test_polluter_windows_paths_reach_containment_check(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], victim: str, test_dir: str, message: str
+    mock_resolve_pytest_cmd, capsys: pytest.CaptureFixture[str], victim: str, test_dir: str, message: str
 ) -> None:
     """Windows paths reach native containment checks before pytest discovery on every host."""
-    monkeypatch.setattr(find_polluter, "Path", _ResolvedWindowsPath)
-    monkeypatch.setattr(find_polluter, "_BACKSLASH_IS_SEPARATOR", True)
-    monkeypatch.setattr(find_polluter, "_resolve_pytest_cmd", lambda: None)
     assert find_polluter.main([victim + "::test_case", test_dir]) == 1
     assert message in capsys.readouterr().err
 
@@ -74,29 +75,33 @@ def test_compaction_does_not_execute_source_tree_provider(tmp_path: Path, monkey
 
 
 @pytest.mark.parametrize("absolute", [False, True])
+@mock.patch.object(find_polluter, "_resolve_pytest_cmd", autospec=True, return_value=None)
 def test_polluter_rejects_victim_outside_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], absolute: bool
+    mock_resolve: mock.MagicMock,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    absolute: bool,
 ) -> None:
     """Victim paths outside the project are refused before pytest can load their conftest."""
     project = tmp_path / "project"
     project.mkdir()
     monkeypatch.chdir(project)
     victim = str(tmp_path / "test_outside.py") if absolute else "../test_outside.py"
-    monkeypatch.setattr(find_polluter, "_resolve_pytest_cmd", lambda: None)
     assert find_polluter.main([victim + "::test_case"]) == 1
     assert "failing_test must be within project root" in capsys.readouterr().err
 
 
 @_requires_symlink
+@mock.patch.object(find_polluter, "_resolve_pytest_cmd", autospec=True, return_value=None)
 def test_polluter_rejects_victim_symlink_escape(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    mock_resolve: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A project-local link to an external test is subject to the same containment check."""
     project = tmp_path / "project"
     project.mkdir()
     (project / "test_link.py").symlink_to(tmp_path / "test_outside.py")
     monkeypatch.chdir(project)
-    monkeypatch.setattr(find_polluter, "_resolve_pytest_cmd", lambda: None)
     assert find_polluter.main(["test_link.py::test_case"]) == 1
     assert "failing_test must be within project root" in capsys.readouterr().err
 

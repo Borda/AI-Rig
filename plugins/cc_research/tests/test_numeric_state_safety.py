@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -13,19 +12,10 @@ import codex_state
 import compute_effect_size as effects
 import fortify_metric_stats as stats
 import pytest
+from _research_marks import skip_no_symlink
 
 
-def _symlinks_supported() -> bool:
-    """Report whether the host permits unprivileged symlink creation."""
-    with tempfile.TemporaryDirectory() as directory:
-        try:
-            (Path(directory) / "link").symlink_to(Path(directory) / "target")
-        except OSError:
-            return False
-    return True
-
-
-@pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+@skip_no_symlink
 def test_counter_bump_leaves_planted_temp_target_unchanged(tmp_path: Path) -> None:
     """Replace the state entry without writing through a predictable temporary symlink."""
     victim = tmp_path / "victim"

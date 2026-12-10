@@ -19,7 +19,7 @@ import tempfile
 import venv
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import review_env_provision as rep
@@ -126,6 +126,9 @@ _ROUTED_NAMES = {
     "name-routed": {_PRIVATE_NAME},
     "all-routed": {_PRIVATE_NAME, _PUBLIC_NAME},
 }
+
+
+_pip_installer = patch.object(rep, "find_installer", autospec=True, return_value=rep.Installer("pip"))
 
 
 @requires_git
@@ -326,8 +329,9 @@ class TestIndexRouting:
         repo, base, head = _repo(tmp_path, {"pyproject.toml": pyproject(deps=("numpy",))}, {})
         assert _gated(_plan(repo, base, head)) == {"numpy": "user-index-setting"}
 
+    @_pip_installer
     def test_selected_pip_supplies_distributor_config_locations(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self, mock_find_installer: MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """Consult real interpreter discovery for pip locations outside the standard host paths."""
         prefix = tmp_path / "selected"
@@ -343,7 +347,6 @@ class TestIndexRouting:
             "pip/_internal/__init__.py": "",
             "pip/_internal/configuration.py": f"def get_configuration_files():\n    return {{'global': [{str(config)!r}]}}\n",
         })  # fmt: skip
-        monkeypatch.setattr(rep, "find_installer", lambda: rep.Installer("pip"))
         repo, base, head = _repo(tmp_path, {"pyproject.toml": pyproject(deps=("numpy",))}, {})
         assert rep.main(["--repo", str(repo), "--base", base, "--head", head, "--python", python, "--plan-only"]) == 0
         document = json.loads(capsys.readouterr().out)
@@ -736,8 +739,11 @@ class TestIndexRouting:
             pytest.param(("Linux", "pip.conf"), "[global]\ntimeout = 30\n", False, id="ordinary-site"),
         ],
     )
+    @_pip_installer
+    @patch.object(rep, "host_spec", dict)
     def test_selected_python_site_config_controls_default_index_plan(
         self,
+        mock_find_installer: MagicMock,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
@@ -759,8 +765,6 @@ class TestIndexRouting:
         marker = tmp_path / "site-started"
         (site / "probe.pth").write_text(f"import pathlib; pathlib.Path({str(marker)!r}).touch()\n", encoding="utf-8")
         monkeypatch.setattr(rep.platform, "system", lambda: system)
-        monkeypatch.setattr(rep, "find_installer", lambda: rep.Installer("pip"))
-        monkeypatch.setattr(rep, "host_spec", dict)
         repo, base, head = _repo(tmp_path, {"pyproject.toml": pyproject(deps=(_PRIVATE_NAME, _PUBLIC_NAME))}, {})
         argv = ["--repo", str(repo), "--base", base, "--head", head, "--plan-only"]
 
@@ -782,8 +786,11 @@ class TestIndexRouting:
             pytest.param(False, "index-routing-undetermined", id="no-local-match"),
         ],
     )
+    @patch.object(rep, "find_installer", autospec=True, return_value=rep.Installer("uv", "fake-uv"))
+    @patch.object(rep, "host_spec", dict)
     def test_uv_python_request_requires_known_site_routing(
         self,
+        mock_find_installer: MagicMock,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
@@ -795,8 +802,6 @@ class TestIndexRouting:
         venv.EnvBuilder(symlinks=_can_symlink()).create(prefix)
         _write_host_configs(prefix, {"pip.ini" if os.name == "nt" else "pip.conf": _PIP_INDEX})
         repo, base, head = _repo(tmp_path, {"pyproject.toml": pyproject(deps=(_PRIVATE_NAME, _PUBLIC_NAME))}, {})
-        monkeypatch.setattr(rep, "find_installer", lambda: rep.Installer("uv", "fake-uv"))
-        monkeypatch.setattr(rep, "host_spec", dict)
         run_process = rep.run_process
 
         def run(argv: list[str], env: dict[str, str], cwd: Path, timeout: int) -> rep.RunResult:
@@ -826,15 +831,15 @@ class TestIndexRouting:
 
     @pytest.mark.integration
     @pytest.mark.parametrize("mode", [pytest.param([], id="apply"), pytest.param(["--plan-only"], id="plan")])
+    @_pip_installer
+    @patch.object(rep, "host_spec", dict)
     def test_review_tree_python_is_refused_before_environment_creation(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], mode: list[str]
+        self, mock_find_installer: MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str], mode: list[str]
     ) -> None:
         """An explicit interpreter inside the reviewed tree cannot participate in planning or provisioning."""
         repo, base, head = _repo(tmp_path, {"pyproject.toml": pyproject(deps=(_PUBLIC_NAME,))}, {})
         prefix = repo / ".venv"
         venv.EnvBuilder(symlinks=_can_symlink()).create(prefix)
-        monkeypatch.setattr(rep, "find_installer", lambda: rep.Installer("pip"))
-        monkeypatch.setattr(rep, "host_spec", dict)
         argv = ["--repo", str(repo), "--base", base, "--head", head, "--python", str(rep.env_python_path(prefix))]
         assert rep.main([*argv, *mode]) == 0
         document = json.loads(capsys.readouterr().out)
@@ -1013,6 +1018,7 @@ def request_dir(tmp_path: Path) -> rep.ProvisionRequest:
 
 
 _UV = rep.Installer("uv", "uv")
+_uv_installer = patch.object(rep, "find_installer", autospec=True, return_value=_UV)
 _OFFLINE = "error: Failed to fetch: `https://pypi.org/simple/numpy/`\n  Caused by: dns error"
 _NO_WHEEL = "x has no wheels with a matching platform tag (e.g. `macosx_14_0_arm64`)"
 
@@ -1059,8 +1065,12 @@ class TestProvisioning:
         assert (second.reused, second.batch_failure, len(fake.installs())) == (False, None, 4)
 
     @requires_git
+    @_uv_installer
     def test_installer_never_names_or_runs_in_the_worktree(
-        self, tmp_path: Path, fake: _FakeInstaller, monkeypatch: pytest.MonkeyPatch
+        self,
+        mock_find_installer: MagicMock,
+        tmp_path: Path,
+        fake: _FakeInstaller,
     ) -> None:
         """No install argument names the PR worktree and no process runs from it.
 
@@ -1068,7 +1078,6 @@ class TestProvisioning:
         controlled ``uv.toml`` or ``pyproject.toml`` settings outside the gate.
         """
         repo, base, head = _repo(tmp_path, {"pyproject.toml": pyproject(deps=("numpy",))}, {})
-        monkeypatch.setattr(rep, "find_installer", lambda: _UV)
         rep.main(["--repo", str(repo), "--base", base, "--head", head, "--out", str(tmp_path / "o.json")])
         install = fake.installs()[0]
         assert not any(str(repo.resolve()) in arg for argv, _ in fake.calls for arg in argv)
@@ -1177,18 +1186,17 @@ class TestProvisioning:
             True, False, True, False
         )  # fmt: skip
 
+    @patch.object(rep, "_create_env", autospec=True, side_effect=OSError(28, "No space left on device"))
     def test_file_system_error_is_a_cause_not_a_traceback(
-        self, fake: _FakeInstaller, request_dir: rep.ProvisionRequest, monkeypatch: pytest.MonkeyPatch
+        self,
+        mock_create_env: MagicMock,
+        fake: _FakeInstaller,
+        request_dir: rep.ProvisionRequest,
     ) -> None:
         """An unwritable temp root or a full disk becomes ``env-create-failed`` in the document.
 
         Without the boundary the caller would get a traceback and no document, so the cause would be lost.
         """
-
-        def full_disk(*_args: object, **_kwargs: object) -> rep.RunResult:
-            raise OSError(28, "No space left on device")
-
-        monkeypatch.setattr(rep, "_create_env", full_disk)
         outcome = rep.provision(_install_plan(("numpy", "numpy")), _UV, request_dir)
         assert [(f["cause"], f["error_tail"]) for f in outcome.failed] == [
             ("env-create-failed", "OSError: [Errno 28] No space left on device")
@@ -1250,8 +1258,12 @@ class TestProvisioning:
         contender.release()
 
     @requires_git
+    @patch.object(rep, "classify_selection", autospec=True, side_effect=ValueError("unexpected manifest shape"))
     def test_unexpected_error_still_prints_a_document(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+        self,
+        mock_classify: MagicMock,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         """A provisioning bug yields status ``unavailable`` with cause ``unknown`` and exit 0, never a traceback.
 
@@ -1259,10 +1271,6 @@ class TestProvisioning:
         """
         repo, base, head = _repo(tmp_path, {"pyproject.toml": pyproject()}, {})
 
-        def broken(*_args: object, **_kwargs: object) -> object:
-            raise ValueError("unexpected manifest shape")
-
-        monkeypatch.setattr(rep, "classify_selection", broken)
         code = rep.main(["--repo", str(repo), "--base", base, "--head", head])
         document = json.loads(capsys.readouterr().out)
         assert (code, document["status"], document["cause"], document["error"]) == (
@@ -1295,8 +1303,14 @@ class TestEnvironmentRoot:
     """Reviewer environments and caches live only under a root private to the invoking user."""
 
     @pytest.mark.parametrize("unsafe", ["shared-writable", "foreign-owner", "symlink"])
+    @_uv_installer
     def test_planted_environment_under_a_shared_root_is_never_run(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], unsafe: str
+        self,
+        mock_find_installer: MagicMock,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        unsafe: str,
     ) -> None:
         """An interpreter another user planted under the temp root is neither run nor reported as the environment.
 
@@ -1317,7 +1331,6 @@ class TestEnvironmentRoot:
             root.chmod(0o777 if unsafe == "shared-writable" else 0o700)
         marker = tmp_path / "planted-interpreter-ran"
         _plant_interpreter(rep.env_dir_for(repo, head, root), marker)
-        monkeypatch.setattr(rep, "find_installer", lambda: _UV)
 
         assert rep.main(["--repo", str(repo), "--base", base, "--head", head]) == 0
         document = json.loads(capsys.readouterr().out)
@@ -1347,8 +1360,9 @@ def _git_repo(tmp_path: Path) -> Path:
 
 
 @requires_git
+@_uv_installer
 def test_document_carries_host_native_launch_environment(
-    tmp_path: Path, fake: _FakeInstaller, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    mock_find_installer: MagicMock, tmp_path: Path, fake: _FakeInstaller, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The launch environment is emitted by the helper in the host's own path form, never assembled by hand.
 
@@ -1357,7 +1371,6 @@ def test_document_carries_host_native_launch_environment(
     import error as a missing package.
     """
     repo, base, head = _repo(tmp_path, {"pyproject.toml": pyproject(deps=("numpy",))}, {})
-    monkeypatch.setattr(rep, "find_installer", lambda: _UV)
 
     assert rep.main(["--repo", str(repo), "--base", base, "--head", head]) == 0
     document = json.loads(capsys.readouterr().out)
@@ -1631,13 +1644,13 @@ def test_marker_evaluation(marker: str, expected: bool | None) -> None:
     assert rep.evaluate_marker(marker, env) is expected
 
 
-def test_host_spec_reports_os_and_arch_as_observed_facts(monkeypatch: pytest.MonkeyPatch) -> None:
+@patch.object(rep, "_command_text", autospec=True, return_value=None)
+@patch.object(rep.shutil, "which", autospec=True, return_value=None)
+def test_host_spec_reports_os_and_arch_as_observed_facts(mock_which, mock_command_text) -> None:
     """OS and architecture come from the platform, never a guess; an absent accelerator carries its probe evidence.
 
     With no probe tool on PATH, CUDA is absent with the exact reason and TensorRT inherits it.
     """
-    monkeypatch.setattr(rep, "_command_text", lambda argv, timeout=10: None)
-    monkeypatch.setattr(rep.shutil, "which", lambda name: None)
     host = rep.host_spec()
     assert (host["os"], host["machine"], host["accelerators"]) == (platform.system(), platform.machine(), [])
     assert host["absent_accelerators"]["cuda"] == "nvidia-smi not on PATH"  # type: ignore[index]

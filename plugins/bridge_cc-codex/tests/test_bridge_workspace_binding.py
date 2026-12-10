@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 from _bridge_link_probes import directory_symlinks_supported, hardlinks_supported
@@ -880,17 +881,19 @@ class TestWorkspaceRefusal:
             pytest.param("run_id", "run id", id="run-id-free-text"),
         ],
     )
+    @mock.patch.object(
+        bridge_mcp,
+        "run_request",
+        autospec=True,
+        side_effect=lambda *args, **kwargs: pytest.fail("invalid identifier dispatched"),
+    )
     def test_mcp_rejects_non_identifier_model_and_run_id(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+        self, mock_run_request, tmp_path: Path, name: str, value: str
     ) -> None:
         """MCP arguments obey the CLI's identifier rule before a request reaches the Claude child.
 
         A dash-led model would be parsed as a child CLI option, and free text would reach the child prompt and the logs.
         """
-        monkeypatch.setattr(
-            bridge_mcp, "run_request", lambda *args, **kwargs: pytest.fail("invalid identifier dispatched")
-        )
-
         response = bridge_mcp.handle_message(
             {
                 "jsonrpc": "2.0",

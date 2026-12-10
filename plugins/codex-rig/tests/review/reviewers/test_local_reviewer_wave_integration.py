@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import importlib.util
 import subprocess
 import sys
 from collections.abc import Callable
@@ -15,6 +14,8 @@ from typing import Any
 
 import pytest
 from _artifact_files import read_json, write_json
+from _artifact_files import sha256_file as _sha256
+from _modules import load_module
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 VALIDATOR_PATH = PLUGIN_ROOT / "skills/code-review/validate_artifacts.py"
@@ -24,11 +25,7 @@ PARENT_THREAD = "thread"
 
 def _module(path: Path) -> ModuleType:
     """Load existing installed helpers and test-only artifact construction."""
-    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = load_module(path.stem.replace("-", "_"), path)
     return module
 
 
@@ -39,11 +36,6 @@ def _sibling_test_module(name: str) -> ModuleType:
     ``name`` is relative to the review test directory, so modules in other topic folders resolve too.
     """
     return _module(Path(__file__).parents[1] / name)
-
-
-def _sha256(path: Path) -> str:
-    """Return the SHA-256 of a file's current bytes."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 @dataclass

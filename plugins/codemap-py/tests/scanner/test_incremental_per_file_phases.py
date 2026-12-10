@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from _scan_helpers import IGNORE_RUNNER_THREAD_FORK_WARNING
+from _scan_helpers import IGNORE_RUNNER_THREAD_FORK_WARNING, write_tree
 from codemap_py.graph import incremental_scan, scan
 
 _SOURCES = {
@@ -27,13 +27,6 @@ _SOURCES = {
     "tests/test_a.py": "def test_a(shared):\n    assert shared == 1\n",
     "tests/test_b.py": "def test_b(shared, extra):\n    assert shared == extra\n",
 }
-
-
-def _write(root: Path, sources: dict[str, str]) -> None:
-    for rel, text in sources.items():
-        path = root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
 
 
 def _by_path(index: dict) -> dict[str, dict]:
@@ -63,7 +56,7 @@ class TestIncrementalPerFilePhases:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Editing one plain module re-parses only that file and still equals a full scan."""
-        _write(tmp_path, _SOURCES)
+        write_tree(tmp_path, _SOURCES)
         old_index = scan(tmp_path)
         (tmp_path / "pkg" / "other.py").write_text("def helper():\n    return 2\n")
 
@@ -79,7 +72,7 @@ class TestIncrementalPerFilePhases:
     @IGNORE_RUNNER_THREAD_FORK_WARNING
     def test_new_script_module_resolves_subprocess_call_in_unchanged_caller(self, tmp_path: Path) -> None:
         """Adding the module a caller launches updates the unchanged caller's edge, as a full scan does."""
-        _write(tmp_path, _SOURCES)
+        write_tree(tmp_path, _SOURCES)
         old_index = scan(tmp_path)
         assert _by_path(old_index)["pkg/runner.py"]["subprocess_calls"] == []
         (tmp_path / "pkg" / "tool.py").write_text("print('tool')\n")
@@ -98,7 +91,7 @@ class TestIncrementalPerFilePhases:
     @IGNORE_RUNNER_THREAD_FORK_WARNING
     def test_conftest_change_updates_fixture_uses_of_unchanged_tests(self, tmp_path: Path) -> None:
         """A conftest gaining a fixture changes the resolved uses of tests that did not change."""
-        _write(tmp_path, _SOURCES)
+        write_tree(tmp_path, _SOURCES)
         old_index = scan(tmp_path)
         (tmp_path / "tests" / "conftest.py").write_text(
             "import pytest\n\n\n@pytest.fixture\ndef shared():\n    return 1\n\n\n@pytest.fixture\ndef extra():\n"
@@ -118,7 +111,7 @@ class TestIncrementalPerFilePhases:
     @IGNORE_RUNNER_THREAD_FORK_WARNING
     def test_deleted_script_module_drops_edge_in_unchanged_caller(self, tmp_path: Path) -> None:
         """Deleting a launched module removes the edge from the unchanged caller."""
-        _write(tmp_path, {**_SOURCES, "pkg/tool.py": "print('tool')\n"})
+        write_tree(tmp_path, {**_SOURCES, "pkg/tool.py": "print('tool')\n"})
         old_index = scan(tmp_path)
         assert _by_path(old_index)["pkg/runner.py"]["subprocess_calls"] != []
         (tmp_path / "pkg" / "tool.py").unlink()
@@ -131,7 +124,7 @@ class TestIncrementalPerFilePhases:
     @IGNORE_RUNNER_THREAD_FORK_WARNING
     def test_legacy_index_without_carried_keys_is_filled_in(self, tmp_path: Path) -> None:
         """Stored modules lacking the per-file keys are computed rather than skipped."""
-        _write(tmp_path, _SOURCES)
+        write_tree(tmp_path, _SOURCES)
         old_index = scan(tmp_path)
         for module in old_index["modules"]:
             for key in ("subprocess_calls", "fixture_exports", "fixture_uses"):
@@ -145,7 +138,7 @@ class TestIncrementalPerFilePhases:
     @IGNORE_RUNNER_THREAD_FORK_WARNING
     def test_moved_project_root_recomputes_subprocess_calls(self, tmp_path: Path) -> None:
         """A different recorded scan root invalidates carried subprocess calls, whose paths are absolute."""
-        _write(tmp_path, {**_SOURCES, "pkg/tool.py": "print('tool')\n"})
+        write_tree(tmp_path, {**_SOURCES, "pkg/tool.py": "print('tool')\n"})
         old_index = scan(tmp_path)
         old_index["scan_root"] = str(tmp_path / "elsewhere")
         (tmp_path / "pkg" / "other.py").write_text("def helper():\n    return 2\n")
@@ -164,7 +157,7 @@ class TestIncrementalPerFilePhases:
         also counted when it runs in this process (no fork context, or a refused process pool) and is invisible when a
         worker does it. Three separate phase parses would give three or four.
         """
-        _write(tmp_path, _SOURCES)
+        write_tree(tmp_path, _SOURCES)
 
         with _parsed_files(monkeypatch) as parsed:
             scan(tmp_path)

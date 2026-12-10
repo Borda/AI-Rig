@@ -9,6 +9,19 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+_AGENTS = Path(__file__).resolve().parents[1] / "agents"
+
+
+def agent_section(agent: str, start: str, end: str) -> list[str]:
+    """Return one shipped agent's lines from the first ``start`` line up to, not including, the next ``end`` line.
+
+    Reads lines, so a check does not depend on how prose wraps.
+    """
+    lines = (_AGENTS / f"{agent}.md").read_text(encoding="utf-8").splitlines()
+    first = next(index for index, line in enumerate(lines) if line.startswith(start))
+    last = next(index for index in range(first + 1, len(lines)) if lines[index].startswith(end))
+    return lines[first:last]
+
 
 def flat_text(root: Path, relative: str) -> str:
     """Return ``root / relative`` with whitespace runs collapsed, so a reflow cannot split a phrase.

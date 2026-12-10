@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _artifact_files import file_bytes as _snapshot
 
 RUNNER = Path(__file__).resolve().parents[3] / "shared/run_gates.py"
 SKIP_REASON = "Outside this execution probe."
@@ -22,11 +23,6 @@ def _gates_command(out: Path, skipped: tuple[str, ...]) -> list[str]:
 def _run(command: list[str], *extra: str) -> subprocess.CompletedProcess[str]:
     """Run the gates command with extra arguments and capture its text output."""
     return subprocess.run([*command, *extra], capture_output=True, text=True, check=False)
-
-
-def _snapshot(root: Path) -> dict[Path, bytes]:
-    """Map every file under ``root`` to its bytes, keyed by relative path."""
-    return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
 
 @pytest.fixture

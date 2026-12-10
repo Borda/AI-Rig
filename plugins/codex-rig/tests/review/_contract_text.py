@@ -13,6 +13,11 @@ def absent_phrases(text: str, *phrases: str) -> list[str]:
     return [phrase for phrase in phrases if phrase not in text]
 
 
+def absent_prose(text: str, *phrases: str) -> list[str]:
+    """Return the phrases missing from the whitespace-collapsed ``text``; empty means all are stated."""
+    return absent_phrases(flat(text), *phrases)
+
+
 def h2_section(text: str, heading: str) -> str:
     """Return the whitespace-collapsed body of the ``## heading`` section, up to the next ``##`` heading."""
     lines = text.splitlines()

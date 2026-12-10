@@ -113,16 +113,50 @@ def test_non_markers_stay_clean(tmp_path: Path, capsys: pytest.CaptureFixture[st
     assert _run(tmp_path, capsys, "--version", "1.2.0") == (0, [])
 
 
-def test_one_row_per_line_and_sorted_rows(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A line matching several markers reports the first one; rows sort by path then line."""
-    _write(
-        tmp_path,
-        {
-            "b.txt": "fine\ncoming soon\n",
-            "a.md": ".. versionadded:: unreleased -- unreleased, next release\n",
-        },
-    )
-    assert _run(tmp_path, capsys) == (1, ["a.md:1: versionadded:: unreleased", "b.txt:2: coming soon"])
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        # A line matching several markers reports the first one; rows sort by path then line.
+        pytest.param(
+            {"b.txt": "fine\ncoming soon\n", "a.md": ".. versionadded:: unreleased -- unreleased, next release\n"},
+            (1, ["a.md:1: versionadded:: unreleased", "b.txt:2: coming soon"]),
+            id="one-row-per-line-sorted",
+        ),
+        # Only ``.claude/worktrees`` is excluded; project docs elsewhere under ``.claude`` are still scanned.
+        pytest.param(
+            {".claude/skills/notes.md": "Coming soon.\n"},
+            (1, [".claude/skills/notes.md:1: coming soon"]),
+            id="claude-config-docs-scanned",
+        ),
+        # Only the top-level ``releases/`` output directory is excluded; project docs named releases are scanned.
+        pytest.param(
+            {"docs/releases/notes.md": "Coming soon.\n"},
+            (1, ["docs/releases/notes.md:1: coming soon"]),
+            id="nested-releases-directory-scanned",
+        ),
+        # A stale local Sphinx ``_build`` tree never keeps the gate red once the real docs are fixed.
+        pytest.param(
+            {"docs/_build/html/_sources/guide.rst.txt": "unreleased\n", "docs/guide.rst": "Shipped.\n"},
+            (0, []),
+            id="build-output-under-docs-skipped",
+        ),
+        # No target version: newer-version directives and the changelog rule are skipped, phrases still apply.
+        pytest.param(
+            {
+                "docs/a.rst": ".. versionadded:: 9.0\nnot yet released\n",
+                "CHANGELOG.md": "## Unreleased\n\n- x\n\n## 1.0.0\n",
+            },
+            (1, ["docs/a.rst:2: not yet released"]),
+            id="without-version-phrases-only",
+        ),
+    ],
+)
+def test_scan_without_target_version(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], files: dict[str, str], expected: tuple[int, list[str]]
+) -> None:
+    """A scan with no target version reports exactly the rows the written files call for."""
+    _write(tmp_path, files)
+    assert _run(tmp_path, capsys) == expected
 
 
 @pytest.mark.parametrize(
@@ -173,29 +207,11 @@ def test_fallback_walk_never_enters_excluded_trees(tmp_path: Path) -> None:
     ]
 
 
-def test_claude_config_docs_are_scanned(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Only ``.claude/worktrees`` is excluded; project docs elsewhere under ``.claude`` are still scanned."""
-    _write(tmp_path, {".claude/skills/notes.md": "Coming soon.\n"})
-    assert _run(tmp_path, capsys) == (1, [".claude/skills/notes.md:1: coming soon"])
-
-
-def test_nested_releases_directory_is_scanned(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Only the top-level ``releases/`` output directory is excluded; project docs named releases are scanned."""
-    _write(tmp_path, {"docs/releases/notes.md": "Coming soon.\n"})
-    assert _run(tmp_path, capsys) == (1, ["docs/releases/notes.md:1: coming soon"])
-
-
 def test_non_doc_files_and_binaries_are_skipped(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Source files outside ``docs/`` and binary files under ``docs/`` are not scanned."""
     _write(tmp_path, {"src/module.py": "# unreleased helper\n"})
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs/logo.png").write_bytes(b"\x89PNG\x00unreleased")
-    assert _run(tmp_path, capsys) == (0, [])
-
-
-def test_build_output_under_docs_is_skipped(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A stale local Sphinx ``_build`` tree never keeps the gate red once the real docs are fixed."""
-    _write(tmp_path, {"docs/_build/html/_sources/guide.rst.txt": "unreleased\n", "docs/guide.rst": "Shipped.\n"})
     assert _run(tmp_path, capsys) == (0, [])
 
 
@@ -295,20 +311,6 @@ def test_explicit_changelog_path_gets_changelog_rule(tmp_path: Path, capsys: pyt
         1,
         ["docs/release-log.md:1: changelog Unreleased section holds entries after the target release heading"],
     )
-
-
-def test_without_version_skips_comparison_and_changelog_rule(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """No target version: newer-version directives and the changelog rule are skipped, phrases still apply."""
-    _write(
-        tmp_path,
-        {
-            "docs/a.rst": ".. versionadded:: 9.0\nnot yet released\n",
-            "CHANGELOG.md": "## Unreleased\n\n- x\n\n## 1.0.0\n",
-        },
-    )
-    assert _run(tmp_path, capsys) == (1, ["docs/a.rst:2: not yet released"])
 
 
 @pytest.mark.parametrize(

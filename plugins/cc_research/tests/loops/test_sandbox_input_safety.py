@@ -3,25 +3,12 @@
 from __future__ import annotations
 
 import subprocess
-import tempfile
 from pathlib import Path
 from unittest import mock
 
 import docker_sandbox_run as ds
 import pytest
-
-
-def _symlinks_supported() -> bool:
-    """Probe whether the host permits directory symlinks without elevated privileges."""
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "link").symlink_to(Path(tmp) / "target", target_is_directory=True)
-    except OSError:
-        return False
-    return True
-
-
-_skip_no_symlink = pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create directory symlinks")
+from _research_marks import skip_no_dir_symlink
 
 
 @pytest.mark.parametrize("raw", ["inf", "1e999", "86401", "1e300"])
@@ -40,7 +27,7 @@ def test_timeout_accepts_the_maximum_finite_deadline() -> None:
     assert ds._resolve_timeout("86400") == 86400.0
 
 
-@_skip_no_symlink
+@skip_no_dir_symlink
 @mock.patch("docker_sandbox_run.subprocess.run", autospec=True)
 def test_verify_mounts_the_resolved_experiments_directory(mock_run: mock.MagicMock, tmp_path: Path) -> None:
     """A supported experiments symlink binds its resolved directory as the writable mount."""
@@ -69,7 +56,7 @@ def test_verify_rejects_a_regular_file_experiments_mount(
     assert (tmp_path / ".experiments").read_text(encoding="utf-8") == "retain me"
 
 
-@_skip_no_symlink
+@skip_no_dir_symlink
 def test_verify_builder_rejects_a_symlinked_experiments_mount(tmp_path: Path) -> None:
     """The argv builder itself cannot render a writable bind mount through a symlink."""
     (tmp_path / ".experiments").symlink_to(tmp_path / "absent", target_is_directory=True)

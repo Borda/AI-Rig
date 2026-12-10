@@ -9,12 +9,10 @@ small project with the real ``scan-index`` and queries it with the real ``scan-q
 
 from __future__ import annotations
 
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
-from _scan_helpers import index_path_for, run_query, write_tree
+from _scan_helpers import index_path_for, run_query, run_scan, write_tree
 
 _BODY = "    total = 0\n    for step in range(3):\n        total += step\n        total *= 2\n    total -= 1\n    return total\n"
 _SOURCES = {
@@ -27,20 +25,14 @@ _SOURCES = {
 }
 
 
-def _scan(scan_index: Path, root: Path) -> None:
-    """Run scan-index over *root* and assert it succeeds."""
-    result = subprocess.run(
-        [sys.executable, str(scan_index), "--root", str(root)], capture_output=True, text=True, cwd=str(root)
-    )
-    assert result.returncode == 0, result.stderr
-
-
-@pytest.fixture
-def project(tmp_path: Path, scan_index: Path) -> Path:
-    """Scan the fixture project once and return its root."""
-    root = tmp_path / "demo"
+@pytest.fixture(scope="module")
+def project(tmp_path_factory: pytest.TempPathFactory, scan_index: Path) -> Path:
+    """Scan the fixture project once per module and return its root; every consumer only queries it."""
+    root = tmp_path_factory.mktemp("possibly-public") / "demo"
     write_tree(root, _SOURCES)
-    _scan(scan_index, root)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("CODEMAP_LOGGING", "false")  # the autouse gate is function-scoped, so it is off during setup
+        run_scan(scan_index, root)
     return root
 
 
@@ -105,7 +97,7 @@ class TestDeadModulesPossiblyPublic:
             root,
             {"pkg/__init__.py": "", "pkg/deep/__init__.py": "", "pkg/deep/plain.py": _SOURCES["pkg/deep/plain.py"]},
         )
-        _scan(scan_index, root)
+        run_scan(scan_index, root)
         payload = run_query(scan_query, root, index_path_for(root), "dead-symbols")
         assert payload["dead"]
         assert all("possibly_public" not in f for f in payload["dead"])

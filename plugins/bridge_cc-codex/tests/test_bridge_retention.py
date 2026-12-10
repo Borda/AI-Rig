@@ -15,6 +15,7 @@ from contextlib import contextmanager, nullcontext
 from itertools import chain
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import Mock
 
 import pytest
@@ -26,6 +27,17 @@ import bridge_call
 DAY = 86400
 
 
+def _open_test_member(path: Path) -> int:
+    """Supply a real descriptor where portable simulations replace the Windows opener."""
+    return os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+
+
+def _no_directory_handle(path: Path) -> nullcontext[None]:
+    """Stand in for the native Windows directory handle where a simulation needs none."""
+    return nullcontext()
+
+
+@mock.patch.object(bridge_call.os, "name", "nt")
 def test_windows_retention_reads_only_while_directory_handles_are_held(
     store: bridge_call.BridgePaths, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -48,7 +60,6 @@ def test_windows_retention_reads_only_while_directory_handles_are_held(
         assert held == [store.workspace, store.workspace / ".temp", store.root]
         return os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
 
-    monkeypatch.setattr(bridge_call.os, "name", "nt")
     monkeypatch.setattr(bridge_call, "_windows_retention_directory", hold_directory)
     monkeypatch.setattr(bridge_call, "_open_windows_task_descriptor", open_record)
     assert bridge_call._read_retention_record(store, record, expected) == {"status": "complete"}
@@ -104,6 +115,7 @@ def test_windows_retention_refuses_an_unavailable_directory_handle(
     kernel.CloseHandle.assert_not_called()
 
 
+@mock.patch.object(bridge_call.os, "name", "nt")
 def test_windows_retention_holds_every_parent_without_posix_apis(
     store: bridge_call.BridgePaths, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -117,7 +129,6 @@ def test_windows_retention_holds_every_parent_without_posix_apis(
         yield
         events.append(("close", path))
 
-    monkeypatch.setattr(bridge_call.os, "name", "nt")
     monkeypatch.delattr(bridge_call.os, "O_DIRECTORY", raising=False)
     monkeypatch.delattr(bridge_call.os, "O_NOFOLLOW", raising=False)
     monkeypatch.setattr(bridge_call, "_windows_retention_directory", hold_directory)
@@ -146,6 +157,9 @@ def store(tmp_path: Path) -> bridge_call.BridgePaths:
     return paths
 
 
+@mock.patch.object(bridge_call.os, "name", "nt")
+@mock.patch.object(bridge_call, "_windows_retention_directory", new=_no_directory_handle)
+@mock.patch.object(bridge_call, "_open_windows_task_descriptor", new=_open_test_member)
 def test_windows_inventory_uses_complete_file_identity(
     store: bridge_call.BridgePaths, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -160,19 +174,11 @@ def test_windows_inventory_uses_complete_file_identity(
         with original_scan(directory) as entries:
             yield [SimpleNamespace(name=entry.name, stat=Mock(return_value=incomplete)) for entry in entries]
 
-    monkeypatch.setattr(bridge_call.os, "name", "nt")
-    monkeypatch.setattr(bridge_call, "_windows_retention_directory", lambda path: nullcontext())
-    monkeypatch.setattr(bridge_call, "_open_windows_task_descriptor", _open_test_member)
     monkeypatch.setattr(bridge_call.os, "scandir", scan)
     inventory = bridge_call._retention_inventory(store)
     assert set(inventory) == set(members.values())
     with members["report"].open("rb") as stream:
         assert bridge_call._same_retention_file(os.fstat(stream.fileno()), inventory[members["report"]])
-
-
-def _open_test_member(path: Path) -> int:
-    """Supply a real descriptor where portable simulations replace the Windows opener."""
-    return os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
 
 
 @pytest.fixture
@@ -227,17 +233,15 @@ def _change_member(member: Path, other: Path, mutation: str) -> None:
 
 
 @pytest.mark.skipif(not hardlinks_supported(), reason="requires hard-link creation")
-def test_windows_inventory_rejects_hardlinked_evidence(
-    store: bridge_call.BridgePaths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@mock.patch.object(bridge_call.os, "name", "nt")
+@mock.patch.object(bridge_call, "_windows_retention_directory", new=_no_directory_handle)
+@mock.patch.object(bridge_call, "_open_windows_task_descriptor", new=_open_test_member)
+def test_windows_inventory_rejects_hardlinked_evidence(store: bridge_call.BridgePaths, tmp_path: Path) -> None:
     """Fetching complete Windows metadata must still reject files shared with another directory entry."""
     target = tmp_path / "outside.txt"
     target.write_text("outside evidence", encoding="utf-8")
     member = store.root / "raw-1-1234abcd.txt"
     os.link(target, member)
-    monkeypatch.setattr(bridge_call.os, "name", "nt")
-    monkeypatch.setattr(bridge_call, "_windows_retention_directory", lambda path: nullcontext())
-    monkeypatch.setattr(bridge_call, "_open_windows_task_descriptor", _open_test_member)
     with pytest.raises(bridge_call.ArtifactBoundaryError, match="linked bridge retention member"):
         bridge_call._retention_inventory(store)
     assert target.read_text(encoding="utf-8") == "outside evidence"
@@ -655,6 +659,7 @@ def test_concurrent_health_rotation_preserves_previous_generation_and_both_rows(
     assert len(rows) == 2
 
 
+@mock.patch.object(bridge_call.os, "name", "nt")
 def test_windows_health_lock_locks_existing_byte_zero_and_closes_descriptor(
     store: bridge_call.BridgePaths, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -668,7 +673,6 @@ def test_windows_health_lock_locks_existing_byte_zero_and_closes_descriptor(
         assert os.lseek(observed, 0, os.SEEK_CUR) == 0
         assert (observed, mode, length) == (descriptor, 2, 1)
 
-    monkeypatch.setattr(bridge_call.os, "name", "nt")
     monkeypatch.setattr(bridge_call, "_open_regular_descriptor", opened)
     monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(LK_NBLCK=2, locking=lock_byte))
 
@@ -696,14 +700,14 @@ def test_windows_health_lock_descriptor_requests_read_write_access(
     transfer.assert_called_once_with(42, os.O_RDWR | os.O_APPEND)
 
 
+@mock.patch.object(bridge_call.os, "name", "nt")
+@mock.patch.object(bridge_call, "HEALTH_LOCK_TIMEOUT_SECONDS", 0)
 def test_health_lock_timeout_closes_descriptor_without_touching_ledger(
     store: bridge_call.BridgePaths, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Persistent contention becomes an accounting boundary error without a ledger mutation."""
     descriptor = os.open(store.root / ".health-lock", os.O_CREAT | os.O_RDWR, 0o600)
-    monkeypatch.setattr(bridge_call.os, "name", "nt")
     monkeypatch.setattr(bridge_call, "_open_regular_descriptor", lambda *args, **kwargs: descriptor)
-    monkeypatch.setattr(bridge_call, "HEALTH_LOCK_TIMEOUT_SECONDS", 0)
     monkeypatch.setitem(
         sys.modules,
         "msvcrt",

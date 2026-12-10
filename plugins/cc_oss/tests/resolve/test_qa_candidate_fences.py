@@ -6,19 +6,7 @@ import pytest
 import run_record as rr
 from _fence_harness import needs_shell_tools, record
 from _suite_fences import SuiteFences, write_clean_lint_result
-
-
-def _record_lint(case: SuiteFences, scope: str, base: str, paths: list[str]) -> None:
-    """Record the QA scope and the matching lint dispatch outcome."""
-    rr.set_decision(case.impl, "qa-suite-base", base, step="dispatch-prelude")
-    rr.set_decision(case.impl, "qa-suite-scope", {"scope": scope, "base": base}, step="lint-qa-gate")
-    role = {"role": "linting-expert", "attempt": 1}
-    rr.set_section(case.impl, "roles_spawned", {**role, "status": "spawned"})
-    rr.set_section(case.impl, "roles_returned", {**role, "status": "returned"})
-    rr.set_decision(
-        case.impl, "qa-lint-result-1", {"fixed": len(paths), "remaining": 0, "files": paths}, step="lint-qa-gate"
-    )
-    rr.set_decision(case.impl, "qa-lint-paths-1", paths, step="lint-qa-gate")
+from _suite_fences import record_lint as _record_lint
 
 
 @needs_shell_tools

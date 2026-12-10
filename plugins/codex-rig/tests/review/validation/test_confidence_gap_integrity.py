@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 
 import pytest
+from _modules import load_module
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 #: Validator path, entry-point name and extra positional arguments for the three equivalent closure contracts.
@@ -26,11 +26,7 @@ def _validate(
     path: Path, entry_point: str, extra: tuple[str, ...], metadata: dict[str, object], gaps: list[str]
 ) -> None:
     """Load one standalone validator by path and call its confidence-closure entry point."""
-    specification = importlib.util.spec_from_file_location(f"codex_rig_gap_validator_{path.stem}", path)
-    assert specification is not None
-    assert specification.loader is not None
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
+    module = load_module(f"codex_rig_gap_validator_{path.stem}", path)
     getattr(module, entry_point)(metadata, gaps, *extra)
 
 

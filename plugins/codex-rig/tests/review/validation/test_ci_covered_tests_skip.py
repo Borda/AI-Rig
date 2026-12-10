@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
+from _modules import load_module
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 HEAD = "a" * 40
@@ -25,11 +25,7 @@ CHECK_RUN = {
 def _validator() -> Any:
     """Load the code-review validator by path, as the installed skill does."""
     path = PLUGIN_ROOT / "skills" / "code-review" / "validate_artifacts.py"
-    specification = importlib.util.spec_from_file_location("codex_rig_ci_covered_validator", path)
-    assert specification is not None
-    assert specification.loader is not None
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
+    module = load_module("codex_rig_ci_covered_validator", path)
     return module
 
 

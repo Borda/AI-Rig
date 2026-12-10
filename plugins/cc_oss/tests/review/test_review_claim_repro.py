@@ -9,12 +9,14 @@ that did not happen is never ``not-reproduced``) and one real direct-mode measur
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import platform
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import review_claim_repro as rcr
@@ -103,19 +105,6 @@ def test_claim_direction_and_magnitude_follow_the_stated_quantities(text, metric
     """Extract the effect even when only its direction is measurable from the text."""
     claim = _claim(text)
     assert (claim["metric"], claim["claimed_relative"], claim["expected_direction"]) == (metric, relative, direction)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "Peak memory fell from 2 GB to 2 GB.",
-        "| case | before (ms) | after (ms) |\n|---|---|---|\n| load | 10 | 10 |",
-        "| case | peak (MB) |\n|---|---|\n| load | 10 to 10 |",
-    ],
-)
-def test_equal_quantities_supply_no_directional_claim(text: str) -> None:
-    """A neutral pair cannot send the benchmark after a directional head claim."""
-    assert rcr.extract_claims([("body", text)])["claims"] == []
 
 
 @pytest.mark.parametrize(
@@ -339,18 +328,6 @@ def test_stated_quantities_without_a_coherent_ratio_carry_no_magnitude(text: str
 
 
 @pytest.mark.parametrize(
-    "text",
-    [
-        pytest.param("Reduces the number of test files by 30%.", id="count-not-performance"),
-        pytest.param("Increases test coverage by 20%.", id="coverage-not-performance"),
-    ],
-)
-def test_verb_by_percent_outside_a_performance_context_is_no_claim(text: str) -> None:
-    """The verb form ("reduces X by N%") counts only on a line about speed, time, memory or rate."""
-    assert rcr.extract_claims([("body", text)])["claims"] == []
-
-
-@pytest.mark.parametrize(
     ("text", "expected"),
     [
         pytest.param("Compared to this PR, latency is 20% lower.",
@@ -536,15 +513,26 @@ def test_revision_like_row_label_does_not_hide_measurement_columns(heading: str)
 @pytest.mark.parametrize(
     "text",
     [
-        pytest.param("Adds 20% more test coverage for the parser.", id="coverage-not-performance"),
+        # equal quantities: a neutral pair cannot send the benchmark after a directional head claim
+        pytest.param("Peak memory fell from 2 GB to 2 GB.", id="equal-transition"),
+        pytest.param("| case | before (ms) | after (ms) |\n|---|---|---|\n| load | 10 | 10 |", id="equal-columns"),
+        pytest.param("| case | peak (MB) |\n|---|---|\n| load | 10 to 10 |", id="equal-cell"),
+        # a verb with a percentage outside a performance context
+        pytest.param("Reduces the number of test files by 30%.", id="count-reduced"),
+        pytest.param("Increases test coverage by 20%.", id="coverage-increased"),
+        # no performance statement at all
+        pytest.param("Adds 20% more test coverage for the parser.", id="coverage-added"),
         pytest.param("Bumps the version from 1.2 to 1.3.", id="version-bump"),
         pytest.param("This PR adds a benchmark script.", id="no-direction"),
     ],
 )
 def test_text_without_a_performance_claim_is_ignored(text: str) -> None:
-    """Numbers and comparative words outside a speed, time or memory context are not claims.
+    """Text that states no directional performance effect yields no claim.
 
-    A false claim would turn into a ``not-reproduced`` verdict the author never earned.
+    A false claim would turn into a ``not-reproduced`` verdict the author never earned. A neutral pair of equal
+    quantities cannot send the benchmark after a directional head claim. Numbers and comparative words outside a speed,
+    time or memory context are not claims, and the verb form ("reduces X by N%") counts only on a line about speed,
+    time, memory or rate.
     """
     assert rcr.extract_claims([("body", text)])["claims"] == []
 
@@ -579,6 +567,32 @@ def test_apple_machine_name_is_a_cpu_family_not_a_gpu_claim() -> None:
     """
     claim = _claim("On my M2 Pro laptop the loop is 3x faster.")
     assert (claim["accelerator"], claim["cpu_family"]) == (None, "arm64")
+
+
+class _FakeRuns:
+    """Stand-in for the per-side process: answers each tree with a fixed time, or a fixed failure."""
+
+    def __init__(
+        self, times: dict[str, float], code: int = 0, extra: dict[str, dict[str, object]] | None = None
+    ) -> None:
+        self.times, self.code, self.extra = times, code, extra or {}
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: list[str], env: dict[str, str], cwd: str, timeout: int) -> tuple[int, str, str]:
+        """Record the command and return the reserved harness record for its tree."""
+        self.calls.append(list(argv))
+        side = "base" if cwd.endswith("base") else "head"
+        if self.code:
+            return self.code, "", "untrusted-guard: approval does not match this scan"
+        line = json.dumps({rcr.RESULT_MARKER: 1, "nonce": env[rcr._RESULT_NONCE_ENV],
+                           "time_s": self.times[side], **self.extra.get(side, {})})  # fmt: skip
+        return 0, line, "untrusted-guard: isolation=sandbox(test)\nbench chatter\n"
+
+
+#: Replace the per-side process with a fresh fake whose head tree takes half the base time.
+_head_takes_half_the_time = mock.patch.object(
+    rcr, "invoke", new_callable=functools.partial(_FakeRuns, {"base": 1.0, "head": 0.5})
+)
 
 
 class TestHardwareDecision:
@@ -662,8 +676,10 @@ class TestHostClass:
         claim = rcr.extract_claims([("body", body)])["claims"][-1]  # type: ignore[index]
         assert (claim["accelerator"], claim["requires_os"]) == (accelerator, required_os)  # type: ignore[index]
 
+    @mock.patch.object(rcr, "invoke", new_callable=functools.partial(_FakeRuns, {"base": 1.0, "head": 0.9}))
     def test_document_accelerator_compares_with_a_caveat_instead_of_blocking(
-        self, monkeypatch: pytest.MonkeyPatch
+        self,
+        mock_invoke: _FakeRuns,
     ) -> None:
         """An accelerator named only elsewhere in the body is the author's environment, not the claim's requirement.
 
@@ -675,7 +691,6 @@ class TestHostClass:
         assert (claim["requires"], decision["comparable"], decision["basis"]) == (  # type: ignore[index]
             [], True, "document-accelerator-absent"
         )  # fmt: skip
-        monkeypatch.setattr(rcr, "invoke", _FakeRuns({"base": 1.0, "head": 0.9}))
         measured = {**_time_claim(-0.6667), "hardware": decision}
         record = rcr.run_claims(_plan([measured]), _GUARD_MODE, 3, 30)["claims"][0]  # type: ignore[index]
         assert (record["verdict"], "GPU" in record["reason"]) == ("not-reproduced", True)  # type: ignore[index]
@@ -709,12 +724,15 @@ class TestHostClass:
         decision = rcr.hardware_decision({"accelerator": None, **claim}, _HOST_NO_CUDA)
         assert (decision["comparable"], decision["basis"], decision["reason"]) == expected
 
-    def test_host_class_is_recorded_per_run_in_every_record(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_head_takes_half_the_time
+    def test_host_class_is_recorded_per_run_in_every_record(
+        self,
+        mock_invoke: _FakeRuns,
+    ) -> None:
         """The result and each record's host spec carry the host class as a fact, in the shared vocabulary.
 
         A different user's host is then visible in the report without being called a gap.
         """
-        monkeypatch.setattr(rcr, "invoke", _FakeRuns({"base": 1.0, "head": 0.5}))
         plan = {**_plan([_time_claim()]), "host": {"os": "Linux", "machine": "x86_64", "accelerators": ["cuda"]}}
         result = rcr.run_claims(plan, _GUARD_MODE, 3, 30)
         expected = {"os": "linux", "machine": "x86_64", "native_arch": "x86_64", "accelerators": ["cuda"]}
@@ -836,26 +854,6 @@ def _cuda_claim() -> dict[str, object]:
     }
 
 
-class _FakeRuns:
-    """Stand-in for the per-side process: answers each tree with a fixed time, or a fixed failure."""
-
-    def __init__(
-        self, times: dict[str, float], code: int = 0, extra: dict[str, dict[str, object]] | None = None
-    ) -> None:
-        self.times, self.code, self.extra = times, code, extra or {}
-        self.calls: list[list[str]] = []
-
-    def __call__(self, argv: list[str], env: dict[str, str], cwd: str, timeout: int) -> tuple[int, str, str]:
-        """Record the command and return the reserved harness record for its tree."""
-        self.calls.append(list(argv))
-        side = "base" if cwd.endswith("base") else "head"
-        if self.code:
-            return self.code, "", "untrusted-guard: approval does not match this scan"
-        line = json.dumps({rcr.RESULT_MARKER: 1, "nonce": env[rcr._RESULT_NONCE_ENV],
-                           "time_s": self.times[side], **self.extra.get(side, {})})  # fmt: skip
-        return 0, line, "untrusted-guard: isolation=sandbox(test)\nbench chatter\n"
-
-
 _GUARD_MODE = rcr.RunMode("guard", "approval", {"head": "/r/a-head.txt", "base": "/r/a-base.txt"})
 
 
@@ -914,33 +912,39 @@ class TestRun:
         assert [r["verdict"] for r in records] == ["not-run", "hardware-unavailable"]  # type: ignore[index]
         assert fragment in records[0]["reason"]  # type: ignore[index]
 
-    def test_budget_stop_keeps_complete_rounds(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_head_takes_half_the_time
+    def test_budget_stop_keeps_complete_rounds(self, mock_invoke: _FakeRuns, monkeypatch: pytest.MonkeyPatch) -> None:
         """When the run budget ends mid-run, complete rounds still give a verdict if there are at least three.
 
         The review block has a tool time cap; a run cut off by it would lose every measurement.
         """
         clock = iter([0.0] * 7)  # budget start and six runs (three rounds), then the budget is spent
         monkeypatch.setattr(rcr.time, "monotonic", lambda: next(clock, 1000.0))
-        monkeypatch.setattr(rcr, "invoke", _FakeRuns({"base": 1.0, "head": 0.5}))
         result = rcr.run_claims(_plan([_time_claim()]), _GUARD_MODE, 5, 30, 100)
         record = result["claims"][0]  # type: ignore[index]
         assert (result["rounds_completed"], record["head_samples_n"], record["verdict"]) == (3, 3, "reproduced")
 
-    def test_fewer_than_three_samples_give_no_verdict(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_head_takes_half_the_time
+    def test_fewer_than_three_samples_give_no_verdict(
+        self,
+        mock_invoke: _FakeRuns,
+    ) -> None:
         """Two rounds measure something, but no verdict is drawn from them: the claim is ``not-run`` with the reason.
 
         Three samples per side is the minimum both harnesses use before calling an effect reproduced or not.
         """
-        monkeypatch.setattr(rcr, "invoke", _FakeRuns({"base": 1.0, "head": 0.5}))
         record = rcr.run_claims(_plan([_time_claim()]), _GUARD_MODE, 2, 30)["claims"][0]  # type: ignore[index]
         assert (record["verdict"], record["base_samples_n"]) == ("not-run", 2)
 
-    def test_record_carries_the_shared_fields(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_head_takes_half_the_time
+    def test_record_carries_the_shared_fields(
+        self,
+        mock_invoke: _FakeRuns,
+    ) -> None:
         """Every record carries the fields the Codex Rig claim record shares, with the same meanings.
 
         Reports from both harnesses then roll up into one ledger without a translation table.
         """
-        monkeypatch.setattr(rcr, "invoke", _FakeRuns({"base": 1.0, "head": 0.5}))
         result = rcr.run_claims(_plan([_time_claim()]), _GUARD_MODE, 3, 30)
         record = result["claims"][0]  # type: ignore[index]
         shared = {"claim_text", "metric", "direction", "author_hw", "host_spec", "comparable_hardware", "method",
@@ -999,13 +1003,16 @@ class TestRun:
         record = rcr.run_claims(_plan([claim]), _GUARD_MODE, 3, 30)["claims"][0]
         assert (record["verdict"], record["base_median"], record["head_median"]) == ("reproduced", 400.0, 200.0)
 
-    def test_unselected_claim_is_no_benchmark(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_head_takes_half_the_time
+    def test_unselected_claim_is_no_benchmark(
+        self,
+        mock_invoke: _FakeRuns,
+    ) -> None:
         """A benchmark that measures one claim never judges another; the rest are ``no-benchmark`` with the target.
 
         A PR may claim speedups for several functions and sizes; one benchmark of one of them says nothing about the
         others.
         """
-        monkeypatch.setattr(rcr, "invoke", _FakeRuns({"base": 1.0, "head": 0.5}))
         other = {**_time_claim(), "id": "c2", "benchmarked": False}
         records = rcr.run_claims(_plan([{**_time_claim(), "benchmarked": True}, other]), _GUARD_MODE, 3, 30)["claims"]
         assert [(r["verdict"], r["reason"]) for r in records][1] == (  # type: ignore[index]

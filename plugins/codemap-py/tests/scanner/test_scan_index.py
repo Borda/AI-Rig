@@ -100,6 +100,7 @@ def _run_scans_concurrently(scan_index: Path, root: Path, count: int) -> list[tu
     return results
 
 
+@mock.patch("codemap_py.graph.sys.platform", "darwin")
 @mock.patch("codemap_py.graph.multiprocessing.get_context", autospec=True, return_value=object())
 @mock.patch(
     "codemap_py.graph.ProcessPoolExecutor",
@@ -110,7 +111,6 @@ def test_scan_falls_back_to_serial_when_process_pool_is_forbidden(
     mock_pool: mock.Mock,
     mock_context: mock.Mock,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A sandbox-level pool EPERM falls back to serial parsing with the same result.
@@ -119,7 +119,6 @@ def test_scan_falls_back_to_serial_when_process_pool_is_forbidden(
     process) and tell the user why parsing went serial instead of failing the whole scan.
     """
     (tmp_path / "module.py").write_text("def answer():\n    return 42\n", encoding="utf-8")
-    monkeypatch.setattr(_graph_mod.sys, "platform", "darwin")
 
     result = _graph_mod.scan(tmp_path)
 
@@ -552,12 +551,12 @@ class TestEncodingDegradation:
 class TestFileTooLargeDegradation:
     """An oversized file is marked degraded with a 'reason' key so the print loop never KeyErrors."""
 
-    def test_too_large_uses_reason_key(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    @mock.patch.object(_scanner_mod.discovery, "_MAX_FILE_SIZE_BYTES", 8)
+    def test_too_large_uses_reason_key(self, tmp_path: Path):
         """_parse_file over the size cap returns a degraded entry keyed on 'reason', not 'error'.
 
         The size cap is lowered to 8 bytes so a tiny file trips it; the entry must use the unified ``reason`` key.
         """
-        monkeypatch.setattr(_scanner_mod.discovery, "_MAX_FILE_SIZE_BYTES", 8)
         big = tmp_path / "big.py"
         big.write_text("x = 1234567890\n")  # >8 bytes on disk
 
@@ -567,13 +566,13 @@ class TestFileTooLargeDegradation:
         assert "error" not in entry  # contract unified on 'reason'
         assert entry["reason"].startswith("file too large")
 
-    def test_every_degraded_branch_exposes_reason(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    @mock.patch.object(_scanner_mod.discovery, "_MAX_FILE_SIZE_BYTES", 8)
+    def test_every_degraded_branch_exposes_reason(self, tmp_path: Path):
         """Every degraded branch of _parse_file exposes 'reason' — the key the print loop reads.
 
         An oversized file, invalid UTF-8 bytes and a syntax error each take a different degraded branch; the scan
         summary reads ``m['reason']`` for all of them and must never raise KeyError.
         """
-        monkeypatch.setattr(_scanner_mod.discovery, "_MAX_FILE_SIZE_BYTES", 8)
         too_large = tmp_path / "big.py"
         too_large.write_text("x = 1234567890\n")
         bad_utf8 = tmp_path / "bad.py"
@@ -615,8 +614,10 @@ class TestAtomicIndexWrite:
 
         assert any(m["name"] == "gamma" for m in index["modules"])
 
+    @mock.patch.object(_rwgate_mod.sys, "platform", "win32")
+    @mock.patch.object(_rwgate_mod.time, "sleep", autospec=True, return_value=None)
     def test_simulated_windows_replace_retries_transient_sharing_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, mock_sleep, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         """WinError 5 retries without replacing the destination non-atomically.
 
@@ -639,8 +640,6 @@ class TestAtomicIndexWrite:
                 raise error
             return original_replace(path, destination)
 
-        monkeypatch.setattr(_rwgate_mod.sys, "platform", "win32")
-        monkeypatch.setattr(_rwgate_mod.time, "sleep", lambda _delay: None)
         monkeypatch.setattr(_rwgate_mod.os, "replace", _fail_twice)
 
         _replace_with_windows_retry(temp, target)

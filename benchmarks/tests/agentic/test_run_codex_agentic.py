@@ -19,6 +19,8 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from _codex_stream import jsonl_stream
+from _codex_stubs import accept_locked_runtime
 from _launcher_capability import _private_filesystem_available
 
 BENCHMARKS_DIR = Path(__file__).resolve().parent.parent.parent
@@ -26,7 +28,6 @@ sys.path.insert(0, str(BENCHMARKS_DIR))
 
 # The structural runner is a re-export shim over a package; its seams are reached through
 # the defining module, so patching the shim would leave those bindings untouched.
-from _bench_codex.structural import diff_impact as codex_diff_impact  # noqa: E402
 from _bench_codex.structural import provisioning as codex_provisioning  # noqa: E402
 from _bench_common.mutation_isolation import relocate_frozen_index_for_worktree  # noqa: E402
 from _bench_common.presentation import LEGEND_CLOSE_RULE, LEGEND_OPEN_RULE  # noqa: E402
@@ -122,7 +123,7 @@ def _scored_result(agentic: Any, task_and_truth: tuple[Any, Any]) -> Any:
     """Parse a plain-arm stream whose answer envelope exactly matches the oracle."""
     task, truth = task_and_truth
     return agentic.parse_agentic_stream(
-        _stream(_message(_labelled("", truth)), _completed()), arm="A_plain", task=task, ground_truth=truth
+        jsonl_stream(_message(_labelled("", truth)), _completed()), arm="A_plain", task=task, ground_truth=truth
     )
 
 
@@ -140,17 +141,6 @@ def _replay_output(tmp_path: Path) -> Path:
     directory = tmp_path.with_name(f"{tmp_path.name}-replay")
     directory.mkdir()
     return directory / "replay.json"
-
-
-def _stream(*events: dict[str, Any]) -> str:
-    """Serialize events in order with separators but no trailing newline.
-
-    >>> _stream()
-    ''
-    >>> [json.loads(line) for line in _stream({"id": 1}, {"id": 2}).splitlines()]
-    [{'id': 1}, {'id': 2}]
-    """
-    return "\n".join(json.dumps(event) for event in events)
 
 
 def _message(text: str) -> dict[str, Any]:
@@ -534,7 +524,10 @@ class TestParseStream:
         task, truth = task_and_truth
 
         result = agentic.parse_agentic_stream(
-            _stream(*prelude, _message(_labelled(text, truth)), _completed()), arm=arm, task=task, ground_truth=truth
+            jsonl_stream(*prelude, _message(_labelled(text, truth)), _completed()),
+            arm=arm,
+            task=task,
+            ground_truth=truth,
         )
 
         assert {name: getattr(result, name) for name in expected} == expected
@@ -571,7 +564,7 @@ class TestParseStream:
         task, truth = task_and_truth
 
         result = agentic.parse_agentic_stream(
-            _stream(*prelude, _message(_labelled(_TWO_IMPORTERS, truth)), _completed()),
+            jsonl_stream(*prelude, _message(_labelled(_TWO_IMPORTERS, truth)), _completed()),
             arm="C_strict",
             task=task,
             ground_truth=truth,
@@ -584,9 +577,11 @@ class TestParseStream:
     @pytest.mark.parametrize(
         ("stream", "error_type"),
         [
-            pytest.param("{\n" + _stream(_completed()), "malformed_stream", id="malformed"),
-            pytest.param(_stream({"type": "turn.failed", "error": "transport failed"}), "turn_failed", id="failed"),
-            pytest.param(_stream(_message("unfinished")), "missing_terminal", id="incomplete"),
+            pytest.param("{\n" + jsonl_stream(_completed()), "malformed_stream", id="malformed"),
+            pytest.param(
+                jsonl_stream({"type": "turn.failed", "error": "transport failed"}), "turn_failed", id="failed"
+            ),
+            pytest.param(jsonl_stream(_message("unfinished")), "missing_terminal", id="incomplete"),
         ],
     )
     def test_fails_closed_on_malformed_incomplete_and_error_streams(
@@ -615,7 +610,7 @@ class TestParseStream:
         """
         task, truth = task_and_truth
         result = agentic.parse_agentic_stream(
-            _stream(_message(_labelled(_TWO_IMPORTERS_SENTENCE, truth)), _completed()),
+            jsonl_stream(_message(_labelled(_TWO_IMPORTERS_SENTENCE, truth)), _completed()),
             arm="A_plain",
             task=task,
             ground_truth=truth,
@@ -645,7 +640,7 @@ class TestParseStream:
         task, truth = task_and_truth
 
         result = agentic.parse_agentic_stream(
-            _stream(
+            jsonl_stream(
                 _message("lightning.pytorch.trainer.trainer is one candidate."),
                 _query(),
                 _message(_labelled("Final: lightning.pytorch.loops.fit_loop.", truth)),
@@ -675,7 +670,7 @@ class TestCompletedInvalidAnswer:
         """Parse a completed plain-arm stream whose final answer text is invalid."""
         task, truth = task_and_truth
         return agentic.parse_agentic_stream(
-            _stream(_message(request.param), _completed()), arm="A_plain", task=task, ground_truth=truth
+            jsonl_stream(_message(request.param), _completed()), arm="A_plain", task=task, ground_truth=truth
         )
 
     def test_is_unscored_without_becoming_transport_failure(self, result: Any) -> None:
@@ -729,7 +724,7 @@ class TestUniqueBareJsonAnswer:
         task, truth = task_and_truth
         bare_answer = json.dumps(dict(truth.expected), sort_keys=True)
         return agentic.parse_agentic_stream(
-            _stream(_message(bare_answer), _completed()), arm="A_plain", task=task, ground_truth=truth
+            jsonl_stream(_message(bare_answer), _completed()), arm="A_plain", task=task, ground_truth=truth
         )
 
     def test_is_diagnostic_only_but_keeps_semantic_and_evidence_scores(self, result: Any) -> None:
@@ -1337,6 +1332,7 @@ class TestInputSnapshot:
         assert entry["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
 
     @POSIX_SECURITY
+    @accept_locked_runtime
     def test_first_strict_admission_failure_keeps_identity_evidence_after_cleanup(
         self, agentic: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -1388,7 +1384,6 @@ class TestInputSnapshot:
             raise RuntimeError("fixture plugin identity mismatch")
 
         monkeypatch.setattr(agentic, "AGENTIC_ARMS", ("C_strict",))
-        monkeypatch.setattr(codex_diff_impact, "_validate_locked_runtime", lambda *_args, **_kwargs: None)
         monkeypatch.setattr(codex_provisioning, "_install_codemap_plugin", _fail_after_staging)
 
         with pytest.raises(RuntimeError, match="fixture plugin identity mismatch"):
@@ -1658,7 +1653,7 @@ class TestNativeRunner:
         home = _NativeHome(tmp_path / "home", auth_provisioned=True)
         runner = _native_runner(
             agentic,
-            _NativeAdapter(home, _stream(_message(_labelled(_ONE_IMPORTER, truth)), _completed()), auth),
+            _NativeAdapter(home, jsonl_stream(_message(_labelled(_ONE_IMPORTER, truth)), _completed()), auth),
             tmp_path,
         )
 
@@ -1684,7 +1679,9 @@ class TestNativeRunner:
         home = _NativeHome(tmp_path / "home", auth_provisioned=True)
         runner = _native_runner(
             agentic,
-            _NativeAdapter(home, _stream(_message(_labelled(_ONE_IMPORTER, truth)), _completed()), _RecordingAuth([])),
+            _NativeAdapter(
+                home, jsonl_stream(_message(_labelled(_ONE_IMPORTER, truth)), _completed()), _RecordingAuth([])
+            ),
             tmp_path,
         )
 
@@ -1709,7 +1706,9 @@ class TestNativeRunner:
         (gate / "analyze_imports.py").write_text("print(1)\n", encoding="utf-8")
         home = _NativeHome(tmp_path / "home", auth_provisioned=False, coordination_path=gate)
         runner = _native_runner(
-            agentic, _NativeAdapter(home, _stream(_message(_labelled(_ONE_IMPORTER, truth)), _completed())), tmp_path
+            agentic,
+            _NativeAdapter(home, jsonl_stream(_message(_labelled(_ONE_IMPORTER, truth)), _completed())),
+            tmp_path,
         )
 
         result = runner.run(task, "A_plain", repetition=1, oracle=truth)
@@ -2100,7 +2099,7 @@ class TestMissingNativeUsage:
         task, oracle = task_and_truth
         answer = "BEGIN_ANSWER_JSON\n" + json.dumps(dict(oracle.expected)) + "\nEND_ANSWER_JSON"
         result = agentic.parse_agentic_stream(
-            _stream(_message(answer), {"type": "turn.completed", "usage": request.param}),
+            jsonl_stream(_message(answer), {"type": "turn.completed", "usage": request.param}),
             arm="A_plain",
             task=task,
             oracle=oracle,

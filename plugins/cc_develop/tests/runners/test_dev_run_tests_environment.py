@@ -8,6 +8,7 @@ import sysconfig
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import Mock
 
 import dev_env_provision
@@ -56,7 +57,14 @@ def test_receipt_replaces_only_pytest_launcher(ready_environment, monkeypatch, c
     assert dev_run_dir.read_sentinel("dev-tests-verdict") == "failed retry-nonce"
 
 
-def test_receipt_refuses_interpreter_outside_root(ready_environment, monkeypatch):
+#: Fails the test as soon as the runner tries to launch anything.
+_forbid_launch = mock.patch.object(
+    dev_run_tests, "_run_stream", autospec=True, side_effect=lambda argv: pytest.fail(f"unexpected launch: {argv}")
+)
+
+
+@_forbid_launch
+def test_receipt_refuses_interpreter_outside_root(mock_stream, ready_environment):
     """A receipt outside the provisioner root cannot launch any interpreter or preserve a stale verdict."""
     receipt, _ = ready_environment
     python = receipt.parent / "bin" / "python"
@@ -65,7 +73,6 @@ def test_receipt_refuses_interpreter_outside_root(ready_environment, monkeypatch
     receipt.write_text(json.dumps({"status": "ready", "env_python": str(python)}), encoding="utf-8")
     dev_run_dir.write_sentinel("dev-pytest-cmd", "pytest")
     dev_run_dir.write_sentinel("dev-tests-verdict", "failed stale")
-    monkeypatch.setattr(dev_run_tests, "_run_stream", lambda argv: pytest.fail(f"unexpected launch: {argv}"))
     assert dev_run_tests.main(["pytest", "--env", str(receipt)]) == 64
     assert dev_run_dir.read_sentinel("dev-tests-verdict") == "none"
 
@@ -77,11 +84,11 @@ def test_receipt_refuses_interpreter_outside_root(ready_environment, monkeypatch
         pytest.param("pytest", "dev-pytest-cmd", "uv run pytest", id="managed-launcher"),
     ],
 )
-def test_receipt_cannot_change_other_allowlisted_commands(ready_environment, monkeypatch, mode, sentinel, command):
+@_forbid_launch
+def test_receipt_cannot_change_other_allowlisted_commands(mock_stream, ready_environment, mode, sentinel, command):
     """Refuse to replace an allowlisted command outside the targeted pytest recovery contract."""
     receipt, _ = ready_environment
     dev_run_dir.write_sentinel(sentinel, command)
-    monkeypatch.setattr(dev_run_tests, "_run_stream", lambda argv: pytest.fail(f"unexpected launch: {argv}"))
     assert dev_run_tests.main([mode, "--env", str(receipt)]) == 64
 
 
@@ -95,10 +102,10 @@ def short_launch(monkeypatch):
 
 
 @pytest.mark.parametrize("command", ["pytest", "python -m pytest"])
-def test_short_runner_uses_receipt_interpreter(ready_environment, short_launch, monkeypatch, command):
+@mock.patch.object(run_pytest_short, "which", autospec=True, side_effect=AssertionError("unexpected PATH lookup"))
+def test_short_runner_uses_receipt_interpreter(mock_which, ready_environment, short_launch, command):
     """Launch the provisioned Python directly and preserve the literal short-runner arguments."""
     receipt, python = ready_environment
-    monkeypatch.setattr(run_pytest_short, "which", Mock(side_effect=AssertionError("unexpected PATH lookup")))
     target = "tests/test file.py::test_case"
     assert run_pytest_short.main([command, target, "--env", str(receipt)]) == 0
     assert short_launch.call_args.args[0] == [str(python), "-m", "pytest", "--tb=short", target, "-v"]

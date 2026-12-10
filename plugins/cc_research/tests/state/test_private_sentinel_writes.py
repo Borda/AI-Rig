@@ -12,26 +12,13 @@ import os
 import stat
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
+from _research_marks import skip_no_symlink
 
 _BIN = Path(__file__).resolve().parents[2] / "bin"
 _CSID = "l84sess"
-
-
-def _symlinks_supported() -> bool:
-    """Report whether this host lets the test create a symlink (unprivileged Windows may not)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        try:
-            (Path(tmp) / "probe-link").symlink_to(Path(tmp) / "probe-target")
-        except OSError:
-            return False
-    return True
-
-
-_skip_no_symlink = pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
 
 
 @pytest.fixture
@@ -42,7 +29,7 @@ def planted(tmp_path: Path) -> tuple[Path, Path]:
     return tmp_path, victim
 
 
-@_skip_no_symlink
+@skip_no_symlink
 @pytest.mark.parametrize(
     ("script", "args", "sentinel_name", "expected"),
     [

@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 from _artifact_files import read_json
+from _fixture_files import file_sha256
 from _parallel_worktrees_support import (
     _DELIVERY_MODES,
     CHILD_EDITS,
@@ -59,7 +60,6 @@ from _parallel_worktrees_support import (
     _registered_worktrees,
     _rewrite_plan,
     _run_grouped_gates,
-    _sha256,
     _SimulatedCrash,
     _skip_no_symlinks,
     _write,
@@ -218,8 +218,8 @@ class TestCodeRemediatePrepare:
         assert state["schema_version"] == 2
         assert state["status"] == "prepared"
         assert state["source_repository"] == "authoritative-repository"
-        assert state["plan_sha256"] == _sha256(plan_path)
-        assert state["approval_sha256"] == _sha256(approval_path)
+        assert state["plan_sha256"] == file_sha256(plan_path)
+        assert state["approval_sha256"] == file_sha256(approval_path)
         assert state["baseline_head"] == _git(repository, "rev-parse", "HEAD").stdout.strip()
         assert state["baseline_tree"] == _git(repository, "rev-parse", "HEAD^{tree}").stdout.strip()
         assert state_path.is_relative_to(repository)
@@ -252,7 +252,7 @@ class TestCodeRemediatePrepare:
 
         state = _prepare_remediation(lifecycle, tmp_path, plan_path, approval_path)
 
-        assert state["approval_sha256"] == _sha256(approval_path)
+        assert state["approval_sha256"] == file_sha256(approval_path)
         assert state["plan_sha256"] == approval["plan_sha256"]
         assert len(state["nodes"]) == 2
         assert _read(repository / "bucket-a.txt") == "baseline-a\n"
@@ -732,7 +732,7 @@ class TestCodeRemediateOverlap:
             "integration_order": ["WRITE-A", "WRITE-B"],
             "paths": ["bucket-a.txt"],
             "patch_sha256": {node_id: patch["patch_sha256"] for node_id, patch in patches.items()},
-            "postimage_sha256": {"bucket-a.txt": _sha256(resolved)},
+            "postimage_sha256": {"bucket-a.txt": file_sha256(resolved)},
             "summary": "Parent combined both child edits.",
         }
         _write(integration / "bucket-b.txt", "unapproved\n")
@@ -746,11 +746,11 @@ class TestCodeRemediateOverlap:
         _write_json(record_path, record)
         with pytest.raises(lifecycle.PilotError, match=r"^integration-reconciliation-postimage-mismatch$"):
             lifecycle.reconcile_code_remediate_integration(state_path=state_path, record_path=record_path)
-        record["postimage_sha256"]["bucket-a.txt"] = _sha256(resolved)
+        record["postimage_sha256"]["bucket-a.txt"] = file_sha256(resolved)
         _write_json(record_path, record)
         assert lifecycle.main(["reconcile", "--state", str(state_path), "--record", str(record_path)]) == 0
         reconciled = read_json(state_path)
-        assert reconciled["reconciliation"]["record_sha256"] == _sha256(record_path)
+        assert reconciled["reconciliation"]["record_sha256"] == file_sha256(record_path)
         assert reconciled["reconciliation"]["postimage_sha256"] == record["postimage_sha256"]
         assert reconciled["integration_status"] == "structurally-verified"
         assert _read(repository / "bucket-a.txt") == "baseline-a\n"
@@ -836,7 +836,7 @@ class TestCodeRemediateSourceApply:
         rollback_path = state_path.parent / str(application["rollback_patch_path"])
         assert application["status"] == "applied"
         assert application["applied_paths"] == ["bucket-a.txt", "bucket-b.txt"]
-        assert _sha256(rollback_path) == application["rollback_patch_sha256"]
+        assert file_sha256(rollback_path) == application["rollback_patch_sha256"]
         assert _read(repository / "bucket-a.txt") == "child-a\n"
         assert _read(repository / "bucket-b.txt") == "child-b\n"
 
@@ -900,7 +900,9 @@ class TestCodeRemediateSourceApply:
         application = lifecycle.apply_code_remediate_source(state_path=state_path)
 
         persisted = read_json(state_path)
-        actual_postimages = {relative: _sha256(repository / relative) for relative in ("bucket-a.txt", "bucket-b.txt")}
+        actual_postimages = {
+            relative: file_sha256(repository / relative) for relative in ("bucket-a.txt", "bucket-b.txt")
+        }
         assert application["status"] == "applied"
         assert (repository / "bucket-a.txt").read_bytes() == b"child-a\r\n"
         assert (repository / "bucket-b.txt").read_bytes() == b"child-b\r\n"

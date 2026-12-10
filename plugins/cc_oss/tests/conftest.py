@@ -2,7 +2,7 @@
 
 Registers each ``plugins/cc_oss/bin/<name>.py`` under the alias ``<name>`` with hyphens replaced by underscores, so
 tests can ``from parse_resolve_args import parse_resolve_args`` directly. Also holds the fixtures shared by several test
-folders: ``workdir``, ``feed_stdin`` and ``tmp_sentinels``.
+folders: ``workdir``, ``feed_stdin``, ``tmp_sentinels`` and ``sentinel_workdir``.
 """
 
 from __future__ import annotations
@@ -58,6 +58,14 @@ def tmp_sentinels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point sentinel writes at an isolated temp directory under the fixed session token ``shared``."""
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("CSID", "shared")
+    return tmp_path
+
+
+@pytest.fixture
+def sentinel_workdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Run in an isolated directory that is also ``TMPDIR``, so sentinels, reports and cache land inside it."""
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     return tmp_path
 
 

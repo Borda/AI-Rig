@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _host_skips import skip_file_symlink_unavailable
@@ -37,11 +38,11 @@ def test_forged_source_plan_is_refused(source_repo: Path, field: str) -> None:
     assert not (source_repo / plan["ops"][0]["path"]).exists()
 
 
-def test_source_plan_remains_valid_after_planning_second(source_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch("codemap_py.integration.managed_block._utc_now_iso", autospec=True, return_value="2025-01-01T00:00:00Z")
+def test_source_plan_remains_valid_after_planning_second(mock_utc_now_iso, source_repo: Path) -> None:
     """Timestamp metadata does not invalidate a genuine delayed approval."""
-    monkeypatch.setattr("codemap_py.integration.managed_block._utc_now_iso", lambda: "2025-01-01T00:00:00Z")
     plan = integration.build_plan("claude", ["oss"], None, source_repo)
-    monkeypatch.setattr("codemap_py.integration.managed_block._utc_now_iso", lambda: "2025-01-02T00:00:00Z")
+    mock_utc_now_iso.return_value = "2025-01-02T00:00:00Z"
 
     result = integration.apply_plan(plan, plan["plan_sha256"], source_repo)
 
@@ -95,11 +96,14 @@ def test_git_probe_failure_is_dirty(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert apply_sync._git_dirty(tmp_path, "target.md") is True
 
 
-def test_nonzero_git_probe_is_dirty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(
+    apply_sync.subprocess,
+    "run",
+    autospec=True,
+    side_effect=lambda *args, **kwargs: subprocess.CompletedProcess([], 128, "", "fatal"),
+)
+def test_nonzero_git_probe_is_dirty(mock_run, tmp_path: Path) -> None:
     """Git errors with empty stdout still refuse overlays."""
-    monkeypatch.setattr(
-        apply_sync.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess([], 128, "", "fatal")
-    )
     assert apply_sync._git_dirty(tmp_path, "target.md") is True
 
 
@@ -161,9 +165,9 @@ def test_parent_swap_during_replace_does_not_write_through_link(
     assert not (outside / "target.md").exists()
 
 
-def test_atomic_write_without_directory_fd_keeps_lf_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(apply_sync.os, "supports_dir_fd", frozenset())
+def test_atomic_write_without_directory_fd_keeps_lf_bytes(tmp_path: Path) -> None:
     """The portable path preserves exact bytes on hosts without directory-relative APIs."""
-    monkeypatch.setattr(apply_sync.os, "supports_dir_fd", set())
     target = tmp_path / "nested/target.md"
 
     apply_sync._atomic_write(target, "first\nsecond\n")

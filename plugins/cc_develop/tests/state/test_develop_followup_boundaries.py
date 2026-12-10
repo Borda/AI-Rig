@@ -37,34 +37,36 @@ def test_gate_reads_sanitized_session_flag(resolve, tmp_path: Path, monkeypatch:
 
 
 @mock.patch("dev_codemap_gate._run_codemap_resolve", autospec=True, return_value=("false", 0))
-def test_gate_ignores_foreign_owned_flag(resolve, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(dev_run_dir, "_owned_by_caller", autospec=True, return_value=False)
+@mock.patch.object(dev_codemap_gate, "_owned_by_caller", autospec=True, return_value=False)
+def test_gate_ignores_foreign_owned_flag(
+    mock_gate_owned, mock_dir_owned, resolve, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A foreign-owned mode flag is treated as absent before calling the resolver."""
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("CSID", "foreign")
     dev_run_dir.write_sentinel("dev-fix-codemap", "strict")
-    monkeypatch.setattr(dev_run_dir, "_owned_by_caller", lambda status: False)
-    monkeypatch.setattr(dev_codemap_gate, "_owned_by_caller", lambda status: False)
     assert dev_codemap_gate.main(["gate", "fix"]) == 0
     resolve.assert_called_once_with(Path(dev_codemap_gate.__file__).parent, "auto")
 
 
-def test_gate_ignores_foreign_owned_namespace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(dev_run_dir, "_owned_by_caller", autospec=True, return_value=False)
+def test_gate_ignores_foreign_owned_namespace(mock_owned, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Even an otherwise valid plan directory cannot be selected by a foreign session sentinel."""
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("CSID", "foreign")
     namespace = tmp_path / "dev-plan-42-foreign"
     namespace.mkdir()
     dev_run_dir.write_sentinel("dev-plan-ns-current", str(namespace))
-    monkeypatch.setattr(dev_run_dir, "_owned_by_caller", lambda status: False)
     with pytest.raises(SystemExit, match="1"):
         dev_codemap_gate._resolve_paths("plan", tmp_path)
 
 
-def test_gate_ignores_foreign_owned_plan_raw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(dev_codemap_gate, "_owned_by_caller", autospec=True, return_value=False)
+def test_gate_ignores_foreign_owned_plan_raw(mock_owned: mock.MagicMock, tmp_path: Path) -> None:
     """The opened raw flag in a plan namespace receives the same ownership check as flat flags."""
     raw = tmp_path / "codemap-raw"
     raw.write_text("strict\n", encoding="utf-8")
-    monkeypatch.setattr(dev_codemap_gate, "_owned_by_caller", lambda status: False)
     assert dev_codemap_gate._first_line(raw) == ""
 
 

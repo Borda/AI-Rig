@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import symlink_with_guard
@@ -147,7 +148,10 @@ class TestExtendedPathPrefix:
         """The prefix is removed for both drive and UNC forms; other spellings pass through."""
         assert symlink_with_guard._strip_extended_prefix(raw) == expected
 
-    def test_readlink_strips_prefix_at_the_boundary(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(
+        symlink_with_guard.os, "readlink", autospec=True, return_value=r"\\?\C:\cache\foundry\rules\a.md"
+    )
+    def test_readlink_strips_prefix_at_the_boundary(self, mock_readlink: mock.MagicMock, tmp_path: Path) -> None:
         """``_readlink`` returns the target without the extended-length prefix.
 
         Windows reports link targets as ``\\\\?\\C:\\...``; stripping at the read boundary means no downstream ownership
@@ -155,7 +159,6 @@ class TestExtendedPathPrefix:
         """
         link = tmp_path / "link.md"
         _ln("target.md", link)
-        monkeypatch.setattr(symlink_with_guard.os, "readlink", lambda _p: r"\\?\C:\cache\foundry\rules\a.md")
 
         assert symlink_with_guard._readlink(link) == r"C:\cache\foundry\rules\a.md"
 
@@ -848,9 +851,8 @@ class TestCreateLink:
         assert dest.is_symlink()
         assert not dest.exists()
 
-    def test_race_created_dest_is_not_overwritten_by_copy_fallback(
-        self, fake_home: Path, src_file: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch.object(symlink_with_guard.Path, "symlink_to", _raise_on_symlink(FileExistsError("simulated race")))
+    def test_race_created_dest_is_not_overwritten_by_copy_fallback(self, fake_home: Path, src_file: Path) -> None:
         """A destination appearing between the guard check and tier 1 still fails closed (TOCTOU).
 
         Simulates the race window: the up-front guard passes because the destination is absent, but ``symlink_to``
@@ -859,7 +861,6 @@ class TestCreateLink:
         """
         dest = fake_home / ".claude" / "rules" / "foundry-e.md"
         dest.parent.mkdir(parents=True)
-        monkeypatch.setattr(symlink_with_guard.Path, "symlink_to", _raise_on_symlink(FileExistsError("simulated race")))
 
         with pytest.raises(FileExistsError):
             create_link(src_file, dest, fake_home)

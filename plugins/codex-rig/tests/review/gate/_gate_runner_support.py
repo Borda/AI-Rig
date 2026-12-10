@@ -7,13 +7,17 @@ recovery guards can be exercised against a real interrupted attempt.
 
 from __future__ import annotations
 
+import atexit
 import base64
+import functools
 import importlib.util
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,14 +46,43 @@ def _git_steps(repository: Path, steps: list[tuple[str, ...]]) -> None:
 
 
 def _initialize_repository(repository: Path) -> str:
-    """Create a clean committed repository whose commits retain Codex attribution."""
-    _git(repository, "init", "-q")
-    _git(repository, "config", "user.name", "Codex Rig Test")
-    _git(repository, "config", "user.email", "codex-rig@example.invalid")
-    (repository / "tracked.txt").write_text("base\n", encoding="utf-8", newline="\n")
-    _git(repository, "add", "tracked.txt")
-    _git(repository, "commit", "-m", f"fixture\n\n{CODEX_TRAILER}")
-    return _git(repository, "rev-parse", "HEAD")
+    """Create a clean committed repository whose commits retain Codex attribution and return its head.
+
+    ``repository`` must be an existing directory. Most gate tests need one, so each worker builds it once per Git
+    configuration environment and copies that template. The copied files have new inode and change times, so one index
+    refresh records them; without it Git plumbing reports the tracked file as modified.
+    """
+    configuration = {"HOME", "USERPROFILE", "XDG_CONFIG_HOME"}
+    environment = tuple(
+        sorted(item for item in os.environ.items() if item[0].startswith("GIT_") or item[0] in configuration)
+    )
+    template, head = _repository_template(environment)
+    shutil.copytree(template, repository, dirs_exist_ok=True)
+    _git(repository, "update-index", "--refresh")
+    return head
+
+
+@functools.cache
+def _repository_template(environment: tuple[tuple[str, str], ...]) -> tuple[Path, str]:
+    """Build the committed repository for one Git configuration ``environment``; callers only ever copy it."""
+    root = Path(tempfile.mkdtemp(prefix="gate-repository-"))
+    atexit.register(_remove_template, root)
+    template = root / "repository"
+    template.mkdir()
+    _git(template, "init", "-q")
+    _git(template, "config", "user.name", "Codex Rig Test")
+    _git(template, "config", "user.email", "codex-rig@example.invalid")
+    (template / "tracked.txt").write_text("base\n", encoding="utf-8", newline="\n")
+    _git(template, "add", "tracked.txt")
+    _git(template, "commit", "-m", f"fixture\n\n{CODEX_TRAILER}")
+    return template, _git(template, "rev-parse", "HEAD")
+
+
+def _remove_template(root: Path) -> None:
+    """Delete one repository template, including the read-only object files that Git writes."""
+    for path in root.rglob("*"):
+        path.chmod(0o700)
+    shutil.rmtree(root)
 
 
 def _python_command(source: str) -> str:

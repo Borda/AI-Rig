@@ -1017,16 +1017,14 @@ def _replace_sidecar(path: Path, content: str | None) -> None:
         path.write_text(content, encoding="utf-8", newline="\n")
 
 
-def test_minting_refuses_a_ledger_over_the_size_cap(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+@mock.patch.object(mfi, "_MAX_JSONL_BYTES", 8)
+def test_minting_refuses_a_ledger_over_the_size_cap(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A findings file larger than the cap is refused with a BLOCKED line instead of being read whole.
 
     The cap is lowered for the test so the fixture stays a few bytes; the real limit is 10 MB.
     """
     ledger = tmp_path / "findings.jsonl"
     ledger.write_text(json.dumps(_row("V1")) + "\n", encoding="utf-8", newline="\n")
-    monkeypatch.setattr(mfi, "_MAX_JSONL_BYTES", 8)
     assert mfi.main([str(ledger)]) == 1
     assert "over the 8-byte cap" in capsys.readouterr().err
 

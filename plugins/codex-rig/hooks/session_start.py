@@ -62,7 +62,10 @@ from pathlib import Path
 from types import ModuleType
 
 # A source file cannot contain a bytecode cache directory.
-sys.pycache_prefix = str(Path(__file__).resolve())
+# Only a test run names a cache directory; bytecode beside the source is never read either way.
+sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX_RIG_PYCACHE_DIR")) or str(
+    Path(__file__).resolve()
+)
 
 # The hook runs from the installed plugin cache; loading the installer parser must not write bytecode there.
 if __name__ == "__main__":

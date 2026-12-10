@@ -9,15 +9,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from _skill_text import flat
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 NATIVE_CONTRACT = PLUGIN_ROOT / "shared" / "native-skill-contract.md"
 ANCHOR = "native-skill-contract.md#contributed-code-execution"
-
-
-def _collapse(text: str) -> str:
-    """Join wrapped lines into single-spaced prose so phrase checks ignore line breaks."""
-    return " ".join(text.split())
 
 
 def _section(heading: str) -> str:
@@ -25,7 +21,7 @@ def _section(heading: str) -> str:
     lines = NATIVE_CONTRACT.read_text(encoding="utf-8").splitlines()
     first = next(index for index, line in enumerate(lines) if line == heading)
     last = next((i for i in range(first + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    return _collapse("\n".join(lines[first + 1 : last]))
+    return flat("\n".join(lines[first + 1 : last]))
 
 
 class TestContributedCodeSection:
@@ -98,7 +94,7 @@ class TestWorkflowsPointAtTheRule:
     )
     def test_links_to_contributed_code_execution(self, relative: str) -> None:
         """A review worktree and an attached remediation branch run contributor code only under the shared rule."""
-        text = _collapse((PLUGIN_ROOT / relative).read_text(encoding="utf-8"))
+        text = flat((PLUGIN_ROOT / relative).read_text(encoding="utf-8"))
         assert ANCHOR in text
 
 

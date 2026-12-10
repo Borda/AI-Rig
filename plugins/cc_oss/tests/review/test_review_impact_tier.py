@@ -294,6 +294,7 @@ class TestStdinCap:
             ),
         ],
     )
+    @mock.patch.object(rit, "MAX_INPUT_CHARS", 32)
     def test_main_bounds_stdin_and_fails_safe(
         self,
         stdin_text: str,
@@ -307,7 +308,6 @@ class TestStdinCap:
         so an oversized payload must still yield a FULL line and exit 0 instead of being slurped into memory.
         """
         stream = io.StringIO(stdin_text)
-        monkeypatch.setattr(rit, "MAX_INPUT_CHARS", 32)
         monkeypatch.setattr(rit.sys, "stdin", stream)
         exit_code = rit.main([])
         assert exit_code == 0

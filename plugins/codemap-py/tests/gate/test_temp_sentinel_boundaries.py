@@ -9,6 +9,7 @@ import os
 import stat
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 import pytest
 import setup_scan_env
@@ -193,11 +194,13 @@ def test_hook_project_key_matches_cli_identity(tmp_path: Path) -> None:
     assert len(hook._hookutil.project_key(tmp_path)) == 64
 
 
-def test_scan_directory_without_uid_uses_private_user_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(setup_scan_env.getpass, "getuser", autospec=True, return_value="example-user")
+def test_scan_directory_without_uid_uses_private_user_key(
+    mock_getuser, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Hosts without getuid retain a per-user child instead of reverting to shared sentinel names."""
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.delattr(setup_scan_env.os, "getuid", raising=False)
-    monkeypatch.setattr(setup_scan_env.getpass, "getuser", lambda: "example-user")
     directory = setup_scan_env._resolve_tmpdir()
     assert directory.parent == tmp_path
     assert directory.name == "codemap-scan-" + setup_scan_env.hashlib.sha256(b"example-user").hexdigest()[:16]

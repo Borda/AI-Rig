@@ -82,7 +82,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-sys.pycache_prefix = str(Path(__file__).resolve())
+# Only a test run names a cache directory; bytecode beside the source is never read either way.
+sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX_RIG_PYCACHE_DIR")) or str(
+    Path(__file__).resolve()
+)
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 

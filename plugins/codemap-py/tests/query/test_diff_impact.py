@@ -258,8 +258,7 @@ _METHOD_UTIL = (
 _METHOD_UTIL_CHANGED = _METHOD_UTIL.replace("return self.x\n", "return self.x + 0\n")
 
 
-@pytest.fixture(name="method_project")
-def _method_project(tmp_path: Path, scan_index: Path) -> tuple[Path, Path, Path]:
+def _build_method_project(tmp_path: Path, scan_index: Path) -> tuple[Path, Path, Path]:
     """Create a clean indexed repository plus a reviewer-style diff that changes one line of ``Report.render``.
 
     The diff is taken with git's default three context lines, as a review's ``diff.patch`` is, then the working tree is
@@ -282,6 +281,20 @@ def _method_project(tmp_path: Path, scan_index: Path) -> tuple[Path, Path, Path]
     return root, index_path_for(root), diff_path
 
 
+@pytest.fixture(name="method_project")
+def _method_project(tmp_path: Path, scan_index: Path) -> tuple[Path, Path, Path]:
+    """Fresh method project for tests that edit its working tree."""
+    return _build_method_project(tmp_path, scan_index)
+
+
+@pytest.fixture(name="pristine_method_project", scope="module")
+def _pristine_method_project(tmp_path_factory: pytest.TempPathFactory, scan_index: Path) -> tuple[Path, Path, Path]:
+    """Build one method project per module for tests that only query it and never write under the root."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("CODEMAP_LOGGING", "false")  # the autouse gate is function-scoped, so it is off during setup
+        return _build_method_project(tmp_path_factory.mktemp("pristine-methods"), scan_index)
+
+
 #: Tests for ``_METHOD_UTIL``: a pytest class whose method reaches ``render`` through an instance, and a plain test.
 _METHOD_TESTS = (
     "from pkg.util import Report\n"
@@ -298,13 +311,16 @@ _METHOD_TESTS = (
 )
 
 
-@pytest.fixture(name="collected_test_project")
-def _collected_test_project(tmp_path: Path, scan_index: Path) -> tuple[Path, Path, dict[str, Path]]:
+@pytest.fixture(name="collected_test_project", scope="module")
+def _collected_test_project(
+    tmp_path_factory: pytest.TempPathFactory, scan_index: Path
+) -> tuple[Path, Path, dict[str, Path]]:
     """Create a clean indexed repository plus two reviewer-style diffs: tests only, and tests with ``Report.render``.
 
     Each diff changes the bodies of ``TestReport.test_render`` and ``test_plain``; the mixed one also changes
     ``Report.render``. The working tree is restored after each, so ``--diff-file`` answers against a fresh index.
     """
+    tmp_path = tmp_path_factory.mktemp("collected-tests")
     root = tmp_path / "collected"
     (root / "pkg").mkdir(parents=True)
     (root / "tests").mkdir()
@@ -314,7 +330,9 @@ def _collected_test_project(tmp_path: Path, scan_index: Path) -> tuple[Path, Pat
     tests = root / "tests" / "test_util.py"
     tests.write_text(_METHOD_TESTS)
     _init_committed_repo(root)
-    run_scan(scan_index, root)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("CODEMAP_LOGGING", "false")  # the autouse gate is function-scoped, so it is off during setup
+        run_scan(scan_index, root)
     diffs: dict[str, Path] = {}
     for name, changes_util in (("tests", False), ("mixed", True)):
         tests.write_text(_METHOD_TESTS.replace("== 1\n", "== 1 + 0\n").replace("== 2\n", "== 2 + 0\n"))
@@ -386,9 +404,9 @@ class TestUnresolvedCallers:
     reached only through an instance with no hint and no ``not_covered``, so the change read as touching dead code.
     """
 
-    def test_zero_caller_method_entry_carries_the_fn_rdeps_hint(self, method_project, scan_query):
+    def test_zero_caller_method_entry_carries_the_fn_rdeps_hint(self, pristine_method_project, scan_query):
         """Only the instance-called method's entry carries the hint; the constructed class has a static caller."""
-        root, index_path, diff_path = method_project
+        root, index_path, diff_path = pristine_method_project
 
         data = _diff_impact(scan_query, root, index_path, "--diff-file", str(diff_path))
 
@@ -396,18 +414,18 @@ class TestUnresolvedCallers:
         hinted = {entry["qname"]: entry["hint"].partition(". ")[0] for entry in module["fn_rdeps"] if "hint" in entry}
         assert hinted == {"pkg.util::Report.render": 'Find references with grep -rnE "\\.render\\b"'}
 
-    def test_payload_names_the_unresolved_symbols_and_their_blind_spots(self, method_project, scan_query):
+    def test_payload_names_the_unresolved_symbols_and_their_blind_spots(self, pristine_method_project, scan_query):
         """A top-level hint names every unresolved symbol and the coverage block lists the call graph's blind spots."""
-        root, index_path, diff_path = method_project
+        root, index_path, diff_path = pristine_method_project
 
         data = _diff_impact(scan_query, root, index_path, "--diff-file", str(diff_path))
 
         assert data["hint"].endswith("Unresolved (1): pkg.util::Report.render")
         assert data["index"]["not_covered"] == ["dynamic-dispatch", "hook-callbacks", "string-dispatch"]
 
-    def test_complete_note_defers_to_the_hint(self, method_project, scan_query):
+    def test_complete_note_defers_to_the_hint(self, pristine_method_project, scan_query):
         """A complete hinted answer never tells the reader that verification is not needed."""
-        root, index_path, diff_path = method_project
+        root, index_path, diff_path = pristine_method_project
 
         data = _diff_impact(scan_query, root, index_path, "--diff-file", str(diff_path))
 

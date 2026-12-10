@@ -39,6 +39,29 @@ def list_after(lines: list[str], start: int) -> list[str]:
     return items
 
 
+def section(path: Path, start: str, end: str) -> list[str]:
+    """Return the lines of ``path`` from the first line starting ``start`` up to the next line starting ``end``."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    first = next(index for index, line in enumerate(lines) if line.startswith(start))
+    last = next(index for index in range(first + 1, len(lines)) if lines[index].startswith(end))
+    return lines[first:last]
+
+
+def bash_block(lines: list[str], marker: str) -> str:
+    """Return the first fenced Bash block in ``lines`` that has ``marker`` on one of its lines."""
+    current: list[str] | None = None
+    for line in lines:
+        if line == "```bash":
+            current = []
+        elif line == "```" and current is not None:
+            if any(marker in item for item in current):
+                return "\n".join(current)
+            current = None
+        elif current is not None:
+            current.append(line)
+    raise AssertionError(f"No Bash block contains {marker!r}")
+
+
 def load_module(path: Path, name: str, *, register: bool = False) -> ModuleType:
     """Load the script at ``path`` as a module called ``name``, so sibling plugins cannot shadow each other.
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from unittest import mock
 
 import _fence_harness
 import find_review_report as frr
@@ -57,10 +58,11 @@ def test_reuse_selects_latest_released_report_and_surfaces_newer_draft(
         pytest.param(True, "open_concerns", id="degraded-assessment"),
     ],
 )
+@mock.patch.object(frr, "current_head_sha", autospec=True, return_value="")
 def test_pr_gate_refuses_a_misfiled_publication(
+    mock_head: mock.MagicMock,
     workdir: Path,
     capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
     assess: bool,
     omitted_field: str | None,
 ) -> None:
@@ -72,7 +74,6 @@ def test_pr_gate_refuses_a_misfiled_publication(
     envelope = json.loads(validation.read_text(encoding="utf-8"))
     envelope.pop(omitted_field, None)
     validation.write_text(json.dumps(envelope), encoding="utf-8")
-    monkeypatch.setattr(frr, "current_head_sha", lambda *_: "")
     selected = workdir / "selected.txt"
     selected.write_text(report.as_posix(), encoding="utf-8")
     flags = ["--assess"] if assess else []

@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 
 import pytest
-from _skill_text import flat, found_phrases, missing_phrases, read_reference_body, read_with_references
+from _skill_text import found_phrases, missing_phrases, read_reference_body, read_with_references, section_after
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 CODE_REMEDIATE_SKILL = PLUGIN_ROOT / "skills" / "code-remediate" / "SKILL.md"
@@ -20,18 +20,6 @@ CODE_REMEDIATE_SKILL = PLUGIN_ROOT / "skills" / "code-remediate" / "SKILL.md"
 MISSING_REVIEW_DECISION = CODE_REMEDIATE_SKILL.parent / "references" / "missing-review-decision.md"
 REMEDIATE_REFERENCES = ("intake.md", "selection.md", "implementation.md", "completion.md")
 DECISION_TITLE = "Missing requested PR review decision"
-
-
-def _section(text: str, start: str, end: str | None = None) -> str:
-    """Return the whitespace-collapsed text after the first `start` marker, up to the next `end` marker if given.
-
-    Example:
-        >>> _section("# A\\nbody\\n## B\\nmore", "# A", "\\n## ")
-        'body'
-    """
-    assert start in text, f"section marker {start!r} not found"
-    body = text.split(start, 1)[1]
-    return flat(body.split(end, 1)[0] if end else body)
 
 
 @pytest.fixture
@@ -57,8 +45,8 @@ class TestWorktreeDelivery:
         ordering around source checks, the non-destructive transfer and the incomplete-delivery outcome.
         """
         contract = (PLUGIN_ROOT / "shared" / "native-skill-contract.md").read_text(encoding="utf-8")
-        policy = _section(contract, "## Worktree lifecycle", "\n## ")
-        delivery = _section(skill, "### Return remediation to the invoking checkout")
+        policy = section_after(contract, "## Worktree lifecycle", "\n## ")
+        delivery = section_after(skill, "### Return remediation to the invoking checkout")
 
         assert (
             missing_phrases(
@@ -173,7 +161,7 @@ class TestBarePullRequestIntake:
         A bare PR has current online evidence as its findings source, so it must not fail or request a code review
         merely because no assessed review artifact exists.
         """
-        fail_fast = _section(skill, "## Fail-Fast Rules", "## Quality Gates")
+        fail_fast = section_after(skill, "## Fail-Fast Rules", "## Quality Gates")
 
         assert (
             missing_phrases(
@@ -221,7 +209,7 @@ class TestBarePullRequestIntake:
         Comment age or fetch time never establishes review freshness; each claim is inspected against the verified
         current source, and an extra review is neither started nor offered solely because comments predate the head.
         """
-        freshness = _section(skill, "### Review evidence freshness", "\n### ")
+        freshness = section_after(skill, "### Review evidence freshness", "\n### ")
         decision = MISSING_REVIEW_DECISION.read_text(encoding="utf-8")
 
         assert (
@@ -255,8 +243,8 @@ class TestRequestedReviewDecision:
 
     def test_interrupted_standalone_review_requires_entry_choice(self, skill: str, decision: str) -> None:
         """A new joined request preserves the choice even if a known prior review never allocated a run."""
-        entry_choice = _section(decision, "**Interrupted standalone review.**", "\n\n")
-        no_match = _section(skill, "- `missing-matching-review-report` with an original `+review`", "\n- ")
+        entry_choice = section_after(decision, "**Interrupted standalone review.**", "\n\n")
+        no_match = section_after(skill, "- `missing-matching-review-report` with an original `+review`", "\n- ")
         assert (
             missing_phrases(
                 entry_choice,
@@ -287,9 +275,9 @@ class TestRequestedReviewDecision:
 
     def test_empty_joined_review_history_starts_fresh(self, skill: str, decision: str) -> None:
         """The clean lookup miss chooses fresh nested dispatch without another review-choice question."""
-        no_match = _section(skill, "- `missing-matching-review-report` with an original `+review`", "\n- ")
-        joined = _section(decision, "**Joined `+review`.**", "### Fresh review")
-        fresh = _section(decision, "### Fresh review")
+        no_match = section_after(skill, "- `missing-matching-review-report` with an original `+review`", "\n- ")
+        joined = section_after(decision, "**Joined `+review`.**", "### Fresh review")
+        fresh = section_after(decision, "### Fresh review")
 
         assert missing_phrases(no_match, ("start the nested review now", "Finish dispatch and admission")) == []
         assert missing_phrases(joined, ("`+review` already supplies the fresh-entry decision",)) == []
@@ -306,7 +294,7 @@ class TestRequestedReviewDecision:
             "recover a producer already bound to this joined invocation before assessed latest-result discovery"
             in skill
         )
-        boundary = _section(decision, "### Resume the bound producer")
+        boundary = section_after(decision, "### Resume the bound producer")
         assert (
             missing_phrases(
                 boundary,
@@ -327,7 +315,7 @@ class TestRequestedReviewDecision:
         `+review` joins review with remediation and authorizes the review step, while `+report` and explicit report
         paths request existing evidence only; none of the retired recovery wordings may remain in intake.
         """
-        intake = _section(skill, "### 02: Normalize input", "### 03:")
+        intake = section_after(skill, "### 02: Normalize input", "### 03:")
 
         assert (
             missing_phrases(
@@ -352,7 +340,7 @@ class TestRequestedReviewDecision:
 
     def test_missing_requested_report_blocks_continuation_until_explicit_decision(self, skill: str) -> None:
         """Fail-fast guidance cannot silently bypass a requested review."""
-        fail_fast = _section(skill, "## Fail-Fast Rules", "## Quality Gates")
+        fail_fast = section_after(skill, "## Fail-Fast Rules", "## Quality Gates")
 
         assert (
             missing_phrases(skill, ("ask only for the missing finding evidence or selection",)),
@@ -397,7 +385,7 @@ class TestRequestedReviewDecision:
     @pytest.mark.installed_plugin
     def test_existing_report_cannot_launch_or_offer_a_review(self, decision: str) -> None:
         """A missing report in ordinary remediation must keep all offered decisions inside finding intake."""
-        existing = _section(decision, "**Existing evidence only.**", "**Joined `+review`.**")
+        existing = section_after(decision, "**Existing evidence only.**", "**Joined `+review`.**")
         assert missing_phrases(existing, ("Provide a report", "Use available findings", "Stop")) == []
         assert found_phrases(existing, ("New review", "Resume last one", "invoke Code Review")) == []
 
@@ -407,9 +395,9 @@ class TestRequestedReviewDecision:
         The three sibling routes (a matching review that is incomplete, a requested report that is missing, and an
         unpromoted candidate) each name the decision, and the missing route no longer continues on its own.
         """
-        incomplete = _section(skill, "- `matching-review-incomplete:", "\n- ")
-        missing = _section(skill, "- When `REQUESTED_REPORT=true`", "\n- ")
-        candidate = _section(skill, "For `matching-review-candidate-unpromoted:", f"### {DECISION_TITLE}")
+        incomplete = section_after(skill, "- `matching-review-incomplete:", "\n- ")
+        missing = section_after(skill, "- When `REQUESTED_REPORT=true`", "\n- ")
+        candidate = section_after(skill, "For `matching-review-candidate-unpromoted:", f"### {DECISION_TITLE}")
 
         assert (
             [route for route in (incomplete, missing, candidate) if DECISION_TITLE not in route],
@@ -454,7 +442,7 @@ class TestRequestedReviewDecision:
     @pytest.mark.installed_plugin
     def test_unavailable_pr_question_links_target_without_claiming_source_review(self, decision: str) -> None:
         """Failed collection stays identifiable without presenting artifact closure as a review."""
-        branch = _section(decision, "A review that completes but cannot be admitted keeps its terminal status.")
+        branch = section_after(decision, "A review that completes but cannot be admitted keeps its terminal status.")
 
         assert (
             missing_phrases(decision, ("one native question naming the linked PR",)),

@@ -9,6 +9,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -298,3 +299,62 @@ def test_packaged_challenge_validator_starts_in_isolated_python(source_package: 
 
     assert result.returncode == 0, result.stderr.decode("utf-8")
     assert b"--preflight-plan" in result.stdout
+
+
+def _launch_validator(package: Path, cache: Path, *flags: str) -> subprocess.CompletedProcess[str]:
+    """Start the packaged review validator with a cache directory named in its environment."""
+    dropped = {"PYTHONPYCACHEPREFIX", "PYTHONPATH", "PYTHONDONTWRITEBYTECODE"}
+    environment = {key: value for key, value in os.environ.items() if key not in dropped}
+    environment["CODEX_RIG_PYCACHE_DIR"] = str(cache)
+    return subprocess.run(
+        [sys.executable, *flags, str(package / "skills/code-review/validate_artifacts.py"), "--help"],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+@pytest.mark.packaging
+@pytest.mark.integration
+def test_named_cache_directory_never_reads_bytecode_beside_source(source_package: Path, tmp_path: Path) -> None:
+    """A named directory receives the bytecode while a planted cache beside the source stays unused."""
+    marker = tmp_path / "cached-payload-executed"
+    payload = f"from pathlib import Path\nPath({str(marker)!r}).write_text('executed')\n"
+    planted = _plant_cache(source_package / "shared/codemap_adapter.py", payload, "UNCHECKED_HASH")
+    # Short root: the cache mirrors the whole source path, which can pass the Windows path limit under tmp_path.
+    with tempfile.TemporaryDirectory(prefix="pyc-", ignore_cleanup_errors=True) as cache:
+        result = _launch_validator(source_package, Path(cache))
+        compiled = list(Path(cache).rglob("codemap_adapter*.pyc"))
+
+    assert result.returncode == 0, result.stderr
+    assert not marker.exists()
+    assert compiled
+    assert list(source_package.rglob("*.pyc")) == [planted]
+
+
+@pytest.mark.packaging
+@pytest.mark.integration
+def test_isolated_launch_ignores_named_cache_directory(source_package: Path, tmp_path: Path) -> None:
+    """Python isolation keeps compiling from source even when the environment names a cache directory."""
+    cache = tmp_path / "named-cache"
+
+    result = _launch_validator(source_package, cache, "-I")
+
+    assert result.returncode == 0, result.stderr
+    assert not cache.exists()
+
+
+def test_project_pytest_runs_never_inherit_cache_directory(tmp_path: Path) -> None:
+    """Project test code gets the caller's environment without the plugin's bytecode cache directory."""
+    path = PLUGIN_ROOT / "shared/run_targeted_pytest.py"
+    spec = importlib.util.spec_from_file_location("targeted_pytest_environment", path)
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+
+    environment = runner.protected_pytest_environment(
+        {"CODEX_RIG_PYCACHE_DIR": str(tmp_path), "KEPT": "1"}, tmp_path, tmp_path
+    )
+
+    assert ("CODEX_RIG_PYCACHE_DIR" in environment, environment["KEPT"]) == (False, "1")

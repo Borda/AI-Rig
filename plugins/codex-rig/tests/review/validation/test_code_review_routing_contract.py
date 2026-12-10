@@ -967,8 +967,16 @@ class TestSpecialistManifest:
         with pytest.raises(SystemExit, match="manifest-role-card-hash-mismatch:qa-specialist"):
             _admit_manifest(tmp_path, manifest, passes)
 
+    @mock.patch.object(
+        _VALIDATOR, "_validate_routing", autospec=True, side_effect=lambda _out, _tier: {"qa-specialist"}
+    )
+    @mock.patch.object(_VALIDATOR, "_read_jsonl", autospec=True, side_effect=lambda _path: [])
     def test_preflight_rejects_spawned_pass_without_attempts(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        mock_read_jsonl: mock.Mock,
+        mock_validate_routing: mock.Mock,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A spawned pass with an empty attempt list fails the preflight before any result candidate exists.
 
@@ -999,9 +1007,7 @@ class TestSpecialistManifest:
         }
         _write_json(tmp_path / "specialist-manifest.json", manifest)
         load_role_card = _VALIDATOR._load_role_card
-        monkeypatch.setattr(_VALIDATOR, "_validate_routing", lambda _out, _tier: {"qa-specialist"})
         monkeypatch.setattr(_VALIDATOR, "_find_rollout", lambda _home, _thread: tmp_path / "rollout.jsonl")
-        monkeypatch.setattr(_VALIDATOR, "_read_jsonl", lambda _path: [])
         monkeypatch.setattr(
             _VALIDATOR,
             "_load_role_card",

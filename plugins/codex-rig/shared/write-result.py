@@ -42,13 +42,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
 # A source file cannot contain a bytecode cache directory.
-sys.pycache_prefix = str(Path(__file__).resolve())
+# Only a test run names a cache directory; bytecode beside the source is never read either way.
+sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX_RIG_PYCACHE_DIR")) or str(
+    Path(__file__).resolve()
+)
 
 from gate_test_approval import validate_pass  # noqa: E402
 from review_evidence_validation import closed_review_handoff, validate_closed_review_handoff  # noqa: E402

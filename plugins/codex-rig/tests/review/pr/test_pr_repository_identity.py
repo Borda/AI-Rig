@@ -13,6 +13,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
+from unittest import mock
 
 import pytest
 from test_code_remediate_final_outcome_validation import VALIDATOR as REMEDIATION
@@ -191,7 +192,8 @@ class TestDiffReceipt:
         REVIEW._validate_pr_diff_provenance(checkout, routing)
 
     @pytest.mark.installed_plugin
-    def test_detached_review_preserves_windows_path(self, identity_receipts: Receipts, monkeypatch: pytest.MonkeyPatch):
+    @mock.patch.object(REVIEW, "Path", new=PureWindowsPath)
+    def test_detached_review_preserves_windows_path(self, identity_receipts: Receipts):
         """The recorded cross-host path is compared without changing its separators.
 
         A receipt written on Windows carries `C:/review/worktree`; the validator, run with Windows path semantics, must
@@ -203,8 +205,6 @@ class TestDiffReceipt:
         checkout["diff_command"] = (
             f"git -C C:/review/worktree diff --binary {routing['base_oid']}...{routing['head_oid']} --"
         )
-        monkeypatch.setattr(REVIEW, "Path", PureWindowsPath)
-
         REVIEW._validate_pr_diff_provenance(checkout, routing)
 
 

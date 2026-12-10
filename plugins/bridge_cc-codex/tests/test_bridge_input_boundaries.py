@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -21,6 +22,7 @@ sys.path.insert(0, str(BIN))
 
 import bridge_call  # noqa: E402
 import bridge_mcp  # noqa: E402
+from _bridge_fakes import fstat_reporting_one_byte  # noqa: E402
 from _bridge_link_probes import directory_symlinks_supported, hardlinks_supported  # noqa: E402
 
 
@@ -107,20 +109,24 @@ def test_relative_path_entry_cannot_plant_a_peer(tmp_path: Path, monkeypatch: py
 
 
 @pytest.mark.parametrize("entry", ["relative", "C:relative", "\\relative"])
-def test_windows_path_requires_a_fully_absolute_directory(monkeypatch: pytest.MonkeyPatch, entry: str) -> None:
+@mock.patch.object(bridge_call.sys, "platform", "win32")
+@mock.patch.object(bridge_call.os.path, "isfile", autospec=True, return_value=True)
+def test_windows_path_requires_a_fully_absolute_directory(
+    mock_isfile, monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
     """Drive-relative and rooted-but-driveless Windows paths cannot choose a peer."""
-    monkeypatch.setattr(bridge_call.sys, "platform", "win32")
     monkeypatch.setenv("PATH", entry)
-    monkeypatch.setattr(bridge_call.os.path, "isfile", lambda path: True)
     assert bridge_call._resolve_executable("codex") is None
 
 
-def test_windows_path_preserves_an_absolute_native_executable(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(bridge_call.sys, "platform", "win32")
+@mock.patch.object(
+    bridge_call.os.path, "isfile", autospec=True, side_effect=lambda path: path == "C:\\trusted\\codex.EXE"
+)
+def test_windows_path_preserves_an_absolute_native_executable(mock_isfile, monkeypatch: pytest.MonkeyPatch) -> None:
     """Absolute Windows PATH entries retain Windows separators under a host-independent probe."""
-    monkeypatch.setattr(bridge_call.sys, "platform", "win32")
     monkeypatch.setenv("PATH", "C:\\trusted")
     monkeypatch.setenv("PATHEXT", ".EXE")
-    monkeypatch.setattr(bridge_call.os.path, "isfile", lambda path: path == "C:\\trusted\\codex.EXE")
     assert bridge_call._resolve_executable("codex") == "C:\\trusted\\codex.EXE"
 
 
@@ -245,15 +251,19 @@ def test_claude_has_only_explicit_file_tools(tmp_path: Path, verb: str) -> None:
     assert command[command.index("--disallowed-tools") + 1] == "mcp__*"
 
 
-def test_detached_job_cap_counts_unresolved_stalled_jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(bridge_call, "_supervisor_alive", autospec=True, return_value=False)
+@mock.patch.object(
+    bridge_call.subprocess, "Popen", autospec=True, side_effect=lambda *args, **kwargs: pytest.fail("capacity bypassed")
+)
+def test_detached_job_cap_counts_unresolved_stalled_jobs(
+    mock_popen, mock_supervisor_alive, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A dead supervisor cannot free capacity while its detached peer might still be running."""
     paths = bridge_call.BridgePaths(tmp_path)
     paths.prepare()
     record = {"job_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "status": "running", "pid": 123, "started_ts": 1}
     bridge_call._write_json(paths.jobs / (record["job_id"] + ".json"), record, paths=paths)
     monkeypatch.setattr(bridge_call, "MAX_BACKGROUND_JOBS", 1, raising=False)
-    monkeypatch.setattr(bridge_call, "_supervisor_alive", lambda *args: False)
-    monkeypatch.setattr(bridge_call.subprocess, "Popen", lambda *args, **kwargs: pytest.fail("capacity bypassed"))
     with pytest.raises(ValueError, match="concurrent"):
         bridge_call.start_background(replace(_request(tmp_path), verb="implement", background=True))
 
@@ -277,6 +287,7 @@ def test_background_launch_admission_is_exclusive(tmp_path: Path, monkeypatch: p
     assert not (bridge_call.BridgePaths(tmp_path).root / ".launch-lock").exists()
 
 
+@mock.patch.object(bridge_call, "MAX_BACKGROUND_JOBS", 1)
 def test_failed_spawn_releases_background_capacity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A failed supervisor spawn leaves a terminal reservation and releases its admission lock."""
     request = replace(_request(tmp_path), verb="implement", background=True)
@@ -286,7 +297,6 @@ def test_failed_spawn_releases_background_capacity(tmp_path: Path, monkeypatch: 
         raise OSError("spawn unavailable")
 
     monkeypatch.setattr(bridge_call.subprocess, "Popen", fail_spawn)
-    monkeypatch.setattr(bridge_call, "MAX_BACKGROUND_JOBS", 1)
     with pytest.raises(OSError, match="spawn unavailable"):
         bridge_call.start_background(request)
     record_path = next(bridge_call.BridgePaths(tmp_path).jobs.glob("*.json"))
@@ -312,15 +322,15 @@ def test_untrusted_flag_survives_detached_supervisor_transport(tmp_path: Path, m
     assert request.task not in commands[0]
 
 
-def test_cancel_markers_do_not_consume_job_capacity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(bridge_call, "MAX_BACKGROUND_JOBS", 1)
+@mock.patch.object(bridge_call.subprocess, "Popen", autospec=True, return_value=SimpleNamespace(pid=1))
+def test_cancel_markers_do_not_consume_job_capacity(mock_popen, tmp_path: Path) -> None:
     """A completed job and its cancellation marker do not become phantom active reservations."""
     paths = bridge_call.BridgePaths(tmp_path)
     paths.prepare()
     job_id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
     bridge_call._write_json(paths.jobs / f"{job_id}.json", {"job_id": job_id, "status": "finished"}, paths=paths)
     bridge_call._write_json(paths.jobs / f"{job_id}.cancel.json", {"job_id": job_id}, paths=paths)
-    monkeypatch.setattr(bridge_call, "MAX_BACKGROUND_JOBS", 1)
-    monkeypatch.setattr(bridge_call.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(pid=1))
     assert (
         bridge_call.start_background(replace(_request(tmp_path), verb="implement", background=True))["status"]
         == "queued"
@@ -446,20 +456,15 @@ def test_mcp_timeout_refusal_names_requested_value(tmp_path: Path) -> None:
     assert response["error"]["message"] == "timeout_seconds exceeds the advise limit: 351 seconds, limit 350"
 
 
-def test_task_file_refusal_reports_bytes_read_when_file_grew(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_task_file_refusal_reports_bytes_read_when_file_grew(tmp_path: Path) -> None:
     """A file that grew after its size was taken is not reported as smaller than the cap it broke."""
     task_file = tmp_path / "task.txt"
     task_file.write_bytes(b"x" * (bridge_call.MAX_TASK_UTF8_BYTES + 1))
-    real_fstat = os.fstat
 
-    def stale_size(descriptor: int) -> SimpleNamespace:
-        seen = real_fstat(descriptor)
-        fields = {name: getattr(seen, name) for name in dir(seen) if name.startswith("st_")}
-        return SimpleNamespace(**{**fields, "st_size": 1})
-
-    monkeypatch.setattr(bridge_call.os, "fstat", stale_size)
-
-    with pytest.raises(ValueError, match="65537 bytes, limit 65536"):
+    with (
+        mock.patch.object(bridge_call.os, "fstat", fstat_reporting_one_byte),
+        pytest.raises(ValueError, match="65537 bytes, limit 65536"),
+    ):
         bridge_call._read_task_file(task_file, tmp_path.resolve())
 
 

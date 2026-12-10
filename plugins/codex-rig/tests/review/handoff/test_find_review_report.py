@@ -7,7 +7,6 @@ CLI and the artifact-producing fixtures run for real; only report layouts built 
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
 import sys
@@ -18,6 +17,7 @@ from typing import Any
 import pytest
 from _artifact_files import read_json
 from _git_fixtures import historical_review_workspace
+from _modules import load_module
 from test_review_completion_gate import _assessed_pr, _module
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
@@ -37,11 +37,7 @@ MALFORMED_TARGETS = ["malformed-target", "https://example.com/acme/widgets/pull/
 
 def _load_finder() -> Any:
     """Load the standalone report finder from its shipped plugin path."""
-    specification = importlib.util.spec_from_file_location("find_review_report", FINDER_PATH)
-    assert specification is not None
-    assert specification.loader is not None
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
+    module = load_module("find_review_report", FINDER_PATH)
     return module
 
 

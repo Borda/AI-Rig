@@ -20,6 +20,7 @@ import threading
 import time
 from multiprocessing.synchronize import Event
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -683,16 +684,14 @@ def test_readonly_root_refused(readonly_root: Path) -> None:
 
 
 # ── release-path exception safety ──────────────────────────
-def test_build_failure_with_contended_release_propagates_and_recovers(
-    index: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@mock.patch.object(_rwgate, "_RELEASE_TIMEOUT", 0.2)
+def test_build_failure_with_contended_release_propagates_and_recovers(index: Path) -> None:
     """Preserve build errors during contended release and intent cleanup.
 
     Forces the release-mutex reacquire to time out (a holder thread keeps the registry mutex through the writer's
     release window) while build_fn raises. The original exception must propagate (not IndexBusy), the writer's OS lock
     must still be dropped (no leak), and a later writer must reclaim the stale intent by liveness and publish.
     """
-    monkeypatch.setattr(_rwgate, "_RELEASE_TIMEOUT", 0.2)  # force the release-mutex timeout
     coord = index.parent / ".index-rw"
     reg = _rwgate._registry_for(coord)
     writer_path = coord / "writer.json"
@@ -732,14 +731,14 @@ def test_build_failure_with_contended_release_propagates_and_recovers(
 
 
 # ── event-log append: Windows branch runs on every host (no OS skip) ─────────
-def test_append_event_line_win32_branch_writes_parseable_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(_rwgate.sys, "platform", "win32")
+def test_append_event_line_win32_branch_writes_parseable_lines(tmp_path: Path) -> None:
     """The lock-guarded Windows append path emits whole, parseable JSON lines.
 
     Windows CRT ``_O_APPEND`` is seek-then-write, not atomic across processes; the guarded branch is the fix for torn
     event lines (JSONDecodeError "Extra data" in the order oracles). Simulate ``win32`` on every host — the branch only
     touches the portable ``_os_try_lock``/``_os_unlock`` seam, so no host-only API is missing on POSIX.
     """
-    monkeypatch.setattr(_rwgate.sys, "platform", "win32")
     log = tmp_path / "ev.jsonl"
     for i in range(5):
         _rwgate._append_event_line(str(log), "probe", {"pid": os.getpid(), "seq": i})
@@ -748,13 +747,13 @@ def test_append_event_line_win32_branch_writes_parseable_lines(tmp_path: Path, m
     assert [json.loads(ln)["seq"] for ln in lines] == list(range(5))
 
 
+@mock.patch.object(_rwgate.sys, "platform", "win32")
 def test_append_event_line_win32_branch_spins_until_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A briefly contended log lock delays the append instead of tearing or dropping.
 
     First acquisition attempt is refused (simulated contention); the spin loop must retry and still land the complete
     event line.
     """
-    monkeypatch.setattr(_rwgate.sys, "platform", "win32")
     attempts = {"n": 0}
     real_try = _rwgate._os_try_lock
 

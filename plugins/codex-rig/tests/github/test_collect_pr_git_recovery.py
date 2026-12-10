@@ -277,7 +277,7 @@ def _collect(
             return result
         return subprocess.run(arguments, cwd=worktree, **kwargs)
 
-    with mock.patch.object(module.shutil, "which", side_effect=lambda command: f"/fixture/{command}"):
+    with mock.patch.object(module.shutil, "which", autospec=True, side_effect=lambda command: f"/fixture/{command}"):
         code = module.collect_pr(
             target="https://github.com/example/project/pull/17",
             output=output,

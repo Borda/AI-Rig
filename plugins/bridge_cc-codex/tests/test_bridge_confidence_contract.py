@@ -13,6 +13,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 from _bridge_prose import read_prose
@@ -342,10 +343,12 @@ class TestExitPaths:
         assert envelope["confidence_gaps"] == []
         assert _fault(tmp_path, envelope) == fault
 
-    def test_failed_github_preflight_is_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(bridge_call, "_GITHUB_READ_PLATFORMS", (sys.platform,))
+    @mock.patch.object(bridge_call, "_github_read_preflight", autospec=True, return_value="the probe failed")
+    def test_failed_github_preflight_is_refused(
+        self, mock_github_read_preflight, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """A refused ``github-read`` preflight is ``refused`` with the ``network-preflight`` incident fault."""
-        monkeypatch.setattr(bridge_call, "_GITHUB_READ_PLATFORMS", (sys.platform,))
-        monkeypatch.setattr(bridge_call, "_github_read_preflight", lambda request: "the probe failed")
         envelope = _run(tmp_path, monkeypatch, _child([]), network="github-read")
         assert envelope["status"] == "refused"
         assert envelope["confidence_null_reason"] == "refused"

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 import test_review_batches as batches
 import test_review_prepare as preparation
+from _artifact_files import file_bytes as _file_bytes
 from _skill_text import read_with_references
 from test_review_completion_gate import FINDER, PLUGIN_ROOT, _assessed_pr, _finalize_parent_fallback, _module
 
@@ -34,11 +35,6 @@ def _remediation_finalize(
     arguments = ["finalize", "--skill", "code-review", "--run", run, "--metadata", metadata, "--handoff", handoff]
     arguments += ["--status", status, "--confidence", "0.95", "--artifact-path", result, *extra]
     return _script(options.pop("finalizer", _REMEDIATION_FINALIZER), *arguments, **options)
-
-
-def _file_bytes(root: Path) -> dict[Path, bytes]:
-    """Return the bytes of every file below a directory, keyed by its path relative to that directory."""
-    return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
 
 @pytest.mark.integration

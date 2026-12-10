@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from check_codemap_guard import Guard, _scannable, check, guard_lines, invariant_findings, manifest_paths
@@ -34,6 +35,7 @@ _GUARD_AGENTS = (
 _ANCHORED_LINE = '_IDX="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}"'
 _UNANCHORED_LINE = '_IDX="${CODEMAP_INDEX_DIR:-.cache/codemap}"'
 _NEW_SKILL = "plugins/cc_new/skills/thing/SKILL.md"
+_REGISTER_NEW_SKILL = mock.patch("check_codemap_guard.REGISTRY", {_NEW_SKILL: Guard("bash-preamble", "test")})
 _QUALITY_STACK = _FOUNDRY / "skills" / "_shared" / "quality-stack.md"
 _ROOT_ANCHORED_FILES = [pytest.param(_FOUNDRY / "agents" / agent, id=agent) for agent in _GUARD_AGENTS] + [
     pytest.param(_QUALITY_STACK, id="quality-stack.md")
@@ -146,35 +148,32 @@ class TestRegistryEnforcement:
 
         assert any("cc_new/skills/thing/SKILL.md" in f and "unmanaged codemap guard" in f for f in findings)
 
-    def test_registered_copy_passes(self, manifest_tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_REGISTER_NEW_SKILL
+    def test_registered_copy_passes(self, manifest_tree: Path) -> None:
         """A guard copy listed in the registry with a reason produces no finding."""
         _tree(manifest_tree, _NEW_SKILL, f"```bash\n{_ANCHORED_LINE}\n```\n")
-        monkeypatch.setattr("check_codemap_guard.REGISTRY", {_NEW_SKILL: Guard("bash-preamble", "test")})
 
         assert check(manifest_tree) == []
 
-    def test_registered_copy_still_invariant_checked(
-        self, manifest_tree: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @_REGISTER_NEW_SKILL
+    def test_registered_copy_still_invariant_checked(self, manifest_tree: Path) -> None:
         """Registration buys a reason, not an exemption from the invariants.
 
         The registered file uses the CWD-relative index dir, so the anchoring finding still appears.
         """
         _tree(manifest_tree, _NEW_SKILL, f"```bash\n{_UNANCHORED_LINE}\n```\n")
-        monkeypatch.setattr("check_codemap_guard.REGISTRY", {_NEW_SKILL: Guard("bash-preamble", "test")})
 
         assert any("not anchored" in f for f in check(manifest_tree))
 
-    def test_stale_registry_entry_reported(self, manifest_tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch("check_codemap_guard.REGISTRY", {"plugins/cc_gone/x.md": Guard("bash-preamble", "test")})
+    def test_stale_registry_entry_reported(self, manifest_tree: Path) -> None:
         """An entry whose file lost its guard must not linger as a phantom inventory row."""
-        monkeypatch.setattr("check_codemap_guard.REGISTRY", {"plugins/cc_gone/x.md": Guard("bash-preamble", "test")})
-
         assert any("holds no codemap guard" in f for f in check(manifest_tree))
 
-    def test_manifested_copy_is_exempt(self, manifest_tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch("check_codemap_guard.REGISTRY", {})
+    def test_manifested_copy_is_exempt(self, manifest_tree: Path) -> None:
         """MANIFEST membership is read from propagate_shared.py, never restated here."""
         _tree(manifest_tree, "plugins/cc_develop/bin/codemap_resolve.py", '# ".cache/codemap" and CODEMAP_INDEX_DIR\n')
-        monkeypatch.setattr("check_codemap_guard.REGISTRY", {})
 
         assert check(manifest_tree) == []
 

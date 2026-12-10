@@ -17,6 +17,7 @@ from types import ModuleType
 from typing import Any, NamedTuple
 
 import pytest
+from _contract_text import absent_prose as _missing
 from _modules import load_module
 from test_code_review_decision_validation import _metadata, _result
 from test_review_batches import _batch_command, _batch_finding, _completed_batches
@@ -132,12 +133,6 @@ def _archive_with_legacy_reader(archived: Path) -> Path:
         "".join(lines[: declaration.lineno - 1]) + legacy + "".join(lines[declaration.end_lineno :]), encoding="utf-8"
     )
     return archived
-
-
-def _missing(text: str, *phrases: str) -> list[str]:
-    """Return the phrases absent from the whitespace-collapsed ``text``; empty means all are stated."""
-    prose = " ".join(text.split())
-    return [phrase for phrase in phrases if phrase not in prose]
 
 
 @pytest.fixture(scope="module")

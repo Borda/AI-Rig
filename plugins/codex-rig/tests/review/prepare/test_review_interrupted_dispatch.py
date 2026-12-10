@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import copy
 import functools
-import importlib.util
 import json
 import re
 import subprocess
@@ -21,6 +20,7 @@ from pathlib import Path
 import pytest
 import test_review_prepare as preparation
 from _artifact_files import read_jsonl
+from _modules import load_module
 
 _ROLES = {"challenger", "qa-specialist", "sw-engineer"}
 _PREFIX_TYPES = {"custom_tool_call", "custom_tool_call_output", "item_completed"}
@@ -344,9 +344,7 @@ def replacement_case(replacement_base: _Case) -> _Case:
 @pytest.fixture(scope="module")
 def validator():
     """Load the shipped artifact validator as a module."""
-    spec = importlib.util.spec_from_file_location("interrupted_acceptance", preparation.SKILL / "validate_artifacts.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = load_module("interrupted_acceptance", preparation.SKILL / "validate_artifacts.py")
     return module
 
 

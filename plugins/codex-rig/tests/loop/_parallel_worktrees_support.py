@@ -8,7 +8,6 @@ sibling ``conftest.py``.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shlex
@@ -23,6 +22,7 @@ from typing import NamedTuple
 
 import pytest
 from _artifact_files import read_json
+from _fixture_files import file_sha256
 from _modules import load_module
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
@@ -71,16 +71,6 @@ def _git(repository: Path, *arguments: str, check: bool = True) -> subprocess.Co
         stdin=subprocess.DEVNULL,
         capture_output=True,
     )
-
-
-def _sha256(path: Path) -> str:
-    """Return the SHA-256 of exact file bytes.
-
-    Example:
-        >>> len(_sha256(PLUGIN_ROOT / "package-manifest.json"))
-        64
-    """
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _write(path: Path, text: str) -> None:
@@ -196,7 +186,7 @@ def _approved_plan(workspace: Path, repository_templates: RepositoryTemplates) -
     _write_json(plan_path, plan)
     approval = {
         "schema_version": 1,
-        "plan_sha256": _sha256(plan_path),
+        "plan_sha256": file_sha256(plan_path),
         "response": "approve",
         "source": "user-prompt",
         "scope": {
@@ -273,7 +263,7 @@ def _approved_code_remediate_plan(
                 "owned_paths": authored_owned_paths if authored_owned_paths is not None else ["bucket-a.txt"],
                 "resource_locks": [],
                 "context_pack_path": context_paths[0].relative_to(evidence).as_posix(),
-                "context_sha256": _sha256(context_paths[0]),
+                "context_sha256": file_sha256(context_paths[0]),
                 "output": "patch-a.diff",
                 "execution_mode": "parallel",
             },
@@ -285,7 +275,7 @@ def _approved_code_remediate_plan(
                 "owned_paths": ["bucket-b.txt"],
                 "resource_locks": [],
                 "context_pack_path": context_paths[1].relative_to(evidence).as_posix(),
-                "context_sha256": _sha256(context_paths[1]),
+                "context_sha256": file_sha256(context_paths[1]),
                 "output": "patch-b.diff",
                 "execution_mode": "parallel",
             },
@@ -294,7 +284,7 @@ def _approved_code_remediate_plan(
     }
     _write_json(plan_path, plan)
     approval = {
-        "plan_sha256": _sha256(plan_path),
+        "plan_sha256": file_sha256(plan_path),
         "prompt_presented": True,
         "response": "approve",
         "source": "user-prompt",
@@ -307,7 +297,7 @@ def _rewrite_plan(plan_path: Path, approval_path: Path, plan: dict[str, object])
     """Rewrite one intentional test-plan mutation with its matching approval digest."""
     _write_json(plan_path, plan)
     approval = read_json(approval_path)
-    approval["plan_sha256"] = _sha256(plan_path)
+    approval["plan_sha256"] = file_sha256(plan_path)
     _write_json(approval_path, approval)
 
 
@@ -392,7 +382,7 @@ def _write_worker_verification(directory: Path, worktree: Path, node: dict[str, 
                     "command": "git diff --check HEAD^ HEAD",
                     "exit_code": 0,
                     "stdout": output.name,
-                    "stdout_sha256": _sha256(output),
+                    "stdout_sha256": file_sha256(output),
                 }
             ],
         },
@@ -644,7 +634,7 @@ def _assert_completed_lifecycle(validator: ModuleType, state_path: Path) -> None
     """Require the finished lifecycle to pass the same validator a published remediation must pass."""
     plan = state_path.parent / "work-bucket-plan.json"
     validator._validate_code_remediate_production_lifecycle(
-        _lifecycle_reference(state_path), read_json(plan), state_path.parent, _sha256(plan)
+        _lifecycle_reference(state_path), read_json(plan), state_path.parent, file_sha256(plan)
     )
 
 
@@ -682,4 +672,4 @@ _DELIVERY_MODES = [
 
 def _lifecycle_reference(state_path: Path) -> dict[str, object]:
     """Build the work-plan reference the validator resolves to the completed lifecycle state."""
-    return {"production_lifecycle": {"path": state_path.name, "sha256": _sha256(state_path), "status": "completed"}}
+    return {"production_lifecycle": {"path": state_path.name, "sha256": file_sha256(state_path), "status": "completed"}}

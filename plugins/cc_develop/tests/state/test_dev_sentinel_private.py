@@ -10,29 +10,18 @@ from __future__ import annotations
 
 import os
 import stat
-import tempfile
 from pathlib import Path
 
 import codemap_resolve
 import dev_codemap_gate
 import dev_run_dir
 import pytest
+from _develop_symlinks import requires_symlinks
 from dev_parse_args import write_skill_files
 
 _CSID = "sentinel-private-test"
 
 
-def _probe_symlink() -> bool:
-    """Return whether this process may create a symlink (capability probe, not a platform test)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        try:
-            Path(tmp, "link").symlink_to(Path(tmp, "target"))
-        except (OSError, NotImplementedError):
-            return False
-        return True
-
-
-_skip_no_symlink = pytest.mark.skipif(not _probe_symlink(), reason="symlinks unavailable to this process")
 _skip_without_uids = pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX uids and mode bits unavailable")
 
 
@@ -81,7 +70,7 @@ class TestWriteAtomicOwnership:
 
         assert target.read_text(encoding="utf-8") == "planted\n"
 
-    @_skip_no_symlink
+    @requires_symlinks
     def test_refuses_foreign_owned_symlink(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """The owner check inspects the link itself, so another user's planted symlink is refused, not followed."""
         victim = tmp_path / "victim"
@@ -131,7 +120,7 @@ class TestMakePrivateDirs:
 class TestParseArgsSentinels:
     """``write_skill_files`` writes every flag sentinel through the link-safe, owner-checked writer."""
 
-    @_skip_no_symlink
+    @requires_symlinks
     def test_replaces_planted_symlink_instead_of_following_it(self, tmp_env: Path) -> None:
         """A symlink at a flag sentinel's name ends up a regular file, and the file it pointed at keeps its content."""
         victim = tmp_env / "victim"
@@ -208,7 +197,7 @@ class TestPlanNamespace:
 
         assert raised.value.code == 1
 
-    @_skip_no_symlink
+    @requires_symlinks
     def test_rejects_symlinked_namespace_pointing_outside(
         self, tmp_env: Path, tmp_path_factory: pytest.TempPathFactory
     ) -> None:

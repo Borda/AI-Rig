@@ -20,6 +20,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 import pytest
 from _host_skips import skip_file_symlink_unavailable
@@ -286,8 +287,9 @@ class TestRecorderSafety:
 
         assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
 
+    @mock.patch.object(sys, "stdin", new_callable=io.StringIO, initial_value="{")
     def test_recorder_error_of_any_class_never_reaches_the_hook(
-        self, in_project: Path, monkeypatch: pytest.MonkeyPatch
+        self, mock_stdin, in_project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """An unexpected error inside the recorder is dropped; the hook returns 0 exactly as before."""
         hook = _load(_HOOKS / "seed-session.py", "hook_health_seed_session")
@@ -296,7 +298,6 @@ class TestRecorderSafety:
             raise RuntimeError("recorder broke")
 
         monkeypatch.setattr(hook._hookutil, "_health_dir", _broken)
-        monkeypatch.setattr(sys, "stdin", io.StringIO("{"))
 
         assert hook.main() == 0
 

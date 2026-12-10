@@ -6,8 +6,8 @@ tombstone, so no row can be lost to a race and no writer has to survive another'
 through the filesystem and each mechanism was found unsound, so "four rows, all retained" is asserted directly.
 
 The other load-bearing property is silence. ``SessionStart`` stdout is injected into the model's context and
-``PostToolUse`` stdout can interfere with tool-result handling, so this hook prints nothing on any event — including the
-events it ignores.
+``PostToolUse`` stdout can interfere with tool-result handling, so this hook prints nothing on any event — including
+the events it ignores.
 """
 
 from __future__ import annotations
@@ -50,12 +50,6 @@ def _run_plugins_on_shared_home(tmp_path: Path) -> tuple[list[int], list[dict]]:
     logs = sorted((home / ".claude" / "logs" / "audit").glob("*.jsonl"))
     rows = [json.loads(line) for path in logs for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     return codes, rows
-
-
-@pytest.fixture(name="env")
-def _env(tmp_path: Path):
-    """Return an isolated plugin root and home."""
-    return install(tmp_path)
 
 
 @_skip_node_unavailable

@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -320,7 +321,20 @@ class TestStructuralOutput:
         pytest.param(False, False, id="suppressed-by-no-paid-command"),
     ],
 )
+@mock.patch.object(
+    codex_cli,
+    "main",
+    autospec=True,
+    side_effect=lambda **_kwargs: print("PROBE   A_plain   codemap=false  use=forbidden"),
+)
+@mock.patch.object(readcrop_stage, "run_stage", autospec=True, return_value=None)
+@mock.patch.object(fix_stage, "run_fix_stage", autospec=True, return_value=None)
+@mock.patch.object(codex_cli, "write_checksums", autospec=True, return_value=None)
 def test_paid_command_suppression_leaves_scope_and_probes_intact(
+    mock_write_checksums,
+    mock_run_fix_stage,
+    mock_run_stage,
+    mock_main,
     script_run_codex: Any,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -348,10 +362,6 @@ def test_paid_command_suppression_leaves_scope_and_probes_intact(
     scope = {**selection, "scope_sha256": "1234567890123456" + "a" * 48}
     monkeypatch.setattr(codex_manifest, "resolve_task_selection", lambda *_args: selection)
     monkeypatch.setattr(codex_cli, "_resolve_execution_scope", lambda **_kwargs: scope)
-    monkeypatch.setattr(codex_cli, "main", lambda **_kwargs: print("PROBE   A_plain   codemap=false  use=forbidden"))
-    monkeypatch.setattr(readcrop_stage, "run_stage", lambda **_kwargs: None)
-    monkeypatch.setattr(fix_stage, "run_fix_stage", lambda study, **_kwargs: None)
-    monkeypatch.setattr(codex_cli, "write_checksums", lambda _path: None)
 
     script_run_codex._run_unified_execution(
         repo_path=tmp_path,

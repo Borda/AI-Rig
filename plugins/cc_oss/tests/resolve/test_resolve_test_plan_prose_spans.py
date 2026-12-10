@@ -10,21 +10,16 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import resolve_test_plan as rtp
+from _plan_files import write_file as _write
 from _process import requires_git
 
 #: Contributor-guide lines that mention pytest inside a code span without being a command.
 _PARAM_ADVICE = "- Plain values stay bare; `pytest.param(..., id=...)` only for unreadable defaults.\n"
 _PARAM_ADVICE_SLUG = "- Name cases with `pytest.param(..., id=semantic-slug)`.\n"
-
-
-def _write(root: Path, relative: str, text: str) -> None:
-    """Write one fixture file, creating parent directories."""
-    path = root / relative
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 @pytest.mark.parametrize(
@@ -53,8 +48,9 @@ def test_parametrization_advice_is_never_the_runner(
 
 
 @requires_git
+@mock.patch.object(rtp.shutil, "which", autospec=True, return_value=None)
 def test_targeted_command_starts_with_the_runner(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    mock_which: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The targeted plan's command is the runner followed by test paths, with no stray prose tokens."""
     _write(tmp_path, "AGENTS.md", _PARAM_ADVICE + "- `make test` runs the suite.\n")
@@ -62,7 +58,6 @@ def test_targeted_command_starts_with_the_runner(
     _write(tmp_path, "tests/test_core.py", "from pkg.core import run\n")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "AGENTS.md", "pkg/core.py", "tests/test_core.py"], cwd=tmp_path, check=True)
-    monkeypatch.setattr(rtp.shutil, "which", lambda _name: None)
     monkeypatch.chdir(tmp_path)
 
     assert rtp.main(["targeted", "--files", "pkg/core.py"]) == 0

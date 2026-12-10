@@ -34,3 +34,9 @@ def read_resolve_source(path: Path) -> str:
         body = mode.split("\n\n", 4)[4]
         text = text[:begin] + body + text[end:]
     return text
+
+
+def section_between(text: str, start: str, end: str) -> str:
+    """Slice ``text`` from the first ``start`` marker up to the first ``end`` marker after it."""
+    begin = text.index(start)
+    return text[begin : text.index(end, begin)]

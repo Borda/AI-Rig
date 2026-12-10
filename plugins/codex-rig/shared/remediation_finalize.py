@@ -102,7 +102,10 @@ from typing import Any
 from urllib.parse import unquote
 
 # A source file cannot contain a bytecode cache directory.
-sys.pycache_prefix = str(Path(__file__).resolve())
+# Only a test run names a cache directory; bytecode beside the source is never read either way.
+sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX_RIG_PYCACHE_DIR")) or str(
+    Path(__file__).resolve()
+)
 
 #: Directory containing this helper and its sibling modules, added to `sys.path` for file-path loading.
 SHARED_DIRECTORY = Path(__file__).resolve().parent

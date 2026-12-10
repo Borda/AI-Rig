@@ -104,7 +104,12 @@ def test_expected_repository_shape_leaves_checks_complete(
     assert lines[-1] == "--- check: end ---"
 
 
+#: Real git, no other tool: the readiness check must finish without ``gh``.
+_only_git_installed = mock.patch.object(run_audit_checks, "which", {"git": shutil.which("git")}.get)
+
+
 @pytest.mark.integration
+@_only_git_installed
 def test_repository_without_remotes_finishes_local_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -113,7 +118,6 @@ def test_repository_without_remotes_finishes_local_checks(
     start = commit(repo, {"source.py": "old = 1\n"})
     end = commit(repo, {"source.py": "old = 2\n"}, message="local release change")
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(run_audit_checks, "which", {"git": shutil.which("git")}.get)
 
     code = run_audit_checks.main(["--range", f"{start}..{end}"])
     out = capsys.readouterr().out
@@ -130,6 +134,7 @@ def test_repository_without_remotes_finishes_local_checks(
 
 
 @pytest.mark.integration
+@_only_git_installed
 def test_named_remote_keeps_github_auth_requirement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -137,7 +142,6 @@ def test_named_remote_keeps_github_auth_requirement(
     repo = init_repo(tmp_path / "repo")
     git(repo, "remote", "add", "mirror", str(tmp_path / "mirror"))
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(run_audit_checks, "which", {"git": shutil.which("git")}.get)
 
     assert run_audit_checks.main(["--range", "HEAD..HEAD"]) == 2
     out = capsys.readouterr().out
@@ -146,6 +150,7 @@ def test_named_remote_keeps_github_auth_requirement(
 
 
 @pytest.mark.integration
+@_only_git_installed
 def test_whitespace_remote_name_keeps_github_auth_requirement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -155,7 +160,6 @@ def test_whitespace_remote_name_keeps_github_auth_requirement(
     monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
     monkeypatch.setenv("GIT_CONFIG_KEY_0", "remote. .url")
     monkeypatch.setenv("GIT_CONFIG_VALUE_0", "unused")
-    monkeypatch.setattr(run_audit_checks, "which", {"git": shutil.which("git")}.get)
 
     assert run_audit_checks.main(["--range", "HEAD..HEAD"]) == 2
     out = capsys.readouterr().out
@@ -249,13 +253,11 @@ def test_capped_file_scan_reads_partial(workdir: Path, capsys: pytest.CaptureFix
     assert lines == [f"scan-partial: {run_audit_checks.SCAN_TRUNCATED_SIGNAL}"]
 
 
-def test_stalled_manifest_read_preserves_readiness_output(
-    workdir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+@mock.patch.object(run_audit_checks, "which", {"git": "git", "pip-audit": "pip-audit"}.get)
+@mock.patch.object(run_audit_checks, "_DEPENDENCY_SCAN_SECONDS", 0.3)
+def test_stalled_manifest_read_preserves_readiness_output(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """The dependency deadline stops a stalled manifest reader and still emits the audit end marker."""
     (workdir / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
-    monkeypatch.setattr(run_audit_checks, "which", {"git": "git", "pip-audit": "pip-audit"}.get)
-    monkeypatch.setattr(run_audit_checks, "_DEPENDENCY_SCAN_SECONDS", 0.3)
 
     def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Replace the manifest reader with a stalled child while supplying local Git evidence."""

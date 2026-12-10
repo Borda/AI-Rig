@@ -21,11 +21,11 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from unittest import mock
 
 import pytest
+from _develop_symlinks import requires_symlinks
 from _develop_text import load_module
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -65,19 +65,6 @@ def _write_fake_check_currency(path: Path, status: str, reason: str, exit_code: 
         f"import json, sys\nprint(json.dumps({{'status': '{status}', 'reason': '{reason}'}}))\nsys.exit({exit_code})\n"
     )
     return path
-
-
-def _symlinks_supported() -> bool:
-    """Probe whether this host lets the process create symlinks (native Windows often does not)."""
-    with tempfile.TemporaryDirectory() as probe:
-        try:
-            (Path(probe) / "link").symlink_to(Path(probe))
-        except OSError:
-            return False
-    return True
-
-
-_requires_symlinks = pytest.mark.skipif(not _symlinks_supported(), reason="symlink creation unavailable on this host")
 
 
 @pytest.fixture(name="sentinel_session")
@@ -249,7 +236,7 @@ class TestCanonicalResolver:
 class TestCurrencySentinel:
     """The currency sentinel is written safely and keyed by validated prefix and session identity."""
 
-    @_requires_symlinks
+    @requires_symlinks
     def test_replaces_planted_symlink_instead_of_following_it(self, sentinel_session):
         """A symlink pre-created at the predictable sentinel name is displaced; its target stays untouched.
 

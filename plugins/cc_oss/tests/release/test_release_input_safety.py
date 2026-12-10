@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -13,20 +12,7 @@ import release_append_publish as publisher
 import release_setup as setup
 import release_shipped_elsewhere as shipped
 import resolve_changelog_file as changelog
-
-
-def _can_symlink() -> bool:
-    """Probe whether this process can create filesystem symlinks."""
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        try:
-            (root / "link").symlink_to(root / "target")
-        except OSError:
-            return False
-    return True
-
-
-_requires_symlinks = pytest.mark.skipif(not _can_symlink(), reason="Filesystem symlinks are unavailable")
+from _process import requires_symlinks
 
 
 @pytest.mark.parametrize("marker", ["--all", "HEAD", "a" * 40 + "\n"])
@@ -52,20 +38,24 @@ def test_begin_terminates_merge_base_options(run: mock.Mock, tmp_path: Path) -> 
     assert run.call_args.args[0] == ["git", "merge-base", "--is-ancestor", "--end-of-options", marker, head]
 
 
-def test_setup_refuses_unresolved_skill_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(
+    setup, "resolve_plugin_dir", autospec=True, side_effect=lambda *_args: ("plugins/cc_oss/skills/release", -1)
+)
+def test_setup_refuses_unresolved_skill_directory(mock_resolve_plugin_dir) -> None:
     """A resolver's refused fallback must never become an instruction directory."""
-    monkeypatch.setattr(setup, "resolve_plugin_dir", lambda *_args: ("plugins/cc_oss/skills/release", -1))
-
     with pytest.raises(ValueError, match="release skill directory"):
         setup._resolve_skill_dir()
 
 
+@mock.patch.object(setup, "resolve_plugin_dir", autospec=True, return_value=("plugins/cc_oss/skills/release", -1))
 def test_setup_reports_refused_skill_without_publishing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    mock_resolve_plugin_dir: mock.Mock,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The CLI reports a refused skill directory and publishes no setup state."""
     monkeypatch.setenv("TMPDIR", str(tmp_path))
-    monkeypatch.setattr(setup, "resolve_plugin_dir", lambda *_args: ("plugins/cc_oss/skills/release", -1))
 
     assert setup.main([]) == 1
 
@@ -96,7 +86,7 @@ def test_revert_subject_preserves_quoted_and_unquoted_titles(subject: str) -> No
     assert shipped._reverted_subjects({"sha": subject}) == {"fix: x"}
 
 
-@_requires_symlinks
+@requires_symlinks
 @pytest.mark.parametrize("relative", ["CHANGELOG.md", "docs/CHANGELOG.md", "pkg/CHANGELOG.rst"])
 def test_changelog_refuses_symlinked_files(tmp_path: Path, relative: str) -> None:
     """A changelog symlink must never select a file outside the repository."""
@@ -112,7 +102,7 @@ def test_changelog_refuses_symlinked_files(tmp_path: Path, relative: str) -> Non
         changelog.resolve_changelog(root)
 
 
-@_requires_symlinks
+@requires_symlinks
 def test_changelog_refuses_symlinked_docs_directory(tmp_path: Path) -> None:
     """The preferred docs path must not redirect the changelog search outside the tree."""
     root = tmp_path / "repo"
@@ -126,7 +116,7 @@ def test_changelog_refuses_symlinked_docs_directory(tmp_path: Path) -> None:
         changelog.resolve_changelog(root)
 
 
-@_requires_symlinks
+@requires_symlinks
 def test_changelog_skips_symlinked_package_directory(tmp_path: Path) -> None:
     """A linked package's changelog cannot become a repository release destination."""
     root = tmp_path / "repo"
@@ -139,7 +129,7 @@ def test_changelog_skips_symlinked_package_directory(tmp_path: Path) -> None:
     assert changelog.resolve_changelog(root) == "CHANGELOG.md"
 
 
-@_requires_symlinks
+@requires_symlinks
 def test_changelog_ignores_unrelated_linked_assets(tmp_path: Path) -> None:
     """An unrelated directory link does not hide a regular package changelog."""
     outside = tmp_path / "assets"
@@ -154,7 +144,7 @@ def test_changelog_ignores_unrelated_linked_assets(tmp_path: Path) -> None:
     assert changelog.resolve_changelog(root) == "pkg/CHANGELOG.rst"
 
 
-@_requires_symlinks
+@requires_symlinks
 def test_changelog_sentinel_replaces_symlink_without_writing_target(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

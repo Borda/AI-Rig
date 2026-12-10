@@ -7,12 +7,14 @@ Codex Rig siblings) that the projection ships.
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 import re
 import runpy
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _repo_phrases import missing_phrases
@@ -551,8 +553,10 @@ class TestSetupConsent:
     """Sync keeps the operator's Bridge consent grant and never creates or resurrects one."""
 
     @pytest.mark.integration
+    @mock.patch.object(sys, "stdin", new_callable=functools.partial(_TtyStream, "Approve\nApprove\n"))
+    @mock.patch.object(sys, "stdout", new_callable=_TtyStream)
     def test_preserves_grant_without_resurrecting_revocation(
-        self, tmp_path: Path, namespace: dict[str, object], monkeypatch: pytest.MonkeyPatch
+        self, mock_stdout, mock_stdin, tmp_path: Path, namespace: dict[str, object], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Sync keeps a granted consent block exactly once and never recreates it after a revoke.
 
@@ -565,8 +569,6 @@ class TestSetupConsent:
         config = home / "config.toml"
         consent = runpy.run_path(str(ROOT / "plugins/bridge_cc-codex/bin/bridge_consent.py"))
         config.write_text('[auto_review]\npolicy = "primary"\nextra_policy = ""\n', encoding="utf-8")
-        monkeypatch.setattr(sys, "stdin", _TtyStream("Approve\nApprove\n"))
-        monkeypatch.setattr(sys, "stdout", _TtyStream())
         monkeypatch.setenv("CODEX_HOME", str(home))
         assert consent["main"](["grant"]) == 0
 

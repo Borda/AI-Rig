@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 from _artifact_files import read_jsonl
 from _modules import load_module
+from _review_recovery_support import _javascript_frames, _prepare_repair
 from test_review_prepare import (
     _CONTEXT_READ_CALL,
     HELPER,
@@ -178,32 +179,6 @@ def _historical_command_rows(run: Path, rows: list[dict], calls: list[dict]) -> 
     ]
     rows[-1:-1] = commands
     return commands
-
-
-def _javascript_frames(message: str) -> list[str]:
-    """Collect the bodies of the fenced ``javascript`` frames in a dispatch message, line by line."""
-    frames: list[str] = []
-    current: list[str] | None = None
-    for line in message.splitlines():
-        if current is None:
-            current = [] if line.startswith("```javascript") else None
-        elif line.startswith("```"):
-            frames.append("\n".join(current))
-            current = None
-        else:
-            current.append(line)
-    return frames
-
-
-def _prepare_repair(run: Path, home: Path, role: str, kind: str) -> subprocess.CompletedProcess[str]:
-    """Run the real ``prepare-repair`` command for one role and recovery kind."""
-    argv = [sys.executable, str(HELPER), "prepare-repair", "--out", str(run), "--codex-home", str(home)]
-    return subprocess.run(
-        [*argv, "--role", role, "--kind", kind],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
 
 
 def _mixed_streams(item: dict, rows: list[dict], failed: dict) -> None:

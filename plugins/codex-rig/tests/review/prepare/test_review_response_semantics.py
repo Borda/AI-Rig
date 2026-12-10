@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import runpy
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,12 +20,6 @@ _LABELS = [
     pytest.param("Source rating version", id="version-label"),
     pytest.param("Verification readiness", id="readiness-label"),
 ]
-
-
-@pytest.fixture(scope="module")
-def validator() -> dict[str, object]:
-    """Load the code-review artifact validator once; its namespace is only read by these tests."""
-    return runpy.run_path(str(preparation.SKILL / "validate_artifacts.py"))
 
 
 def _rate(validator: dict[str, object], response: Path, **options: object) -> object:

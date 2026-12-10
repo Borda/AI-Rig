@@ -5,7 +5,6 @@ from __future__ import annotations
 import atexit
 import functools
 import hashlib
-import importlib.util
 import io
 import itertools
 import json
@@ -24,8 +23,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from _artifact_files import read_jsonl as _rollout_rows
 from _artifact_files import write_json
+from _artifact_files import write_jsonl as _write_jsonl
 from _git_fixtures import git_text
+from _modules import load_module
 from _platform import POSIX_FILE_MODES_AVAILABLE
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
@@ -209,9 +211,7 @@ def _build_review_inputs(
     ``branch="ahead"`` commits a source change on a feature branch ahead of ``origin/main`` and collects the run-level
     diff from their merge base, as Code Review does; ``branch="no-default"`` leaves no default branch to compare with.
     """
-    spec = importlib.util.spec_from_file_location("prepare_validator", SKILL / "validate_artifacts.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = load_module("prepare_validator", SKILL / "validate_artifacts.py")
     run = tmp_path / "review"
     run.mkdir()
     repository = tmp_path / "repository"
@@ -950,16 +950,9 @@ def _review_worktree(run: Path) -> Path:
     return Path(receipt["review_worktree"])
 
 
-def _rollout_rows(path: Path) -> list[dict[str, object]]:
-    """Parse one native rollout file into its JSON rows."""
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-
-
 def _load_validate_artifacts(name: str):
     """Import the shipped artifact validator under ``name`` so a test can call its internals."""
-    spec = importlib.util.spec_from_file_location(name, SKILL / "validate_artifacts.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = load_module(name, SKILL / "validate_artifacts.py")
     return module
 
 
@@ -994,11 +987,6 @@ def _commit_second_widget(run: Path) -> tuple[Path, str]:
     git_text(review, "add", "widget.py")
     _git_commit(review, "Second")
     return review, git_text(review, "rev-parse", "HEAD")
-
-
-def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
-    """Write synthetic native rollout rows with portable line endings."""
-    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8", newline="\n")
 
 
 def _record_native_schedule(
@@ -1821,6 +1809,31 @@ def _partial_dispatch_base(tmp_path: Path, *, compact_reader: bool = False) -> t
     return run, home, children
 
 
+#: Reader launches already made by one test, keyed by command line and environment overrides.
+_ReaderRuns = dict[tuple[object, ...], "subprocess.CompletedProcess[bytes]"]
+
+
+def _run_reader(command: str, runs: _ReaderRuns | None, **environment: str) -> subprocess.CompletedProcess[bytes]:
+    """Launch one issued context-read command, reusing the result when ``runs`` already holds this exact launch.
+
+    The reader only reads. A test that restores the same tree byte for byte before each subtest would otherwise start an
+    interpreter per subtest to read identical files with identical arguments. ``runs`` belongs to one such test, whose
+    paths and file bytes every subtest shares; pass ``None`` to launch unconditionally.
+    """
+    key = (command, *sorted(environment.items()))
+    if runs is not None and key in runs:
+        return runs[key]
+    result = subprocess.run(
+        command if os.name == "nt" else shlex.split(command),
+        capture_output=True,
+        check=False,
+        env={**os.environ, **environment} if environment else None,
+    )
+    if runs is not None:
+        runs[key] = result
+    return result
+
+
 def _inject_partial_dispatch_failure(
     tmp_path: Path,
     run: Path,
@@ -1831,6 +1844,7 @@ def _inject_partial_dispatch_failure(
     copied_reader: bool = False,
     failure: str = "missing-reader",
     opaque_transport: bool = False,
+    reader_runs: _ReaderRuns | None = None,
 ) -> tuple[list[dict[str, object]], str]:
     """Retain an actual reader-launch failure among ordered successful context reads of a prepared batch."""
     if copied_reader:
@@ -1905,8 +1919,7 @@ def _inject_partial_dispatch_failure(
         )
         arguments = json.loads(literal_call.split("tools.exec_command(", 1)[1].split("); text", 1)[0])
         if (duplicate and page != failed_page) or (not duplicate and page <= len(calls) - 2):
-            command = arguments["cmd"] if os.name == "nt" else shlex.split(arguments["cmd"])
-            successful = subprocess.run(command, capture_output=True, check=False)
+            successful = _run_reader(arguments["cmd"], reader_runs)
             assert successful.returncode == 0
             assert successful.stderr == b""
             commands.append(
@@ -1937,11 +1950,8 @@ def _inject_partial_dispatch_failure(
         sent = sent.replace(call["input"], malformed)
         call["input"] = malformed
         arguments = json.loads(malformed.split("tools.exec_command(", 1)[1].split("); text", 1)[0])
-        command = arguments["cmd"] if os.name == "nt" else shlex.split(arguments["cmd"])
         # Missing scripts fail before the reader can establish its UTF-8 output contract.
-        failed = subprocess.run(
-            command, capture_output=True, check=False, env={**os.environ, "PYTHONIOENCODING": "utf-8"}
-        )
+        failed = _run_reader(arguments["cmd"], reader_runs, PYTHONIOENCODING="utf-8")
         diagnostic = (failed.stdout + failed.stderr).decode("utf-8")
         if duplicate:
             assert failed.returncode == 1
@@ -2071,7 +2081,14 @@ def test_partial_dispatch_repair_retains_original_and_requires_complete_replacem
         )
     ]
     check = functools.partial(
-        _check_partial_dispatch_replacement, tmp_path, run, home, children, copied_reader=copied_reader, failure=failure
+        _check_partial_dispatch_replacement,
+        tmp_path,
+        run,
+        home,
+        children,
+        copied_reader=copied_reader,
+        failure=failure,
+        reader_runs={},
     )
     _run_restored_subtests(subtests, tmp_path, prepared_batch, cases, check)
 
@@ -2087,6 +2104,7 @@ def _check_partial_dispatch_replacement(
     copied_reader: bool,
     failure: str,
     opaque_transport: bool,
+    reader_runs: _ReaderRuns,
 ) -> None:
     """Inject one proved reader-launch failure, then require the repair to retain it and read every page again."""
     complete, partial = _inject_partial_dispatch_failure(
@@ -2098,6 +2116,7 @@ def _check_partial_dispatch_replacement(
         copied_reader=copied_reader,
         failure=failure,
         opaque_transport=opaque_transport,
+        reader_runs=reader_runs,
     )
     original_bytes = children["challenger"].read_bytes()
     sibling_bytes = children["qa-specialist"].read_bytes()
@@ -3802,6 +3821,7 @@ def test_completed_reads_admit_only_one_proved_missing_plan_retry(
         children,
         pragma_omission=pragma_omission,
         failed_coordinate=failed_coordinate,
+        reader_runs={},
     )
     _run_restored_subtests(subtests, tmp_path, assembled, [{"damage": damage} for damage in damages], check)
 
@@ -3815,20 +3835,17 @@ def _check_missing_plan_retry(
     damage: str,
     pragma_omission: str,
     failed_coordinate: str,
+    reader_runs: _ReaderRuns,
 ) -> None:
     """Insert one real missing-plan or missing-reader failure before its retry and check read admission."""
-    spec = importlib.util.spec_from_file_location("retry_prepare", HELPER)
-    prepare = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(prepare)
+    prepare = load_module("retry_prepare", HELPER)
     child = children["challenger"]
     rows = [json.loads(line) for line in child.read_text(encoding="utf-8").splitlines()]
     calls = [row["payload"] for row in rows if row.get("payload", {}).get("type") == "custom_tool_call"]
     commands = []
     for call in calls:
         args = json.loads(call["input"].split("tools.exec_command(", 1)[1].split("); text", 1)[0])
-        result = subprocess.run(
-            args["cmd"] if os.name == "nt" else shlex.split(args["cmd"]), capture_output=True, check=False
-        )
+        result = _run_reader(args["cmd"], reader_runs)
         assert result.returncode == 0
         assert result.stderr == b""
         commands.append(
@@ -3863,9 +3880,7 @@ def _check_missing_plan_retry(
         reader_path=missing_plan if failed_coordinate == "reader" else None,
     )
     args = json.loads(failed_call["input"].split("tools.exec_command(", 1)[1].split("); text", 1)[0])
-    result = subprocess.run(
-        args["cmd"] if os.name == "nt" else shlex.split(args["cmd"]), capture_output=True, check=False
-    )
+    result = _run_reader(args["cmd"], reader_runs)
     diagnostic = (result.stdout + result.stderr).decode("utf-8")
     assert result.returncode == (1 if failed_coordinate == "plan" else 2)
     assert (
@@ -4035,24 +4050,22 @@ def test_current_reader_admits_only_exact_optional_pragma_omission(tmp_path: Pat
         "historical-schema",
         "historical-reader",
     ]
-    check = functools.partial(_check_optional_pragma_omission, run, home, children)
+    check = functools.partial(_check_optional_pragma_omission, run, home, children, reader_runs={})
     _run_restored_subtests(subtests, tmp_path, assembled, [{"damage": damage} for damage in damages], check)
 
 
-def _check_optional_pragma_omission(run: Path, home: Path, children: dict[str, Path], damage: str) -> None:
+def _check_optional_pragma_omission(
+    run: Path, home: Path, children: dict[str, Path], damage: str, reader_runs: _ReaderRuns
+) -> None:
     """Omit the optional outer pragma from executed reads, apply one damage, and check read admission."""
-    spec = importlib.util.spec_from_file_location("pragma_prepare", HELPER)
-    prepare = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(prepare)
+    prepare = load_module("pragma_prepare", HELPER)
     child = children["challenger"]
     rows = [json.loads(line) for line in child.read_text(encoding="utf-8").splitlines()]
     calls = [row["payload"] for row in rows if row.get("payload", {}).get("type") == "custom_tool_call"]
     commands = []
     for call in calls:
         args = json.loads(call["input"].split("tools.exec_command(", 1)[1].split("); text", 1)[0])
-        completed = subprocess.run(
-            args["cmd"] if os.name == "nt" else shlex.split(args["cmd"]), capture_output=True, check=False
-        )
+        completed = _run_reader(args["cmd"], reader_runs)
         assert completed.returncode == 0
         assert completed.stderr == b""
         commands.append(
@@ -4157,9 +4170,7 @@ def test_completed_reads_admit_only_one_proved_pre_execution_pragma_retry(
 
 def _check_pre_execution_pragma_retry(run: Path, home: Path, children: dict[str, Path], damage: str) -> None:
     """Insert one host-rejected pragma before its retry, apply one damage, and check read admission."""
-    spec = importlib.util.spec_from_file_location("rejected_pragma_prepare", HELPER)
-    prepare = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(prepare)
+    prepare = load_module("rejected_pragma_prepare", HELPER)
     child = children["challenger"]
     rows = [json.loads(line) for line in child.read_text(encoding="utf-8").splitlines()]
     calls = [row["payload"] for row in rows if row.get("payload", {}).get("type") == "custom_tool_call"]

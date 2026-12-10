@@ -43,7 +43,8 @@ def protected_pytest_environment(environment: dict[str, str], output: Path, run_
     plugin_dir = str(Path(__file__).resolve().with_name("pytest_plugins"))
     python_path = environment.get("PYTHONPATH", "")
     return {
-        **environment,
+        # The bytecode cache directory serves this plugin's own tests; project code must never write into it.
+        **{key: value for key, value in environment.items() if key != "CODEX_RIG_PYCACHE_DIR"},
         "COVERAGE_FILE": str(output / ".coverage"),
         "CODEX_RIG_PYTEST_ARTIFACTS": str(run_directory),
         "PYTHONDONTWRITEBYTECODE": "1",

@@ -505,9 +505,9 @@ class TestMainRecords:
 class TestChangelogOutline:
     """changelog_outline: heading extraction with a cap."""
 
-    def test_flags_heading_cap(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(fgd, "_CHANGELOG_HEADING_CAP", 2)
+    def test_flags_heading_cap(self) -> None:
         """Flag the outline truncated when a changelog has more headings than the cap keeps."""
-        monkeypatch.setattr(fgd, "_CHANGELOG_HEADING_CAP", 2)
         outline, truncated = fgd.changelog_outline("## a\n## b\n## c\n")
         assert (outline["headings"], truncated) == (["## a", "## b"], True)
 

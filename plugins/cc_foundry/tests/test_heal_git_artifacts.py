@@ -1589,6 +1589,7 @@ class TestSimulatedWindowsPidLiveness:
         monkeypatch.delattr(ctypes, "windll", raising=False)
         assert _mod._pid_alive_windows(4242) is False
 
+    @mock.patch.object(_mod.os, "name", "nt")
     @mock.patch("foundry_heal_git_artifacts.os.kill", autospec=True)
     def test_simulated_windows_branch_never_uses_os_kill(
         self, kill: mock.Mock, monkeypatch: pytest.MonkeyPatch
@@ -1600,7 +1601,6 @@ class TestSimulatedWindowsPidLiveness:
         """
         kernel = _FakeKernel32(handle=5)
         monkeypatch.setattr(ctypes, "windll", _FakeWindll(kernel), raising=False)
-        monkeypatch.setattr(_mod.os, "name", "nt")
         assert _mod.pid_alive(4242) is True
         kill.assert_not_called()
 
@@ -1827,7 +1827,7 @@ class TestSweepWorktrees:
         """A worktree root that does not exist yields no states."""
         assert _mod.sweep_worktrees(tmp_path, tmp_path / "nope", 14, ("agent-",), time.time()) == []
 
-    @mock.patch("foundry_heal_git_artifacts._run_git", return_value="0")
+    @mock.patch("foundry_heal_git_artifacts._run_git", autospec=True, return_value="0")
     def test_dirty_registered_worktree_reported_not_removable(
         self, git, tmp_path: Path, aged_registered_worktree: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1990,12 +1990,12 @@ class TestCli:
         assert (rc, "skipped — .worktrees" in out, "removable — agent-orphan" in out) == (1, True, True)
         assert "oss-far" not in out
 
-    def test_outside_git_repo_exits_2(self, monkeypatch):
+    @mock.patch.object(_mod, "_git", _git_answers({}))
+    def test_outside_git_repo_exits_2(self):
         """Running where git cannot name a repository exits 2 instead of sweeping the current directory.
 
         With no repository root there is nothing to bound the sweep, so the safe answer is to refuse.
         """
-        monkeypatch.setattr(_mod, "_git", _git_answers({}))
         assert _mod.main(["locks", "--pattern", "*.lock"]) == 2
 
     def test_root_outside_repo_exits_2(self, tmp_path, tmp_path_factory, monkeypatch, capsys):
@@ -2041,7 +2041,8 @@ class TestDeletionGuards:
             pytest.param("..\\*.lock", id="backslash-traversal"),
         ],
     )
-    def test_lock_pattern_with_path_components_exits_2(self, tmp_path, monkeypatch, capsys, pattern):
+    @mock.patch.object(_mod, "pid_alive", autospec=True, return_value=False)
+    def test_lock_pattern_with_path_components_exits_2(self, mock_pid_alive, tmp_path, monkeypatch, capsys, pattern):
         """A --pattern that can leave the git directory is refused and nothing outside is unlinked.
 
         Path.glob honours ``..``, so an unvalidated pattern would let ``--apply`` unlink aged files one level above the
@@ -2051,7 +2052,6 @@ class TestDeletionGuards:
         git_dir.mkdir()
         outside = tmp_path / "victim.lock"
         outside.write_text("424242 x", encoding="utf-8")
-        monkeypatch.setattr(_mod, "pid_alive", lambda pid: False)
         monkeypatch.setattr(
             _mod,
             "_git",
@@ -2076,14 +2076,14 @@ class TestDeletionGuards:
         assert _mod.sweep_locks(tmp_path, _LOCK_GLOB, 30, time.time()) == []
 
     @_skip_no_symlinks
-    def test_symlinked_worktree_child_is_skipped(self, tmp_path, monkeypatch):
+    @mock.patch.object(_mod, "_git", _git_answers({}))
+    def test_symlinked_worktree_child_is_skipped(self, tmp_path):
         """A symlinked child of the worktree root is tiered SYMLINK, which is never reclaimable."""
         root = tmp_path / "wt"
         root.mkdir()
         real = tmp_path / "real"
         real.mkdir()
         (root / "agent-link").symlink_to(real, target_is_directory=True)
-        monkeypatch.setattr(_mod, "_git", _git_answers({}))
         states = _mod.sweep_worktrees(tmp_path, root, 14, ("agent-",), time.time())
         assert [(s.path.name, s.tier) for s in states] == [("agent-link", WorktreeTier.SYMLINK)]
         assert WorktreeTier.SYMLINK not in _mod.RECLAIMABLE_WORKTREES

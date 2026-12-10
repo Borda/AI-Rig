@@ -1581,8 +1581,9 @@ class TestRescoreResults:
 class TestMain:
     """The structural runner's entry point honors an explicitly selected manifest."""
 
+    @mock.patch.object(codex_manifest, "_read_manifest_revision", autospec=True, side_effect=lambda path: str(path))
     def test_threads_explicit_manifest_path_into_task_loading_and_ordering(
-        self, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, mock_read_manifest_revision, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A future relock must not be silently replaced by the module-global manifest.
 
@@ -1617,7 +1618,6 @@ class TestMain:
                 return {"codemap_available": False}
 
         monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", _load_tasks)
-        monkeypatch.setattr(codex_manifest, "_read_manifest_revision", lambda path: str(path))
         monkeypatch.setattr(codex_arms, "deterministic_arm_order", _order)
         monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
 

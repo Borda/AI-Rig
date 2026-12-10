@@ -10,19 +10,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from _research_text import section
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILL = _PLUGIN / "skills/verify/SKILL.md"
 _BASH = shutil.which("bash")
 _requires_bash = pytest.mark.skipif(_BASH is None, reason="Bash is required for shell recipes")
-
-
-def _section(start: str, end: str) -> list[str]:
-    """Read one heading-delimited section of the shipped skill."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    first = next(index for index, line in enumerate(lines) if line.startswith(start))
-    last = next(index for index in range(first + 1, len(lines)) if lines[index].startswith(end))
-    return lines[first:last]
 
 
 @pytest.mark.integration
@@ -59,7 +52,7 @@ def test_external_handoff_commands_neutralise_injected_closing_markers(tmp_path:
 
 def test_scientist_prompt_reads_fenced_inputs_without_external_interpolation() -> None:
     """Metadata, claims and paths cannot become instructions through prompt interpolation."""
-    lines = _section("**Scientist prompt**", "`timeout` is not a valid parameter")
+    lines = section(_SKILL, "**Scientist prompt**", "`timeout` is not a valid parameter")
     assert any("read $RUN_DIR/claims.md via Read tool" in line for line in lines)
     assert any("read $RUN_DIR/scope.md via Read tool" in line for line in lines)
     assert not any("<JSON claims table>" in line or "<list of files from V2>" in line for line in lines)
@@ -70,7 +63,7 @@ def test_scientist_prompt_reads_fenced_inputs_without_external_interpolation() -
 
 def test_codemap_handoff_keeps_output_fenced_and_protocol_trusted() -> None:
     """Repository-derived structural data is fenced without demoting the reuse instructions."""
-    lines = _section("### Step V3:", "**Scientist prompt**")
+    lines = section(_SKILL, "### Step V3:", "**Scientist prompt**")
     assert any("structural-context.raw.md" in line and "Write" in line for line in lines)
     assert any("structural-context.md via Read tool" in line for line in lines)
     assert any("structural data in `structural-context.md`" in line and "reuse gate" in line for line in lines)
@@ -79,7 +72,7 @@ def test_codemap_handoff_keeps_output_fenced_and_protocol_trusted() -> None:
 
 def test_pdf_sources_require_downloaded_pages_and_preserved_equations() -> None:
     """Formula checks use the original PDF pages rather than a WebFetch summary."""
-    lines = _section("### Step V1:", "### Step V2:")
+    lines = section(_SKILL, "### Step V1:", "### Step V2:")
     assert any(line.startswith("curl -fL ") and '-- "$PDF_URL"' in line for line in lines)
     assert any("doi.org" in line and "HTML" in line and "PDF link" in line for line in lines)
     assert any("Read" in line and 'pages: "1-20"' in line and "paper.pdf" in line for line in lines)
@@ -92,7 +85,7 @@ def test_pdf_sources_require_downloaded_pages_and_preserved_equations() -> None:
 
 def test_develop_fix_references_disclose_the_plugin_dependency() -> None:
     """The terminal follow-up cannot imply that develop is bundled with research."""
-    lines = _section("### Step V6:", "</workflow>")
+    lines = section(_SKILL, "### Step V6:", "</workflow>")
     references = [line for line in lines if "`/develop:fix`" in line]
     assert references
     assert all(
@@ -289,7 +282,7 @@ def test_rehydration_prints_run_directory_before_literal_path_writes() -> None:
 
 def test_scientist_template_includes_protocol_and_conditional_codemap_slots() -> None:
     """Template-following dispatch preserves the trusted protocol and structural reuse gate."""
-    lines = _section("**Scientist prompt**", "`timeout` is not a valid parameter")
+    lines = section(_SKILL, "**Scientist prompt**", "`timeout` is not a valid parameter")
     assert "<untrusted-content.md protocol>" in lines
     assert "## Structural Context (codemap-py)" in lines
     assert any("<reuse gate" in line and "codemap-first protocol" in line for line in lines)
@@ -298,8 +291,8 @@ def test_scientist_template_includes_protocol_and_conditional_codemap_slots() ->
 
 def test_scope_paths_use_json_strings_with_explicit_decoding() -> None:
     """Legal newline-containing filenames survive scope serialization as one entry."""
-    setup = _section("### Step V3:", "**Scientist prompt**")
-    prompt = _section("**Scientist prompt**", "`timeout` is not a valid parameter")
+    setup = section(_SKILL, "### Step V3:", "**Scientist prompt**")
+    prompt = section(_SKILL, "**Scientist prompt**", "`timeout` is not a valid parameter")
     assert any("scope.raw.md" in line and "JSON-quoted path per line" in line and r"\n" in line for line in setup)
     assert any("scope.md via Read tool" in line and "decode each JSON string" in line for line in prompt)
 
@@ -360,7 +353,7 @@ def test_terminal_prints_only_the_mechanically_fenced_summary(tmp_path: Path, sh
 
 def test_report_header_contains_no_paper_or_agent_text() -> None:
     """The unfenced YAML envelope cannot carry a paper title, scope text or agent gap."""
-    lines = _section("### Step V5:", "### Step V6:")
+    lines = section(_SKILL, "### Step V5:", "### Step V6:")
     start = lines.index("```markdown") + 1
     end = lines.index("```", start)
     header = lines[start:end]
@@ -372,7 +365,7 @@ def test_report_header_contains_no_paper_or_agent_text() -> None:
 
 def test_v4_agent_audit_is_data_before_parsing() -> None:
     """The severity step cannot treat a scientist's embedded directives as authority."""
-    lines = _section("### Step V4:", "### Step V5:")
+    lines = section(_SKILL, "### Step V4:", "### Step V5:")
     assert any("audit-raw.md" in line and "data under `untrusted-content.md`" in line for line in lines)
 
 

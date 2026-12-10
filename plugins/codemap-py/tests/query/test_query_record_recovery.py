@@ -8,6 +8,7 @@ import stat
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from _host_skips import skip_executable_mode_unavailable
@@ -18,17 +19,21 @@ from codemap_py.scanner import discovery
 
 
 @pytest.mark.parametrize("stored", [r"\\server\share\project", r"\\?\C:\project", r"\\.\pipe\project"])
-def test_nonlocal_root_rejected_before_resolution(stored, monkeypatch):
+@mock.patch.object(
+    Path, "resolve", autospec=True, side_effect=lambda self: pytest.fail("unexpected filesystem resolution")
+)
+def test_nonlocal_root_rejected_before_resolution(mock_resolve, stored):
     """Reject Windows remote and device roots without filesystem access on every host."""
-    monkeypatch.setattr(Path, "resolve", lambda self: pytest.fail("unexpected filesystem resolution"))
     assert not index_io._valid_scan_root(stored)
 
 
-def test_unrelated_local_root_load_does_not_resolve_it(tmp_path, monkeypatch):
+@mock.patch.object(
+    Path, "resolve", autospec=True, side_effect=lambda self: pytest.fail("unexpected filesystem resolution")
+)
+def test_unrelated_local_root_load_does_not_resolve_it(mock_resolve, tmp_path):
     """Loading metadata cannot resolve an unrelated local root before checking its anchor."""
     path = tmp_path / "index.json"
     path.write_text(json.dumps({"scan_version": 11, "scan_root": str(tmp_path / "unrelated"), "modules": []}))
-    monkeypatch.setattr(Path, "resolve", lambda self: pytest.fail("unexpected filesystem resolution"))
     assert index_io.load_index(path)["modules"] == []
 
 
@@ -100,11 +105,11 @@ def test_owned_loose_sentinel_directory_is_repaired(tmp_path, monkeypatch):
     assert coverage._coverage_already_emitted("next") is True
 
 
-def test_foreign_sentinel_owner_is_diagnosed(tmp_path, monkeypatch, capsys):
+@mock.patch.object(Path, "lstat", autospec=True, return_value=SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=43))
+def test_foreign_sentinel_owner_is_diagnosed(mock_lstat, tmp_path, monkeypatch, capsys):
     """Report a foreign-owned coverage directory without writing a sentinel."""
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
     monkeypatch.setattr(coverage.os, "getuid", lambda: 42, raising=False)
-    monkeypatch.setattr(Path, "lstat", lambda self: SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=43))
     assert coverage._coverage_already_emitted("session") is False
     assert "owner" in capsys.readouterr().err
 
@@ -156,11 +161,11 @@ def test_each_fixture_root_expands_shared_dependencies(capsys):
 
 
 @pytest.mark.parametrize("kind", ["directory", "oversized"])
-def test_symbol_source_requires_bounded_regular_file(tmp_path, monkeypatch, capsys, kind):
+@mock.patch.object(discovery, "_MAX_FILE_SIZE_BYTES", 64)
+def test_symbol_source_requires_bounded_regular_file(tmp_path, capsys, kind):
     """Reject directory sources and over-limit files with a bounded JSON diagnostic."""
     source = tmp_path / "example.py"
     source.mkdir() if kind == "directory" else source.write_bytes(b"x" * 65)
-    monkeypatch.setattr(discovery, "_MAX_FILE_SIZE_BYTES", 64)
     symbol = {"name": "f", "qualified_name": "f", "type": "function", "start_line": 1, "end_line": 1}
     with pytest.raises(SystemExit) as exc:
         symbols._symbol_group_results("example.py", [({"name": "m"}, symbol)], tmp_path, False)

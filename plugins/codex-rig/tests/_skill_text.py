@@ -33,6 +33,18 @@ def missing_phrases(text: str, phrases: Iterable[str]) -> list[str]:
     return [phrase for phrase in phrases if flat(phrase) not in collapsed]
 
 
+def section_after(text: str, start: str, end: str | None = None) -> str:
+    """Return the whitespace-collapsed text after the first `start` marker, up to the next `end` marker if given.
+
+    Example:
+        >>> section_after("# A\\nbody\\n## B\\nmore", "# A", "\\n## ")
+        'body'
+    """
+    assert start in text, f"section marker {start!r} not found"
+    body = text.split(start, 1)[1]
+    return flat(body.split(end, 1)[0] if end else body)
+
+
 def found_phrases(text: str, phrases: Iterable[str]) -> list[str]:
     """Return the phrases still present in ``text``, for claims that must be gone.
 

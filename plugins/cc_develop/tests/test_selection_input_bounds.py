@@ -55,10 +55,9 @@ def test_option_shaped_module_never_reaches_provider(
     mock_run.assert_not_called()
 
 
-def test_recovery_function_enforces_its_input_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(ejf, "_MAX_INPUT_CHARS", 10)
+def test_recovery_function_enforces_its_input_limit() -> None:
     """Direct recovery calls have the same size bound as the command-line entry point."""
-    monkeypatch.setattr(ejf, "_MAX_INPUT_CHARS", 10)
-
     assert ejf.recover_json_object("{}" * 6) is None
 
 

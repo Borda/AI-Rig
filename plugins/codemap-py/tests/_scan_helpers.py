@@ -27,11 +27,19 @@ def run_git(root: Path, *args: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
+def git_output(root: Path, *args: str) -> str:
+    """Run a git command inside *root* and return its stripped stdout; a failure raises."""
+    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+
 def init_repo(root: Path) -> None:
-    """Initialise *root* as a git repository with a throwaway identity."""
+    """Initialise *root* as a git repository with a throwaway identity.
+
+    The identity is appended to the repository config directly, so a fixture spawns one git process here, not three.
+    """
     run_git(root, "init", "-q")
-    run_git(root, "config", "user.email", "t@t.t")
-    run_git(root, "config", "user.name", "t")
+    with (root / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write("[user]\n\temail = t@t.t\n\tname = t\n")
 
 
 def index_path_for(root: Path) -> Path:
@@ -63,7 +71,14 @@ def run_query(scan_query: Path, root: Path, index_path: Path, *args: str) -> dic
 
 
 def write_tree(root: Path, files: dict[str, str]) -> None:
-    """Write each ``relative path -> text`` entry under *root*, creating parent directories."""
+    """Write each ``relative path -> text`` entry under *root*, creating parent directories.
+
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as directory:
+    ...     write_tree(Path(directory), {"pkg/a.py": "x = 1\\n"})
+    ...     (Path(directory) / "pkg" / "a.py").read_text()
+    'x = 1\\n'
+    """
     for relative, content in files.items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)

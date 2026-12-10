@@ -216,7 +216,8 @@ def pristine_roster(pristine_inputs: tuple[Path, Path, Path], pristine_generator
     return pristine_generator.load_generated_roster(plugin_root, **_generator_kwargs(python_binary, codex_binary))
 
 
-def test_write_executable_doctest_passes_without_chmod() -> None:
+@mock.patch.object(Path, "chmod", autospec=True)
+def test_write_executable_doctest_passes_without_chmod(mock_chmod) -> None:
     """The fixture doctest stays valid when chmod cannot grant POSIX execute permissions.
 
     Windows chmod ignores execute bits, so the example runs with chmod replaced while the real temporary file creation
@@ -226,13 +227,12 @@ def test_write_executable_doctest_passes_without_chmod() -> None:
         _write_executable.__doc__, globals(), "_write_executable", __file__, 0
     )
 
-    with mock.patch.object(Path, "chmod", autospec=True) as chmod:
-        result = doctest.DocTestRunner().run(example)
+    result = doctest.DocTestRunner().run(example)
 
     assert result.attempted == 1
     assert result.failed == 0
-    chmod.assert_called_once()
-    assert chmod.call_args.args[1] == 0o755
+    mock_chmod.assert_called_once()
+    assert mock_chmod.call_args.args[1] == 0o755
 
 
 class TestRosterIdentityHash:

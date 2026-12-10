@@ -278,40 +278,53 @@ def test_unreadable_tail_does_not_invent_a_second_push() -> None:
 
 @pytest.mark.parametrize("hook", ["commit-guard.js", "gh-write-guard.js"])
 @pytest.mark.parametrize(
-    "command", ["echo ${HOME}h", "echo g${HOME}", "echo ${HOME}t", "$EDITOR file", '"$PY" -m pytest']
-)
-def test_argument_fragments_do_not_invent_a_program(hook: str, command: str) -> None:
-    """Single-letter fragments in argument values never name a protected executable."""
-    result = _guard(hook, command)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == result.stderr == ""
-
-
-@pytest.mark.parametrize("hook", ["commit-guard.js", "gh-write-guard.js"])
-@pytest.mark.parametrize(
     "command",
     [
+        # Single-letter fragments in argument values never name a protected executable.
+        "echo ${HOME}h",
+        "echo g${HOME}",
+        "echo ${HOME}t",
+        "$EDITOR file",
+        '"$PY" -m pytest',
+        # Existing read workflows, message data and documented unnamed executables stay outside the write
+        # gates.
         "git commit -m \"$(cat <<'EOF'\nordinary commit message\nEOF\n)\"",
         "git log --format='%h %s' | head",
         "gh pr view 1 --json title -q .title",
         "[[ -n $(git status --porcelain) ]] && echo dirty",
         'for f in $(git ls-files); do wc -l "$f"; done',
-        "$EDITOR file",
-        '"$PY" -m pytest',
         "$TOOL push -f",
         "hub push -f",
+        # Unreadable syntax naming neither protected program leaves ordinary permissions in charge.
+        "echo ${(U)HOME}",
+        "echo 'unfinished",
+        pytest.param("$(" * 2100, id="deep"),
     ],
 )
-def test_ordinary_reads_messages_and_unnamed_programs_keep_no_verdict(hook: str, command: str) -> None:
-    """Existing read workflows, message data and documented unnamed executables stay outside the write gates."""
+def test_command_without_protected_write_keeps_no_verdict(hook: str, command: str) -> None:
+    """Reads, message data and commands naming no protected program leave ordinary permissions in charge."""
     result = _guard(hook, command)
     assert result.returncode == 0, result.stderr
     assert result.stdout == result.stderr == ""
 
 
-@pytest.mark.parametrize("command", ["gh run view -lw", "gh run view -l -w", "gh pr list -dw", "gh pr list -S -w"])
-def test_unknown_short_option_values_do_not_hide_watch(command: str) -> None:
-    """Every short option containing w closes the automatic read lane."""
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Every short option containing w closes the automatic read lane.
+        "gh run view -lw",
+        "gh run view -l -w",
+        "gh pr list -dw",
+        "gh pr list -S -w",
+        # A subcommand-independent read filter cannot distinguish short-option values from watch clusters.
+        "gh pr list -Rowner/repo",
+        "gh pr list -Sreview-requested:someone",
+        # Every flag in a short cluster participates in the browser exclusion.
+        "gh pr list -cdw",
+    ],
+)
+def test_short_option_cluster_with_watch_or_web_gets_no_read_allow(command: str) -> None:
+    """A short-option cluster that may hold a watch or browser flag closes the automatic read lane."""
     result = _guard("github-read-allow.js", command)
     assert result.returncode == 0, result.stderr
     assert result.stdout == result.stderr == ""
@@ -327,15 +340,6 @@ def test_unavailable_library_asks_for_every_bash_command(hook: str, command: str
     result = _guard(hook, command, tmp_path)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
-
-
-@pytest.mark.parametrize("hook", ["commit-guard.js", "gh-write-guard.js"])
-@pytest.mark.parametrize("command", ["echo ${(U)HOME}", "echo 'unfinished", pytest.param("$(" * 2100, id="deep")])
-def test_unreadable_unrelated_command_has_no_guard_verdict(hook: str, command: str) -> None:
-    """Unreadable syntax naming neither protected program leaves ordinary permissions in charge."""
-    result = _guard(hook, command)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == result.stderr == ""
 
 
 @pytest.mark.parametrize("prefix", ["((n=1<<2))", "echo ${n:-1<<2}", "((n=1<<2)); ((m=n>>1))"])
@@ -443,14 +447,6 @@ def test_unreadable_or_recursive_alias_requests_permission(command: str) -> None
     result = _guard("commit-guard.js", command)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
-
-
-@pytest.mark.parametrize("command", ["gh pr list -Rowner/repo", "gh pr list -Sreview-requested:someone"])
-def test_ambiguous_short_options_containing_w_get_no_read_allow(command: str) -> None:
-    """A subcommand-independent read filter cannot distinguish short-option values from watch clusters."""
-    result = _guard("github-read-allow.js", command)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == result.stderr == ""
 
 
 @pytest.mark.parametrize("command", ["echo .(e_gh pr create_)", "echo .(eXgh pr view 1X)"])
@@ -607,14 +603,6 @@ def test_git_invocation_overflow_names_the_invocation_limit() -> None:
     result = _guard("commit-guard.js", "; ".join(f"git add f{n}" for n in range(257)))
     assert result.returncode == 0, result.stderr
     assert "invocation limit exceeded" in json.loads(result.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
-
-
-@pytest.mark.parametrize("command", ["gh pr list -dw", "gh pr list -cdw"])
-def test_web_flag_anywhere_in_short_cluster_gets_no_read_allow(command: str) -> None:
-    """Every flag in a short cluster participates in the browser exclusion."""
-    result = _guard("github-read-allow.js", command)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == result.stderr == ""
 
 
 @pytest.mark.parametrize("option", ["--search", "--jq", "--template", "--json", "--limit", "--repo"])

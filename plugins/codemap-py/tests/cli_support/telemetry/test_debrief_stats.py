@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 import debrief_stats
 import pytest
@@ -184,6 +185,7 @@ class TestFailureExits:
         assert not Path(stats["anonymize"]["export_dir"]).is_absolute()
         assert str(project) not in json.dumps({key: value for key, value in stats.items() if key != "report_path"})
 
+    @mock.patch.object(debrief_stats, "HELPER_TIMEOUT_SECONDS", 0.2)
     def test_hung_helper_exits_three_and_removes_scratch(
         self, project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -199,7 +201,6 @@ class TestFailureExits:
         scratch_root = project / "scratch-root"
         scratch_root.mkdir()
         monkeypatch.setattr(debrief_stats, "_BIN_DIR", fake_bin)
-        monkeypatch.setattr(debrief_stats, "HELPER_TIMEOUT_SECONDS", 0.2)
         monkeypatch.setattr("tempfile.tempdir", str(scratch_root))
 
         exit_code = debrief_stats.main([])

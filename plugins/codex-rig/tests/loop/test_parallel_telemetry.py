@@ -681,9 +681,9 @@ class _FrozenClock(datetime):
         return datetime(2026, 11, 11, tzinfo=timezone.utc).astimezone(tz)
 
 
-def test_claimed_future_now_does_not_expire_recent_diagnostic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(parallel_telemetry, "datetime", _FrozenClock)
+def test_claimed_future_now_does_not_expire_recent_diagnostic(tmp_path: Path) -> None:
     """A far-future argument cannot advance the trusted expiry clock."""
-    monkeypatch.setattr(parallel_telemetry, "datetime", _FrozenClock)
     record = _retained_record(observed_at="2026-11-10T12:00:00Z")
     target = tmp_path / f"{record['wave_id_hmac']}.diagnostic.json"
     target.write_text("sanitized", encoding="utf-8")
@@ -699,9 +699,9 @@ def test_claimed_future_now_does_not_expire_recent_diagnostic(tmp_path: Path, mo
     assert result["checked_at"] == "2026-11-11T00:00:00+00:00"
 
 
-def test_declared_expiry_deletes_recently_modified_diagnostic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(parallel_telemetry, "datetime", _FrozenClock)
+def test_declared_expiry_deletes_recently_modified_diagnostic(tmp_path: Path) -> None:
     """A diagnostic's declared expiry remains authoritative after a recent touch or copy."""
-    monkeypatch.setattr(parallel_telemetry, "datetime", _FrozenClock)
     record = _retained_record(status="failed", resolved_at="2026-09-05T12:00:00Z")
     target = tmp_path / f"{record['wave_id_hmac']}.diagnostic.json"
     target.write_text("sanitized", encoding="utf-8")

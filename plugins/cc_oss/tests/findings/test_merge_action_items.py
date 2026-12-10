@@ -737,14 +737,9 @@ class TestRecheckVerdicts:
         ],
     )
     @mock.patch("merge_action_items.subprocess.run", autospec=True)
+    @mock.patch.object(mai.sys, "platform", "win32")
     def test_resolves_git_bash_verifier_path_on_windows(
-        self,
-        mock_run: mock.MagicMock,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        review_dir: Path,
-        files: dict[str, str],
-        verdict: str | None,
+        self, mock_run: mock.MagicMock, tmp_path: Path, review_dir: Path, files: dict[str, str], verdict: str | None
     ) -> None:
         """Resolve a JSON evidence pointer before testing the real verifier file, preserving its recorded spelling.
 
@@ -755,7 +750,6 @@ class TestRecheckVerdicts:
         pointer = "/c/review dir/verify $(touch injected) `payload`.md"
         items = _write_jsonl(tmp_path / "action-items.jsonl", [_gh(1, verify_verdict="CONFIRMED", verify_file=pointer)])
         mock_run.return_value = subprocess.CompletedProcess([], 0, stdout=str(review_dir / "verify result.md") + "\n")
-        monkeypatch.setattr(mai.sys, "platform", "win32")
 
         assert mai.main(_recheck_argv(items, review_dir, _HEAD)) == 0
 
@@ -771,8 +765,9 @@ class TestRecheckVerdicts:
         autospec=True,
         side_effect=subprocess.CalledProcessError(1, ["cygpath", "-w", "/c/review/verify.md"]),
     )
+    @mock.patch.object(mai.sys, "platform", "win32")
     def test_blocks_on_verifier_path_conversion_failure(
-        self, mock_run: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, review_dir: Path
+        self, mock_run: mock.MagicMock, tmp_path: Path, review_dir: Path
     ) -> None:
         """A failed converter must leave the evidence ledger intact and return a blocking failure.
 
@@ -783,7 +778,6 @@ class TestRecheckVerdicts:
             tmp_path / "action-items.jsonl", [_gh(1, verify_verdict="CONFIRMED", verify_file="/c/review/verify.md")]
         )
         before = items.read_bytes()
-        monkeypatch.setattr(mai.sys, "platform", "win32")
 
         assert mai.main(_recheck_argv(items, review_dir, _HEAD)) == 1
 

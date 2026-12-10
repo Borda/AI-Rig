@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import importlib.util
 import json
 import sys
 from collections.abc import Callable
@@ -13,6 +12,8 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 from _artifact_files import read_jsonl
+from _artifact_files import write_jsonl as _write_jsonl
+from _modules import load_module
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 VALIDATOR_PATH = PLUGIN_ROOT / "skills" / "code-review" / "validate_artifacts.py"
@@ -24,11 +25,7 @@ SCRIPT_PREAMBLE = "Script completed\nWall time 0.1 seconds\nOutput:\n"
 @functools.cache
 def _module(path: Path) -> ModuleType:
     """Load one test dependency without changing the import path; the module is loaded once per path."""
-    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = load_module(path.stem.replace("-", "_"), path)
     return module
 
 
@@ -40,11 +37,6 @@ def _validator() -> ModuleType:
 def _reader() -> ModuleType:
     """Load the shipped frozen-context reader."""
     return _module(PLUGIN_ROOT / "skills/code-review/review_context.py")
-
-
-def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
-    """Write rollout-shaped evidence with portable newlines."""
-    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8", newline="\n")
 
 
 def _parent_path(fixture: dict[str, object]) -> Path:

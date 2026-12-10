@@ -41,14 +41,6 @@ def _bash_blocks(markdown: str) -> list[str]:
 
 
 @pytest.fixture
-def tmp_sentinels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Run in an isolated directory that is also ``TMPDIR``, so sentinels, reports and cache land inside it."""
-    monkeypatch.setenv("TMPDIR", str(tmp_path))
-    monkeypatch.chdir(tmp_path)
-    return tmp_path
-
-
-@pytest.fixture
 def gh() -> Iterator[mock.Mock]:
     """Make every subprocess call answer as ``gh repo view`` for ``owner/repo``; tests may reset ``return_value``."""
     with mock.patch("build_analyse_paths.subprocess.run", autospec=True, return_value=_gh_result("owner/repo")) as run:
@@ -153,70 +145,71 @@ class TestPaths:
 class TestReportMode:
     """The default mode: decide whether an existing report arms the reply fast path."""
 
-    def test_without_existing_report(self, tmp_sentinels: Path) -> None:
+    def test_without_existing_report(self, sentinel_workdir: Path) -> None:
         """A missing report leaves the fast path off and the mtime at zero.
 
         With nothing on disk for the resolved repository and argument, every fast-path sentinel records "no report".
         """
         assert bap.main(["--clean-args", "42", "--today", _TODAY]) == 0
-        assert read_shared_sentinel(tmp_sentinels, "analyse-fast-path-tentative") == "false"
-        assert read_shared_sentinel(tmp_sentinels, "analyse-report-mtime") == "0"
-        assert read_shared_sentinel(tmp_sentinels, "analyse-drift") == "false"
-        assert read_shared_sentinel(tmp_sentinels, "analyse-fast-path") == "false"
+        assert read_shared_sentinel(sentinel_workdir, "analyse-fast-path-tentative") == "false"
+        assert read_shared_sentinel(sentinel_workdir, "analyse-report-mtime") == "0"
+        assert read_shared_sentinel(sentinel_workdir, "analyse-drift") == "false"
+        assert read_shared_sentinel(sentinel_workdir, "analyse-fast-path") == "false"
 
-    def test_with_existing_report(self, tmp_sentinels: Path) -> None:
+    def test_with_existing_report(self, sentinel_workdir: Path) -> None:
         """An existing report arms the tentative fast path and records its mtime.
 
         The report is created at the exact path the script derives for ``owner/repo`` and argument 42.
         """
-        report = tmp_sentinels / bap.build_report_path("thread", "owner-repo", "42", _TODAY)
+        report = sentinel_workdir / bap.build_report_path("thread", "owner-repo", "42", _TODAY)
         report.parent.mkdir(parents=True)
         report.write_text("x", encoding="utf-8")
         assert bap.main(["--clean-args", "42", "--today", _TODAY]) == 0
-        assert read_shared_sentinel(tmp_sentinels, "analyse-fast-path-tentative") == "true"
-        assert int(read_shared_sentinel(tmp_sentinels, "analyse-report-mtime")) > 0
+        assert read_shared_sentinel(sentinel_workdir, "analyse-fast-path-tentative") == "true"
+        assert int(read_shared_sentinel(sentinel_workdir, "analyse-report-mtime")) > 0
 
-    def test_sentinel_has_trailing_newline(self, tmp_sentinels: Path) -> None:
+    def test_sentinel_has_trailing_newline(self, sentinel_workdir: Path) -> None:
         """Sentinels end in a newline — ``IFS= read -r`` fails on a file without one.
 
         The skill reads these back with ``read -r``, so a missing final newline would make the read report failure.
         """
         bap.main(["--clean-args", "42", "--today", _TODAY])
-        assert (tmp_sentinels / "analyse-drift-shared").read_text(encoding="utf-8") == "false\n"
+        assert (sentinel_workdir / "analyse-drift-shared").read_text(encoding="utf-8") == "false\n"
 
-    def test_pins_report_file_only_when_report_exists(self, tmp_sentinels: Path) -> None:
+    def test_pins_report_file_only_when_report_exists(self, sentinel_workdir: Path) -> None:
         """A tentative fast-path hit pins the report sentinel; a missing report must not forge one.
 
         A confirmed hit jumps to Step 7 without thread mode, so nothing else would name the report to the Stop hook. A
         path to a report that was never produced is the state that once made the hook deny an unrelated question.
         """
         assert bap.main(["--clean-args", "42", "--today", _TODAY]) == 0
-        assert not (tmp_sentinels / "analyse-report-file-shared").exists()
+        assert not (sentinel_workdir / "analyse-report-file-shared").exists()
 
-        report = tmp_sentinels / bap.build_report_path("thread", "owner-repo", "42", _TODAY)
+        report = sentinel_workdir / bap.build_report_path("thread", "owner-repo", "42", _TODAY)
         report.parent.mkdir(parents=True)
         report.write_text("report", encoding="utf-8")
         assert bap.main(["--clean-args", "42", "--today", _TODAY]) == 0
 
         assert (
-            read_shared_sentinel(tmp_sentinels, "analyse-report-file") == report.relative_to(tmp_sentinels).as_posix()
+            read_shared_sentinel(sentinel_workdir, "analyse-report-file")
+            == report.relative_to(sentinel_workdir).as_posix()
         )
 
 
 class TestCacheMode:
     """``--mode cache``: record the cache key path and create the cache directory."""
 
-    def test_creates_dir_and_sentinel(self, tmp_sentinels: Path, gh: mock.Mock) -> None:
+    def test_creates_dir_and_sentinel(self, sentinel_workdir: Path, gh: mock.Mock) -> None:
         """Cache mode records the key path and creates the cache directory.
 
         The key embeds the resolved ``owner-repo`` slug, the argument and the pinned date.
         """
         assert bap.main(["--mode", "cache", "--clean-args", "42", "--today", _TODAY]) == 0
-        assert read_shared_sentinel(tmp_sentinels, "analyse-cache-file") == ".cache/gh/owner-repo-42-2026-09-11.json"
-        assert (tmp_sentinels / ".cache/gh").is_dir()
+        assert read_shared_sentinel(sentinel_workdir, "analyse-cache-file") == ".cache/gh/owner-repo-42-2026-09-11.json"
+        assert (sentinel_workdir / ".cache/gh").is_dir()
 
     def test_stops_thread_without_repo_context(
-        self, tmp_sentinels: Path, gh: mock.Mock, capsys: pytest.CaptureFixture[str]
+        self, sentinel_workdir: Path, gh: mock.Mock, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A numeric argument outside a GitHub repo prints the stop notice — after the sentinel and mkdir.
 
@@ -225,8 +218,8 @@ class TestCacheMode:
         """
         gh.return_value = _gh_result("", returncode=1)
         assert bap.main(["--mode", "cache", "--clean-args", "42", "--today", _TODAY]) == 0
-        assert read_shared_sentinel(tmp_sentinels, "analyse-cache-file") == ""
-        assert (tmp_sentinels / ".cache/gh").is_dir()
+        assert read_shared_sentinel(sentinel_workdir, "analyse-cache-file") == ""
+        assert (sentinel_workdir / ".cache/gh").is_dir()
         assert "No GitHub repository context" in capsys.readouterr().out
 
     def test_non_numeric_without_repo_is_quiet(self, gh: mock.Mock, capsys: pytest.CaptureFixture[str]) -> None:
@@ -243,26 +236,26 @@ class TestCacheMode:
 class TestReportFileMode:
     """``--mode report-file``: the path thread mode writes is the path report mode probes."""
 
-    def test_pins_path_and_sentinel(self, tmp_sentinels: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_pins_path_and_sentinel(self, sentinel_workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """Report-file mode creates the report directory, pins the hook sentinel and prints the path.
 
         Thread mode runs this before it writes the report, so the Step 6a hook has a path to gate on.
         """
         assert bap.main(["--mode", "report-file", "--clean-args", "42", "--today", _TODAY]) == 0
-        assert read_shared_sentinel(tmp_sentinels, "analyse-report-file") == _THREAD_REPORT
-        assert (tmp_sentinels / ".reports/analyse/thread").is_dir()
+        assert read_shared_sentinel(sentinel_workdir, "analyse-report-file") == _THREAD_REPORT
+        assert (sentinel_workdir / ".reports/analyse/thread").is_dir()
         assert f"[analyse] report → {_THREAD_REPORT}" in capsys.readouterr().out
 
-    def test_leaves_fast_path_sentinels_alone(self, tmp_sentinels: Path) -> None:
+    def test_leaves_fast_path_sentinels_alone(self, sentinel_workdir: Path) -> None:
         """Report-file mode must not reset the drift state Step 2 and Step 4 already decided.
 
         Thread mode runs after those steps; re-running report mode there would rewrite ``analyse-drift`` and the fast-
         path flags mid-run.
         """
         assert bap.main(["--mode", "report-file", "--clean-args", "42", "--today", _TODAY]) == 0
-        assert sorted(path.name for path in tmp_sentinels.glob("analyse-*")) == ["analyse-report-file-shared"]
+        assert sorted(path.name for path in sentinel_workdir.glob("analyse-*")) == ["analyse-report-file-shared"]
 
-    def test_written_report_found_by_fast_path(self, tmp_sentinels: Path) -> None:
+    def test_written_report_found_by_fast_path(self, sentinel_workdir: Path) -> None:
         """A report written at the path thread mode was given arms the reply fast path on the next run.
 
         The two paths once diverged: thread mode wrote ``output-analyse-thread-<N>-<date>.md`` while the fast path
@@ -270,13 +263,13 @@ class TestReportFileMode:
         reused.
         """
         assert bap.main(["--mode", "report-file", "--clean-args", "42", "--today", _TODAY]) == 0
-        (tmp_sentinels / read_shared_sentinel(tmp_sentinels, "analyse-report-file")).write_text(
+        (sentinel_workdir / read_shared_sentinel(sentinel_workdir, "analyse-report-file")).write_text(
             "report", encoding="utf-8"
         )
 
         assert bap.main(["--clean-args", "42", "--today", _TODAY]) == 0
 
-        assert read_shared_sentinel(tmp_sentinels, "analyse-fast-path-tentative") == "true"
+        assert read_shared_sentinel(sentinel_workdir, "analyse-fast-path-tentative") == "true"
 
     def test_thread_mode_takes_report_path_from_builder(self) -> None:
         """The thread-mode report block calls the builder instead of spelling the report path out itself.
@@ -292,7 +285,7 @@ class TestReportFileMode:
         assert "REPORT_FILE=" not in block
 
 
-@pytest.mark.usefixtures("tmp_sentinels")
+@pytest.mark.usefixtures("sentinel_workdir")
 class TestDryRun:
     """Covers --dry-run: compute and print, write no session state.
 
@@ -309,14 +302,14 @@ class TestDryRun:
         ],
     )
     def test_sentinels_written_only_without_dry_run(
-        self, tmp_sentinels: Path, gh: mock.Mock, extra_args: list[str], expect_written: bool
+        self, sentinel_workdir: Path, gh: mock.Mock, extra_args: list[str], expect_written: bool
     ) -> None:
         """--dry-run leaves the sentinel directory empty and exits 0.
 
         Without the flag the real skill path is unchanged and writes its sentinels.
         """
         assert bap.main(["--clean-args", "42", "--today", _TODAY, *extra_args]) == 0
-        assert (list(tmp_sentinels.glob("*")) != []) is expect_written
+        assert (list(sentinel_workdir.glob("*")) != []) is expect_written
 
     def test_announces_what_it_would_write(self, gh: mock.Mock, capsys: pytest.CaptureFixture[str]) -> None:
         """Each suppressed write is still reported, so a verifier sees the computed value.

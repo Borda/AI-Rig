@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
+from unittest import mock
 
 import find_review_report as frr
 import pytest
@@ -77,8 +78,9 @@ def test_intake_publishes_only_mergeable_findings(tmp_path: Path, row_overrides:
     assert selected.read_text(encoding="utf-8").strip() == (report.as_posix() if expected == 0 else "")
 
 
+@mock.patch.object(frr, "current_head_sha", autospec=True, return_value="b" * 40)
 def test_head_movement_does_not_make_unmergeable_rows_consumable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    mock_head: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Clearing a versioned rejection still requires a valid finding set."""
     directory = _run_dir(tmp_path, 1)
@@ -95,7 +97,6 @@ def test_head_movement_does_not_make_unmergeable_rows_consumable(
     report.with_name("head-sha.txt").write_text(_HEAD + "\n", encoding="utf-8")
     report.with_name("review-publication.published").touch()
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(frr, "current_head_sha", lambda _pr, _timeout: "b" * 40)
     selected = tmp_path / "selected.txt"
 
     assert frr.main(["--pr", "7", "--path-out", str(selected)]) == 1

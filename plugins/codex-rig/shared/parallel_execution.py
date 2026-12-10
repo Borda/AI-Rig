@@ -58,6 +58,7 @@ local to one shipped stdlib module rather than distributing policy through regis
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import itertools
 import json
@@ -112,6 +113,30 @@ _SECRET_PATTERNS = (
 )
 
 
+@functools.lru_cache(maxsize=256)
+def _secret_match_spans(text: str) -> tuple[tuple[int, int, str], ...]:
+    """Return the position and digest of every credential-shaped span in one review input.
+
+    One validation pass checks the same input many times, so the result is remembered for the exact text. The cache is
+    keyed by content, never by a path, so a changed file is scanned again. Admissions are not part of the cached value.
+
+    Args:
+        text: Complete review input.
+
+    Returns:
+        ``(start, end, SHA-256 of the matched text)`` per match, in pattern order.
+
+    Examples:
+        >>> _secret_match_spans("nothing sensitive here")
+        ()
+    """
+    return tuple(
+        (match.start(), match.end(), hashlib.sha256(match.group(0).encode("utf-8")).hexdigest())
+        for pattern in _SECRET_PATTERNS
+        for match in pattern.finditer(text)
+    )
+
+
 def review_input_has_sensitive_material(text: str, admissions: object) -> bool:
     """Reject credential shapes except exact fixture occurrences explicitly admitted by the parent.
 
@@ -154,12 +179,7 @@ def review_input_has_sensitive_material(text: str, admissions: object) -> bool:
             raise ValueError("review-inert-fixture-admissions-invalid")
         approved.add(binding)
     input_sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    return any(
-        (input_sha256, match.start(), match.end(), hashlib.sha256(match.group(0).encode("utf-8")).hexdigest())
-        not in approved
-        for pattern in _SECRET_PATTERNS
-        for match in pattern.finditer(text)
-    )
+    return any((input_sha256, start, end, digest) not in approved for start, end, digest in _secret_match_spans(text))
 
 
 def review_fixture_discovery(inputs: Mapping[str, str], selections: object = None) -> dict[str, Any]:

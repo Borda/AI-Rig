@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from functools import partial
 from pathlib import Path
+from unittest import mock
 
 import assemble_vitality_data as avd
 import fetch_gh_data_group1 as fgd
@@ -571,12 +572,9 @@ class TestGroup2Expectations:
 class TestInputLimits:
     """Size caps and argument validation applied before anything is written."""
 
+    @mock.patch.object(avd, "_MAX_INPUT_CHARS", 1000)
     def test_oversized_group1_file_counts_as_failed_fetch(
-        self,
-        data_file: Path,
-        group1_dir: Path,
-        capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch,
+        self, data_file: Path, group1_dir: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """Treat a Group 1 file over the size cap as a failed fetch: warn, list it missing, still assemble the rest.
 
@@ -584,7 +582,6 @@ class TestInputLimits:
         aborting the run would lose every other dataset.
         """
         # Arrange — cap above every other fixture file and the Group 2 canaries, below the one oversized dataset
-        monkeypatch.setattr(avd, "_MAX_INPUT_CHARS", 1000)
         (group1_dir / "open_issues.json").write_text(json.dumps([{"number": n} for n in range(200)]), encoding="utf-8")
 
         # Act
@@ -594,19 +591,15 @@ class TestInputLimits:
         assert "open_issues" in envelope["missing_required"]
         assert "open_issues" not in _records(data_file)
 
+    @mock.patch.object(avd, "_MAX_INPUT_CHARS", 64)
     def test_oversized_data_file_exits_1_and_keeps_it(
-        self,
-        data_file: Path,
-        group1_dir: Path,
-        capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch,
+        self, data_file: Path, group1_dir: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """Exit 1 and leave DATA_FILE untouched when the records already in it exceed the size cap.
 
         Silently dropping them would score a README or CI history that Group 2 did fetch as absent.
         """
         # Arrange
-        monkeypatch.setattr(avd, "_MAX_INPUT_CHARS", 64)
         oversized = json.dumps({"type": "readme_content", "data": "x" * 100}) + "\n"
         data_file.write_text(oversized, encoding="utf-8")
 

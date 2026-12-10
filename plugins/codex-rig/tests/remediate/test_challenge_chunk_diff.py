@@ -15,6 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 from unittest.mock import Mock
 
 import pytest
@@ -2013,6 +2014,7 @@ def test_output_check_disables_fsmonitor_and_bounds_runtime(
         pytest.param(subprocess.TimeoutExpired("private-command", 30), "git-timeout", id="child-timeout"),
     ],
 )
+@mock.patch.object(sys, "argv", [str(CHUNKER), "check", "--manifest", "unused.json"])
 def test_cli_maps_unexpected_input_errors_to_exit_two(
     chunker: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -2021,7 +2023,6 @@ def test_cli_maps_unexpected_input_errors_to_exit_two(
     diagnostic: str,
 ) -> None:
     """Malformed evidence and child failures produce a bounded diagnostic without private details."""
-    monkeypatch.setattr(sys, "argv", [str(CHUNKER), "check", "--manifest", "unused.json"])
     monkeypatch.setattr(chunker, "check", Mock(side_effect=error))
     assert chunker.main() == 2
     captured = capsys.readouterr()

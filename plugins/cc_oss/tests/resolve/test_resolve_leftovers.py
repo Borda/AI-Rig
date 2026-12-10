@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import shlex
 import shutil
@@ -13,27 +12,15 @@ from pathlib import Path
 
 import pytest
 import resolve_leftovers as leftovers
+from _git_env import GIT_ENV as _ENV
+from _git_env import git_output as _git
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "bin/resolve_leftovers.py"
 _REPORT = _SCRIPT.parents[1] / "skills/resolve/modes/final-report.md"
-_ENV = {
-    **os.environ,
-    "GIT_CONFIG_GLOBAL": os.devnull,
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_AUTHOR_NAME": "t",
-    "GIT_AUTHOR_EMAIL": "t@example.com",
-    "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@example.com",
-}
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(shutil.which("git") is None, reason="reads real branches, worktrees and stashes"),
 ]
-
-
-def _git(cwd: Path, *args: str) -> str:
-    """Run one git command and return its stripped stdout."""
-    return subprocess.run(["git", *args], cwd=cwd, env=_ENV, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def _stash(repo: Path, text: str) -> str:

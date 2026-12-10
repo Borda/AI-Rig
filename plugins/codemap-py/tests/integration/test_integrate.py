@@ -26,6 +26,7 @@ import subprocess
 from collections.abc import Callable
 from enum import Enum
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _host_skips import skip_file_symlink_unavailable
@@ -515,8 +516,15 @@ class TestAuditNativeEvidence:
         ("indexed_sha", "expected_stale_states"),
         [pytest.param("current", [], id="matching-sha"), pytest.param("stale", ["stale"], id="stale-sha")],
     )
+    @mock.patch.object(integration.scanner, "get_git_sha", autospec=True, return_value="current")
+    @mock.patch.object(
+        integration.query,
+        "main",
+        autospec=True,
+        side_effect=lambda *args, **kwargs: pytest.fail("audit must not invoke query while inspecting index evidence"),
+    )
     def test_index_evidence_reports_degraded_and_stale_state_without_query(
-        self, repo: Path, monkeypatch: pytest.MonkeyPatch, indexed_sha: str, expected_stale_states: list[str]
+        self, mock_query_main, mock_git_sha, repo: Path, indexed_sha: str, expected_stale_states: list[str]
     ) -> None:
         """Audit reads bounded index evidence: degraded modules persist, SHA drift is explicit, query stays forbidden.
 
@@ -534,12 +542,6 @@ class TestAuditNativeEvidence:
                 }
             ),
         )
-        monkeypatch.setattr(integration.scanner, "get_git_sha", lambda root: "current")
-        monkeypatch.setattr(
-            integration.query,
-            "main",
-            lambda *args, **kwargs: pytest.fail("audit must not invoke query while inspecting index evidence"),
-        )
 
         report = integration.build_audit_report("claude", repo / integration.PROVIDER_DIR)
 
@@ -551,13 +553,12 @@ class TestAuditNativeEvidence:
         }
         assert stale_states == expected_stale_states
 
-    def test_exposes_codex_rig_global_status(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(integration.native, "codex_rig_global_status", autospec=True, return_value="authenticated")
+    def test_exposes_codex_rig_global_status(self, mock_codex_rig_global_status, repo: Path) -> None:
         """Codex audits surface the read-only global-instructions status instead of silently omitting it.
 
         The status source is stubbed to a known value so the report field can be matched exactly.
         """
-        monkeypatch.setattr(integration.native, "codex_rig_global_status", lambda: "authenticated")
-
         report = integration.build_audit_report("codex", repo / integration.PROVIDER_DIR)
 
         assert report["provider"]["codex_rig_global_instructions"] == "authenticated"
@@ -1368,8 +1369,9 @@ class TestJournalAndRollback:
         assert exc.value.detail["applied"] == [0]
         assert first_path.read_bytes() == original_first_bytes
 
+    @mock.patch.object(integration.Journal, "save_before_image", autospec=True, return_value=None)
     def test_rollback_failure_reports_recovery_required(
-        self, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, mock_save_before_image, repo: Path, tmp_path: Path
     ) -> None:
         """When rollback itself cannot restore the first target, the engine reports ``recovery-required``.
 
@@ -1382,7 +1384,6 @@ class TestJournalAndRollback:
         _seed_prose(repo, "develop", "develop original notes\n")
         plan = integration.build_plan("claude", ["oss", "develop"], None, repo / integration.PROVIDER_DIR)
         _tamper_identity(repo, next(t for t in integration.CLAUDE_TARGETS if t.consumer == "develop"))
-        monkeypatch.setattr(integration.Journal, "save_before_image", lambda self, index, data: None)
 
         with pytest.raises(integration.IntegrationError) as exc:
             integration.apply_plan(

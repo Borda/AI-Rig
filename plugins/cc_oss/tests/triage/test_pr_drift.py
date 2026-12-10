@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -135,9 +136,9 @@ class TestMeasure:
         assert out["behind_by"] is None
         assert any("compare unavailable" in note for note in out["incomplete"])
 
-    def test_closed_pr_is_not_graded(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(pr_drift, "_run", _fake_run({"pr view": json.dumps({**_PR, "state": "MERGED"})}))
+    def test_closed_pr_is_not_graded(self) -> None:
         """A merged or closed PR gets n/a grades and no drift calls."""
-        monkeypatch.setattr(pr_drift, "_run", _fake_run({"pr view": json.dumps({**_PR, "state": "MERGED"})}))
         out = pr_drift.measure(7, "o/r", 40, 5)
         assert (out["staleness"], out["drift"]) == ("n/a", "n/a")
 
@@ -163,8 +164,8 @@ class TestMeasure:
         ]
         assert out["linked_issues"] == ["https://github.com/x/y/issues/3"]
 
-    def test_unreadable_pr_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(pr_drift, "_run", _fake_run({}))
+    def test_unreadable_pr_raises(self) -> None:
         """An unreadable PR is a hard error so the caller can report an unclear verdict."""
-        monkeypatch.setattr(pr_drift, "_run", _fake_run({}))
         with pytest.raises(RuntimeError, match="cannot fetch PR #7"):
             pr_drift.measure(7, "o/r", 40, 5)

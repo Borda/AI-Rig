@@ -246,12 +246,12 @@ class TestCheckSetupSkill:
 class TestCli:
     """Covers the command-line contract."""
 
+    @mock.patch("sys.argv", ["check_plugin_layout.py", "--plugin-dir", "plugins/absent"])
     def test_absent_plugin_dir_skips_with_exit_zero(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """No plugin directory means the whole check is skipped, not failed."""
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr("sys.argv", ["check_plugin_layout.py", "--plugin-dir", "plugins/absent"])
 
         assert cpl.main() == 0
         assert "⚠ SKIPPED: Check 8" in capsys.readouterr().out

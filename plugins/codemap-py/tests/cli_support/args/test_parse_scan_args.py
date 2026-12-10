@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from parse_scan_args import main
@@ -146,8 +147,9 @@ class TestNulOutput:
         assert "cannot open --nul-output" in capsys.readouterr().err
 
     @pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="platform has no O_NOFOLLOW")
+    @mock.patch.object(Path, "resolve", autospec=True, side_effect=lambda self, strict=False: self)
     def test_symlink_swapped_in_after_check_is_not_followed(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+        self, mock_resolve, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A symlink at the checked path is refused at open time, leaving its target untouched.
 
@@ -160,7 +162,6 @@ class TestNulOutput:
         victim.write_text("keep")
         link = tmp_path / "codemap-scan-args-nul"
         link.symlink_to(victim)
-        monkeypatch.setattr(Path, "resolve", lambda self, strict=False: self)
 
         rc = main(["--root /abs/proj", "--nul-output", str(link)])
 

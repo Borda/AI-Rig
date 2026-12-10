@@ -7,22 +7,14 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script
+from _markdown_text import agent_section
 
-_AGENTS = Path(__file__).resolve().parents[2] / "agents"
 _requires_bash = pytest.mark.skipif(not _bash_runs_posix_script(), reason="requires Bash executing POSIX scripts")
-
-
-def _section(agent: str, start: str, end: str) -> list[str]:
-    """Read an instruction section as lines without relying on paragraph wrapping."""
-    lines = (_AGENTS / f"{agent}.md").read_text(encoding="utf-8").splitlines()
-    first = next(index for index, line in enumerate(lines) if line.startswith(start))
-    last = next(index for index in range(first + 1, len(lines)) if lines[index].startswith(end))
-    return lines[first:last]
 
 
 def test_lint_review_does_not_rewrite_the_invoking_tree() -> None:
     """Require report-only review and isolate hooks that may modify files."""
-    lines = _section("linting-expert", "<workflow>", "</workflow>")
+    lines = agent_section("linting-expert", "<workflow>", "</workflow>")
     assert any("Review mode" in line and "report only" in line for line in lines)
     assert any("disposable copy" in line and "absolute paths" in line for line in lines)
     assert any("Fix mode only" in line and "safe" in line for line in lines)
@@ -31,7 +23,7 @@ def test_lint_review_does_not_rewrite_the_invoking_tree() -> None:
 
 def test_lint_pinned_hooks_take_precedence_over_fallback_runners() -> None:
     """Prevent a missing PATH executable from bypassing a configured pinned hook."""
-    lines = _section("linting-expert", "<workflow>", "</workflow>")
+    lines = agent_section("linting-expert", "<workflow>", "</workflow>")
     assert any("pre-commit run <hook-id> --files <targets>" in line for line in lines)
     assert any("pinned hook" in line and "do not bypass" in line for line in lines)
     assert any(".venv" in line and "uv run --no-sync" in line for line in lines)
@@ -41,7 +33,7 @@ def test_lint_pinned_hooks_take_precedence_over_fallback_runners() -> None:
 
 def test_lint_review_copy_is_an_independent_git_root() -> None:
     """Make rewriting pinned hooks runnable without reaching the invoking checkout."""
-    lines = _section("linting-expert", "<workflow>", "2.")
+    lines = agent_section("linting-expert", "<workflow>", "2.")
     recipe = next(line for line in lines if "lint-review-${CSID}" in line)
     assert "${TMPDIR:-/tmp}/lint-review-${CSID}" in recipe
     assert "outside the repository" in recipe
@@ -57,7 +49,7 @@ def test_lint_review_copy_is_an_independent_git_root() -> None:
 @pytest.mark.parametrize("step", ["7.", "8."])
 def test_lint_configuration_changes_require_explicit_setup_scope(step: str) -> None:
     """Keep per-file ignores and hook installation out of ordinary review and fix runs."""
-    lines = _section("linting-expert", "<workflow>", "</workflow>")
+    lines = agent_section("linting-expert", "<workflow>", "</workflow>")
     instruction = next(line for line in lines if line.startswith(step))
     assert "explicit" in instruction
     assert "request" in instruction
@@ -65,7 +57,7 @@ def test_lint_configuration_changes_require_explicit_setup_scope(step: str) -> N
 
 def test_lint_followup_stays_targeted_and_routes_local_reviews() -> None:
     """Avoid broad rewriting followups and PR-only routing for local changes."""
-    lines = _section("linting-expert", "<notes>", "</notes>")
+    lines = agent_section("linting-expert", "<notes>", "</notes>")
     followup = next(line for line in lines if line.startswith("**Follow-up**"))
     assert "--all-files" not in followup
     assert "--files <targets>" in followup
@@ -74,7 +66,7 @@ def test_lint_followup_stays_targeted_and_routes_local_reviews() -> None:
 
 def test_doc_release_delegation_is_supported_without_owning_release_policy() -> None:
     """Allow mechanical changelog and contributor work dispatched by the release skill."""
-    lines = _section("doc-scribe", "<routing-boundaries>", "</routing-boundaries>")
+    lines = agent_section("doc-scribe", "<routing-boundaries>", "</routing-boundaries>")
     assert any("/oss:release" in line and "Exception" in line and "contributors" in line for line in lines)
     assert any("oss:shepherd" in line and "lifecycle" in line for line in lines)
 
@@ -82,22 +74,22 @@ def test_doc_release_delegation_is_supported_without_owning_release_policy() -> 
 @pytest.mark.parametrize("agent", ["doc-scribe", "linting-expert"])
 def test_documentation_cleanup_handoff_excludes_markdown_prose(agent: str) -> None:
     """Keep README formatting with its documentation owner and Python cleanup with linting."""
-    lines = _section(agent, "<notes>", "</notes>")
+    lines = agent_section(agent, "<notes>", "</notes>")
     assert any("Python docstrings" in line and "examples" in line for line in lines)
     assert any("Markdown" in line and "doc-scribe" in line for line in lines)
 
 
 def test_doc_examples_and_execution_exception_are_bounded() -> None:
     """Require public examples when writing and a side-effect-aware single doctest exception."""
-    checks = _section("doc-scribe", "<quality-checks>", "</quality-checks>")
-    workflow = _section("doc-scribe", "<workflow>", "</workflow>")
+    checks = agent_section("doc-scribe", "<quality-checks>", "</quality-checks>")
+    workflow = agent_section("doc-scribe", "<workflow>", "</workflow>")
     assert "- At least one `Examples` section per public function" in checks
     assert any("exception" in line and "side effects" in line and "doctest" in line for line in workflow)
 
 
 def test_doc_self_evident_example_exception_applies_only_to_audits() -> None:
     """Keep the audit false-positive exception separate from the writing checklist."""
-    lines = _section("doc-scribe", "## False Positive Traps", "</antipatterns-to-flag>")
+    lines = agent_section("doc-scribe", "## False Positive Traps", "</antipatterns-to-flag>")
     assert any(
         "when auditing" in line.lower() and "do not flag absent Examples on self-evident functions" in line
         for line in lines
@@ -106,14 +98,14 @@ def test_doc_self_evident_example_exception_applies_only_to_audits() -> None:
 
 def test_lint_severity_precedes_rule_category() -> None:
     """Prevent security findings from sorting below style by category order."""
-    lines = _section("linting-expert", "<output-format>", "</output-format>")
+    lines = agent_section("linting-expert", "<output-format>", "</output-format>")
     assert any("critical → high → medium → low" in line and "rule category" in line for line in lines)
     assert not any("Group findings by severity tier" in line for line in lines)
 
 
 def test_perf_advisory_branch_stops_before_runtime_and_implementation() -> None:
     """Keep experiment-plan reviews static while permitting a mandated review artifact."""
-    lines = _section("perf-optimizer", "<workflow>", "</workflow>")
+    lines = agent_section("perf-optimizer", "<workflow>", "</workflow>")
     gate = next(index for index, line in enumerate(lines) if line.startswith("0."))
     measurement = next(index for index, line in enumerate(lines) if line.startswith("1."))
     assert gate < measurement
@@ -128,21 +120,21 @@ def test_perf_advisory_branch_stops_before_runtime_and_implementation() -> None:
 
 def test_perf_implementation_skip_requires_no_performance_complaint() -> None:
     """Keep performance-motivated implementation requests within the optimizer's scope."""
-    lines = _section("perf-optimizer", "<routing-boundaries>", "</routing-boundaries>")
+    lines = agent_section("perf-optimizer", "<routing-boundaries>", "</routing-boundaries>")
     skip = next(line for line in lines if line.startswith("- SKIP also:"))
     assert "general implementation task with no performance complaint present" in skip
 
 
 def test_perf_profiling_collects_foreground_results() -> None:
     """Require bounded foreground profiling so spawned agents receive their measurements."""
-    lines = _section("perf-optimizer", "3. **Profile", "4. **Fill")
+    lines = agent_section("perf-optimizer", "3. **Profile", "4. **Fill")
     assert any("foreground Bash" in line and "timeout" in line for line in lines)
     assert not any("run_in_background: true" in line for line in lines)
 
 
 def test_perf_refuses_untracked_targets_and_protects_concurrent_edits() -> None:
     """Prevent an incomplete checkpoint from losing user files or concurrent changes."""
-    lines = _section("perf-optimizer", "5. **One-change", "5a.")
+    lines = agent_section("perf-optimizer", "5. **One-change", "5a.")
     assert any("untracked or ignored" in line and "do not edit" in line for line in lines)
     assert any("exact paths" in line and "before" in line for line in lines)
     assert any("candidate" in line and "concurrent" in line and "stop" in line for line in lines)
@@ -151,7 +143,7 @@ def test_perf_refuses_untracked_targets_and_protects_concurrent_edits() -> None:
 
 def test_perf_baseline_uses_checked_concrete_script_path() -> None:
     """Keep unresolved angle-bracket placeholders out of executable baseline commands."""
-    lines = _section("perf-optimizer", "### 1b.", "### 1c.")
+    lines = agent_section("perf-optimizer", "### 1b.", "### 1c.")
     assert not any("<module>" in line or "<script.py>" in line for line in lines)
     assert any("WORKLOAD_SCRIPT:?" in line for line in lines)
     assert any('python "$WORKLOAD_SCRIPT"' in line for line in lines)
@@ -159,7 +151,7 @@ def test_perf_baseline_uses_checked_concrete_script_path() -> None:
 
 def test_perf_static_output_does_not_invent_measured_impact() -> None:
     """Require unmeasured impact as well as unmeasured timing in advisory reports."""
-    lines = _section("perf-optimizer", "<output-format>", "</output-format>")
+    lines = agent_section("perf-optimizer", "<output-format>", "</output-format>")
     assert any("[Impact]" in line and "unconfirmed" in line and "Static-only" in line for line in lines)
     assert any("labelled estimate" in line and "static evidence" in line for line in lines)
     assert any("do not invent numerical gains" in line for line in lines)
@@ -167,14 +159,14 @@ def test_perf_static_output_does_not_invent_measured_impact() -> None:
 
 def test_perf_rollback_scope_excludes_renames() -> None:
     """Avoid prescribing restoration of untracked rename destinations."""
-    lines = _section("perf-optimizer", "5. **One-change", "5a.")
+    lines = agent_section("perf-optimizer", "5. **One-change", "5a.")
     assert any("Renames are out of scope" in line for line in lines)
     assert not any("no-renames" in line or "renamed file requires both paths" in line for line in lines)
 
 
 def _baseline_prefix() -> str:
     """Extract the executable timing recipe before optional GPU monitoring."""
-    lines = _section("perf-optimizer", "### 1b.", "### 1c.")
+    lines = agent_section("perf-optimizer", "### 1b.", "### 1c.")
     first = lines.index("```bash") + 1
     last = next(index for index in range(first, len(lines)) if lines[index].startswith("# nvidia-smi:"))
     return "\n".join(lines[first:last])
@@ -268,7 +260,7 @@ def test_perf_baseline_preserves_workload_arguments(tmp_path: Path, harness: boo
 
 def test_perf_baseline_documents_arguments_and_external_harness() -> None:
     """Keep the script recipe usable for function workloads without repository edits."""
-    lines = _section("perf-optimizer", "### 1b.", "### 1c.")
+    lines = agent_section("perf-optimizer", "### 1b.", "### 1c.")
     assert any(
         "${TMPDIR:-/tmp}/perf-workload-${CSID}.py" in line and "outside the repository" in line for line in lines
     )
@@ -278,7 +270,7 @@ def test_perf_baseline_documents_arguments_and_external_harness() -> None:
 
 def _iteration_recipe(start: str) -> str:
     """Extract one executable iteration block without relying on surrounding prose wrapping."""
-    lines = _section("perf-optimizer", start, "5a.")
+    lines = agent_section("perf-optimizer", start, "5a.")
     first = lines.index("```bash") + 1
     last = lines.index("```", first)
     return "\n".join(lines[first:last])

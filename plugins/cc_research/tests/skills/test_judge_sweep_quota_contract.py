@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from _research_text import list_after as _list_after
+from _research_text import section
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _JUDGE = _PLUGIN / "skills/judge/SKILL.md"
@@ -15,17 +16,9 @@ def _lines(path: Path) -> list[str]:
     return path.read_text(encoding="utf-8").splitlines()
 
 
-def _section(path: Path, start: str, end: str) -> list[str]:
-    """Return the lines from the heading starting with ``start`` up to the next heading starting with ``end``."""
-    lines = _lines(path)
-    first = next(i for i, line in enumerate(lines) if line.startswith(start))
-    last = next(i for i in range(first + 1, len(lines)) if lines[i].startswith(end))
-    return lines[first:last]
-
-
 def _j5a() -> list[str]:
     """Return judge Step J5a, the Codex adversarial review."""
-    return _section(_JUDGE, "## Step J5a:", "## Step J5b:")
+    return section(_JUDGE, "## Step J5a:", "## Step J5b:")
 
 
 def _j5a_quota_index() -> int:
@@ -35,7 +28,7 @@ def _j5a_quota_index() -> int:
 
 def _s3() -> list[str]:
     """Return sweep Step S3, the judge and refinement loop."""
-    return _section(_SWEEP, "### Step S3:", "### Step S4:")
+    return section(_SWEEP, "### Step S3:", "### Step S4:")
 
 
 def _s5() -> list[str]:

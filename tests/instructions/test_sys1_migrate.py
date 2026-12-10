@@ -58,20 +58,46 @@ def test_default_dry_run_preserves_input_and_records_digests(tmp_path: Path) -> 
     assert receipt["files"][0]["before_sha256"] != receipt["files"][0]["after_sha256"]
 
 
-def test_apply_preserves_metadata_inline_commands_and_timeout(tmp_path: Path) -> None:
-    """Insert one bootstrap after leading comments without changing command arguments."""
-    document = _document(
-        tmp_path,
-        "<!-- file: SKILL.md — consumers: test -->\n```bash\n# loads: part.md\n"
-        f'if true; then python "{OLD_ROOT}/bin/run.py" --value x; fi  # timeout: 2500\n```\n',
-    )
+@pytest.mark.parametrize(
+    ("original", "migrated", "total", "count"),
+    [
+        # one bootstrap goes after leading comments, command arguments stay unchanged
+        pytest.param(
+            "<!-- file: SKILL.md — consumers: test -->\n```bash\n# loads: part.md\n"
+            f'if true; then python "{OLD_ROOT}/bin/run.py" --value x; fi  # timeout: 2500\n```\n',
+            "<!-- file: SKILL.md — consumers: test -->\n```bash\n# loads: part.md\n"
+            f'{PROLOGUE}\nif true; then python "$PLUGIN_ROOT/bin/run.py" --value x; fi  # timeout: 2500\n```\n',
+            "ambiguities",
+            0,
+            id="metadata-inline-command-and-timeout",
+        ),
+        # fence nested in a list item keeps its indentation, list is not reformatted
+        pytest.param(
+            f'1. Run:\n\n   ```bash\n   python "{OLD_ROOT}/bin/run.py"\n   ```\n',
+            f'1. Run:\n\n   ```bash\n   {PROLOGUE}\n   python "$PLUGIN_ROOT/bin/run.py"\n   ```\n',
+            "blocks_rewritten",
+            1,
+            id="list-indented-fence",
+        ),
+        # timeout comment survives when the obsolete assignment line disappears
+        pytest.param(
+            f'```bash\nPLUGIN_ROOT="{OLD_ROOT}"  # timeout: 5000\npython "$PLUGIN_ROOT/bin/run.py"\n```\n',
+            f'```bash\n# timeout: 5000\n{PROLOGUE}\npython "$PLUGIN_ROOT/bin/run.py"\n```\n',
+            "root_assignments_replaced",
+            1,
+            id="assignment-timeout-comment",
+        ),
+    ],
+)
+def test_apply_rewrites_block_and_preserves_layout(
+    tmp_path: Path, original: str, migrated: str, total: str, count: int
+) -> None:
+    """Rewrite one shell block in place, keeping surrounding text, and report it in the receipt totals."""
+    document = _document(tmp_path, original)
     result, receipt = _run(tmp_path, "--apply")
     assert result.returncode == 0, result.stderr
-    assert document.read_text(encoding="utf-8") == (
-        "<!-- file: SKILL.md — consumers: test -->\n```bash\n# loads: part.md\n"
-        f'{PROLOGUE}\nif true; then python "$PLUGIN_ROOT/bin/run.py" --value x; fi  # timeout: 2500\n```\n'
-    )
-    assert receipt["totals"]["ambiguities"] == 0
+    assert document.read_text(encoding="utf-8") == migrated
+    assert receipt["totals"][total] == count
 
 
 def test_heredoc_and_multiline_quote_stay_contiguous(tmp_path: Path) -> None:
@@ -184,30 +210,6 @@ def test_blockquote_fence_prefixes_remain_intact(tmp_path: Path) -> None:
         document.read_text(encoding="utf-8")
         == f'> ~~~~bash\n> {PROLOGUE}\n> python "$PLUGIN_ROOT/bin/run.py"\n> ~~~~\n'
     )
-
-
-def test_list_indented_fences_keep_original_indentation(tmp_path: Path) -> None:
-    """Parse shell fences nested in list items without reformatting the list."""
-    document = _document(tmp_path, f'1. Run:\n\n   ```bash\n   python "{OLD_ROOT}/bin/run.py"\n   ```\n')
-    result, receipt = _run(tmp_path, "--apply")
-    assert result.returncode == 0, result.stderr
-    assert document.read_text(encoding="utf-8") == (
-        f'1. Run:\n\n   ```bash\n   {PROLOGUE}\n   python "$PLUGIN_ROOT/bin/run.py"\n   ```\n'
-    )
-    assert receipt["totals"]["blocks_rewritten"] == 1
-
-
-def test_assignment_timeout_comment_is_preserved(tmp_path: Path) -> None:
-    """Retain timeout comments when the obsolete assignment line disappears."""
-    document = _document(
-        tmp_path, f'```bash\nPLUGIN_ROOT="{OLD_ROOT}"  # timeout: 5000\npython "$PLUGIN_ROOT/bin/run.py"\n```\n'
-    )
-    result, receipt = _run(tmp_path, "--apply")
-    assert result.returncode == 0, result.stderr
-    assert document.read_text(encoding="utf-8") == (
-        f'```bash\n# timeout: 5000\n{PROLOGUE}\npython "$PLUGIN_ROOT/bin/run.py"\n```\n'
-    )
-    assert receipt["totals"]["root_assignments_replaced"] == 1
 
 
 def test_duplicate_existing_prologues_are_refused_without_default_tokens(tmp_path: Path) -> None:

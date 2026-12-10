@@ -1,6 +1,7 @@
 """Exercise bounded ledger reads and explicit run/history authorization."""
 
 from pathlib import Path
+from unittest import mock
 
 import append_ledger as al
 import pytest
@@ -76,11 +77,9 @@ def test_unapproved_history_root_is_refused(tmp_path: Path) -> None:
     assert not ledger.exists()
 
 
-def test_input_budget_is_shared_before_any_append(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+@mock.patch.object(al, "MAX_INPUT_BYTES", 8)
+def test_input_budget_is_shared_before_any_append(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Several small sources cannot bypass the batch budget or leave a partially appended ledger."""
-    monkeypatch.setattr(al, "MAX_INPUT_BYTES", 8)
     ledger = tmp_path / "all.jsonl"
     ledger.write_bytes(b"earlier\n")
     first = tmp_path / "first.jsonl"
@@ -93,9 +92,9 @@ def test_input_budget_is_shared_before_any_append(
     assert ledger.read_bytes() == b"earlier\n"
 
 
-def test_exact_input_budget_allows_missing_newline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(al, "MAX_INPUT_BYTES", 8)
+def test_exact_input_budget_allows_missing_newline(tmp_path: Path) -> None:
     """The read limit counts input bytes, allowing the helper to supply its final newline."""
-    monkeypatch.setattr(al, "MAX_INPUT_BYTES", 8)
     ledger = tmp_path / "all.jsonl"
     ledger.with_suffix(".jsonl.rec").write_bytes(b"12345678")
 

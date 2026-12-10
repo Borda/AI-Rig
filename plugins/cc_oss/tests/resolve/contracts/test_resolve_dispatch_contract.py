@@ -23,6 +23,7 @@ import run_record
 from _oss_shell_plugin import render_shell
 from _resolve_source import read_resolve_source
 from _text_io import bash_block_after, bash_path, dispatch_text
+from _windows_argv import truncate_dash_c as _truncate_dash_c
 from append_resolution import build_records, parse_challenge_log
 from resolve_commit_hooks import inspect_repository_hooks
 
@@ -117,7 +118,6 @@ _POST_SELECTION_ASK_ALLOWLIST = (
     # Phase 1 Challenge double-timeout gate, step 4: a retry also timed out; user decides, batched per wave
     "4. Then invoke `AskUserQuestion` (actual tool call):",
 )
-_REAL_RUN = subprocess.run
 #: Co-author trailer the commit helpers add when Codex implemented part of the committed change.
 _CODEX_TRAILER = "Co-authored-by: Codex <codex@openai.com>"
 #: Marker line of the ``COMMIT_MODE=all`` bulk-commit block.
@@ -576,13 +576,6 @@ def make_proof(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[...,
         return ProofFiles(report, validation, source, verifier, items)
 
     return make
-
-
-def _truncate_dash_c(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-    """Model the observed Windows truncation of a ``-c`` argument while executing the real local shell."""
-    if len(args) > 2 and args[1] == "-c":
-        args = [*args[:2], args[2][:8191], *args[3:]]
-    return _REAL_RUN(args, **kwargs)
 
 
 def _keep(lineage: Lineage, proof: ProofFiles) -> None:

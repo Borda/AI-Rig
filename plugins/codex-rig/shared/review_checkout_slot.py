@@ -59,8 +59,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-# Helpers also run directly from an installed plugin. Keep its payload read-only.
-sys.dont_write_bytecode = True
+# Helpers also run directly from an installed plugin. Keep its payload read-only: bytecode is written only into a
+# cache directory that a test run names.
+_PYCACHE_DIR = None if sys.flags.ignore_environment else os.environ.get("CODEX_RIG_PYCACHE_DIR")
+if _PYCACHE_DIR:
+    sys.pycache_prefix = _PYCACHE_DIR
+else:
+    sys.dont_write_bytecode = True
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from create_run import PR_URL_PATTERN  # noqa: E402

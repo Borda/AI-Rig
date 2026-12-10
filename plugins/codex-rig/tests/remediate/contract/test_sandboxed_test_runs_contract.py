@@ -10,18 +10,13 @@ from pathlib import Path
 
 import pytest
 from _contract_text import absent_phrases
-from _skill_text import read_with_references
+from _skill_text import flat, read_with_references
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 NATIVE_CONTRACT = PLUGIN_ROOT / "shared" / "native-skill-contract.md"
 CODE_REMEDIATE_SKILL = PLUGIN_ROOT / "skills" / "code-remediate" / "SKILL.md"
 AGENTS = PLUGIN_ROOT / "assets" / "AGENTS.md"
 SECTION_LINK = "native-skill-contract.md#sandboxed-test-runs"
-
-
-def _collapse(text: str) -> str:
-    """Join wrapped lines into single-spaced prose so phrase checks ignore line breaks."""
-    return " ".join(text.split())
 
 
 def _span(text: str, start: str, end: str) -> str:
@@ -31,7 +26,7 @@ def _span(text: str, start: str, end: str) -> str:
     assert first is not None, f"heading {start!r} not found"
     last = next((index for index in range(first + 1, len(lines)) if lines[index].startswith(end)), None)
     assert last is not None, f"heading {end!r} not found after {start!r}"
-    return _collapse("\n".join(lines[first + 1 : last]))
+    return flat("\n".join(lines[first + 1 : last]))
 
 
 @pytest.fixture(scope="module")
@@ -151,7 +146,7 @@ class TestSandboxedTestRunsContract:
         AGENTS.md is the Codex-side copy of the policy; if it drifts from the native contract the agent follows a stale
         rule even while the skills are correct.
         """
-        agents = _collapse(AGENTS.read_text(encoding="utf-8"))
+        agents = flat(AGENTS.read_text(encoding="utf-8"))
 
         assert not absent_phrases(
             agents,

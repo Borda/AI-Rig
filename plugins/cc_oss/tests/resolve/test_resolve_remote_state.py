@@ -2,33 +2,20 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from _git_env import GIT_ENV as _ENV
+from _git_env import git_output as _git
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "bin/resolve_remote_state.py"
-_ENV = {
-    **os.environ,
-    "GIT_CONFIG_GLOBAL": os.devnull,
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_AUTHOR_NAME": "t",
-    "GIT_AUTHOR_EMAIL": "t@example.com",
-    "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@example.com",
-}
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(shutil.which("git") is None, reason="compares real refs on a local bare remote"),
 ]
-
-
-def _git(cwd: Path, *args: str) -> str:
-    """Run one git command and return its stripped stdout."""
-    return subprocess.run(["git", *args], cwd=cwd, env=_ENV, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def _commit(repo: Path, name: str) -> str:

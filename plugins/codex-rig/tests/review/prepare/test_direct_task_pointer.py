@@ -27,9 +27,9 @@ from test_review_prepare import HELPER, _review_inputs, _write_jsonl
 
 
 @pytest.fixture
-def direct_run(tmp_path: Path) -> tuple[Path, Path]:
-    """Prepare a fresh direct review and corresponding native receipt fixtures."""
-    return _direct_evidence(tmp_path)
+def direct_run(evidence: tuple[Path, Path]) -> tuple[Path, Path]:
+    """Give the test a pristine prepared direct review and its native receipt fixtures."""
+    return evidence
 
 
 def _producer() -> ModuleType:

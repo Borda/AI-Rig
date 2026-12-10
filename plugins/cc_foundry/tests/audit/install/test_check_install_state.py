@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest import mock
 
 import check_install_state as cis
 import pytest
@@ -205,10 +206,9 @@ class TestCheckLinks:
 class TestCli:
     """Covers the command-line contract."""
 
-    def test_check_flag_required(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch("sys.argv", ["check_install_state.py"])
+    def test_check_flag_required(self) -> None:
         """Omitting --check is an argparse error."""
-        monkeypatch.setattr("sys.argv", ["check_install_state.py"])
-
         with pytest.raises(SystemExit):
             cis.main()
 

@@ -16,12 +16,6 @@ import test_review_prepare as preparation
 _CONSUMER = {"id": "consumer", "source_paths": ["caller.py"], "claim": "Check the caller."}
 
 
-@pytest.fixture(scope="module")
-def validator() -> dict[str, object]:
-    """Load the code-review artifact validator once; its namespace is only read by these tests."""
-    return runpy.run_path(str(preparation.SKILL / "validate_artifacts.py"))
-
-
 def _binding(*requirements: dict[str, object]) -> dict[str, object]:
     """Build the challenge-response binding that a native scoped dispatch hands to the validator."""
     return {

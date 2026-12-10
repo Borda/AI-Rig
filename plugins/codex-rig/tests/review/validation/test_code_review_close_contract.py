@@ -12,6 +12,7 @@ from types import ModuleType
 
 import pytest
 from _artifact_files import write_json
+from _contract_text import absent_prose as _missing
 from _modules import load_module
 from _skill_text import read_with_references
 
@@ -418,12 +419,6 @@ def _first_line(text: str, needle: str) -> int:
     index = next((number for number, line in enumerate(text.splitlines()) if needle in line), None)
     assert index is not None, f"{needle!r} not found"
     return index
-
-
-def _missing(text: str, *phrases: str) -> list[str]:
-    """Return the phrases absent from the whitespace-collapsed ``text``; empty means all are stated."""
-    prose = " ".join(text.split())
-    return [phrase for phrase in phrases if phrase not in prose]
 
 
 #: Hostile close-decision text per CommonMark construct class; each would open its construct if rendered raw.

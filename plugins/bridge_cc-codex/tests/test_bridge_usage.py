@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _bridge_link_probes import file_symlinks_supported, hardlinks_supported
@@ -291,11 +292,9 @@ def test_missing_health_has_explicit_source_location(tmp_path: Path) -> None:
     ]
 
 
-def test_oversized_linked_artifact_and_cyclic_incident_chain_are_bounded(
-    store: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@mock.patch.object(bridge_usage, "MAX_ARTIFACT_BYTES", 150)
+def test_oversized_linked_artifact_and_cyclic_incident_chain_are_bounded(store: Path) -> None:
     """Stop oversized reports and repeated direct references without losing terminal usage."""
-    monkeypatch.setattr(bridge_usage, "MAX_ARTIFACT_BYTES", 150)
     (store / "report.json").write_text(" " * 151, encoding="utf-8")
     (store / "incidents" / "cycle.json").write_text(
         json.dumps({"prior_incident": ".temp/bridge/incidents/cycle.json", "tokens": {"input_tokens": 1}}),

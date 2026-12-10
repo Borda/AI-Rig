@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
+import functools
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -26,7 +25,7 @@ _TESTS_DIR = Path(__file__).parent
 if str(_TESTS_DIR) not in sys.path:
     sys.path.append(str(_TESTS_DIR))
 
-from _scan_helpers import index_path_for, run_git, run_scan  # noqa: E402
+from _scan_helpers import index_path_for, run_git, run_query, run_scan  # noqa: E402
 
 _DATA_DIR = _TESTS_DIR / "data"
 
@@ -127,18 +126,7 @@ def _query(project, scan_query) -> Callable[..., dict]:
     """Return callable that runs scan-query against the module-scoped project."""
     root, index_path = project
 
-    def _query(*args: str) -> dict:
-        """Run the fixed query subprocess and decode its JSON response."""
-        result = subprocess.run(
-            [sys.executable, str(scan_query), "--index", str(index_path), *args],
-            capture_output=True,
-            text=True,
-            cwd=str(root),
-        )
-        assert result.returncode == 0, result.stderr + result.stdout
-        return json.loads(result.stdout)
-
-    return _query
+    return functools.partial(run_query, scan_query, root, index_path)
 
 
 # ── shared polluted-repo fixture for integration-level acceptance ──────

@@ -9,25 +9,11 @@ Covers:
 
 from __future__ import annotations
 
-import os
-import tempfile
 from pathlib import Path
 
 import dev_run_dir
 import pytest
-
-
-def _symlinks_supported() -> bool:
-    """Probe whether this host lets the current user create symlinks (native Windows often does not)."""
-    with tempfile.TemporaryDirectory() as scratch:
-        try:
-            os.symlink(Path(scratch) / "target", Path(scratch) / "link")
-        except OSError:
-            return False
-    return True
-
-
-_skip_no_symlinks = pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+from _develop_symlinks import requires_symlinks
 
 
 @pytest.fixture(name="sentinel_dir")
@@ -136,7 +122,7 @@ class TestPersistReplacesExistingEntry:
         assert recorded.parent == Path.cwd() / ".developments"
         assert recorded.is_dir()
 
-    @_skip_no_symlinks
+    @requires_symlinks
     def test_replaces_planted_symlink_without_following_it(
         self, sentinel_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

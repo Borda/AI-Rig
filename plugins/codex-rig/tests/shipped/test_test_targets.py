@@ -98,7 +98,7 @@ def test_target_inputs_skip_registered_copies_and_keep_ordinary_tests(project: P
     (project / ordinary).touch()
     changed = ["src/pkg/mod.py"] if use_codemap else [copy, ordinary]
 
-    with mock.patch.object(HELPER, "codemap_targets", return_value=([copy, ordinary], "available")):
+    with mock.patch.object(HELPER, "codemap_targets", autospec=True, return_value=([copy, ordinary], "available")):
         report = HELPER.choose(project, changed, "HEAD", use_codemap, None)
 
     assert report["targets"] == [ordinary]

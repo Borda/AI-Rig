@@ -1,7 +1,10 @@
 """Share disposable Git checkouts for the shipped suite and commit fences."""
 
+import atexit
+import functools
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import run_record as rr
@@ -18,18 +21,44 @@ def write_clean_lint_result(impl: Path) -> None:
     )
 
 
+def record_lint(case: "SuiteFences", scope: str, base: str, paths: list[str]) -> None:
+    """Record the QA scope and the matching lint dispatch outcome."""
+    rr.set_decision(case.impl, "qa-suite-base", base, step="dispatch-prelude")
+    rr.set_decision(case.impl, "qa-suite-scope", {"scope": scope, "base": base}, step="lint-qa-gate")
+    role = {"role": "linting-expert", "attempt": 1}
+    rr.set_section(case.impl, "roles_spawned", {**role, "status": "spawned"})
+    rr.set_section(case.impl, "roles_returned", {**role, "status": "returned"})
+    rr.set_decision(
+        case.impl, "qa-lint-result-1", {"fixed": len(paths), "remaining": 0, "files": paths}, step="lint-qa-gate"
+    )
+    rr.set_decision(case.impl, "qa-lint-paths-1", paths, step="lint-qa-gate")
+
+
+@functools.cache
+def _repo_template() -> Path:
+    """Build once per process the clean checkout every case copies instead of spawning five Git processes."""
+    holder = tempfile.TemporaryDirectory(prefix="suite-fences-")
+    atexit.register(holder.cleanup)
+    repo = Path(holder.name) / "repo"
+    repo.mkdir()
+    for args in (
+        ("init", "-q", "-b", "feature"),
+        ("config", "user.name", "Test"),
+        ("config", "user.email", "test@example.com"),
+        ("commit", "-q", "--allow-empty", "-m", "base"),
+        ("update-ref", "refs/remotes/origin/main", "HEAD"),
+    ):
+        subprocess.check_output(["git", "-C", str(repo), *args])
+    return repo
+
+
 class SuiteFences:
     """Run the shipped fences and inspect their receipts in an isolated checkout."""
 
     def __init__(self, tmp_path: Path) -> None:
         """Create a clean checkout and a resolve record outside it."""
         self.repo = tmp_path / "repo"
-        self.repo.mkdir()
-        self.git("init", "-q", "-b", "feature")
-        self.git("config", "user.name", "Test")
-        self.git("config", "user.email", "test@example.com")
-        self.git("commit", "-q", "--allow-empty", "-m", "base")
-        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        shutil.copytree(_repo_template(), self.repo)
         self.impl = tmp_path / "impl"
         init_record(self.impl, "resolve")
         self.harness = FenceHarness(tmp_path, crlf_jq=True)

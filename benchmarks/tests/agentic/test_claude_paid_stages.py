@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -348,7 +349,9 @@ def test_paid_patch_scope_and_snapshot_close_over_shared_runtime_bytes(
         ),
     ],
 )
+@mock.patch.object(agentic_paid, "find_index", autospec=True, side_effect=lambda _repo, index: Path(index))
 def test_paid_executable_study_dispatches_the_shared_contract_once(
+    mock_find_index,
     script_run_agentic: Any,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -375,7 +378,6 @@ def test_paid_executable_study_dispatches_the_shared_contract_once(
     monkeypatch.setattr(agentic_paid, loader, lambda *_args: loaded)
     monkeypatch.setattr(agentic_paid, scope_resolver, lambda *_args: scope)
     monkeypatch.setattr(agentic_paid, "_resolve_claude_paid_scope", lambda **_kwargs: scope)
-    monkeypatch.setattr(agentic_paid, "find_index", lambda _repo, index: Path(index))
     monkeypatch.setattr(agentic_paid, "run_claude_paid_stage", lambda **kwargs: dispatched.append(kwargs))
 
     script_run_agentic.main(
@@ -546,7 +548,10 @@ def test_shared_paid_lifecycle_retains_completed_claude_cells_after_a_transport_
     assert events[-2:] == [("summary", {"persisted_cells": 1, "status": "failed", "total_cells": 3}), ("closed", None)]
 
 
+@mock.patch.object(agentic_paid, "ModelRunner", new=_FakeReadCropRunner)
+@mock.patch.object(agentic_paid, "_source_pair_unchanged", autospec=True, return_value=True)
 def test_paid_readcrop_fake_stream_persists_native_events_and_null_tool_usage(
+    mock_source_pair_unchanged,
     script_run_agentic: Any,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -574,9 +579,7 @@ def test_paid_readcrop_fake_stream_persists_native_events_and_null_tool_usage(
         finally:
             exited.append(arm)
 
-    monkeypatch.setattr(agentic_paid, "ModelRunner", _FakeReadCropRunner)
     monkeypatch.setattr(agentic_paid, "_claude_readcrop_workspace", _workspace)
-    monkeypatch.setattr(agentic_paid, "_source_pair_unchanged", lambda *_args: True)
 
     run_dir = tmp_path / "run"
     script_run_agentic.run_claude_paid_stage(
@@ -603,7 +606,10 @@ def test_paid_readcrop_fake_stream_persists_native_events_and_null_tool_usage(
     paid_lifecycle.verify_checksums(run_dir)
 
 
+@mock.patch.object(agentic_paid, "ModelRunner", new=_FakeReadCropRunner)
+@mock.patch.object(agentic_paid, "_source_pair_unchanged", autospec=True, return_value=True)
 def test_paid_claude_rows_forward_to_the_shared_rich_renderer(
+    mock_source_pair_unchanged,
     script_run_agentic: Any,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -625,9 +631,7 @@ def test_paid_claude_rows_forward_to_the_shared_rich_renderer(
         """Yield the fixture source through the workspace context-manager boundary."""
         yield source, None
 
-    monkeypatch.setattr(agentic_paid, "ModelRunner", _FakeReadCropRunner)
     monkeypatch.setattr(agentic_paid, "_claude_readcrop_workspace", _workspace)
-    monkeypatch.setattr(agentic_paid, "_source_pair_unchanged", lambda *_args: True)
     monkeypatch.setattr(
         script_run_agentic.presentation,
         "print_arm_row",
@@ -775,7 +779,9 @@ def test_executable_stage_row_uses_pooling_eligibility_for_its_leading_glyph(scr
         ),
     ],
 )
+@mock.patch.object(agentic_paid, "_source_pair_unchanged", autospec=True, return_value=True)
 def test_paid_executable_stage_preserves_canonical_diff_oracle_and_workspace_cleanup(
+    mock_source_pair_unchanged,
     script_run_agentic: Any,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -924,7 +930,6 @@ def test_paid_executable_stage_preserves_canonical_diff_oracle_and_workspace_cle
     monkeypatch.setattr(agentic_paid, "ModelRunner", FakeRunner)
     monkeypatch.setattr(agentic_paid, "create_executable_agent_workspace", _create_workspace)
     monkeypatch.setattr(agentic_paid, executor_name, _execute)
-    monkeypatch.setattr(agentic_paid, "_source_pair_unchanged", lambda *_args: True)
 
     run_dir = tmp_path / "run"
     script_run_agentic.run_claude_paid_stage(

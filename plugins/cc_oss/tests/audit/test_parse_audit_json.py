@@ -10,6 +10,7 @@ import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import parse_audit_json
 import pytest
@@ -112,11 +113,9 @@ class TestMain:
         assert result.out == ""
         assert "dependency record 2" in result.err
 
-    def test_stdin_read_error_exits_one(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    @mock.patch.object(sys, "stdin", _BrokenStdin())
+    def test_stdin_read_error_exits_one(self, capsys: pytest.CaptureFixture[str]) -> None:
         """OSError on stdin read → exit code 1 and error on stderr."""
-        monkeypatch.setattr(sys, "stdin", _BrokenStdin())
         rc = main()
         assert (rc, "stdin read error" in capsys.readouterr().err) == (1, True)
 

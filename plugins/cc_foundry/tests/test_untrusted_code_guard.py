@@ -12,47 +12,19 @@ import json
 import os
 import shutil
 import socket
-import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import untrusted_code_guard as guard
+from _guard_repo import commit_files, git
 
-_GIT_ENV = {
-    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-}  # fmt: skip
 _HAS_TOML = guard._toml_loads("a = 1") is not None
 #: A neighbour-swap typosquat of ``requests``, assembled at runtime so no spell-fixer rewrites the fixture.
 _TYPOSQUAT = "req" + "eu" + "sts"
 _CLEAN = {"tests/test_x.py": "def test_x():\n    assert 1\n"}
-
-
-def _git(repo: Path, *args: str, stdin: str | None = None) -> str:
-    """Run git in ``repo`` with a fixed identity and no user configuration."""
-    done = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        input=stdin,
-        env={**os.environ, **_GIT_ENV},
-    )
-    return done.stdout.strip()
-
-
-def _commit(repo: Path, files: dict[str, str], message: str) -> str:
-    """Write ``files``, commit them and return the new commit SHA."""
-    for rel, text in files.items():
-        target = repo / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8", newline="\n")
-    _git(repo, "add", "--all")
-    _git(repo, "commit", "-q", "-m", message)
-    return _git(repo, "rev-parse", "HEAD")
 
 
 @pytest.fixture(name="project")
@@ -62,8 +34,8 @@ def _project(tmp_path: Path) -> Callable[..., tuple[Path, str, str]]:
     def _build(pr_files: dict[str, str], base_extra: dict[str, str] | None = None) -> tuple[Path, str, str]:
         repo = tmp_path / "repo"
         repo.mkdir()
-        _git(repo, "init", "-q", "-b", "main")
-        base = _commit(
+        git(repo, "init", "-q", "-b", "main")
+        base = commit_files(
             repo,
             {
                 "requirements.txt": "requests>=2\npytest>=8\n",
@@ -74,7 +46,7 @@ def _project(tmp_path: Path) -> Callable[..., tuple[Path, str, str]]:
             },
             "base",
         )
-        head = _commit(repo, pr_files, "contribution")
+        head = commit_files(repo, pr_files, "contribution")
         return repo, base, head
 
     return _build
@@ -263,14 +235,14 @@ class TestScanFindings:
     def test_reports_symlink_submodule_and_binary_files_nothing_can_read(self, project) -> None:
         """A symlink, a submodule pointer and an opaque binary are structural findings whatever their suffix."""
         repo, base, _head = project(_CLEAN)
-        link = _git(repo, "hash-object", "-w", "--stdin", stdin="../../outside")
-        _git(repo, "update-index", "--add", "--cacheinfo", f"120000,{link},tests/link.txt")
-        _git(repo, "update-index", "--add", "--cacheinfo", f"160000,{base},vendor/lib")
+        link = git(repo, "hash-object", "-w", "--stdin", stdin="../../outside")
+        git(repo, "update-index", "--add", "--cacheinfo", f"120000,{link},tests/link.txt")
+        git(repo, "update-index", "--add", "--cacheinfo", f"160000,{base},vendor/lib")
         (repo / "tests" / "native.so").write_bytes(b"\x7fELF\x00\x01")
         (repo / "logo.png").write_bytes(b"\x89PNG\x00")
-        _git(repo, "add", "tests/native.so", "logo.png")
-        _git(repo, "commit", "-q", "-m", "opaque")
-        report = _scan(repo, _git(repo, "rev-parse", "HEAD"), base)
+        git(repo, "add", "tests/native.so", "logo.png")
+        git(repo, "commit", "-q", "-m", "opaque")
+        report = _scan(repo, git(repo, "rev-parse", "HEAD"), base)
         structural = {f["path"] for f in report["findings"] if f["category"] == "structural"}  # type: ignore[union-attr]
         assert structural == {"tests/link.txt", "vendor/lib", "tests/native.so"}
 
@@ -279,7 +251,7 @@ class TestScanFindings:
         repo, base, head = project({"tests/test_x.py": 'KEY = "~/.ssh/id_rsa"\n'})
         first = _scan(repo, head, base)
         again = _scan(repo, head, base)
-        other = _commit(repo, {"tests/test_x.py": 'KEY = "~/.aws/credentials"\n'}, "edit")
+        other = commit_files(repo, {"tests/test_x.py": 'KEY = "~/.aws/credentials"\n'}, "edit")
         assert first["findings_hash"] == again["findings_hash"] != _scan(repo, other, base)["findings_hash"]
 
 
@@ -380,10 +352,10 @@ class TestRiskPresentation:
         would rate a planted auto-load file as base content; the scan's own Git calls therefore disable replacement.
         """
         repo, _base, head = project(_CLEAN)
-        planted = _git(repo, "commit-tree", f"{head}^{{tree}}", "-m", "planted")
-        _git(repo, "replace", head, planted)
+        planted = git(repo, "commit-tree", f"{head}^{{tree}}", "-m", "planted")
+        git(repo, "replace", head, planted)
         guarded = guard._git(str(repo), "cat-file", "-p", head).decode()
-        assert ("planted" in _git(repo, "cat-file", "-p", head), "planted" in guarded) == (True, False)
+        assert ("planted" in git(repo, "cat-file", "-p", head), "planted" in guarded) == (True, False)
 
     def test_borderline_recommends_the_sandbox_for_unusual_but_unrejected_code(self, project) -> None:
         """A download tool in a test script is unusual, not rejected: sandbox it and say why in plain words."""
@@ -490,7 +462,7 @@ class TestRiskPresentation:
     def test_digest_is_stable_and_binds_content(self, project) -> None:
         """Two scans of one commit agree on the digest; a different contribution yields a different one."""
         repo, base, head = project({"tests/test_x.py": "def test_x():\n    assert 1\n"})
-        other = _commit(repo, {"tests/test_x.py": "def test_x():\n    assert 2\n"}, "edit")
+        other = commit_files(repo, {"tests/test_x.py": "def test_x():\n    assert 2\n"}, "edit")
         assert (
             _scan(repo, head, base)["digest"] == _scan(repo, head, base)["digest"] != _scan(repo, other, base)["digest"]
         )
@@ -575,28 +547,26 @@ class TestEnvironmentAndProfiles:
         assert guard._resolve_program(["tool", "-x"], env, windows=False) == ["tool", "-x"]
         assert guard._resolve_program(["missing"], env, windows=True) == ["missing"]
 
-    def test_requested_sandbox_tier_fails_closed_when_unavailable(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch.object(shutil, "which", autospec=True, return_value=None)
+    def test_requested_sandbox_tier_fails_closed_when_unavailable(self, mock_which, tmp_path: Path) -> None:
         """Asking for the sandbox tier on a host without one exits 4 instead of running unprotected."""
-        monkeypatch.setattr(shutil, "which", lambda _name: None)
         with pytest.raises(guard.GuardError) as caught:
             guard.choose_isolation("sandbox", str(tmp_path), str(tmp_path), str(tmp_path), str(tmp_path), False)
         assert caught.value.code == 4
 
-    def test_auto_tier_reports_env_only_in_plain_words(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(shutil, "which", autospec=True, return_value=None)
+    def test_auto_tier_reports_env_only_in_plain_words(self, mock_which, tmp_path: Path) -> None:
         """Without a usable sandbox the auto tier says plainly that credentials and network are not protected."""
-        monkeypatch.setattr(shutil, "which", lambda _name: None)
         tier, prefix, mechanism = guard.choose_isolation(
             "auto", str(tmp_path), str(tmp_path), str(tmp_path), str(tmp_path), False
         )
         assert (tier, prefix) == ("env-only", [])
         assert "does NOT protect ~/.ssh" in guard.isolation_line(tier, mechanism, 7, False)
 
-    def test_loopback_is_refused_on_the_linux_tier(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(sys, "platform", "linux")
+    @mock.patch.object(shutil, "which", lambda name: "/usr/bin/bwrap" if name == "bwrap" else None)
+    def test_loopback_is_refused_on_the_linux_tier(self, tmp_path: Path) -> None:
         """The Linux tier cannot offer host loopback, so asking for it exits 4 instead of misreporting the policy."""
-        monkeypatch.setattr(sys, "platform", "linux")
-        monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/bwrap" if name == "bwrap" else None)
         with pytest.raises(guard.GuardError) as caught:
             guard.choose_isolation("auto", str(tmp_path), str(tmp_path), str(tmp_path), str(tmp_path), True)
         assert caught.value.code == 4
@@ -800,7 +770,7 @@ class TestDeltaSinceApproval:
     def test_benign_follow_up_commit_runs_without_a_new_approval(self, approved) -> None:
         """A resolve-style follow-up commit that adds nothing risky keeps the approval valid."""
         repo, base, head, approval, cmd = approved
-        _commit(repo, {"tests/test_x.py": "def test_x():\n    assert 2\n"}, "fix")
+        commit_files(repo, {"tests/test_x.py": "def test_x():\n    assert 2\n"}, "fix")
         assert _run(repo, base, head, approval, cmd, *_ENV_ONLY) == 0
 
     def test_uncommitted_edit_is_part_of_the_copy_and_is_rescanned(self, approved) -> None:
@@ -812,15 +782,15 @@ class TestDeltaSinceApproval:
     def test_follow_up_that_touches_a_dependency_file_voids_the_approval(self, approved) -> None:
         """Changing a dependency manifest after approval asks again: names are trusted only as approved."""
         repo, base, head, approval, cmd = approved
-        _commit(repo, {"requirements.txt": "requests>=2\npytest>=8\nnewthing\n"}, "dep")
+        commit_files(repo, {"requirements.txt": "requests>=2\npytest>=8\nnewthing\n"}, "dep")
         assert _run(repo, base, head, approval, cmd, *_ENV_ONLY) == 3
 
     def test_approved_head_that_is_not_an_ancestor_of_head_is_refused(self, approved) -> None:
         """Running a checkout unrelated to the approved head exits 3."""
         repo, base, head, approval, cmd = approved
-        _git(repo, "checkout", "-q", "--orphan", "other")
-        _git(repo, "rm", "-rfq", ".")
-        _commit(repo, {"a.txt": "x\n"}, "unrelated")
+        git(repo, "checkout", "-q", "--orphan", "other")
+        git(repo, "rm", "-rfq", ".")
+        commit_files(repo, {"a.txt": "x\n"}, "unrelated")
         assert _run(repo, base, head, approval, cmd, *_ENV_ONLY) == 3
 
     def test_a_crlf_checkout_is_not_work_since_the_approved_head(self, approved) -> None:
@@ -833,17 +803,17 @@ class TestDeltaSinceApproval:
 
 def _checkout_again(repo: Path) -> None:
     """Delete and re-check-out every tracked file, so the repository's current conversion settings write its bytes."""
-    for rel in _git(repo, "ls-files").splitlines():
+    for rel in git(repo, "ls-files").splitlines():
         (repo / rel).unlink()
-    _git(repo, "checkout", "--", ".")
+    git(repo, "checkout", "--", ".")
 
 
 def _crlf_checkout(repo: Path) -> None:
     """Check the head out again with ``core.autocrlf=true`` and prove git itself calls the CRLF tree clean."""
-    _git(repo, "config", "core.autocrlf", "true")
+    git(repo, "config", "core.autocrlf", "true")
     _checkout_again(repo)
     assert b"\r\n" in (repo / "tests" / "test_x.py").read_bytes()
-    assert _git(repo, "status", "--porcelain") == ""
+    assert git(repo, "status", "--porcelain") == ""
 
 
 #: A clean/smudge pair in the shape of Git LFS: the blob holds less than the working tree, and the clean side maps
@@ -882,7 +852,7 @@ class TestExactHeadDecision:
     def test_a_benign_follow_up_commit_is_refused(self, approved) -> None:
         """A later commit that the delta scan would admit is still outside an exact-head approval (exit 3)."""
         repo, base, head, approval, cmd = approved
-        _commit(repo, {"tests/test_x.py": "def test_x():\n    assert 2\n"}, "later")
+        commit_files(repo, {"tests/test_x.py": "def test_x():\n    assert 2\n"}, "later")
         assert _run(repo, base, head, approval, cmd, *self._OPTS) == 3
 
     def test_an_untracked_file_is_refused(self, approved) -> None:
@@ -916,7 +886,7 @@ class TestExactHeadDecision:
     def test_an_executable_bit_change_git_ignores_still_runs(self, approved) -> None:
         """With ``core.fileMode`` off git treats the bit as noise, and so does the exact-head check."""
         repo, base, head, approval, cmd = approved
-        _git(repo, "config", "core.fileMode", "false")
+        git(repo, "config", "core.fileMode", "false")
         changed = next(path for path in sorted((repo / "tests").glob("*.py")))
         changed.chmod(0o755)
         assert _run(repo, base, head, approval, cmd, *self._OPTS) == 0
@@ -926,9 +896,9 @@ class TestExactHeadDecision:
         """A regular file whose bytes equal the link target has the same blob id, but not the same mode."""
         repo, base, _head = project(_CLEAN)
         (repo / "tests" / "link.py").symlink_to("test_x.py")
-        _git(repo, "add", "tests/link.py")
-        _git(repo, "commit", "-q", "-m", "link")
-        head = _git(repo, "rev-parse", "HEAD").strip()
+        git(repo, "add", "tests/link.py")
+        git(repo, "commit", "-q", "-m", "link")
+        head = git(repo, "rev-parse", "HEAD").strip()
         approval = tmp_path / "approved.txt"
         cmd = (sys.executable, "-c", "pass")
         assert _bind(repo, base, head, approval, cmd, *self._OPTS) == 0
@@ -936,7 +906,7 @@ class TestExactHeadDecision:
         (repo / "tests" / "link.py").unlink()
         (repo / "tests" / "link.py").write_text("test_x.py", encoding="utf-8", newline="")
         assert _run(repo, base, head, approval, cmd, *self._OPTS) == 3
-        _git(repo, "config", "core.symlinks", "false")
+        git(repo, "config", "core.symlinks", "false")
         assert _run(repo, base, head, approval, cmd, *self._OPTS) == 0  # git's own checkout of a link without symlinks
 
     def test_binding_refuses_a_tree_that_already_differs(self, project, tmp_path: Path) -> None:
@@ -993,7 +963,7 @@ class TestExactHeadCheckoutConversion:
         repo, base, head = project({**_CLEAN, ".gitattributes": "*.py text eol=crlf\n*.txt text eol=crlf\n"})
         _checkout_again(repo)
         assert b"\r\n" in (repo / "tests" / "test_x.py").read_bytes()
-        assert _git(repo, "status", "--porcelain") == ""
+        assert git(repo, "status", "--porcelain") == ""
         approval, cmd = self._bind_clean_tree(repo, base, head, tmp_path)
         assert _run(repo, base, head, approval, cmd, *self._OPTS) == 0
 
@@ -1002,10 +972,10 @@ class TestExactHeadCheckoutConversion:
         own (exit 3)."""
         repo, base, head = project(_CLEAN)
         # the guard reads the machine's git config (Git for Windows ships ``core.autocrlf=true``); pin "no setting" here
-        _git(repo, "config", "core.autocrlf", "false")
+        git(repo, "config", "core.autocrlf", "false")
         approval, cmd = self._bind_clean_tree(repo, base, head, tmp_path)
         (repo / "tests" / "test_x.py").write_bytes(b"def test_x():\r\n    assert 1\r\n")
-        assert _git(repo, "status", "--porcelain") != ""
+        assert git(repo, "status", "--porcelain") != ""
         assert _run(repo, base, head, approval, cmd, *self._OPTS) == 3
 
     def test_a_smudge_filtered_checkout_is_refused_but_runs_without_the_restriction(
@@ -1019,10 +989,10 @@ class TestExactHeadCheckoutConversion:
         script.write_text(_WRAP_FILTER, encoding="utf-8")
         python = Path(sys.executable).as_posix()
         for side in ("clean", "smudge"):
-            _git(repo, "config", f"filter.wrap.{side}", f'"{python}" "{script.as_posix()}" {side}')
+            git(repo, "config", f"filter.wrap.{side}", f'"{python}" "{script.as_posix()}" {side}')
         _checkout_again(repo)
         assert (repo / "tests" / "test_x.py").read_bytes().startswith(b"# smudged payload\n")
-        assert _git(repo, "status", "--porcelain") == ""
+        assert git(repo, "status", "--porcelain") == ""
         cmd = (sys.executable, "-c", "pass")
         capsys.readouterr()
         assert _bind(repo, base, head, tmp_path / "exact.txt", cmd, *self._OPTS) == 3

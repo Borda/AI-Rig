@@ -9,12 +9,12 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import tempfile
 from pathlib import Path
 from unittest import mock
 
 import find_review_report as frr
 import pytest
+from _process import requires_symlinks
 from _text_io import write_lf
 from _verdict_publication import Publication, candidate, judged, missing
 
@@ -25,17 +25,7 @@ _SOFTWARE_LINEUP = "sw-engineer | spawned | roles: Software engineer\n"
 _DROPPED_DOCS = "- Unreviewed dimension: docs+lint — dropped by FANOUT_MAX. Rerun with `/oss:review 7 --full`."
 
 
-def _can_symlink() -> bool:
-    """Return whether this host permits creating symbolic links."""
-    with tempfile.TemporaryDirectory() as directory:
-        try:
-            Path(directory, "link").symlink_to(Path(directory, "target"))
-        except (OSError, NotImplementedError):
-            return False
-    return True
-
-
-@pytest.mark.skipif(not _can_symlink(), reason="host cannot create symlinks")
+@requires_symlinks
 def test_path_out_replaces_symlink_without_overwriting_target(tmp_path: Path) -> None:
     """Publishing a report path replaces a planted sentinel link and leaves its target intact."""
     victim = tmp_path / "victim"

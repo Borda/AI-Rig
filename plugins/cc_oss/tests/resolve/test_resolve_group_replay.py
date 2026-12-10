@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import resolve_group_replay as replay
@@ -133,10 +134,28 @@ def _build_run(
     return repo, impl_dir, _git(repo, "write-tree")
 
 
+@pytest.fixture(scope="module")
+def grouped_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
+    """Build the default grouped run once; return ``(root, collapsed tree)``.
+
+    Tests only ever get copies of it.
+    """
+    root = tmp_path_factory.mktemp("grouped-run")
+    return root, _build_run(root)[2]
+
+
 @pytest.fixture
-def grouped_run(tmp_path: Path) -> tuple[Path, Path, str]:
-    """Return ``(repo, impl_dir, collapsed tree)`` of a grouped run whose groups share ``core.py``."""
-    return _build_run(tmp_path)
+def grouped_run(tmp_path: Path, grouped_template: tuple[Path, str]) -> tuple[Path, Path, str]:
+    """Return ``(repo, impl_dir, collapsed tree)`` of a grouped run whose groups share ``core.py``.
+
+    Both directories are copies of the module template. The index refresh drops the stale inode data a copy carries.
+    """
+    root, collapsed = grouped_template
+    repo, impl_dir = tmp_path / "repo", tmp_path / "impl"
+    shutil.copytree(root / "repo", repo)
+    shutil.copytree(root / "impl", impl_dir)
+    _git(repo, "update-index", "-q", "--refresh")
+    return repo, impl_dir, collapsed
 
 
 def _summaries(impl_dir: Path, topic: str, items: str) -> Path:
@@ -461,17 +480,13 @@ def test_fence_timeout_exceeds_the_replay_worst_case() -> None:
     assert "--files" not in call, "the helper derives the group's paths itself, byte for byte"
 
 
+@mock.patch.object(replay, "commit_with_hooks", autospec=True, side_effect=subprocess.TimeoutExpired("git", 0))
 def test_commit_that_outlives_the_budget_restores_the_index(
-    grouped_run: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+    mock_commit: mock.MagicMock, grouped_run: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A commit stopped by the time budget leaves no commit and the real index back on the target."""
     repo, impl_dir, collapsed = grouped_run
 
-    def _spent(*_args: object) -> int:
-        """Stand in for a hook run that outlives the budget."""
-        raise subprocess.TimeoutExpired("git", 0)
-
-    monkeypatch.setattr(replay, "commit_with_hooks", _spent)
     head = _git(repo, "rev-parse", "HEAD")
     assert _commit_group_in_process(repo, impl_dir, "logic", "1 3", monkeypatch, "git version 2.54.0") == 1
     assert _git(repo, "rev-parse", "HEAD") == head

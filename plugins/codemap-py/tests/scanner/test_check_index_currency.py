@@ -25,8 +25,10 @@ from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
+from _scan_helpers import write_tree
 from codemap_py import rwgate
 
 # ---------------------------------------------------------------------------
@@ -297,12 +299,6 @@ def _git(root: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
 
 
-def _write_files(root: Path, files: dict[str, str]) -> None:
-    """Write each ``name -> text`` entry of *files* under *root*."""
-    for name, text in files.items():
-        (root / name).write_text(text)
-
-
 @pytest.fixture(name="set_git")
 def _set_git(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     """Return a setter faking the git HEAD sha and dirty ``.py`` count the Tier 1 check consults.
@@ -466,14 +462,14 @@ class TestReadIndex:
         """Missing file returns None."""
         assert cic._read_index(tmp_path / "missing.json") is None
 
-    def test_oversized_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(cic, "MAX_INDEX_SIZE", -1)
+    def test_oversized_file(self, tmp_path: Path) -> None:
         """File exceeding size limit returns None.
 
         The limit is forced below zero so even a two-byte file is "oversized" without writing a huge fixture.
         """
         p = tmp_path / "huge.json"
         p.write_text("{}")
-        monkeypatch.setattr(cic, "MAX_INDEX_SIZE", -1)
 
         assert cic._read_index(p) is None
 
@@ -498,7 +494,7 @@ class TestCheckCurrencyNoIndex:
 
         Both cases mean "no usable index", so the caller is told to build one rather than that the index is stale.
         """
-        _write_files(tmp_path, files)
+        write_tree(tmp_path, files)
 
         r, code = cic.check_currency(tmp_path / name, tmp_path)
 
@@ -708,7 +704,7 @@ class TestCheckCurrencyTier2GitBlobs:
     @pytest.fixture(name="index_file")
     def _index_file(self, tmp_path: Path) -> Path:
         """Write two .py files and an index recording their blob SHAs."""
-        _write_files(tmp_path, {"one.py": "x = 1", "two.py": "y = 2"})
+        write_tree(tmp_path, {"one.py": "x = 1", "two.py": "y = 2"})
         p = tmp_path / "idx.json"
         _write_index(p, _minimal_index(file_shas={"one.py": self.BLOB_ONE, "two.py": self.BLOB_TWO}))
         return p
@@ -921,8 +917,9 @@ class TestIndexReadIsLeased:
         assert (r["status"], code) == ("current", 0)
         assert gate_events == ["reader_acquire", "reader_release"]
 
+    @mock.patch.object(cic, "_LEASE_TIMEOUT", 0.2)
     def test_live_writer_reports_stale_instead_of_reading_untokened(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, set_git, live_writer: Callable[[Path], None]
+        self, tmp_path: Path, set_git, live_writer: Callable[[Path], None]
     ) -> None:
         """A held writer lease yields stale; a token-free read would have said current.
 
@@ -931,7 +928,6 @@ class TestIndexReadIsLeased:
         """
         p = tmp_path / "idx.json"
         _write_index(p, _minimal_index(git_sha=SHA_A))
-        monkeypatch.setattr(cic, "_LEASE_TIMEOUT", 0.2)
         set_git(SHA_A)
         live_writer(p)
 

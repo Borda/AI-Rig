@@ -22,7 +22,9 @@ from typing import Any, NamedTuple
 
 import pytest
 from _artifact_files import read_jsonl
+from _fixture_files import file_sha256
 from _modules import load_module
+from _skill_text import flat
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_ROOT = PLUGIN_ROOT / "skills"
@@ -37,21 +39,6 @@ _EVIDENCE = ("capability_evidence",)
 def _load_validator() -> ModuleType:
     """Load the standalone installed-package helper by file path."""
     return load_module("codex_rig_parallel_execution", VALIDATOR_PATH)
-
-
-def _sha256(path: Path) -> str:
-    """Return the exact SHA-256 digest for one fixture file.
-
-    Example:
-        >>> len(_sha256(PLUGIN_ROOT / "package-manifest.json"))
-        64
-    """
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _squash(text: str) -> str:
-    """Collapse every whitespace run so prose assertions ignore where a paragraph wraps."""
-    return " ".join(text.split())
 
 
 def _section_body(text: str, heading: str) -> str:
@@ -194,7 +181,7 @@ def _write_role(roles_dir: Path, role_id: str) -> str:
         encoding="utf-8",
         newline="\n",
     )
-    return _sha256(path)
+    return file_sha256(path)
 
 
 def _event(event_id: str, sequence: int) -> dict[str, object]:
@@ -228,7 +215,7 @@ def _completed_node(
         "role_id": role_id,
         "role_card_sha256": _write_role(roles_dir, role_id),
         "context_path": context_path.name,
-        "context_sha256": _sha256(context_path),
+        "context_sha256": file_sha256(context_path),
         "mutation": "read-only",
         "owned_paths": [],
         "resource_locks": [],
@@ -242,7 +229,7 @@ def _completed_node(
                 "start_event": _event(f"{node_id}-start", start),
                 "terminal_event": _event(f"{node_id}-terminal", terminal),
                 "output_path": output_path.name,
-                "output_sha256": _sha256(output_path),
+                "output_sha256": file_sha256(output_path),
             }
         ],
         "selected_attempt": 1,
@@ -394,7 +381,7 @@ class RuntimeRun(NamedTuple):
     def save_plan(self, plan: dict[str, Any]) -> None:
         """Replace the frozen plan and rebind the manifest digest to its new bytes."""
         _write_json(self.plan_path, plan)
-        self.manifest["plan_sha256"] = _sha256(self.plan_path)
+        self.manifest["plan_sha256"] = file_sha256(self.plan_path)
         self.save_manifest()
 
     def validate(
@@ -435,7 +422,7 @@ def _runtime_fixture(tmp_path: Path) -> RuntimeRun:
     }
     _write_json(plan_path, plan)
     manifest = _parallel_manifest(run_dir, roles_dir)
-    manifest["plan_sha256"] = _sha256(plan_path)
+    manifest["plan_sha256"] = file_sha256(plan_path)
     parent_thread_id = "parent-thread"
     parent_turn_id = "parent-turn"
     parent_rows: list[dict[str, Any]] = [
@@ -674,7 +661,7 @@ def _bind_portable_read_consumer_policy(
 
 def _write_approval(plan_path: Path, **fields: str) -> Path:
     """Write a parent write approval bound to the plan's digest, with ``fields`` overriding the defaults."""
-    approval = {"plan_sha256": _sha256(plan_path), "response": "approve", "source": "explicit-input"} | fields
+    approval = {"plan_sha256": file_sha256(plan_path), "response": "approve", "source": "explicit-input"} | fields
     path = plan_path.with_name("write-approval.json")
     _write_json(path, approval)
     return path
@@ -808,7 +795,7 @@ def inspection(tmp_path: Path) -> tuple[dict[str, Any], Path]:
     context = tmp_path / "context.txt"
     context.write_bytes(text.encode("utf-8"))
     plan = {
-        "contexts": [{"role_id": "reviewer", "context_path": "context.txt", "context_sha256": _sha256(context)}],
+        "contexts": [{"role_id": "reviewer", "context_path": "context.txt", "context_sha256": file_sha256(context)}],
         "inert_fixture_admissions": [_fixture_admission(text, 3, 3 + len(_KEY_MARKER))],
     }
     return plan, context
@@ -1333,7 +1320,7 @@ class TestValidateManifest:
         first = _nodes(wave.manifest)[0]
         context = wave.run_dir / str(first["context_path"])
         context.write_text("-----BEGIN " + "PRIVATE KEY-----\nsecret\n", encoding="utf-8", newline="\n")
-        first["context_sha256"] = _sha256(context)
+        first["context_sha256"] = file_sha256(context)
 
         with pytest.raises(ValueError, match=r"^context-sensitive-material:N1$"):
             wave.validate()
@@ -1413,7 +1400,7 @@ class TestReadOnlyRuntime:
         assert summary["filesystem_credential_isolation"] == "unverified"
         assert summary["write_parallel_eligible"] is False
         assert summary["integration_order"] == ["N1", "N2"]
-        assert summary["manifest_sha256"] == _sha256(v2_run.manifest_path)
+        assert summary["manifest_sha256"] == file_sha256(v2_run.manifest_path)
         assert summary["token_budget_admissions"][0]["wave_id"] == "wave-alpha"
         assert summary["token_budget_admissions"][0]["dispatch_node_ids"] == ["N1", "N2"]
         assert summary["token_budget_admissions"][0]["provider_usage_cap_enforced"] is False
@@ -1833,7 +1820,7 @@ class TestReadOnlyRuntime:
         attempt = _nodes(v2_run.manifest)[0]["attempts"][0]
         output_path = v2_run.manifest_path.parent / str(attempt["output_path"])
         output_path.write_text(secret + "\n", encoding="utf-8", newline="\n")
-        attempt["output_sha256"] = _sha256(output_path)
+        attempt["output_sha256"] = file_sha256(output_path)
         with _editing(v2_run.child_rollout(1)) as rows:
             _assign(rows, ("payload", "last_agent_message"), secret, payload_type="task_complete")
         join_text = "\n".join(
@@ -1923,11 +1910,11 @@ class TestPortableReadConsumerRuntimeMatrix:
         test still passes. Text is compared with whitespace collapsed, so reflowing prose never breaks it.
         """
         text = (SKILLS_ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
-        skill_section = _squash(_section_body(text, "## Parallel Adoption (Portable read-only)"))
-        portable_reference = _squash(
+        skill_section = flat(_section_body(text, "## Parallel Adoption (Portable read-only)"))
+        portable_reference = flat(
             (SKILLS_ROOT / skill / "references" / "portable-parallel-read.md").read_text(encoding="utf-8")
         )
-        fragment = _squash((PLUGIN_ROOT / "shared" / "portable-parallel-read.md").read_text(encoding="utf-8"))
+        fragment = flat((PLUGIN_ROOT / "shared" / "portable-parallel-read.md").read_text(encoding="utf-8"))
         section = portable_reference + " " + fragment
         contracts = [
             *_PORTABLE_SUBSECTIONS,
@@ -1941,7 +1928,7 @@ class TestPortableReadConsumerRuntimeMatrix:
             f"parallel_execution.py validate-runtime --consumer {skill}",
         ]
 
-        assert '"execution": "optional auto|serial|parallel-read|parallel-write; default auto"' in _squash(text)
+        assert '"execution": "optional auto|serial|parallel-read|parallel-write; default auto"' in flat(text)
         assert "Only when Execution Route Selection resolves to `parallel-read`" in skill_section
         assert (
             "read and apply [portable-parallel-read.md](references/portable-parallel-read.md) in full" in skill_section
@@ -2025,7 +2012,7 @@ class TestConsumerPreflight:
         assert result["effective_mode"] == "parallel-read"
         assert result["write_approval_required"] is True
         assert result["write_approval_validated"] is True
-        assert result["plan_sha256"] == _sha256(v2_run.plan_path)
+        assert result["plan_sha256"] == file_sha256(v2_run.plan_path)
 
     @pytest.mark.parametrize(
         ("field", "value"),
@@ -2086,7 +2073,7 @@ class TestConsumerPreflight:
             "requested_mode": requested,
             "write_approval_required": False,
             "write_approval_validated": False,
-            "plan_sha256": _sha256(v2_run.plan_path),
+            "plan_sha256": file_sha256(v2_run.plan_path),
         }
         assert {key: result[key] for key in expected} == expected
         assert result.get("fallback_reason") == fallback
@@ -2118,7 +2105,7 @@ class TestConsumerPreflight:
             "requested_mode": requested,
             "write_approval_required": False,
             "write_approval_validated": True,
-            "plan_sha256": _sha256(v2_run.plan_path),
+            "plan_sha256": file_sha256(v2_run.plan_path),
         }
         assert {key: result[key] for key in expected} == expected
         assert result.get("fallback_reason") == fallback
@@ -2302,7 +2289,7 @@ class TestRollbackContract:
         completed evidence and gates, serialize only unfinished work, and retain ambiguous worktrees. Text is compared
         with whitespace collapsed.
         """
-        text = _squash(document.read_text(encoding="utf-8"))
+        text = flat(document.read_text(encoding="utf-8"))
 
         assert [clause for clause in _ROLLBACK_CLAUSES if clause not in text] == []
 
@@ -2356,6 +2343,18 @@ class TestReviewInputAdmission:
         result = _load_validator().review_input_has_sensitive_material(text, admissions)
 
         assert result is sensitive
+
+    def test_repeated_input_follows_admissions_of_each_call(self) -> None:
+        """Remembering where matches sit never carries one call's approval over to the next.
+
+        One process checks the same input without an admission, with one, and without it again.
+        """
+        scan = _load_validator().review_input_has_sensitive_material
+        admission = _fixture_admission(_BEARER_MATCH, 0, len(_BEARER_MATCH))
+
+        results = [scan(_BEARER_MATCH, admissions) for admissions in ([], [admission], [])]
+
+        assert results == [True, False, True]
 
     @pytest.mark.parametrize(
         "admissions",

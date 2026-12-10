@@ -5,11 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
 from pathlib import Path
 
 import find_judge_verdict as judge
 import pytest
+from _research_marks import skip_no_dir_symlink
 
 
 @pytest.fixture
@@ -99,17 +99,7 @@ def test_malformed_digest_blocks_approval(approval: Path, digest: str) -> None:
     assert judge.main(_args(approval)) == 1
 
 
-def _symlinks_supported() -> bool:
-    """Probe whether the host permits directory symlinks without elevated privileges."""
-    try:
-        with tempfile.TemporaryDirectory() as directory:
-            (Path(directory) / "link").symlink_to(Path(directory) / "target", target_is_directory=True)
-    except OSError:
-        return False
-    return True
-
-
-@pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create directory symlinks")
+@skip_no_dir_symlink
 def test_state_under_symlinked_experiments_is_admitted(
     approval: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:

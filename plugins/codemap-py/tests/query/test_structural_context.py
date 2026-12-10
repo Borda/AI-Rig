@@ -15,16 +15,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
-from _scan_helpers import init_repo, run_git
+from _scan_helpers import git_output, init_repo, run_git
 from codemap_py import cli, structural_context
 from codemap_py.structural_context import ContextCause, ContextRequest, ContextStatus, parse_change_set
 
 _PLUGIN_ROOT = Path(__file__).resolve().parents[2]
-
-
-def _git_out(root: Path, *args: str) -> str:
-    """Return stripped stdout of one git command run inside *root*."""
-    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
 
 
 def _write(root: Path, files: Mapping[str, str]) -> None:
@@ -47,7 +42,7 @@ def reviewed_head(tmp_path: Path) -> dict[str, Path | str]:
     _write(repo, {"pkg/__init__.py": "", "pkg/core.py": "def helper():\n    return 1\n"})
     run_git(repo, "add", "-A")
     run_git(repo, "commit", "-qm", "base")
-    base = _git_out(repo, "rev-parse", "HEAD")
+    base = git_output(repo, "rev-parse", "HEAD")
     _write(
         repo,
         {
@@ -57,12 +52,12 @@ def reviewed_head(tmp_path: Path) -> dict[str, Path | str]:
     )
     run_git(repo, "add", "-A")
     run_git(repo, "commit", "-qm", "head")
-    head = _git_out(repo, "rev-parse", "HEAD")
+    head = git_output(repo, "rev-parse", "HEAD")
     worktree = tmp_path / "worktree"
     run_git(repo, "worktree", "add", "-q", "--detach", str(worktree), head)
     diff_file = tmp_path / "run" / "pr.diff"
     diff_file.parent.mkdir()
-    diff_file.write_text(_git_out(worktree, "diff", f"{base}..{head}") + "\n", encoding="utf-8")
+    diff_file.write_text(git_output(worktree, "diff", f"{base}..{head}") + "\n", encoding="utf-8")
     return {"repo": repo, "worktree": worktree, "base": base, "head": head, "diff": diff_file, "tmp": tmp_path}
 
 
@@ -84,7 +79,7 @@ def _assert_tree_untouched(fixture: Mapping[str, Path | str]) -> None:
     """Assert neither the worktree nor the main checkout gained a file, ignored ones included."""
     for key in ("worktree", "repo"):
         root = Path(fixture[key])
-        assert _git_out(root, "status", "--porcelain", "--ignored") == "", key
+        assert git_output(root, "status", "--porcelain", "--ignored") == "", key
         assert not (root / ".cache").exists(), key
 
 
@@ -138,7 +133,7 @@ class TestIndexAtHead:
         """Verifying a clean source file with changed stat metadata leaves Git's cached metadata alone."""
         monkeypatch.setenv("GIT_OPTIONAL_LOCKS", "1")
         root = Path(reviewed_head["worktree"])
-        index = root / _git_out(root, "rev-parse", "--git-path", "index")
+        index = root / git_output(root, "rev-parse", "--git-path", "index")
         before = index.read_bytes()
         source = root / "pkg" / "core.py"
         stat = source.stat()

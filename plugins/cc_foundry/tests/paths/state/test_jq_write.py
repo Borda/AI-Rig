@@ -392,6 +392,7 @@ class TestSettingsWriteSupport:
         assert rc == 4
         assert target.read_text(encoding="utf-8") == "{}"
 
+    @mock.patch.object(tempfile, "tempdir", None)
     def test_slurpfile_under_platform_temp_accepted_when_tmpdir_unset(
         self, roots: dict[str, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -404,7 +405,6 @@ class TestSettingsWriteSupport:
         monkeypatch.delenv("TMPDIR")
         monkeypatch.setenv("TEMP", str(roots["tmp"]))
         monkeypatch.setenv("TMP", str(roots["tmp"]))
-        monkeypatch.setattr(tempfile, "tempdir", None)
         source = roots["tmp"] / "src.json"
         source.write_text("{}", encoding="utf-8")
 
@@ -498,9 +498,8 @@ class TestSettingsWriteSupport:
 class TestTempFileIsPrivate:
     """Each call writes its own temp file, so two concurrent writers cannot truncate each other's output."""
 
-    def test_foreign_target_tmp_is_left_alone(
-        self, json_target: Callable[[object], Path], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch.object(jq_write.subprocess, "run", _fake_jq('{"x": 2}\n'))
+    def test_foreign_target_tmp_is_left_alone(self, json_target: Callable[[object], Path]) -> None:
         """A file named ``<target>.tmp`` (the old fixed temp name) survives a run untouched.
 
         Two writers sharing that name was the collision: the second ``open("w")`` truncated the first writer's output,
@@ -509,8 +508,6 @@ class TestTempFileIsPrivate:
         target = json_target({"x": 1})
         foreign = target.parent / "obj.json.tmp"
         foreign.write_text("other writer", encoding="utf-8")
-        monkeypatch.setattr(jq_write.subprocess, "run", _fake_jq('{"x": 2}\n'))
-
         rc = jq_write.run_jq_write(target, ".x = 2", [])
 
         assert rc == 0
@@ -550,7 +547,8 @@ class TestTempFileIsPrivate:
 
         assert len(set(names)) == 2
 
-    def test_file_mode_is_kept(self, json_target: Callable[[object], Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(jq_write.subprocess, "run", _fake_jq("{}\n"))
+    def test_file_mode_is_kept(self, json_target: Callable[[object], Path]) -> None:
         """The replace keeps the target's permission bits instead of the temp file's owner-only 0600.
 
         A settings file shared with a group would otherwise silently become unreadable after the next write.
@@ -558,7 +556,6 @@ class TestTempFileIsPrivate:
         target = json_target({})
         os.chmod(target, 0o640)
         before = stat.S_IMODE(target.stat().st_mode)
-        monkeypatch.setattr(jq_write.subprocess, "run", _fake_jq("{}\n"))
 
         rc = jq_write.run_jq_write(target, ".", [])
 

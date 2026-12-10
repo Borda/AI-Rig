@@ -9,6 +9,7 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
+from unittest import mock
 
 import project_state_dir as resolver
 import pytest
@@ -49,16 +50,21 @@ def _env(tmp_path: Path) -> dict[str, str]:
         pytest.param(r"\\srv\notes.git\cfg", False, id="ordinary-share"),
     ],
 )
+@mock.patch.object(resolver, "Path", PureWindowsPath)
+@mock.patch.object(resolver, "_resolved_project", autospec=True, side_effect=lambda project: project)
+@mock.patch.object(resolver, "_physical_path", autospec=True, side_effect=lambda target: target)
 def test_resolvers_agree_on_windows_git_path_components(
-    tmp_path: Path, config: str, refused: bool, monkeypatch: pytest.MonkeyPatch
+    mock_physical: mock.MagicMock,
+    mock_resolved: mock.MagicMock,
+    tmp_path: Path,
+    config: str,
+    refused: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Check Windows path components on every host without accessing a network share."""
     env = {**_env(tmp_path), "CLAUDE_CONFIG_DIR": config}
     js = subprocess.run(["node", "-e", WINDOWS_STATE_PATH, str(JS)], capture_output=True, env=env, timeout=30)
-    monkeypatch.setattr(resolver, "Path", PureWindowsPath)
     monkeypatch.setattr(resolver, "os", SimpleNamespace(environ=env, path=ntpath))
-    monkeypatch.setattr(resolver, "_resolved_project", lambda project: project)
-    monkeypatch.setattr(resolver, "_physical_path", lambda target: target)
 
     assert bool(js.returncode) == refused, js.stderr
     assert (b"Git administration directory" in js.stderr) == refused

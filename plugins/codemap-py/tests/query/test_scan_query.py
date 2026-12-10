@@ -26,8 +26,10 @@ import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import pytest
+from _scan_helpers import write_tree
 from codemap_py import index_paths
 
 
@@ -64,19 +66,6 @@ def _load_scan_index():
     import codemap_py.scanner as mod
 
     return mod
-
-
-def _write_files(root: Path, files: dict[str, str]) -> None:
-    """Write each ``{relative name: content}`` pair under *root*.
-
-    >>> import tempfile
-    >>> with tempfile.TemporaryDirectory() as tmp:
-    ...     _write_files(Path(tmp), {"a.py": "x = 1\\n"})
-    ...     (Path(tmp) / "a.py").read_text()
-    'x = 1\\n'
-    """
-    for name, content in files.items():
-        (root / name).write_text(content)
 
 
 _scan_index_mod = _load_scan_index()
@@ -143,7 +132,7 @@ class TestModuleQueries:
         """Index a project whose ``consumer`` runs ``from package import child``; return a JSON query callable."""
         root = tmp_path_factory.mktemp("from_import_submodule")
         (root / "package").mkdir()
-        _write_files(root, {"package/__init__.py": "", "package/child.py": "VALUE = 1\n"})
+        write_tree(root, {"package/__init__.py": "", "package/child.py": "VALUE = 1\n"})
         (root / "consumer.py").write_text("from package import child\n")
         index_path = _build_index(scan_index, root)
 
@@ -804,8 +793,8 @@ class TestScanRoot:
         dir_b = tmp_path / "dir_b"
         dir_a.mkdir()
         dir_b.mkdir()
-        _write_files(dir_a, {"afunc.py": "def afunc(x):\n    return x + 10\n"})
-        _write_files(dir_b, {"afunc.py": "def afunc(x):\n    return x + 10\n"})
+        write_tree(dir_a, {"afunc.py": "def afunc(x):\n    return x + 10\n"})
+        write_tree(dir_b, {"afunc.py": "def afunc(x):\n    return x + 10\n"})
         index_path = _build_index(scan_index, dir_a)
 
         result = _run_query(scan_query, index_path, "--root", str(dir_b), "symbol", "afunc", cwd=tmp_path)
@@ -873,7 +862,7 @@ class TestFunctionCallGraph:
         """
         root = tmp_path / "repeat_calls"
         root.mkdir()
-        _write_files(
+        write_tree(
             root,
             {
                 "target.py": "def callee():\n    return 1\n",
@@ -1519,7 +1508,7 @@ class TestRdepsNewFields:
         """
         root = tmp_path / "rdeps_fields"
         (root / "pkg").mkdir(parents=True)
-        _write_files(
+        write_tree(
             root,
             {
                 "pkg/__init__.py": "",
@@ -1770,7 +1759,8 @@ class TestFindIndex:
             pytest.param(("codemap", "scan"), "codemap", id="codemap-preferred-over-scan"),
         ],
     )
-    def test_prefers_codemap_cache_dir(self, tmp_path, monkeypatch, present, expected) -> None:
+    @mock.patch.object(_scan_query_mod.index_io, "_get_git_root_cached", autospec=True, return_value=None)
+    def test_prefers_codemap_cache_dir(self, mock_git_root, tmp_path, monkeypatch, present, expected) -> None:
         """An index in ``.cache/codemap/`` wins; ``.cache/scan/`` is only the fallback when it is absent.
 
         ``.cache/codemap/`` is the current location and ``.cache/scan/`` the legacy one; the lookup runs with no git
@@ -1778,7 +1768,6 @@ class TestFindIndex:
         """
         _touch_json(tmp_path, *[f".cache/{subdir}/{tmp_path.name}.json" for subdir in present])
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(_scan_query_mod.index_io, "_get_git_root_cached", lambda: None)
 
         result = _find_index()
 
@@ -1850,7 +1839,7 @@ class TestImportClassification:
         """
         root = tmp_path / project_dir
         root.mkdir()
-        _write_files(root, files)
+        write_tree(root, files)
         rc, data, _ = _scan_and_query(root, scan_index, scan_query, ["import-types", "consumer"])
         assert rc == 0, data
         assert import_name in data[group]
@@ -2438,7 +2427,7 @@ class TestUncovered:
         """
         root = tmp_path / "end_to_end"
         (root / "tests").mkdir(parents=True)
-        _write_files(
+        write_tree(
             root,
             {
                 "mylib.py": "def used_fn(x):\n    return x + 1\n\n\ndef orphan_fn(x):\n    return x * 2\n",
@@ -2492,7 +2481,7 @@ class TestSphinxXrefs:
         """
         root = tmp_path / "xref_func"
         root.mkdir()
-        _write_files(
+        write_tree(
             root,
             {
                 "mymod.py": "def target_fn():\n    return 1\n",
@@ -2993,7 +2982,7 @@ class TestDeadSymbols:
         """
         root = tmp_path / "dead_e2e"
         root.mkdir()
-        _write_files(
+        write_tree(
             root,
             {
                 "mylib.py": (
@@ -3184,7 +3173,7 @@ class TestSubprocessDeps:
     def _subprocess_query(cls, tmp_path_factory, scan_index, scan_query) -> Callable[..., dict]:
         """Index ``caller.py`` launching ``target.py`` through ``subprocess.run``; return a JSON query callable."""
         root = tmp_path_factory.mktemp("sub_e2e")
-        _write_files(
+        write_tree(
             root,
             {
                 "target.py": "def main():\n    return 1\n",
@@ -3307,7 +3296,7 @@ class TestSubprocessDeps:
         """
         root = tmp_path / "sub_rdep_count"
         root.mkdir()
-        _write_files(
+        write_tree(
             root,
             {
                 "target.py": "def main():\n    return 1\n",

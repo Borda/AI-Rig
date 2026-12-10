@@ -26,6 +26,16 @@ def read_jsonl(path: Path) -> list[Any]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
+def write_jsonl(path: Path, rows: list[Any]) -> None:
+    """Write one compact JSON document per line with portable newline bytes."""
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8", newline="\n")
+
+
+def file_bytes(root: Path) -> dict[Path, bytes]:
+    """Map every file under ``root`` to its bytes, keyed by relative path."""
+    return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
 def sha256_file(path: Path) -> str:
     """Return the hex SHA-256 digest of a file's exact bytes."""
     return hashlib.sha256(path.read_bytes()).hexdigest()

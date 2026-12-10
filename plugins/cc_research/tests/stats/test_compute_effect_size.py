@@ -13,6 +13,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import compute_effect_size as ces
 import pytest
@@ -172,6 +173,7 @@ class TestMainCLI:
         assert exit_code == 2
         assert message in captured.err
 
+    @mock.patch.object(ces, "MAX_STDIN_CHARS", 32)
     def test_oversized_stdin_exits_two(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -179,7 +181,6 @@ class TestMainCLI:
 
         The payload here is valid JSON padded past a lowered cap: the size check, not the parser, must reject it.
         """
-        monkeypatch.setattr(ces, "MAX_STDIN_CHARS", 32)
         monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"n": 8, "statistic": 36.0, "pad": "x" * 64})))
         exit_code = ces.main([])
         captured = capsys.readouterr()

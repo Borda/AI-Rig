@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import resolve_group_replay as replay
@@ -30,7 +31,9 @@ def _installed_claude_plugins() -> None:
         pytest.param(b"size=0\nlimit=0\ndisplay=1\n", ["1"], [], id="hook-reverted-item-edits"),
     ],
 )
+@mock.patch.object(replay, "which", autospec=True, return_value="git")
 def test_closeout_recovers_only_proven_items(
+    mock_which: mock.MagicMock,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -81,7 +84,6 @@ def test_closeout_recovers_only_proven_items(
         return subprocess.CompletedProcess(argv, 0, stdout, b"")
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(replay, "which", lambda _name: "git")
     monkeypatch.setattr(subprocess, "run", run_git)
 
     assert replay.main(["--close-out", str(tmp_path)]) == 0, _SIGNATURE

@@ -17,6 +17,7 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
+from _artifact_files import read_json as _load_json
 from _git_fixtures import git_text
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
@@ -591,11 +592,6 @@ def validator() -> ModuleType:
 def shared_validator() -> ModuleType:
     """Fresh copy of the shared artifact validator module."""
     return _module(VALIDATE_SHARED)
-
-
-def _load_json(path: Path) -> Any:
-    """Parse one UTF-8 JSON file."""
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _save_json(path: Path, payload: object) -> None:

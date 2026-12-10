@@ -4,20 +4,14 @@ from __future__ import annotations
 
 import argparse
 import os
-import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from _scan_helpers import IGNORE_RUNNER_THREAD_FORK_WARNING
+from _scan_helpers import IGNORE_RUNNER_THREAD_FORK_WARNING, git_output, init_repo
 from codemap_py import graph
 from codemap_py.scanner.discovery import get_file_hashes
 from codemap_py.scanner.docs_xrefs import _iter_doc_files
-
-
-def _git(root: Path, *args: str) -> str:
-    """Run one git command in *root* and return its stripped stdout."""
-    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
 
 
 @pytest.mark.parametrize(
@@ -55,12 +49,10 @@ def _scanned_repo(tmp_path: Path) -> tuple[Path, dict]:
     """Commit one module, full-scan it, and return ``(root, index)``."""
     root = tmp_path / "proj"
     root.mkdir()
-    _git(root, "init", "-q")
-    _git(root, "config", "user.email", "t@t.t")
-    _git(root, "config", "user.name", "t")
+    init_repo(root)
     (root / "a.py").write_text("def f():\n    return 1\n")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "init")
+    git_output(root, "add", "-A")
+    git_output(root, "commit", "-q", "-m", "init")
     return root, graph.scan(root)
 
 
@@ -111,7 +103,7 @@ class TestIncrementalScanInputs:
         """
         root, index = scanned_repo
         (root / "a.py").write_text("def f():\n    return 1\n\n\ndef g():\n    return 2\n")
-        _git(root, "add", "a.py")
+        git_output(root, "add", "a.py")
 
         refreshed = graph.incremental_scan(root, index)
 
@@ -126,14 +118,14 @@ class TestIncrementalScanInputs:
         """
         root, _ = scanned_repo
         (root / "a.py").write_text("def f():\n    return 2\n")
-        _git(root, "add", "a.py")
+        git_output(root, "add", "a.py")
         staged_index = graph.scan(root)
-        _git(root, "commit", "-q", "-m", "second")
+        git_output(root, "commit", "-q", "-m", "second")
         monkeypatch.setattr(graph, "_parse_file", lambda *a: pytest.fail("no file may be re-parsed"))
 
         refreshed = graph.incremental_scan(root, staged_index)
 
-        assert refreshed["git_sha"] == _git(root, "rev-parse", "HEAD") != staged_index["git_sha"]
+        assert refreshed["git_sha"] == git_output(root, "rev-parse", "HEAD") != staged_index["git_sha"]
         assert refreshed["modules"] == staged_index["modules"]
         assert refreshed["scanned_at"] == staged_index["scanned_at"]
 

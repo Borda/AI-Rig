@@ -140,12 +140,12 @@ class TestChangedModules:
         assert ccm.changed_modules(cap=1) == ["pkg"]
 
     @mock.patch("codemap_changed_modules._central_payload", autospec=True)
+    @mock.patch.object(ccm.shutil, "which", autospec=True, return_value="codemap-py")
     def test_nothing_changed_skips_the_index_query(
-        self, central_payload: mock.MagicMock, repo: Path, monkeypatch: pytest.MonkeyPatch
+        self, mock_which: mock.MagicMock, central_payload: mock.MagicMock, repo: Path
     ) -> None:
         """When HEAD already equals the base there is nothing to resolve and the index is never queried."""
         _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        monkeypatch.setattr(ccm.shutil, "which", lambda _name: "codemap-py")
         assert ccm.changed_modules() == []
         central_payload.assert_not_called()
 
@@ -160,11 +160,9 @@ class TestChangedModules:
 
 
 @mock.patch("codemap_changed_modules.comparison_point", autospec=True)
-def test_absent_codemap_cli_yields_nothing_without_touching_git(
-    comparison_point: mock.MagicMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@mock.patch.object(ccm.shutil, "which", autospec=True, return_value=None)
+def test_absent_codemap_cli_yields_nothing_without_touching_git(mock_which, comparison_point: mock.MagicMock) -> None:
     """Without ``codemap-py`` on PATH the script is a silent no-op, matching the old ``command -v`` guard."""
-    monkeypatch.setattr(ccm.shutil, "which", lambda _name: None)
     assert ccm.changed_modules() == []
     comparison_point.assert_not_called()
 
@@ -197,11 +195,9 @@ def test_run_returns_none_for_a_command_that_cannot_start() -> None:
 class TestMain:
     """The command line."""
 
-    def test_prints_one_module_per_line(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    @mock.patch.object(ccm, "changed_modules", autospec=True, side_effect=lambda base, cap: ["pkg", "pkg.new"])
+    def test_prints_one_module_per_line(self, mock_changed_modules, capsys: pytest.CaptureFixture[str]) -> None:
         """Each resolved module is printed on its own line, ready for an unquoted ``for`` loop."""
-        monkeypatch.setattr(ccm, "changed_modules", lambda base, cap: ["pkg", "pkg.new"])
         assert ccm.main([]) == 0
         assert capsys.readouterr().out == "pkg\npkg.new\n"
 

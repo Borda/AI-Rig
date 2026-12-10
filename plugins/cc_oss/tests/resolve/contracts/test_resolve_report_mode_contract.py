@@ -19,6 +19,7 @@ from _oss_shell_plugin import render_shell
 from _resolve_source import read_resolve_source
 from _skill_source import read_skill_source
 from _text_io import bash_block_after, bash_path, write_lf
+from _windows_argv import truncate_dash_c as _truncate_dash_c
 from run_record import set_decision, set_section
 
 _RESOLVE = Path(__file__).resolve().parents[3] / "skills" / "resolve"
@@ -29,7 +30,6 @@ _DISPATCH_PHASES = ("prelude", "phase1", "phase2", "phase3")
 _REPORT_MODE = "modes/report-intelligence.md"
 _QA_GATE = "modes/lint-qa-gate.md"
 _LOCAL_REPORT_REF = "n/a (local report)\n"
-_REAL_RUN = subprocess.run
 #: The Bash tool runs the login shell — zsh on macOS, which never sets ``BASH_REMATCH`` — so header parsing runs both.
 _SHELLS = [
     pytest.param(_BASH, id="bash", marks=pytest.mark.skipif(_BASH is None, reason="bash not installed")),
@@ -103,13 +103,6 @@ def _git(repo: Path, *args: str) -> str:
     identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
     done = subprocess.run(["git", "-C", str(repo), *identity, *args], check=True, capture_output=True, text=True)
     return done.stdout.strip()
-
-
-def _truncate_dash_c(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-    """Model Windows command argument truncation while retaining real shell execution."""
-    if len(args) > 2 and args[1] == "-c":
-        args = [*args[:2], args[2][:8191], *args[3:]]
-    return _REAL_RUN(args, **kwargs)
 
 
 def _stub_plugin(tmp_path: Path, script: str, body: str) -> Path:

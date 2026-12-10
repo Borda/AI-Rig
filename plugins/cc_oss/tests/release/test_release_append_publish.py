@@ -24,7 +24,7 @@ import pytest
 import release_append_marker as marker_api
 from _oss_shell_plugin import render_shell
 from _skill_source import read_skill_source
-from _text_io import bash_blocks, bash_path, write_lf
+from _text_io import bash_blocks, bash_path, native_path, write_lf
 
 _PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPT = _PLUGIN_ROOT / "bin/release_append_publish.py"
@@ -72,13 +72,6 @@ def _can_sync_directory() -> bool:
 _skip_directory_sync_unavailable = pytest.mark.skipif(
     not _can_sync_directory(), reason="Directory fsync is unavailable on this host"
 )
-
-
-def _native_path(shell_path: str) -> Path:
-    """Resolve a Git Bash output path for native Python assertions."""
-    if sys.platform != "win32":
-        return Path(shell_path)
-    return Path(subprocess.check_output(["cygpath", "-w", shell_path], text=True).strip())
 
 
 def _read(path: Path) -> str:
@@ -393,13 +386,13 @@ class TestWindowsPortability:
         assert candidate.read_bytes() == b"sealed\n"
 
     @mock.patch("subprocess.run", autospec=True)
-    def test_stage_path_is_translated_for_git_bash(self, run: mock.Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(publisher.sys, "platform", "win32")
+    def test_stage_path_is_translated_for_git_bash(self, run: mock.Mock) -> None:
         """The stage path printed by native Python is converted with ``cygpath -u`` so Git Bash blocks can use it.
 
         ``cygpath`` itself is replaced; the contract is the exact command issued and the path handed back.
         """
         run.return_value = subprocess.CompletedProcess([], 0, "/c/Users/test/stage\n", "")
-        monkeypatch.setattr(publisher.sys, "platform", "win32")
 
         assert publisher._shell_path(Path("C:\\Users\\test\\stage")) == "/c/Users/test/stage"
         assert run.call_args.args[0] == ["cygpath", "-u", "C:\\Users\\test\\stage"]
@@ -1370,7 +1363,7 @@ class TestInvalidMarkerFallback:
         assert (tmp_path / "CHANGELOG.md").read_bytes() == b"user changelog\r\n"
         staged = _read(tmp_path / "release-append-stage-test").strip()
         assert staged
-        stage = _native_path(staged)
+        stage = native_path(staged)
         assert (stage / "CHANGELOG.md").read_bytes() == b"user changelog\r\ncandidate\n"
         (stage / "DRAFT.md").write_bytes(b"candidate draft\n")
         _write_state(stage, _MAIN_MARKER, first_append_repo + "\n")
@@ -1491,7 +1484,7 @@ def _begin_with_range_start(tmp_path: Path, repo: _RangeStartRepo) -> tuple[Path
     """Run a valid ``begin --range-start <base>`` and return the stage, its candidate file and parsed candidate."""
     valid = _cli(tmp_path, *repo.begin_args, "--range-start", repo.base)
     assert valid.returncode == 0, valid.stderr
-    stage = _native_path(valid.stdout.strip())
+    stage = native_path(valid.stdout.strip())
     candidate_path = stage / "candidate.json"
     return stage, candidate_path, json.loads(_read(candidate_path))
 
@@ -1572,7 +1565,7 @@ class TestBeginRangeStart:
         )
 
         assert tagged.returncode == 0, tagged.stderr
-        metadata = json.loads(_read(_native_path(tagged.stdout.strip()) / "candidate.json"))
+        metadata = json.loads(_read(native_path(tagged.stdout.strip()) / "candidate.json"))
         assert metadata["baseline_sha"] == range_start_repo.late
 
     def test_direct_begin_cannot_skip_a_saved_marker(self, tmp_path: Path) -> None:
@@ -1680,7 +1673,7 @@ class TestBeginRangeStart:
         )
 
         assert completed.returncode == 0, completed.stderr
-        stage = _native_path(completed.stdout.strip())
+        stage = native_path(completed.stdout.strip())
         assert stage.is_dir()
         assert _read(stage / dotted_marker) == head_sha + "\n"
 
@@ -2059,7 +2052,7 @@ class TestSkillGatherBlocks:
         assert completed.returncode == 0, completed.stderr
         stage_text = _read(tmp_path / "release-append-stage-test").strip()
         assert stage_text, f"plain notes must create a candidate before editing artifacts: {completed.stdout}"
-        stage = _native_path(stage_text)
+        stage = native_path(stage_text)
         assert (stage / "DRAFT.md").read_bytes() == b"ORIGINAL\n"
         assert (tmp_path / "DRAFT.md").read_bytes() == b"ORIGINAL\n"
         assert (stage / summary).read_bytes() == b"OLD SUMMARY\n"
@@ -2099,7 +2092,7 @@ class TestSkillGatherBlocks:
 
         staged = _run_block(tmp_path, _block(_SKILL, 'release_append_publish.py" begin'), "tagged")
         assert staged.returncode == 0, staged.stderr
-        stage = _native_path(_read(tmp_path / "release-append-stage-tagged").strip())
+        stage = native_path(_read(tmp_path / "release-append-stage-tagged").strip())
         metadata = json.loads(_read(stage / "candidate.json"))
         _seed_sentinels(tmp_path, session="tagged", flat={"range": f"{tagged}..{head}", "marker-valid": "false"})
         refreshed = _run_block(tmp_path, _block(_TEMPLATE, 'release_append_marker.py" receipt'), "tagged")

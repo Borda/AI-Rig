@@ -132,7 +132,10 @@ def test_passes_through_exit_code(fake_popen: Callable[..., mock.MagicMock]) -> 
     ("output_cap", "returncode"),
     [pytest.param(100, 0, id="complete-output"), pytest.param(2, 4, id="truncated-output")],
 )
-def test_closes_real_child_output_pipe(monkeypatch: pytest.MonkeyPatch, output_cap: int, returncode: int) -> None:
+@mock.patch.object(run_pytest_short, "which", autospec=True, return_value=sys.executable)
+def test_closes_real_child_output_pipe(
+    mock_which: mock.MagicMock, monkeypatch: pytest.MonkeyPatch, output_cap: int, returncode: int
+) -> None:
     """Close the child's pipe after reading both complete and truncated output.
 
     A real child supplies the pipe while only command selection is replaced. Keeping the child alive as an object makes
@@ -146,7 +149,6 @@ def test_closes_real_child_output_pipe(monkeypatch: pytest.MonkeyPatch, output_c
         monkeypatch.setattr(
             run_pytest_short.subprocess, "Popen", mock.create_autospec(subprocess.Popen, return_value=child)
         )
-        monkeypatch.setattr(run_pytest_short, "which", mock.create_autospec(which, return_value=sys.executable))
         monkeypatch.setattr(run_pytest_short, "_MAX_OUTPUT_BYTES", output_cap)
 
         assert run_pytest_short.main(["python -m pytest"]) == returncode
@@ -217,11 +219,11 @@ def test_combined_stdout_stderr_captured(fake_popen: Callable[..., mock.MagicMoc
     assert (kwargs["stdout"], kwargs["stderr"], kwargs.get("text")) == (subprocess.PIPE, subprocess.STDOUT, True)
 
 
+@mock.patch.object(run_pytest_short, "_MAX_OUTPUT_BYTES", 10)
 def test_output_byte_cap_truncates_buffer(
-    fake_popen: Callable[..., mock.MagicMock], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    fake_popen: Callable[..., mock.MagicMock], capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Oversized output is capped and annotated before tailing."""
-    monkeypatch.setattr(run_pytest_short, "_MAX_OUTPUT_BYTES", 10)
     fake_popen(stdout="0123456789ABCDEFGHIJ")
     rc = run_pytest_short.main(["pytest", ".", "--tail-n", "20"])
     assert rc == 0
@@ -344,26 +346,26 @@ class TestLogFile:
         assert log.read_text(encoding="utf-8") == "line-1"
 
 
-def test_missing_runner_has_distinct_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(run_pytest_short, "which", autospec=True, return_value=None)
+def test_missing_runner_has_distinct_exit(mock_which: mock.MagicMock) -> None:
     """A missing allowlisted executable is a runner error rather than a red test."""
-    monkeypatch.setattr(run_pytest_short, "which", mock.create_autospec(which, return_value=None))
     assert run_pytest_short.main(["pytest"]) == 127
 
 
-def test_timeout_has_distinct_exit(fake_popen: Callable[..., mock.MagicMock], monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(_FakePopen, "wait", autospec=True, side_effect=subprocess.TimeoutExpired("pytest", 600))
+def test_timeout_has_distinct_exit(
+    mock_wait: mock.MagicMock, fake_popen: Callable[..., mock.MagicMock], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An expired subprocess wait cannot be reported as pytest failure."""
     fake_popen()
-    monkeypatch.setattr(
-        _FakePopen, "wait", mock.create_autospec(_FakePopen.wait, side_effect=subprocess.TimeoutExpired("pytest", 600))
-    )
     monkeypatch.setattr(_FakePopen, "kill", lambda self: None, raising=False)
     assert run_pytest_short.main(["pytest"]) == 124
 
 
 @pytest.mark.integration
-def test_deadline_stops_silent_process_during_pipe_read(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(run_pytest_short, "_TIMEOUT_SECONDS", 0.05)
+def test_deadline_stops_silent_process_during_pipe_read() -> None:
     """The runner deadline fires before a silent child produces EOF, not only during wait."""
-    monkeypatch.setattr(run_pytest_short, "_TIMEOUT_SECONDS", 0.05)
     child = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(20)"],
         stdout=subprocess.PIPE,
@@ -381,9 +383,9 @@ def test_deadline_stops_silent_process_during_pipe_read(monkeypatch: pytest.Monk
 
 
 @pytest.mark.integration
-def test_deadline_stops_descendants_holding_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(run_pytest_short, "_TIMEOUT_SECONDS", 0.1)
+def test_deadline_stops_descendants_holding_pipe() -> None:
     """A launcher cannot extend the deadline by handing its stdout pipe to a child."""
-    monkeypatch.setattr(run_pytest_short, "_TIMEOUT_SECONDS", 0.1)
     script = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(2)']); time.sleep(5)"
     child = subprocess.Popen(
         [sys.executable, "-c", script],

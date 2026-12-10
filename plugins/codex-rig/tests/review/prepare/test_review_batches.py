@@ -913,12 +913,9 @@ def test_source_only_later_clean_part_cannot_erase_earlier_original(tmp_path: Pa
         "evidence": [original["manifest_path"], "widget.py:1-1"],
     }
     path = _canonical_report(run, [record], {original["finding_id"]: [record["id"]]}, "minor-changes")
-    spec = importlib.util.spec_from_file_location(
+    finder = load_module_registered(
         "earlier_source_intake", preparation.SKILL.parents[1] / "shared/find-review-report.py"
     )
-    finder = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = finder
-    spec.loader.exec_module(finder)
     assert finder.require_assessed_review_result(path, codex_home=home, parent_thread_id="parent") == path
     assert finder.finding_evidence(path, record["id"])["source_origins"] == [original]
     path = _canonical_report(run, [], {}, "accept-as-is")
@@ -987,11 +984,7 @@ def test_historical_inventory_cannot_skip_report_coverage_with_an_aggregate_flag
     assert "review_topology" not in json.loads((run / "batch-inventory.json").read_bytes())["plan"]
     manifest["review_topology"] = "source-only"
     path.write_text(json.dumps(manifest), encoding="utf-8")
-    spec = importlib.util.spec_from_file_location(
-        "historical_topology_validator", preparation.SKILL / "validate_artifacts.py"
-    )
-    validator = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(validator)
+    validator = load_module("historical_topology_validator", preparation.SKILL / "validate_artifacts.py")
     with pytest.raises(ValueError, match="review-batch-topology-mismatch"):
         validator._validate_review_runtime(run, manifest, manifest["passes"], home, "parent")
 
@@ -1692,11 +1685,7 @@ def test_ordinary_consumers_admit_batched_runtime_once_each(tmp_path: Path, monk
     assert _batch_command(run, "assemble-batches", home).returncode == 0
     result_path = _canonical_report(run, [], {}, "accept-as-is")
     result = json.loads(result_path.read_text(encoding="utf-8"))
-    spec = importlib.util.spec_from_file_location(
-        "single_aggregate_validator", preparation.SKILL / "validate_artifacts.py"
-    )
-    validator = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(validator)
+    validator = load_module("single_aggregate_validator", preparation.SKILL / "validate_artifacts.py")
     import review_batches
 
     original = review_batches.validate_aggregate
@@ -1742,11 +1731,7 @@ def test_ordinary_consumers_admit_native_runtime_once_each(tmp_path: Path, monke
         "review_run_id": manifest["review_run_id"],
         "review_input_sha256": manifest["review_input_sha256"],
     }
-    spec = importlib.util.spec_from_file_location(
-        "single_native_validator", preparation.SKILL / "validate_artifacts.py"
-    )
-    validator = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(validator)
+    validator = load_module("single_native_validator", preparation.SKILL / "validate_artifacts.py")
     original = validator._validate_review_runtime
     calls = []
 
@@ -1840,11 +1825,7 @@ def test_schema_six_still_rejects_truncated_final_header(tmp_path: Path) -> None
     assert preparation._assemble(run, home).returncode == 0
     manifest = json.loads((run / "specialist-manifest.json").read_text(encoding="utf-8"))
     manifest["schema_version"] = 6
-    spec = importlib.util.spec_from_file_location(
-        "legacy_header_validator", preparation.SKILL / "validate_artifacts.py"
-    )
-    validator = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(validator)
+    validator = load_module("legacy_header_validator", preparation.SKILL / "validate_artifacts.py")
     with pytest.raises(SystemExit, match="provenance-output-header-mismatch"):
         validator._validate_manifest_entries(
             run, manifest, manifest["passes"], {"challenger", "qa-specialist"}, home, "parent", tmp_path
@@ -1946,11 +1927,7 @@ def test_result_rejects_lost_unresolved_source_finding(tmp_path: Path, blocker: 
     assert len(unresolved) == 1
     assert unresolved[0]["pass"]["role"] == blocker[1]
     assert unresolved[0]["manifest_path"].startswith(f"batches/source-{blocker[0]:03d}/")
-    spec = importlib.util.spec_from_file_location(
-        "source_result_validator", preparation.SKILL / "validate_artifacts.py"
-    )
-    validator = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(validator)
+    validator = load_module("source_result_validator", preparation.SKILL / "validate_artifacts.py")
     metadata = {"source_findings": manifest["source_findings"], "review_decision": {"recommendation": "accept-as-is"}}
     with pytest.raises(SystemExit, match="review-batch-source-findings-unresolved"):
         validator._validate_batch_source_findings(
@@ -2221,9 +2198,7 @@ def test_low_source_finding_requires_canonical_inventory_despite_zero_blockers(t
     assert finding["pass"]["blocking_findings"] == 0
     assert finding["original"]["severity"] == "low"
     assert finding["disposition"] == "unresolved"
-    spec = importlib.util.spec_from_file_location("minor_source_result", preparation.SKILL / "validate_artifacts.py")
-    validator = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(validator)
+    validator = load_module("minor_source_result", preparation.SKILL / "validate_artifacts.py")
     metadata = {
         "source_findings": manifest["source_findings"],
         "review_decision": {"recommendation": "minor-changes"},
@@ -2247,9 +2222,7 @@ def test_low_source_finding_requires_canonical_inventory_despite_zero_blockers(t
 
 def test_mixed_source_findings_keep_each_original_severity(tmp_path: Path) -> None:
     """A blocking source pass never forces a separate minor source finding into a blocking severity."""
-    spec = importlib.util.spec_from_file_location("mixed_source_findings", preparation.SKILL / "validate_artifacts.py")
-    validator = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(validator)
+    validator = load_module("mixed_source_findings", preparation.SKILL / "validate_artifacts.py")
     ledger = [
         {
             "finding_id": "source-001.challenger",
@@ -2404,12 +2377,7 @@ def test_complete_result_rejects_lost_findings_from_every_successful_phase(
     path.write_text(json.dumps(candidate), encoding="utf-8", newline="\n")
     with pytest.raises(SystemExit, match="review-batch-source-findings-unresolved"):
         validator._validate_result(run, path, home, "parent", tmp_path)
-    spec = importlib.util.spec_from_file_location(
-        "all_phase_intake", preparation.SKILL.parents[1] / "shared/find-review-report.py"
-    )
-    finder = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = finder
-    spec.loader.exec_module(finder)
+    finder = load_module_registered("all_phase_intake", preparation.SKILL.parents[1] / "shared/find-review-report.py")
     with pytest.raises(LookupError, match="review-batch-source-findings-unresolved"):
         finder.complete_review_run(run, codex_home=home, parent_thread_id="parent")
     with pytest.raises(LookupError, match="review-batch-source-findings-unresolved"):
@@ -2479,12 +2447,9 @@ def _canonical_report(
     )
     validator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(validator)
-    spec = importlib.util.spec_from_file_location(
+    final_handoff = load_module_registered(
         "individual_report_handoff", preparation.SKILL.parents[1] / "shared/final_handoff.py"
     )
-    final_handoff = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = final_handoff
-    spec.loader.exec_module(final_handoff)
     manifest = json.loads((run / "specialist-manifest.json").read_text(encoding="utf-8"))
     summary = json.loads((run / "inspection-summary.json").read_text(encoding="utf-8"))
     metadata = {
@@ -3194,12 +3159,9 @@ def test_optional_disposition_witness_over_capacity_keeps_actionable_finding(tmp
         "evidence": [original["manifest_path"], "widget.py:1-18001"],
     }
     path = _canonical_report(run, [action], {original["finding_id"]: ["F_WIDE"]}, "minor-changes")
-    spec = importlib.util.spec_from_file_location(
+    finder = load_module_registered(
         "bounded_consumer_intake", preparation.SKILL.parents[1] / "shared/find-review-report.py"
     )
-    finder = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = finder
-    spec.loader.exec_module(finder)
     assert finder.require_assessed_review_result(path, codex_home=home, parent_thread_id="parent") == path
 
 

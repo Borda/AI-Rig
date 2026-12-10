@@ -14,6 +14,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _research_text import load_module
@@ -145,12 +146,10 @@ class TestMainCli:
         assert rc == 1
         assert message in capsys.readouterr().err
 
-    def test_oversized_state_file_exits_one(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    @mock.patch.object(_mod, "MAX_STATE_BYTES", 8)
+    def test_oversized_state_file_exits_one(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """A file over the size cap → exit 1 before it is parsed, so a stray huge file never loads into memory."""
         state = _write_state(tmp_path / "state.json", {"config": {"metric": {"direction": "lower"}}})
-        monkeypatch.setattr(_mod, "MAX_STATE_BYTES", 8)
 
         rc = main([str(state), "config.metric.direction"])
 

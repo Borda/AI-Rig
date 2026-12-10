@@ -84,6 +84,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import stat
 import subprocess
@@ -95,7 +96,10 @@ from pathlib import Path
 from typing import Any
 
 # A source file cannot contain a bytecode cache directory.
-sys.pycache_prefix = str(Path(__file__).resolve())
+# Only a test run names a cache directory; bytecode beside the source is never read either way.
+sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX_RIG_PYCACHE_DIR")) or str(
+    Path(__file__).resolve()
+)
 
 #: Directory holding this module and ``gap_ledger.py``.
 SHARED_DIRECTORY = Path(__file__).resolve().parent

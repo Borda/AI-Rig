@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _modules import load_module
@@ -23,6 +24,20 @@ BRANCH = "refs/heads/change"
 TARGET = "refs/heads/main"
 #: The credential option every CLI call carries, as the publication gate always passes at least one helper.
 HELPER_ARGS = ["--credential-helper", "osxkeychain"]
+
+
+def _transport_reached(*args: object, **kwargs: object) -> None:
+    """Fail the test when a refused publication still reaches the transport."""
+    pytest.fail("transport reached")
+
+
+def _push_after_marker_only(*args: object, **kwargs: object) -> None:
+    """Stand in for a push that succeeds: run the pre-push callback and send nothing."""
+    kwargs["before_push"]()
+
+
+#: Shared by every refusal test: the command line must stop before any network transport.
+_forbid_transport = mock.patch.object(PUBLICATION, "_isolated_push", _transport_reached)
 
 
 def _git(repo: Path, *args: str, input_text: str | None = None) -> str:
@@ -210,12 +225,12 @@ def test_push_checks_live_base_after_rehearsal(
         pytest.param("target-branch", "expected_base_oid", "d" * 40, id="capture-from-different-base"),
     ],
 )
+@_forbid_transport
 def test_refuses_conflicting_target_before_remote_transport(
     tmp_path: Path,
     record: str,
     field: str,
     replacement: str | None,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """An uncorroborated routing record cannot redirect a check or open a different network endpoint."""
@@ -224,7 +239,6 @@ def test_refuses_conflicting_target_before_remote_transport(
     receipt = json.loads(path.read_bytes())
     receipt[field] = replacement
     path.write_text(json.dumps(receipt), encoding="utf-8")
-    monkeypatch.setattr(PUBLICATION, "_isolated_push", lambda *a, **kw: pytest.fail("transport reached"))
     assert PUBLICATION.main(["--run", str(tmp_path), "--offer-digest", digest, *HELPER_ARGS]) == 1
     assert json.loads(capsys.readouterr().out) == {"status": "not-sent", "reason": "publication-target-unverifiable"}
     assert not (tmp_path / PUBLICATION.EXECUTED_FILE).exists()
@@ -750,12 +764,12 @@ def _attest_candidate(run: Path) -> None:
 
 @pytest.mark.parametrize("entry", ["initial", "follow-up"])
 @pytest.mark.parametrize("defect", ["missing", "denied", "wrong-digest", "wrong-decision"])
+@_forbid_transport
 def test_transport_refuses_attempt_without_matching_native_answer(
     delivered_request,
     entry: str,
     defect: str,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """An attempt record cannot override a missing, negative, or differently scoped user answer."""
@@ -772,7 +786,6 @@ def test_transport_refuses_attempt_without_matching_native_answer(
         answer.unlink()
     else:
         answer.write_text(json.dumps({**json.loads(answer.read_bytes()), **changes[defect]}), encoding="utf-8")
-    monkeypatch.setattr(PUBLICATION, "_isolated_push", lambda *a, **kw: pytest.fail("transport reached"))
     assert PUBLICATION.main(["--run", str(run), "--offer-digest", digest, *HELPER_ARGS]) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "not-sent"
     assert not (run / PUBLICATION.EXECUTED_FILE).exists()
@@ -815,9 +828,9 @@ def test_initial_send_rechecks_validated_candidate_before_execution_marker(
     assert not (tmp_path / PUBLICATION.EXECUTED_FILE).exists()
 
 
+@_forbid_transport
 def test_pass_claim_cannot_override_a_failed_local_gate_on_initial_send(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A claimed passing candidate and matching receipt cannot replace the local check on the actual gates."""
@@ -827,7 +840,6 @@ def test_pass_claim_cannot_override_a_failed_local_gate_on_initial_send(
     gates["checks"][0].update(status="fail", exit_code=1)
     path.write_text(json.dumps(gates), encoding="utf-8")
     _attest_candidate(tmp_path)
-    monkeypatch.setattr(PUBLICATION, "_isolated_push", lambda *a, **kw: pytest.fail("transport reached"))
     assert PUBLICATION.main(["--run", str(tmp_path), "--offer-digest", digest, *HELPER_ARGS]) == 1
     assert json.loads(capsys.readouterr().out) == {
         "status": "not-sent",
@@ -1077,8 +1089,9 @@ def test_cli_consumes_one_matching_attempt(
     )
 
 
+@mock.patch.object(PUBLICATION, "_isolated_push", _push_after_marker_only)
 def test_a_receipt_that_cannot_be_written_still_reports_the_completed_push(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The push already happened, so a leftover receipt file must not print a failure; the run stays unverified."""
     offer = {
@@ -1092,7 +1105,6 @@ def test_a_receipt_that_cannot_be_written_still_reports_the_completed_push(
     }
     digest = _open_attempt(tmp_path, offer)
     (tmp_path / PUBLICATION.RESULT_FILE).write_text("leftover", encoding="utf-8")
-    monkeypatch.setattr(PUBLICATION, "_isolated_push", lambda *args, **kwargs: kwargs["before_push"]())
 
     assert PUBLICATION.main(["--run", str(tmp_path), "--offer-digest", digest, *HELPER_ARGS]) == 0
 
@@ -2306,15 +2318,13 @@ def test_later_request_publishes_delivered_branch_once(
         pytest.param("recovery-worktree.json", "{}", "publication-delivery-mismatch", id="different-repository"),
     ],
 )
-def test_followup_refuses_conflicting_completed_evidence(
-    delivered_request, record, content, reason, monkeypatch, capsys
-) -> None:
+@_forbid_transport
+def test_followup_refuses_conflicting_completed_evidence(delivered_request, record, content, reason, capsys) -> None:
     """A follow-up cannot bypass a prior decision or substitute unrelated delivery coordinates."""
     request, offer, _ = delivered_request
     (request.parent / record).write_text(content)
     digest = _open_attempt(request, offer)
     (request / "publication-answer.json").write_bytes((request / PUBLICATION.ATTEMPT_FILE).read_bytes())
-    monkeypatch.setattr(PUBLICATION, "_isolated_push", lambda *a, **kw: pytest.fail("transport reached"))
     assert PUBLICATION.main(["--run", str(request), "--offer-digest", digest, *HELPER_ARGS]) == 1
     assert json.loads(capsys.readouterr().out) == {"status": "not-sent", "reason": reason}
 
@@ -2328,12 +2338,12 @@ def test_followup_refuses_conflicting_completed_evidence(
         pytest.param("source_oid", "f" * 40, id="undelivered-commit"),
     ],
 )
-def test_later_offer_must_match_the_original_pr(delivered_request, field, replacement, monkeypatch, capsys) -> None:
+@_forbid_transport
+def test_later_offer_must_match_the_original_pr(delivered_request, field, replacement, capsys) -> None:
     """Runtime approval cannot redirect an offer away from the original PR or its delivered commit."""
     request, offer, _ = delivered_request
     digest = _open_attempt(request, {**offer, field: replacement})
     (request / "publication-answer.json").write_bytes((request / PUBLICATION.ATTEMPT_FILE).read_bytes())
-    monkeypatch.setattr(PUBLICATION, "_isolated_push", lambda *a, **kw: pytest.fail("transport reached"))
     assert PUBLICATION.main(["--run", str(request), "--offer-digest", digest, *HELPER_ARGS]) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "not-sent"
 

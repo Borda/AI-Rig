@@ -2,18 +2,17 @@
 
 import copy
 import hashlib
-import importlib.util
 import json
 import subprocess
 import sys
 from collections.abc import Callable
 from io import StringIO
 from pathlib import Path
-from types import ModuleType
 from urllib.parse import quote
 
 import pytest
 from _final_handoff_support import FINALIZER, handoff_payload, write_schema_v2_assess
+from _final_handoff_support import load_finalizer as _load_finalizer
 from _platform import FILE_SYMLINKS_AVAILABLE
 from markdown_it import MarkdownIt
 from rich.console import Console
@@ -34,16 +33,6 @@ CORRECT_PR_VALUES = {
     "CI": "passing",
     "Type": "docs",
 }
-
-
-def _load_finalizer() -> ModuleType:
-    """Load a fresh copy of the standalone finalizer script without requiring a package import."""
-    specification = importlib.util.spec_from_file_location("codex_rig_final_handoff", FINALIZER)
-    assert specification is not None
-    assert specification.loader is not None
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
-    return module
 
 
 def _selection() -> dict:

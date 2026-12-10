@@ -119,6 +119,7 @@ class TestGitBashPaths:
     """Native Windows Python and Git Bash must agree on where sentinel paths point."""
 
     @mock.patch("release_setup.subprocess.run", autospec=True)
+    @mock.patch.object(sys, "platform", "win32")
     def test_temp_dir_converts_posix_tmpdir(self, mock_run: mock.Mock, monkeypatch: pytest.MonkeyPatch) -> None:
         """A Git Bash ``TMPDIR`` is converted to a native drive path through ``cygpath -w``.
 
@@ -126,7 +127,6 @@ class TestGitBashPaths:
         sentinels where Git Bash never reads them.
         """
         monkeypatch.setenv("TMPDIR", "/c/Users/test/AppData/Local/Temp")
-        monkeypatch.setattr(sys, "platform", "win32")
         mock_run.return_value = subprocess.CompletedProcess([], 0, stdout="C:\\Users\\test\\AppData\\Local\\Temp\n")
 
         resolved = rs._native_temp_dir()
@@ -137,12 +137,12 @@ class TestGitBashPaths:
         )
 
     @mock.patch("release_setup.subprocess.run", autospec=True)
-    def test_shell_path_converts_drive_path(self, mock_run: mock.Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(sys, "platform", "win32")
+    def test_shell_path_converts_drive_path(self, mock_run: mock.Mock) -> None:
         """A native drive path is emitted in Git Bash syntax through ``cygpath -u``.
 
         The setup output is read back by Bash, so a path written by native Python must be readable there.
         """
-        monkeypatch.setattr(sys, "platform", "win32")
         mock_run.return_value = subprocess.CompletedProcess([], 0, stdout="/c/Users/test/plugin\n")
 
         converted = rs._shell_path("C:\\Users\\test\\plugin")

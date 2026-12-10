@@ -44,7 +44,10 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-sys.pycache_prefix = str(Path(__file__).resolve())
+# Only a test run names a cache directory; bytecode beside the source is never read either way.
+sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX_RIG_PYCACHE_DIR")) or str(
+    Path(__file__).resolve()
+)
 
 import remediation_finalize as finalizer  # noqa: E402
 import review_checkout_slot as slots  # noqa: E402

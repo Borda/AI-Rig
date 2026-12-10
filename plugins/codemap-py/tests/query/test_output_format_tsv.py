@@ -14,6 +14,7 @@ import json
 import shlex
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -39,14 +40,27 @@ def _central_result(*, stale: bool = False, rows: list[dict] | None = None) -> s
 class TestTabularKey:
     """Selection of the single table inside a result payload."""
 
-    def test_accepts_one_list_of_flat_uniform_records(self):
-        """A lone list of flat dicts sharing a key order is the tabular case.
-
-        The sibling ``index`` dict is metadata, not a table, so it must not compete with ``central``.
-        """
-        payload = {"central": [{"name": "a", "n": 1}, {"name": "b", "n": 2}], "index": {"stale": False}}
-
-        assert _tabular_key(payload) == "central"
+    @pytest.mark.parametrize(
+        ("payload", "key"),
+        [
+            # The sibling ``index`` dict is metadata, not a table, so it must not compete with ``central``.
+            pytest.param(
+                {"central": [{"name": "a", "n": 1}, {"name": "b", "n": 2}], "index": {"stale": False}},
+                "central",
+                id="one-list-of-flat-uniform-records",
+            ),
+            # Vetoing on an unrenderable sibling's account rejects the very shape the flag exists for: a result whose
+            # rows are tabular and whose metadata is not.
+            pytest.param(
+                {"rows": [{"x": 1}], "meta": [{"nested": []}]}, "rows", id="non-qualifying-sibling-list-does-not-veto"
+            ),
+            # Optional attributes are routinely null in query results; refusing them would make most tables unusable.
+            pytest.param({"rows": [{"name": "a", "note": None}]}, "rows", id="none-valued-cells"),
+        ],
+    )
+    def test_accepts_payload_with_one_renderable_table(self, payload: dict, key: str):
+        """A payload holding exactly one renderable table selects that table's key."""
+        assert _tabular_key(payload) == key
 
     @pytest.mark.parametrize(
         "payload",
@@ -84,25 +98,6 @@ class TestTabularKey:
         Picking the empty list could hide the populated one, so no key is returned.
         """
         assert _query_mod._empty_table_key({"a": [], "b": [{"x": 1}]}) is None
-
-    def test_non_qualifying_sibling_list_does_not_veto_a_valid_table(self):
-        """One renderable table beside an unrenderable list is still renderable.
-
-        Vetoing on the sibling's account rejects exactly the payload shape the flag exists for — a result whose rows are
-        tabular and whose metadata is not.
-        """
-        payload = {"rows": [{"x": 1}], "meta": [{"nested": []}]}
-
-        assert _tabular_key(payload) == "rows"
-
-    def test_accepts_none_valued_cells(self):
-        """A null cell is scalar enough to render as an empty field.
-
-        Optional attributes are routinely null in query results; refusing them would make most real tables unusable.
-        """
-        payload = {"rows": [{"name": "a", "note": None}]}
-
-        assert _tabular_key(payload) == "rows"
 
 
 class TestToTsv:
@@ -235,24 +230,22 @@ class TestEmit:
 class TestPytestCommand:
     """``_pytest_command`` quotes each literal test path for the host shell dialect."""
 
-    def test_posix_quoting_round_trips_through_shlex(self, monkeypatch):
+    @mock.patch.object(sys, "platform", "darwin")
+    def test_posix_quoting_round_trips_through_shlex(self):
         """Under a POSIX platform, spaces, apostrophes, variables and backslashes survive ``shlex.split``.
 
         The command is meant to be pasted into a POSIX shell, so splitting it must give back the literal file names.
         """
-        monkeypatch.setattr(sys, "platform", "darwin")
-
         command = _pytest_command(_LITERAL_TARGETS)
 
         assert shlex.split(command) == ["pytest", *_LITERAL_TARGETS]
 
-    def test_windows_quoting_uses_single_quoted_literals(self, monkeypatch):
+    @mock.patch.object(sys, "platform", "win32")
+    def test_windows_quoting_uses_single_quoted_literals(self):
         """Under win32, each target is a single-quoted PowerShell literal with apostrophes doubled.
 
         Backslashes and ``$`` stay literal inside single quotes, so the paths reach pytest untouched.
         """
-        monkeypatch.setattr(sys, "platform", "win32")
-
         command = _pytest_command(_LITERAL_TARGETS)
 
         assert (

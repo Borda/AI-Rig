@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from _artifact_files import read_json, read_jsonl
-from test_review_prepare import HELPER, _assembly_evidence, _remove_review_input_templates, _review_inputs, _write_jsonl
+from test_review_prepare import HELPER, _assembly_evidence, _review_inputs, _write_jsonl
 
 OPAQUE_MESSAGE = "gAAAA-retained-host-opaque-message"
 OTHER_CHILD_MESSAGE = "gAAAA-other-child-message"
@@ -472,33 +471,6 @@ def _supports_control_names() -> bool:
 _skip_without_control_names = pytest.mark.skipif(
     not _supports_control_names(), reason="filesystem rejects control-character names"
 )
-
-
-@pytest.fixture(scope="module")
-def prepared_evidence(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
-    """Prepare ordinary native evidence once per worker and retain its complete pristine filesystem.
-
-    Absolute source paths and Git worktree links bind this evidence to its original location. Every consumer restores
-    that same location, including Git administration, rather than relocating receipts or bypassing source validation.
-    Source-mutating cases retain private fixtures.
-    """
-    root = tmp_path_factory.mktemp("direct-evidence")
-    _direct_evidence(root)
-    snapshot = tmp_path_factory.mktemp("direct-evidence-snapshot") / "pristine"
-    shutil.copytree(root, snapshot, symlinks=True)
-    return root, snapshot
-
-
-@pytest.fixture
-def evidence(prepared_evidence: tuple[Path, Path]) -> Generator[tuple[Path, Path], None, None]:
-    """Give each test pristine real direct evidence at its bound paths, restoring all files after use."""
-    root, snapshot = prepared_evidence
-    try:
-        yield root / "review", root / "codex-home"
-    finally:
-        # Removing the whole tree also clears new retry/session files and Git index changes between consumers.
-        _remove_review_input_templates(root)
-        shutil.copytree(snapshot, root, symlinks=True)
 
 
 @pytest.fixture

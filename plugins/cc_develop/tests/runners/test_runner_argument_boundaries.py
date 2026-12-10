@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -11,16 +10,7 @@ import dev_run_dir
 import dev_run_tests
 import pytest
 import run_pytest_short
-
-
-def _symlinks_supported() -> bool:
-    """Probe whether this process can create a symlink on the current host."""
-    try:
-        with tempfile.TemporaryDirectory() as directory:
-            (Path(directory) / "link").symlink_to(Path(directory))
-    except OSError:
-        return False
-    return True
+from _develop_symlinks import requires_symlinks
 
 
 @pytest.fixture
@@ -104,7 +94,10 @@ def test_refuses_log_outside_run_directory(mock_execute, runner_session: Path, d
 
 
 @mock.patch("run_pytest_short._execute", autospec=True, return_value=0)
-def test_accepts_absolute_session_run_after_cwd_change(mock_execute, runner_session: Path, monkeypatch) -> None:
+@mock.patch.object(run_pytest_short, "which", autospec=True, return_value=sys.executable)
+def test_accepts_absolute_session_run_after_cwd_change(
+    mock_which, mock_execute, runner_session: Path, monkeypatch
+) -> None:
     """The original run directory remains valid after entering a worktree."""
     run = runner_session / ".developments" / "run"
     run.mkdir(parents=True)
@@ -112,13 +105,12 @@ def test_accepts_absolute_session_run_after_cwd_change(mock_execute, runner_sess
     worktree = runner_session / "worktree"
     worktree.mkdir()
     monkeypatch.chdir(worktree)
-    monkeypatch.setattr(run_pytest_short, "which", lambda name: sys.executable)
     log = run / "pytest.log"
     assert run_pytest_short.main(["pytest", "--log", str(log)]) == 0
     assert mock_execute.call_args.args[-1] == str(log)
 
 
-@pytest.mark.skipif(not _symlinks_supported(), reason="symlink creation unavailable on this host")
+@requires_symlinks
 @mock.patch("run_pytest_short._execute", autospec=True, return_value=0)
 def test_refuses_log_symlink_outside_run_directory(mock_execute, runner_session: Path) -> None:
     """A log symlink cannot redirect a valid run path onto a project source file."""

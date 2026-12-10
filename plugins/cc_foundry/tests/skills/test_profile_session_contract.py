@@ -419,14 +419,14 @@ def test_session_status_evidence_reports_unreadable_git_as_unknown(tmp_path: Pat
     assert "--- active plans: unknown, read failed ---" in output
 
 
-def test_session_status_does_not_infer_work_from_unverified_root(tmp_path: Path) -> None:
+@mock.patch.object(status_evidence, "_read", autospec=True, return_value=None)
+def test_session_status_does_not_infer_work_from_unverified_root(read: mock.MagicMock, tmp_path: Path) -> None:
     """A failed root lookup leaves even an existing plan in the current folder unverified."""
     plan = tmp_path / ".plans" / "active" / "unrelated.md"
     plan.parent.mkdir(parents=True)
     plan.touch()
 
-    with mock.patch.object(status_evidence, "_read", autospec=True, return_value=None) as read:
-        output = "\n".join(status_evidence.evidence(tmp_path))
+    output = "\n".join(status_evidence.evidence(tmp_path))
 
     read.assert_called_once_with(["rev-parse", "--show-toplevel"], tmp_path)
     assert "--- repository root: unknown, git rev-parse failed ---" in output
@@ -734,9 +734,9 @@ def test_session_status_deadline_keeps_finished_sections(tmp_path: Path, monkeyp
     assert "plan.md" in output
 
 
-def test_session_status_retains_detached_row_when_push_baseline_stalls(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@mock.patch.object(status_evidence, "_EVIDENCE_BUDGET", 1.5)
+@mock.patch.object(status_evidence, "_read", autospec=True, return_value="")
+def test_session_status_retains_detached_row_when_push_baseline_stalls(mock_read, tmp_path: Path) -> None:
     """A detached checkout's local files and reflog remain readable while push evidence stalls."""
     root = tmp_path.resolve()
     detached = root / "detached"
@@ -747,14 +747,12 @@ def test_session_status_retains_detached_row_when_push_baseline_stalls(
         release.wait(4)
         return True, []
 
-    monkeypatch.setattr(status_evidence, "_EVIDENCE_BUDGET", 1.5)
     registered = status_evidence._Registry(root / ".git", [status_evidence._Checkout(str(detached), detached, False)])
     state = status_evidence._WorktreeState("detached HEAD", "1", "2", 0)
     with (
         mock.patch.object(status_evidence, "_git_path", autospec=True, return_value=root),
         mock.patch.object(status_evidence, "_checkouts", autospec=True, return_value=registered),
         mock.patch.object(status_evidence, "_worktree_state", autospec=True, return_value=state),
-        mock.patch.object(status_evidence, "_read", autospec=True, return_value=""),
         mock.patch.object(status_evidence, "_push_state", autospec=True, side_effect=push_state),
     ):
         try:
@@ -767,9 +765,8 @@ def test_session_status_retains_detached_row_when_push_baseline_stalls(
 
 
 @pytest.mark.parametrize("attached", [pytest.param(False, id="detached"), pytest.param(True, id="attached")])
-def test_session_status_keeps_dirty_count_and_later_checkout_when_reflog_stalls(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, attached: bool
-) -> None:
+@mock.patch.object(status_evidence, "_EVIDENCE_BUDGET", 3.0)
+def test_session_status_keeps_dirty_count_and_later_checkout_when_reflog_stalls(tmp_path: Path, attached: bool) -> None:
     """A blocked reflog leaves its count unknown while dirty, remote and other checkout evidence survives."""
     env = _status_env(tmp_path)
     repo = tmp_path / "r"
@@ -797,7 +794,6 @@ def test_session_status_keeps_dirty_count_and_later_checkout_when_reflog_stalls(
         mock.patch.dict(os.environ, env),
         mock.patch.object(status_evidence, "_capture", autospec=True, side_effect=stall_reflog),
     ):
-        monkeypatch.setattr(status_evidence, "_EVIDENCE_BUDGET", 3.0)
         try:
             output = "\n".join(status_evidence.evidence(repo))
         finally:
@@ -811,9 +807,9 @@ def test_session_status_keeps_dirty_count_and_later_checkout_when_reflog_stalls(
     assert _row(output, "--- worktrees: ").startswith("--- worktrees: 3, 1 clean and not listed;")
 
 
-def test_session_status_retains_branch_count_when_later_branch_stalls(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@mock.patch.object(status_evidence, "_EVIDENCE_BUDGET", 1.5)
+@mock.patch.object(status_evidence, "_push_state", autospec=True, return_value=(True, ["a" * 40]))
+def test_session_status_retains_branch_count_when_later_branch_stalls(mock_push_state, tmp_path: Path) -> None:
     """A later deadline preserves an earlier branch's count and names the unread branch as unknown."""
     release = Event()
 
@@ -829,11 +825,7 @@ def test_session_status_retains_branch_count_when_later_branch_stalls(
             return "1\n"
         return ""
 
-    monkeypatch.setattr(status_evidence, "_EVIDENCE_BUDGET", 1.5)
-    with (
-        mock.patch.object(status_evidence, "_read", autospec=True, side_effect=read),
-        mock.patch.object(status_evidence, "_push_state", autospec=True, return_value=(True, ["a" * 40])),
-    ):
+    with mock.patch.object(status_evidence, "_read", autospec=True, side_effect=read):
         try:
             output = "\n".join(status_evidence.evidence(tmp_path))
         finally:

@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest import mock
 
 import pytest
 from _modules import load_module
@@ -14,34 +14,38 @@ HELPER = load_module("safe_test_targets", Path(__file__).resolve().parents[2] / 
 
 
 @pytest.mark.parametrize("entrypoint", ["changed_files", "codemap_targets"])
-def test_revision_options_never_reach_subprocesses(tmp_path, monkeypatch, entrypoint):
+@mock.patch.object(
+    HELPER.codemap_adapter,
+    "_resolve_codemap_executable",
+    autospec=True,
+    return_value=SimpleNamespace(launcher="cm"),
+)
+@mock.patch.object(HELPER.codemap_adapter, "_run_json", autospec=True, return_value=(0, {}, ""))
+@mock.patch.object(HELPER.subprocess, "run", autospec=True, return_value=SimpleNamespace(returncode=0, stdout=""))
+def test_revision_options_never_reach_subprocesses(mock_git, mock_execute, mock_resolve, tmp_path, entrypoint):
     """Reject an output option before either Git or the codemap adapter can execute it."""
-    execute = Mock(return_value=(0, {}, ""))
-    monkeypatch.setattr(HELPER.codemap_adapter, "_resolve_codemap_executable", lambda _: SimpleNamespace(launcher="cm"))
-    monkeypatch.setattr(HELPER.codemap_adapter, "_run_json", execute)
-    git = Mock(return_value=SimpleNamespace(returncode=0, stdout=""))
-    monkeypatch.setattr(HELPER.subprocess, "run", git)
     args = (tmp_path, "--output=sentinel")
     with pytest.raises(HELPER.TargetError, match="invalid-base"):
         getattr(HELPER, entrypoint)(*args, *([None, 1.0] if entrypoint == "codemap_targets" else []))
-    execute.assert_not_called()
-    git.assert_not_called()
+    mock_execute.assert_not_called()
+    mock_git.assert_not_called()
 
 
-def test_git_verifies_base_and_terminates_options(tmp_path, monkeypatch):
+@mock.patch.object(
+    HELPER.subprocess,
+    "run",
+    autospec=True,
+    side_effect=[
+        SimpleNamespace(returncode=0, stdout="a" * 40),
+        SimpleNamespace(returncode=0, stdout=""),
+        SimpleNamespace(returncode=0, stdout=""),
+    ],
+)
+def test_git_verifies_base_and_terminates_options(mock_run, tmp_path):
     """Resolve a revision to a commit and delimit revision and path arguments before diffing."""
-    oid = "a" * 40
-    execute = Mock(
-        side_effect=[
-            SimpleNamespace(returncode=0, stdout=oid),
-            SimpleNamespace(returncode=0, stdout=""),
-            SimpleNamespace(returncode=0, stdout=""),
-        ]
-    )
-    monkeypatch.setattr(HELPER.subprocess, "run", execute)
     assert HELPER.changed_files(tmp_path, "HEAD") == []
-    assert execute.call_args_list[0].args[0][-3:] == ["--verify", "--end-of-options", "HEAD^{commit}"]
-    assert execute.call_args_list[1].args[0][-5:] == ["diff", "--name-only", "--end-of-options", oid, "--"]
+    assert mock_run.call_args_list[0].args[0][-3:] == ["--verify", "--end-of-options", "HEAD^{commit}"]
+    assert mock_run.call_args_list[1].args[0][-5:] == ["diff", "--name-only", "--end-of-options", "a" * 40, "--"]
 
 
 @pytest.mark.parametrize("path", ["../test_outside.py", "../outside.py", "C:/outside/test_escape.py"])
@@ -123,8 +127,10 @@ def test_changed_symlink_loop_does_not_abort_selection(tmp_path):
     assert report["sources"] == {"test_value.py": "heuristic"}
 
 
-def test_codemap_cannot_select_an_external_test(tmp_path, monkeypatch):
+@mock.patch.object(
+    HELPER, "codemap_targets", autospec=True, side_effect=lambda *args: (["../test_outside.py"], "available")
+)
+def test_codemap_cannot_select_an_external_test(mock_codemap_targets, tmp_path):
     """Reject an external test returned by the provider before opening it as a sandbox fixture."""
-    monkeypatch.setattr(HELPER, "codemap_targets", lambda *args: (["../test_outside.py"], "available"))
     with pytest.raises(HELPER.TargetError, match="path-outside-root"):
         HELPER.choose(tmp_path, [], "HEAD", True, None)

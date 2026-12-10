@@ -15,6 +15,7 @@ from typing import Any, ClassVar, NamedTuple
 from unittest import mock
 
 import pytest
+from _codex_stream import jsonl_stream
 
 BENCHMARKS = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(BENCHMARKS))
@@ -59,11 +60,6 @@ def _command(item_id: str, command: str, output: str) -> dict[str, Any]:
         "exit_code": 0,
     }
     return {"type": "item.completed", "item": item}
-
-
-def _stream(*events: dict[str, Any]) -> str:
-    """Serialize events as the newline-delimited JSON stream Codex emits."""
-    return "\n".join(json.dumps(event) for event in events)
 
 
 def _planned(task_id: str, **fields: str) -> dict[str, Any]:
@@ -144,7 +140,7 @@ def contract(runner: Any, readcrop_task: dict[str, Any]) -> Any:
 @pytest.fixture
 def answer_stream() -> str:
     """Codex event stream holding one well-formed answer and a completed turn, with no tool calls."""
-    return _stream(_agent_message(ANSWER), TURN_COMPLETED)
+    return jsonl_stream(_agent_message(ANSWER), TURN_COMPLETED)
 
 
 @pytest.fixture
@@ -272,7 +268,7 @@ class TestParseReadcropStream:
         A reply with no answer envelope has no score at all, so every recall and quality field must be ``None`` rather
         than zero; a zero would pull the cell into some means while others skip it.
         """
-        stream = _stream(_agent_message("no envelope here"), TURN_COMPLETED)
+        stream = jsonl_stream(_agent_message("no envelope here"), TURN_COMPLETED)
 
         row = runner.parse_readcrop_stream(stream, arm="A_plain", contract=contract, skill_path=None)
 
@@ -336,7 +332,7 @@ class TestParseReadcropStream:
         skill_text = "---\nname: query-code\n---\n"
         skill_path = tmp_path / "SKILL.md"
         skill_path.write_text(skill_text, encoding="utf-8")
-        stream = _stream(
+        stream = jsonl_stream(
             _command("skill-read", "/bin/zsh -lc 'cat \"$CODEMAP_SKILL_FILE\"'", skill_text),
             _command(
                 "symbol-query",

@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _modules import load_module_scoped
@@ -182,8 +183,9 @@ def test_entrypoint_ignores_planted_dependency_bytecode(tmp_path: Path, entrypoi
     assert marker.read_text() == "executed"
 
 
+@mock.patch("builtins.input", autospec=True, return_value="")
 def test_approval_preview_discloses_exact_shim_bytes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    mock_input, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Approval reveals the content and hash that bind the role's runtime settings."""
     from types import SimpleNamespace
@@ -204,7 +206,6 @@ def test_approval_preview_discloses_exact_shim_bytes(
     monkeypatch.setattr(manager.sys, "platform", "darwin")
     monkeypatch.setattr(manager, "plan_recovery", lambda **kwargs: None)
     monkeypatch.setattr(manager, "plan_mutation", lambda **kwargs: plan)
-    monkeypatch.setattr("builtins.input", lambda prompt: "")
 
     assert manager.main(["remove"]) == 3
 

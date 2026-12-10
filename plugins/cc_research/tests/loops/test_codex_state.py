@@ -94,39 +94,41 @@ class TestRead:
         assert captured.out.strip() == _ZERO_LINE
         assert captured.err == ""
 
-    def test_reports_disabled_at_streak_two(self, state: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        """``CODEX_DISABLED`` is derived from the no-op streak on read.
-
-        A stored streak of two crosses the threshold, so the printed line says disabled although the file holds only the
-        two counters.
-        """
-        _write_state(state, {"codex_iter": 5, "noop_streak": 2})
-
-        assert _read(state, capsys) == "CODEX_ITER=5 CODEX_NOOP_STREAK=2 CODEX_DISABLED=true"
-
-    def test_legacy_file_without_blocked_field_reads_unblocked(
-        self, state: Path, capsys: pytest.CaptureFixture[str]
+    @pytest.mark.parametrize(
+        ("payload", "expected"),
+        [
+            # CODEX_DISABLED is derived from a stored streak at the threshold, although the file holds only counters
+            pytest.param(
+                {"codex_iter": 5, "noop_streak": 2},
+                "CODEX_ITER=5 CODEX_NOOP_STREAK=2 CODEX_DISABLED=true",
+                id="disabled-at-streak-two",
+            ),
+            # a file written before the quota flag existed resumes as not blocked, with no CODEX_BLOCKED token
+            pytest.param(
+                {"codex_iter": 4, "noop_streak": 1},
+                "CODEX_ITER=4 CODEX_NOOP_STREAK=1 CODEX_DISABLED=false",
+                id="legacy-file-without-blocked-field",
+            ),
+            # only the stored flag explains the disable, so a quota stop stays distinct from a no-op streak
+            pytest.param(
+                {"codex_iter": 3, "noop_streak": 0, "codex_blocked": True},
+                "CODEX_ITER=3 CODEX_NOOP_STREAK=0 CODEX_DISABLED=true CODEX_BLOCKED=true",
+                id="stored-quota-block-below-streak-limit",
+            ),
+        ],
+    )
+    def test_derives_disabled_from_stored_state(
+        self, state: Path, capsys: pytest.CaptureFixture[str], payload: dict[str, object], expected: str
     ) -> None:
-        """A state file written before the quota flag existed loads as not blocked.
+        """``read`` derives ``CODEX_DISABLED`` from the stored no-op streak and quota block.
 
-        Runs started on an older plugin version resume with the two-counter file; the absent ``codex_blocked`` key means
-        false, so Codex stays enabled below the no-op limit and the line carries no ``CODEX_BLOCKED`` token.
+        Either one disables Codex alone: a streak at the limit, or a stored quota block, which is also named on the line
+        so the gate can tell the two stops apart after a compaction. A run resumed from a file without the
+        ``codex_blocked`` key stays enabled below the limit.
         """
-        _write_state(state, {"codex_iter": 4, "noop_streak": 1})
+        _write_state(state, payload)
 
-        assert _read(state, capsys) == "CODEX_ITER=4 CODEX_NOOP_STREAK=1 CODEX_DISABLED=false"
-
-    def test_stored_quota_block_disables_below_streak_limit(
-        self, state: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """A stored quota block disables Codex on its own and is named on the line.
-
-        The no-op streak is under the limit, so only the stored flag can explain the disable; ``CODEX_BLOCKED=true``
-        lets the gate tell a quota stop from a no-op streak after a compaction.
-        """
-        _write_state(state, {"codex_iter": 3, "noop_streak": 0, "codex_blocked": True})
-
-        assert _read(state, capsys) == "CODEX_ITER=3 CODEX_NOOP_STREAK=0 CODEX_DISABLED=true CODEX_BLOCKED=true"
+        assert _read(state, capsys) == expected
 
     @pytest.mark.parametrize(
         "content",

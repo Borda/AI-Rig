@@ -41,6 +41,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1394,22 +1395,38 @@ _skip_node_or_git_unavailable = pytest.mark.skipif(
 )
 
 
-def _new_checkout(path: Path) -> Path:
-    """Create a git checkout with one commit at ``path``; no ``GIT_*`` variable steers git."""
+@pytest.fixture(scope="module", name="checkout_template")
+def _checkout_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build one git checkout with a single commit; cases copy it.
+
+    No ``GIT_*`` variable steers git.
+    """
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    path.mkdir(parents=True)
+    template = tmp_path_factory.mktemp("template") / "repo"
+    template.mkdir()
     for args in (
         ["init", "-b", "main"],
         ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "i"],
     ):
-        subprocess.run(["git", *args], cwd=path, check=True, capture_output=True, timeout=30, env=env)
-    return path
+        subprocess.run(["git", *args], cwd=template, check=True, capture_output=True, timeout=30, env=env)
+    return template
+
+
+@pytest.fixture(name="new_checkout")
+def _new_checkout(checkout_template: Path) -> Callable[[Path], Path]:
+    """Return a callable creating a git checkout with one commit at a path, as a copy of the module template."""
+
+    def _copy(path: Path) -> Path:
+        """Copy the template checkout to ``path`` and return it."""
+        return shutil.copytree(checkout_template, path)
+
+    return _copy
 
 
 @pytest.fixture(name="checkout")
-def _checkout(tmp_path: Path) -> Path:
+def _checkout(tmp_path: Path, new_checkout: Callable[[Path], Path]) -> Path:
     """Session project checkout holding the token."""
-    return _new_checkout(tmp_path / "repo")
+    return new_checkout(tmp_path / "repo")
 
 
 def _call(command: str, checkout: Path, call_id: str | None = "toolu_call", **extra: object) -> dict:
@@ -1541,14 +1558,16 @@ class TestOneTimeApproval:
         assert (result.returncode, reason in result.stderr) == (2, True)
         assert token.exists()
 
-    def test_another_projects_token_is_no_approval(self, guard, gh_write_token, checkout: Path, tmp_path: Path) -> None:
+    def test_another_projects_token_is_no_approval(
+        self, guard, gh_write_token, checkout: Path, tmp_path: Path, new_checkout: Callable[[Path], Path]
+    ) -> None:
         """A token in a checkout other than the session project allows nothing there.
 
         Scenario: the approval lives in one checkout while the session project is another; the guard looks only in the
         session project's git common dir, so the write stays blocked and the token is kept.
         """
         token = gh_write_token(checkout, APPROVED)
-        result = guard(_call(APPROVED, checkout), project=_new_checkout(tmp_path / "project"))
+        result = guard(_call(APPROVED, checkout), project=new_checkout(tmp_path / "project"))
         assert (result.returncode, "session project" in result.stderr) == (2, True)
         assert token.exists()
 

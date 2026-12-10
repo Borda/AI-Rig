@@ -30,6 +30,7 @@ from unittest import mock
 
 import pytest
 from _artifact_files import read_json
+from _fixture_files import file_sha256
 from _parallel_worktrees_support import (
     _DELIVERY_MODES,
     CHILD_EDITS,
@@ -67,7 +68,6 @@ from _parallel_worktrees_support import (
     _read,
     _rewrite_plan,
     _run_grouped_gates,
-    _sha256,
     _SimulatedCrash,
     _skip_no_symlinks,
     _use_grouped_plan,
@@ -201,7 +201,7 @@ def _write_fabricated_receipt(directory: Path, worktree: Path, node: dict[str, o
                     "command": "git diff --check HEAD^ HEAD",
                     "exit_code": 0,
                     "stdout": output.name,
-                    "stdout_sha256": _sha256(output),
+                    "stdout_sha256": file_sha256(output),
                 }
             ],
         },
@@ -1008,7 +1008,7 @@ class TestCodeRemediateCli:
         reference = _lifecycle_reference(completed.state_path)
 
         validator._validate_code_remediate_production_lifecycle(
-            reference, completed.bucket_plan, completed.state_path.parent, _sha256(completed.plan_path)
+            reference, completed.bucket_plan, completed.state_path.parent, file_sha256(completed.plan_path)
         )
 
         assert completed.exit_codes == [0] * 9
@@ -1064,7 +1064,7 @@ class TestCodeRemediateCli:
 
         with pytest.raises(SystemExit, match=rf"^{error}$"):
             validator._validate_code_remediate_production_lifecycle(
-                reference, completed.bucket_plan, completed.state_path.parent, _sha256(completed.plan_path)
+                reference, completed.bucket_plan, completed.state_path.parent, file_sha256(completed.plan_path)
             )
 
     @pytest.mark.parametrize(
@@ -1120,7 +1120,7 @@ class TestCodeRemediateCli:
 
         with pytest.raises(SystemExit, match=r"^code-remediate-production-lifecycle-owned-path-invalid$"):
             validator._validate_code_remediate_production_lifecycle(
-                reference, invalid_plan, completed.state_path.parent, _sha256(completed.plan_path)
+                reference, invalid_plan, completed.state_path.parent, file_sha256(completed.plan_path)
             )
 
 
@@ -1539,7 +1539,7 @@ class TestGroupedCodeRemediate:
             "mode": "pr",
             "resolution_workplan": {
                 **_lifecycle_reference(state_path),
-                "bucket_plan_sha256": _sha256(run / "work-bucket-plan.json"),
+                "bucket_plan_sha256": file_sha256(run / "work-bucket-plan.json"),
             },
             "merge_resolution": {
                 "artifact_path": resolution.as_posix(),
@@ -1884,7 +1884,7 @@ class TestGroupedCodeRemediate:
         application = lifecycle.apply_code_remediate_source(state_path=state_path, gates_path=gates)
 
         assert application["status"] == "applied"
-        assert application["gates_sha256"] == _sha256(gates)
+        assert application["gates_sha256"] == file_sha256(gates)
         assert _git(repository, "rev-parse", "HEAD").stdout.strip() == head
         assert lifecycle.cleanup_code_remediate_pilot(state_path=state_path)["cleanup_status"] == "removed"
         assert all(not worktree.exists() for worktree in _node_worktrees(tmp_path, state))
@@ -2000,7 +2000,7 @@ class TestGroupedCodeRemediate:
         rewritten = json.loads(accepted)
         rewritten_test = next(check for check in rewritten["checks"] if check["id"] == "tests")
         command_path.write_bytes(b"git --version\n")
-        rewritten_test["source"]["artifacts"][rewritten_test["command_path"]] = _sha256(command_path)
+        rewritten_test["source"]["artifacts"][rewritten_test["command_path"]] = file_sha256(command_path)
         write_gate_rows(rewritten)
         with pytest.raises(lifecycle.PilotError, match=r"^grouped-gate-tests-command-mismatch$"):
             lifecycle.apply_code_remediate_source(state_path=state_path, gates_path=gates)
@@ -2032,7 +2032,7 @@ class TestGroupedCodeRemediate:
 
         plan = state_path.parent / "work-bucket-plan.json"
         validator._validate_code_remediate_production_lifecycle(
-            _lifecycle_reference(state_path), read_json(plan), state_path.parent, _sha256(plan)
+            _lifecycle_reference(state_path), read_json(plan), state_path.parent, file_sha256(plan)
         )
 
     @pytest.mark.parametrize(
@@ -2514,7 +2514,7 @@ class TestIntegrateAndCleanup:
         result = lifecycle.integrate_write_pilot(state_path=state_path)
 
         integration = tmp_path / str(result["integration_worktree"])
-        assert [_sha256(tmp_path / str(patch["patch_path"])) for patch in patches] == [
+        assert [file_sha256(tmp_path / str(patch["patch_path"])) for patch in patches] == [
             patch["patch_sha256"] for patch in patches
         ]
         assert result["integration_order"] == ["FIXTURE-WRITE-A", "FIXTURE-WRITE-B"]
@@ -2588,7 +2588,7 @@ class TestIntegrateAndCleanup:
         persisted = read_json(state_path)
         patch_b = state_path.parent / "patch-b.diff"
         patch_b.write_bytes((state_path.parent / "patch-a.diff").read_bytes())
-        persisted["nodes"][1]["patch_sha256"] = _sha256(patch_b)
+        persisted["nodes"][1]["patch_sha256"] = file_sha256(patch_b)
         _write_json(state_path, persisted)
 
         with pytest.raises(lifecycle.PilotError, match=r"^patch-integration-failed:FIXTURE-WRITE-B$"):

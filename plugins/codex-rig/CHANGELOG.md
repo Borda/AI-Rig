@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.58.0
+
+- Code Review validation is faster on large reviews: it searches each review input for credential shapes once per process instead of on every check, with the same verdicts and approval rules (unmeasured).
+- Plugin helpers accept `CODEX_RIG_PYCACHE_DIR`, a directory for their compiled bytecode, which the plugin's own test suite sets to run faster (unmeasured). By default, and under `python -I`, they still compile from source; bytecode beside the sources is never read, and project test runs never receive the variable.
+
 ## 0.57.0
 
 - `make sync-codex` installs the new `colab-session` plugin together with the other managed plugins, so GPU and TPU work on Google Colab is available in Codex after one sync.

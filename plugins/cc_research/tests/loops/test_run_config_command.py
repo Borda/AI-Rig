@@ -195,13 +195,13 @@ def test_positive_timeout_environment_override_wins(monkeypatch: pytest.MonkeyPa
     assert runner.command_timeout({"metric_timeout_sec": 180}, "metric") == 15
 
 
+@mock.patch.object(runner, "os", SimpleNamespace(name="nt"))
+@mock.patch("run_config_command.shutil.which", autospec=True, return_value="resolved-bash")
 @mock.patch("run_config_command.subprocess.Popen", autospec=True)
 def test_timeout_without_process_groups_kills_direct_child(
-    popen: mock.MagicMock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    popen: mock.MagicMock, mock_which: mock.MagicMock, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The documented fallback terminates its direct child when process groups are unavailable."""
-    monkeypatch.setattr(runner, "os", SimpleNamespace(name="nt"))
-    monkeypatch.setattr(runner.shutil, "which", lambda executable: "resolved-bash")
     popen.return_value.wait.side_effect = [subprocess.TimeoutExpired("command", 1), -9]
 
     assert runner.execute("command", 1) == 124
@@ -210,13 +210,13 @@ def test_timeout_without_process_groups_kills_direct_child(
     assert "timed out after 1 seconds" in capsys.readouterr().err
 
 
+@mock.patch.object(runner, "os", SimpleNamespace(name="nt"))
+@mock.patch("run_config_command.shutil.which", autospec=True, return_value="resolved-bash")
 @mock.patch("run_config_command.subprocess.Popen", autospec=True)
 def test_timeout_cleanup_wait_is_bounded(
-    popen: mock.MagicMock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    popen: mock.MagicMock, mock_which: mock.MagicMock, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Unconfirmed process cleanup emits a diagnostic and cannot hang the runner indefinitely."""
-    monkeypatch.setattr(runner, "os", SimpleNamespace(name="nt"))
-    monkeypatch.setattr(runner.shutil, "which", lambda executable: "resolved-bash")
     popen.return_value.wait.side_effect = subprocess.TimeoutExpired("command", 1)
 
     assert runner.execute("command", 1) == 124

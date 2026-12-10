@@ -2,25 +2,12 @@
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 
 import fence_untrusted
 import parse_kaggle_args
 import pytest
-
-
-def _symlinks_supported() -> bool:
-    """Probe file symlink support rather than assuming Windows privilege availability."""
-    with tempfile.TemporaryDirectory() as directory:
-        try:
-            (Path(directory) / "link").symlink_to(Path(directory) / "target")
-        except OSError:
-            return False
-    return True
-
-
-_skip_no_symlink = pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+from _research_marks import skip_no_symlink
 
 
 @pytest.fixture
@@ -54,7 +41,7 @@ def test_resume_cannot_leave_project(project: Path, resume: str) -> None:
     assert not (project.parent / "kaggle-resume-path-test").exists()
 
 
-@_skip_no_symlink
+@skip_no_symlink
 def test_resume_symlink_cannot_leave_project(project: Path) -> None:
     """A resume link into another directory cannot bypass resolved containment."""
     target = project.parent / "outside.py"
@@ -84,7 +71,7 @@ def test_fence_does_not_delete_raw_outside_run_directory(tmp_path: Path) -> None
     assert not (run / "paper.md").exists()
 
 
-@_skip_no_symlink
+@skip_no_symlink
 def test_fence_replaces_output_link_without_overwriting_target(tmp_path: Path) -> None:
     """Atomic publication replaces an in-run output symlink rather than writing through it."""
     raw, out, target = tmp_path / "paper.raw.md", tmp_path / "paper.md", tmp_path / "keep.md"
@@ -97,7 +84,7 @@ def test_fence_replaces_output_link_without_overwriting_target(tmp_path: Path) -
     assert "paper body" in out.read_text(encoding="utf-8")
 
 
-@_skip_no_symlink
+@skip_no_symlink
 def test_fence_rejects_raw_symlink(tmp_path: Path) -> None:
     """The consumed staging file must be a local file rather than a link to another artifact."""
     target = tmp_path / "keep.md"
@@ -109,7 +96,7 @@ def test_fence_rejects_raw_symlink(tmp_path: Path) -> None:
     assert target.read_text(encoding="utf-8") == "keep"
 
 
-@_skip_no_symlink
+@skip_no_symlink
 def test_fence_rejects_output_link_outside_run(tmp_path: Path) -> None:
     """An output link outside the run cannot redirect fenced publication or consume the staging file."""
     run = tmp_path / "run"
@@ -139,7 +126,7 @@ def test_fence_rejects_run_outside_allowed_roots(tmp_path: Path, monkeypatch: py
     assert not out.exists()
 
 
-@_skip_no_symlink
+@skip_no_symlink
 def test_fence_admits_run_under_symlinked_experiments(
     project: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:

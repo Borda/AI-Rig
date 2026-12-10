@@ -18,8 +18,10 @@ from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
+from _codex_stubs import accept_locked_runtime
 from _launcher_capability import requires_private_filesystem
 from _runtime_bundle import make_direct_runtime_bundle, write_runtime_snapshot_metadata
 
@@ -626,8 +628,16 @@ class TestArmHomePreparation:
         with pytest.raises(ValueError, match=re.escape(f"permission path contains a symlink: {temp_alias}")):
             script_run_codex.prepare_arm_home("A_plain", root=temp_alias)
 
+    @accept_locked_runtime
+    @mock.patch.object(codex_provisioning, "_write_permission_config", autospec=True, return_value=None)
+    @mock.patch.object(codex_provisioning, "_verify_plain_plugin_absent", autospec=True, return_value=None)
     def test_verified_home_passes_writable_workspace_to_permission_verifier(
-        self, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        mock_verify_plain_plugin_absent,
+        mock_write_permission_config,
+        script_run_codex: Any,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Executable homes verify the workspace-write permission instead of source denial."""
         workspace = tmp_path / "workspace"
@@ -646,18 +656,22 @@ class TestArmHomePreparation:
             """Record permission-verification arguments without running the real host probe."""
             observed.update(kwargs)
 
-        monkeypatch.setattr(codex_diff_impact, "_validate_locked_runtime", lambda *_args, **_kwargs: None)
         monkeypatch.setattr(codex_provisioning, "prepare_arm_home", _prepare)
-        monkeypatch.setattr(codex_provisioning, "_write_permission_config", lambda *_args, **_kwargs: None)
         monkeypatch.setattr(codex_provisioning, "_verify_permission_profile", _verify_permission)
-        monkeypatch.setattr(codex_provisioning, "_verify_plain_plugin_absent", lambda *_args, **_kwargs: None)
 
         with runner._prepare_verified_home("A_plain", writable_workspace=workspace, denied_workspace=source):
             assert observed["writable_workspace"] == workspace
 
     @pytest.mark.usefixtures("stub_home_admission")
+    @mock.patch.object(codex_provisioning, "_admit_installed_skill_pair", autospec=True, return_value=None)
+    @mock.patch.object(codex_provisioning, "_verify_installed_plugin_pair", autospec=True, return_value=None)
     def test_skill_home_keeps_plugin_registration_after_permissions_are_applied(
-        self, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        mock_verify_installed_plugin_pair,
+        mock_admit_installed_skill_pair,
+        script_run_codex: Any,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """C retains its enabled plugin tables after the permission profile is applied.
 
@@ -689,8 +703,6 @@ class TestArmHomePreparation:
             return True
 
         monkeypatch.setattr(codex_provisioning, "_install_codemap_plugin", _install_plugins)
-        monkeypatch.setattr(codex_provisioning, "_admit_installed_skill_pair", lambda *_args, **_kwargs: None)
-        monkeypatch.setattr(codex_provisioning, "_verify_installed_plugin_pair", lambda *_args, **_kwargs: None)
         runner = script_run_codex.CodexRunner(
             "gpt-6.1-sol", repo_path, index_path=index_path, marketplace_root=marketplace_root
         )
@@ -706,8 +718,15 @@ class TestArmHomePreparation:
         script_run_codex._cleanup_coordination_root(coordination_path)
 
     @pytest.mark.usefixtures("stub_home_admission")
+    @mock.patch.object(codex_provisioning, "_verify_plain_plugin_absent", autospec=True, return_value=None)
+    @mock.patch.object(codex_provisioning, "_admit_staged_direct_cli", autospec=True, return_value=None)
     def test_verified_home_overrides_treatment_python_and_removes_it_from_plain(
-        self, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        mock_admit_staged_direct_cli,
+        mock_verify_plain_plugin_absent,
+        script_run_codex: Any,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A caller's ``CODEMAP_PYTHON`` cannot select the B/C Python or leak into A.
 
@@ -718,8 +737,6 @@ class TestArmHomePreparation:
         index_path.parent.mkdir(parents=True)
         index_path.write_text("{}", encoding="utf-8")
         monkeypatch.setenv("CODEMAP_PYTHON", "/caller/selected/python")
-        monkeypatch.setattr(codex_provisioning, "_verify_plain_plugin_absent", lambda *_args, **_kwargs: None)
-        monkeypatch.setattr(codex_provisioning, "_admit_staged_direct_cli", lambda *_args, **_kwargs: None)
         launcher = make_direct_runtime_bundle(tmp_path)
         runner = script_run_codex.CodexRunner("gpt-6.1-sol", repo_path, index_path=index_path, codemap_bin=launcher)
 
@@ -736,8 +753,11 @@ class TestArmHomePreparation:
         assert coordination_path is not None
         script_run_codex._cleanup_coordination_root(coordination_path)
 
+    @mock.patch.object(
+        codex_provisioning, "_write_input_snapshot", autospec=True, side_effect=lambda *_args, **_kwargs: {"ok": True}
+    )
     def test_structural_snapshot_cleans_a_shared_treatment_coordination_root_once(
-        self, script_run_codex: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, mock_write_input_snapshot, script_run_codex: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         """B/C snapshot homes release their common index-local root only once.
 
@@ -775,7 +795,6 @@ class TestArmHomePreparation:
         runner.index_path = tmp_path / "index.json"
         runner.auth_source = None
         monkeypatch.setattr(runner, "_prepare_verified_home", lambda arm: Home(arm))
-        monkeypatch.setattr(codex_provisioning, "_write_input_snapshot", lambda *_args, **_kwargs: {"ok": True})
         monkeypatch.setattr(codex_provisioning, "_cleanup_coordination_root", _cleanup)
 
         snapshot = runner.create_input_snapshot(

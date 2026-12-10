@@ -204,9 +204,9 @@ class TestScanFile:
 
         assert cgr.scan_file(source, checkout) == []
 
-    def test_oversized_file_is_skipped(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(cgr, "MAX_FILE_BYTES", 8)
+    def test_oversized_file_is_skipped(self, repo: Path) -> None:
         """A file above the size cap is not read, so a huge tracked blob cannot exhaust memory in the hook."""
-        monkeypatch.setattr(cgr, "MAX_FILE_BYTES", 8)
         source = repo / "BIG.md"
         source.write_text(_PLAN_REFERENCE, encoding="utf-8")
 

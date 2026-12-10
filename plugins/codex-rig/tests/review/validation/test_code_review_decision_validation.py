@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 from types import ModuleType
 from typing import NamedTuple
 
 import pytest
+from _modules import load_module
 from _skill_text import read_with_references
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
@@ -35,11 +35,7 @@ def _raises(code: str) -> contextlib.AbstractContextManager[object]:
 @pytest.fixture(name="validator")
 def _validator() -> ModuleType:
     """Load the standalone review validator without package installation."""
-    specification = importlib.util.spec_from_file_location("codex_rig_review_validator", VALIDATOR_PATH)
-    assert specification is not None
-    assert specification.loader is not None
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
+    module = load_module("codex_rig_review_validator", VALIDATOR_PATH)
     return module
 
 

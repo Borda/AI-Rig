@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _research_text import bash_block
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _BASH = shutil.which("bash")
@@ -17,21 +18,6 @@ _needs_bash = pytest.mark.skipif(_BASH is None, reason="bash is not on PATH")
 def _lines(relative: str) -> list[str]:
     """Read the shipped instructions without flattening their structure."""
     return (_PLUGIN / "skills" / relative).read_text(encoding="utf-8").splitlines()
-
-
-def _block(lines: list[str], marker: str) -> str:
-    """Extract the Bash fence containing an executable marker."""
-    current: list[str] | None = None
-    for line in lines:
-        if line == "```bash":
-            current = []
-        elif line == "```" and current is not None:
-            if any(marker in item for item in current):
-                return "\n".join(current)
-            current = None
-        elif current is not None:
-            current.append(line)
-    raise AssertionError(f"No Bash block contains {marker!r}")
 
 
 @_needs_bash
@@ -46,7 +32,7 @@ def _block(lines: list[str], marker: str) -> str:
 )
 def test_run_handoff_blocks_unresolved_placeholders(tmp_path: Path, arguments: str, expected_code: int) -> None:
     """An unresolved handoff cannot reach R1; resolved quoted flags survive unchanged."""
-    block = _block(_lines("sweep/SKILL.md"), 'cat > "${TMPDIR:-/tmp}/sweep-run-args-')
+    block = bash_block(_lines("sweep/SKILL.md"), 'cat > "${TMPDIR:-/tmp}/sweep-run-args-')
     block = block.replace("<program path> <forwarded flags verbatim>", arguments)
     result = subprocess.run(
         [_BASH, "-c", block],
@@ -70,7 +56,7 @@ def test_default_sweep_persists_inline_marker_before_overwrite_gate(tmp_path: Pa
     assert "unconditionally" in directive
     assert "before" in directive
     assert "overwrite" in directive
-    block = _block(lines, "check_output_within_root.py")
+    block = bash_block(lines, "check_output_within_root.py")
     result = subprocess.run(
         [_BASH, "-c", block],
         cwd=tmp_path,
@@ -101,7 +87,7 @@ def test_sweep_cleanup_removes_both_handoffs_and_contract(tmp_path: Path, marker
     arguments = tmp_path / "sweep-run-args-cleanup"
     arguments.write_text('old-program.md --keep "old metric"')
     result = subprocess.run(
-        [_BASH, "-c", _block(_lines("sweep/SKILL.md"), marker)],
+        [_BASH, "-c", bash_block(_lines("sweep/SKILL.md"), marker)],
         cwd=tmp_path,
         env={
             **os.environ,

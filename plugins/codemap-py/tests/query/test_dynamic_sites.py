@@ -10,12 +10,10 @@ as references, never as import edges. The unresolved calls are counted in the co
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
-from _scan_helpers import index_path_for, run_query, write_tree
+from _scan_helpers import index_path_for, run_query, run_scan, write_tree
 
 _LOADER = (
     "import importlib\n"
@@ -44,14 +42,6 @@ _SOURCES = {
 _LOADER_STATIC = 'from pkg import client\n\n\ndef connect():\n    return getattr(client, "connect")()\n'
 
 
-def _scan(scan_index: Path, root: Path, *extra: str) -> None:
-    """Run scan-index over *root* and assert it succeeds."""
-    result = subprocess.run(
-        [sys.executable, str(scan_index), "--root", str(root), *extra], capture_output=True, text=True, cwd=str(root)
-    )
-    assert result.returncode == 0, result.stderr
-
-
 def _modules(root: Path) -> dict[str, dict]:
     """Return the project's index modules keyed by name."""
     index = json.loads(index_path_for(root).read_text(encoding="utf-8"))
@@ -62,7 +52,7 @@ def _modules(root: Path) -> dict[str, dict]:
 def project(tmp_path: Path, scan_index: Path) -> Path:
     """Write and fully scan the fixture project, returning its root."""
     write_tree(tmp_path, _SOURCES)
-    _scan(scan_index, tmp_path)
+    run_scan(scan_index, tmp_path)
     return tmp_path
 
 
@@ -151,7 +141,7 @@ class TestIncrementalScan:
         """
         (project / "pkg/loader.py").write_text(_LOADER_STATIC)
 
-        _scan(scan_index, project, "--incremental")
+        run_scan(scan_index, project, "--incremental")
 
         modules = _modules(project)
         payload = run_query(scan_query, project, index_path_for(project), "--no-heal", "rdeps", "pkg.client")
@@ -168,10 +158,10 @@ class TestIncrementalScan:
         """
         literal_loader = 'import importlib\n\n\ndef load():\n    return importlib.import_module("pkg.plugins")\n'
         write_tree(tmp_path, {**_SOURCES, "pkg/__init__.py": "", "pkg/loader.py": literal_loader})
-        _scan(scan_index, tmp_path)
+        run_scan(scan_index, tmp_path)
         (tmp_path / "pkg/loader.py").write_text(_LOADER_STATIC)
 
-        _scan(scan_index, tmp_path, "--incremental")
+        run_scan(scan_index, tmp_path, "--incremental")
 
         assert "dynamic_imported_by" not in _modules(tmp_path)["pkg.plugins"]
 
@@ -184,11 +174,11 @@ class TestIncrementalScan:
         incremental, full = tmp_path / "incremental", tmp_path / "full"
         write_tree(incremental, {**_SOURCES, "pkg/loader.py": _LOADER_STATIC})
         write_tree(full, _SOURCES)
-        _scan(scan_index, incremental)
+        run_scan(scan_index, incremental)
         (incremental / "pkg/loader.py").write_text(_LOADER)
 
-        _scan(scan_index, incremental, "--incremental")
-        _scan(scan_index, full)
+        run_scan(scan_index, incremental, "--incremental")
+        run_scan(scan_index, full)
 
         fields = ("dynamic_imports", "dynamic_refs", "dynamic_imported_by", "getattr_refs", "dynamic_sites")
         derived = [

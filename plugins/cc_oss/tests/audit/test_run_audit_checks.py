@@ -81,10 +81,9 @@ def _which_without(missing: str) -> Callable[[str], str | None]:
 
 
 @pytest.fixture
-def repo_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def repo_dir(workdir: Path) -> Path:
     """Run the test from inside ``tmp_path``, so scans only see files the test writes."""
-    monkeypatch.chdir(tmp_path)
-    return tmp_path
+    return workdir
 
 
 @pytest.fixture
@@ -374,13 +373,9 @@ class TestGrepScans:
             pytest.param(rac._grep_code_signals, "# FIXME before release\r\n", id="code-signals"),
         ],
     )
+    @mock.patch.object(rac, "_MAX_SCAN_FILES", 1)
     def test_scans_current_checkout_without_nested_worktree_noise(
-        self,
-        repo_dir: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-        scan: Any,
-        content: str,
+        self, repo_dir: Path, capsys: pytest.CaptureFixture[str], scan: Any, content: str
     ) -> None:
         """The root worktree container cannot exhaust the cap or hide a same-named source directory."""
         other_checkout = repo_dir / ".worktrees" / "other checkout"
@@ -389,7 +384,6 @@ class TestGrepScans:
         source.mkdir(parents=True)
         (other_checkout / "other.py").write_bytes(content.encode())
         (source / "own.py").write_bytes(content.encode())
-        monkeypatch.setattr(rac, "_MAX_SCAN_FILES", 1)
 
         assert [line.split(":", 1)[0] for line in scan()] == [str(Path("src", ".worktrees", "own.py"))]
         assert "scan-partial:" not in capsys.readouterr().out
@@ -424,21 +418,15 @@ class TestGrepScans:
             pytest.param(rac._grep_code_signals, "s", "# FIXME item {i}\n", id="code-signals"),
         ],
     )
+    @mock.patch.object(rac, "_MAX_SCAN_FILES", 2)
     def test_signals_file_count_truncation(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        repo_dir: Path,
-        capsys: pytest.CaptureFixture[str],
-        scan: Any,
-        prefix: str,
-        content: str,
+        self, repo_dir: Path, capsys: pytest.CaptureFixture[str], scan: Any, prefix: str, content: str
     ) -> None:
         """Hitting the file-count cap prints SCAN_TRUNCATED_SIGNAL and still returns a bounded list.
 
         The cap is lowered via monkeypatch so the test only needs a handful of fixture files, not thousands, to exercise
         the truncation path.
         """
-        monkeypatch.setattr(rac, "_MAX_SCAN_FILES", 2)
         _write_numbered_files(repo_dir, prefix, content, 4)
         results = scan()
         assert len(results) <= 2
@@ -453,16 +441,11 @@ class TestGrepScans:
             pytest.param(rac._grep_code_signals, "# FIXME padding beyond the size cap\n", id="code-signals"),
         ],
     )
+    @mock.patch.object(rac, "_MAX_SCAN_FILE_SIZE", 10)
     def test_reports_oversized_file_as_partial(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        repo_dir: Path,
-        capsys: pytest.CaptureFixture[str],
-        scan: Any,
-        content: str,
+        self, repo_dir: Path, capsys: pytest.CaptureFixture[str], scan: Any, content: str
     ) -> None:
         """An oversized source file is omitted and leaves a partial-scan diagnostic."""
-        monkeypatch.setattr(rac, "_MAX_SCAN_FILE_SIZE", 10)
         (repo_dir / "huge.py").write_text(content)
         assert scan() == []
         assert "scan-partial: 'huge.py' exceeds 10 bytes" in capsys.readouterr().out
@@ -672,10 +655,10 @@ class TestDependencyDiffAttribution:
         pytest.param(rac._grep_code_signals, "# FIXME before release\r\n", id="code-signals"),
     ],
 )
+@mock.patch.object(rac, "_MAX_SCAN_FILES", 1)
 def test_source_scan_excludes_other_git_checkouts(
     local_git: Callable[..., bytes],
     repo_dir: Path,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     scan: Callable[[], list[str]],
     content: str,
@@ -691,7 +674,6 @@ def test_source_scan_excludes_other_git_checkouts(
     local_git("-C", str(linked), "init", "--quiet", "--template=", f"--separate-git-dir={admin}")
     local_git("-C", str(nested), "init", "--quiet", "--template=")
     (repo_dir / "own.py").write_bytes(content.encode())
-    monkeypatch.setattr(rac, "_MAX_SCAN_FILES", 1)
 
     assert [line.split(":", 1)[0] for line in scan()] == ["own.py"]
     assert "scan-partial:" not in capsys.readouterr().out

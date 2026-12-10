@@ -840,8 +840,12 @@ class TestMainEntry:
         assert planned == [f"FN-02\t{arm_name}" for arm_name in expected_order]
         assert runtime_inputs == [(tmp_path, empty_index)]
 
+    @mock.patch.object(bench_cli, "_validate_primary_runtime", autospec=True, return_value=None)
+    @mock.patch.object(bench_cli, "BenchRunner", autospec=True, return_value=None)
     def test_run_header_and_legend_render_through_the_shared_framed_surfaces(
         self,
+        mock_benchrunner,
+        mock_validate_primary_runtime,
         script_run_bench: Any,
         tmp_path: Path,
         empty_index: Path,
@@ -855,8 +859,6 @@ class TestMainEntry:
         header and hand-drawn 64-column banners. The redirected forms are what the log keeps and
         what a replay upgrades to panels, so they are asserted rather than the terminal rendering.
         """
-        monkeypatch.setattr(bench_cli, "_validate_primary_runtime", lambda *_args: None)
-        monkeypatch.setattr(bench_cli, "BenchRunner", lambda **_kwargs: None)
 
         def _stop_before_the_first_cell(_console: Any) -> None:
             """Fail the run at progress construction, after the header block is printed."""
@@ -901,8 +903,10 @@ class TestMainEntry:
             pytest.param("plain", None, 210, id="legacy-model-default"),
         ],
     )
+    @mock.patch.object(bench_cli, "_validate_primary_runtime", autospec=True, return_value=None)
     def test_selects_shared_parity_timeout_without_changing_legacy_runs(
         self,
+        mock_validate_primary_runtime,
         script_run_bench: Any,
         tmp_path: Path,
         empty_index: Path,
@@ -916,7 +920,6 @@ class TestMainEntry:
         Scenario: ``main`` is stopped at runner construction so the timeout it would pass can be read without
         running a cell.
         """
-        monkeypatch.setattr(bench_cli, "_validate_primary_runtime", lambda *_args: None)
         observed: dict[str, int] = {}
 
         def _capture_runner(*_args: Any, **kwargs: Any) -> None:

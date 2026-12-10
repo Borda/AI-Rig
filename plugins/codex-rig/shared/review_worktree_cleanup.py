@@ -60,7 +60,10 @@ from pathlib import Path
 from typing import Any
 
 # Do not load helper bytecode left by a prior process before consulting any ownership evidence.
-sys.pycache_prefix = str(Path(__file__).resolve())
+# Only a test run names a cache directory; bytecode beside the source is never read either way.
+sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX_RIG_PYCACHE_DIR")) or str(
+    Path(__file__).resolve()
+)
 
 import collect_diff  # noqa: E402
 import review_checkout_slot  # noqa: E402

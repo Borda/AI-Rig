@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from _research_shell_plugin import render_shell
+from _research_text import bash_block
 
 _RUN = Path(__file__).resolve().parents[2] / "skills/run"
 _PLUGIN = _RUN.parents[1]
@@ -24,17 +25,7 @@ def _block(relative: str, start: str, end: str, marker: str) -> str:
     lines = (_RUN / relative).read_text(encoding="utf-8").splitlines()
     first = next(i for i, line in enumerate(lines) if line.startswith(start))
     last = next((i for i in range(first + 1, len(lines)) if lines[i].startswith(end)), len(lines))
-    current: list[str] | None = None
-    for line in lines[first:last]:
-        if line == "```bash":
-            current = []
-        elif line == "```" and current is not None:
-            if any(marker in item for item in current):
-                return "\n".join(current)
-            current = None
-        elif current is not None:
-            current.append(line)
-    raise AssertionError(f"No Bash block contains {marker!r}")
+    return bash_block(lines[first:last], marker)
 
 
 @pytest.fixture

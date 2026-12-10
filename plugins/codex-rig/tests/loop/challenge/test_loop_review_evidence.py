@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from unittest import mock
 from unittest.mock import Mock
 
 import pytest
@@ -52,12 +53,12 @@ ASSESSMENT_INVALID = "loop-evidence-report-assessment-invalid"
         pytest.param(subprocess.TimeoutExpired("private-command", 30), "git-timeout", id="child-timeout"),
     ],
 )
+@mock.patch.object(sys, "argv", [str(VALIDATOR_PATH), "--out", "unused"])
 def test_cli_bounds_unexpected_validation_errors(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], error: Exception, diagnostic: str
 ) -> None:
     """Operational failures return exit two without a traceback or local path disclosure."""
     validator = _validator()
-    monkeypatch.setattr(sys, "argv", [str(VALIDATOR_PATH), "--out", "unused"])
     monkeypatch.setattr(validator, "validate_loop_evidence", Mock(side_effect=error))
     assert validator.main() == 2
     assert capsys.readouterr().err == f"loop-evidence-{diagnostic}\n"

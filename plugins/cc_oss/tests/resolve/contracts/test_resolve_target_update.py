@@ -4,7 +4,6 @@ The block must refresh the target branch — both `origin/<base>` and the local 
 the PR branch, and must never let a stale or diverged local target leak into the merge.
 """
 
-import os
 import re
 import shutil
 import subprocess
@@ -12,6 +11,8 @@ import sys
 from pathlib import Path, PureWindowsPath
 
 import pytest
+from _git_env import GIT_ENV as _ENV
+from _git_env import git_output as _git
 
 _MODE = Path(__file__).resolve().parents[3] / "skills/resolve/modes/conflict-resolution.md"
 _GIT = shutil.which("git")
@@ -45,15 +46,6 @@ def _find_bash(git: str | None, path_bash: str | None, *, windows: bool) -> str 
 
 
 _BASH = _find_bash(_GIT, shutil.which("bash"), windows=sys.platform == "win32")
-_ENV = {
-    **os.environ,
-    "GIT_CONFIG_GLOBAL": os.devnull,
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_AUTHOR_NAME": "t",
-    "GIT_AUTHOR_EMAIL": "t@example.com",
-    "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@example.com",
-}
 
 requires_git_bash = pytest.mark.skipif(_GIT is None or _BASH is None, reason="needs git and usable Git Bash on Windows")
 
@@ -61,11 +53,6 @@ _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 _WSL_BASH = r"C:\Windows\System32\bash.exe"
 _MINGW_PROBE = (0, b"MINGW64_NT-10.0")
 _WSL_UNINITIALIZED_PROBE = (1, b"Install a WSL distribution")
-
-
-def _git(cwd: Path, *args: str) -> str:
-    """Run one git command and return its stripped stdout."""
-    return subprocess.run(["git", *args], cwd=cwd, env=_ENV, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def _commit(repo: Path, name: str) -> None:

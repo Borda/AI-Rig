@@ -6,6 +6,17 @@ import json
 from typing import Any
 
 
+def jsonl_stream(*events: dict[str, Any]) -> str:
+    """Serialize events in order as newline-delimited JSON with separators but no trailing newline.
+
+    >>> jsonl_stream()
+    ''
+    >>> [json.loads(line) for line in jsonl_stream({"id": 1}, {"id": 2}).splitlines()]
+    [{'id': 1}, {'id': 2}]
+    """
+    return "\n".join(json.dumps(event) for event in events)
+
+
 def completed_stream(
     *,
     output: str = "fixture answer",
@@ -45,4 +56,4 @@ def completed_stream(
             },
         ]
     )
-    return "\n".join(json.dumps(event) for event in events)
+    return jsonl_stream(*events)

@@ -8,6 +8,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
+from unittest import mock
 
 import pytest
 from _evolution_common import check_record, commit_id, entry_ids, parse_version
@@ -1045,14 +1046,12 @@ class TestMergedBranchCommits:
         column = next(entry for entry in result["columns"] if entry["source"] == "heuristic")
         assert (sorted(column["commits"]), column["files"]) == (sorted([merge, *branch]), ["src/cache.py"])
 
-    def test_long_side_branch_is_not_added(
-        self, merged: tuple[RepoBuilder, dict, str, list[str]], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch("evolution_changelog._MERGED_LIMIT", 1)
+    def test_long_side_branch_is_not_added(self, merged: tuple[RepoBuilder, dict, str, list[str]]) -> None:
         """A side branch longer than the limit is a branch merge, so the column keeps only the merge commit.
 
         Without the limit a release-branch merge would hand every commit it carries to one feature.
         """
-        monkeypatch.setattr("evolution_changelog._MERGED_LIMIT", 1)
         repo, index, merge, _ = merged
         result = build_entries(repo.path, index, gh_available=False)
         column = next(entry for entry in result["columns"] if entry["source"] == "heuristic")

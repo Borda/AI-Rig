@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -62,8 +63,9 @@ def _writer_probe(monkeypatch) -> list[Path]:
 class TestSelfHealWriterGating:
     """The heal spawn is gated on the writer probe, after the cheaper change-set checks."""
 
+    @mock.patch.object(_query_mod.rwgate, "writer_active", autospec=True, return_value=True)
     def test_skips_spawn_and_returns_stale_index_while_writer_active(
-        self, stale_index: dict, spawn_recorder: list, tmp_path: Path, monkeypatch
+        self, mock_writer_active, stale_index: dict, spawn_recorder: list, tmp_path: Path
     ) -> None:
         """A live writer means no second scan is spawned and the query is answered from the current index.
 
@@ -71,8 +73,6 @@ class TestSelfHealWriterGating:
         only queue and die at the cap. Standing down returns the stale index flagged as stale (the documented
         contract); raising would turn a routine refresh collision into a failed query.
         """
-        monkeypatch.setattr(_query_mod.rwgate, "writer_active", lambda path: True)
-
         result = maybe_self_heal(stale_index, tmp_path / "idx.json", tmp_path)
 
         assert spawn_recorder == []

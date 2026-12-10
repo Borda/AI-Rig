@@ -34,13 +34,6 @@ def _answer(git_out: str, bridge_out: str, returncode: int = 0) -> Callable[...,
 
 
 @pytest.fixture
-def tmp_sentinels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point sentinel writes at an isolated temp directory."""
-    monkeypatch.setenv("TMPDIR", str(tmp_path))
-    return tmp_path
-
-
-@pytest.fixture
 def run() -> Iterator[mock.Mock]:
     """Mock ``subprocess.run`` to report commit ``abc1234`` and an available bridge; tests may reset ``side_effect``."""
     with mock.patch(

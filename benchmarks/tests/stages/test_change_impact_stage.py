@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -113,9 +114,8 @@ def test_fixture_coordinate_rejects_mutated_source(scanned_fixture) -> None:
         stage._fixture_coordinate(root, index_path, scope)
 
 
-def test_fixture_coordinate_uses_codemap_windows_root_identity(
-    scanned_fixture, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@mock.patch.object(stage, "os", new=SimpleNamespace(name="nt"))
+def test_fixture_coordinate_uses_codemap_windows_root_identity(scanned_fixture, tmp_path: Path) -> None:
     """Windows root keys normalize separators and case before hashing the resolved checkout path."""
     original_root, _, scope = scanned_fixture
     root = tmp_path / "MiXeD-Straße"
@@ -124,7 +124,6 @@ def test_fixture_coordinate_uses_codemap_windows_root_identity(
     payload = json.loads(index_path.read_bytes())
     payload["scan_root_key"] = hashlib.sha256(ntpath.normcase(str(root.resolve())).casefold().encode()).hexdigest()
     index_path.write_bytes(json.dumps(payload).encode())
-    monkeypatch.setattr(stage, "os", SimpleNamespace(name="nt"))
     coordinate = stage._fixture_coordinate(root, index_path, scope)
     assert coordinate["index_scan_root"] == "."
     assert coordinate["raw_index_sha256"] == hashlib.sha256(index_path.read_bytes()).hexdigest()

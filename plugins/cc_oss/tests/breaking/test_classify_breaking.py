@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+from unittest import mock
 
 import classify_breaking as cb
 import pytest
@@ -115,14 +116,12 @@ class TestClassify:
 class TestMain:
     """CLI behaviour — stdin in, JSON out, error payload on unusable input."""
 
-    def test_reads_stdin_and_prints_json(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    @mock.patch("sys.stdin", new_callable=io.StringIO, initial_value=json.dumps(_batch([_entry(_caller("app.svc"))])))
+    def test_reads_stdin_and_prints_json(self, mock_stdin: io.StringIO, capsys: pytest.CaptureFixture[str]) -> None:
         """A batch on standard input is classified and printed as JSON with exit 0.
 
         This is the shape the skill pipes from ``codemap-py query batch``.
         """
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_batch([_entry(_caller("app.svc"))]))))
         rc = cb.main([])
         assert rc == 0
         assert json.loads(capsys.readouterr().out)["breaking"][0]["symbol"] == _QNAME

@@ -781,6 +781,7 @@ class TestPythonCommand:
             ),
         ],
     )
+    @mock.patch.object(sys, "platform", "win32")
     def test_windows_interpreter_path_uses_powershell_invocation(
         self, monkeypatch: pytest.MonkeyPatch, executable: str, expected_prefix: str
     ) -> None:
@@ -789,7 +790,6 @@ class TestPythonCommand:
         The command is built on any host by faking the platform and executable, so the Windows quoting stays covered on
         POSIX runners too.
         """
-        monkeypatch.setattr(sys, "platform", "win32")
         monkeypatch.setattr(sys, "executable", executable)
 
         command = _python_command("pass")

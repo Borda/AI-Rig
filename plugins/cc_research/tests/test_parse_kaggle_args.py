@@ -22,19 +22,6 @@ parse_modes = _mod.parse_modes
 main = _mod.main
 
 
-@pytest.fixture
-def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Run inside an isolated CWD — the script writes CWD-relative state, as the shell twin did."""
-    sentinels = tmp_path / "sentinels"
-    sentinels.mkdir()
-    work = tmp_path / "work"
-    work.mkdir()
-    monkeypatch.chdir(work)
-    monkeypatch.setenv("TMPDIR", str(sentinels))
-    monkeypatch.setenv("CSID", "testsess")
-    return tmp_path
-
-
 def _sentinel(project_dir: Path, name: str) -> str:
     """Return the content of the session-scoped ``kaggle-<name>`` sentinel written under the isolated TMPDIR."""
     return (project_dir / "sentinels" / f"kaggle-{name}-testsess").read_text(encoding="utf-8")
@@ -74,17 +61,19 @@ class TestParseModes:
 class TestMain:
     """Sentinels, printed summary and side effects of ``main()``."""
 
-    def test_conflict_recovery_retains_explicit_offline_flag(self, project: Path) -> None:
+    def test_conflict_recovery_retains_explicit_offline_flag(self, sentinel_project: Path) -> None:
         """The conflict branch can restore the explicit flag without rereading raw shell text."""
         assert main(["--", "titanic --eda-only --inference-only --offline-setup"]) == 0
-        assert _sentinel(project, "explicit-offline-setup") == "true\n"
+        assert _sentinel(sentinel_project, "explicit-offline-setup") == "true\n"
 
-    def test_quoted_offline_flag_is_not_explicit(self, project: Path) -> None:
+    def test_quoted_offline_flag_is_not_explicit(self, sentinel_project: Path) -> None:
         """Quoted prose cannot select offline setup during conflict recovery."""
         assert main(["--", 'titanic --eda-only --inference-only --keep "--offline-setup"']) == 0
-        assert _sentinel(project, "explicit-offline-setup") == "false\n"
+        assert _sentinel(sentinel_project, "explicit-offline-setup") == "false\n"
 
-    def test_writes_sentinels_and_creates_dirs(self, project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_writes_sentinels_and_creates_dirs(
+        self, sentinel_project: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         """A full argument string yields one sentinel per field, the ``.experiments/kaggle`` dir and a summary.
 
         ``--type``, ``--resume`` and ``--keep`` are the flags the zsh ``BASH_REMATCH`` twin dropped; each must land in
@@ -94,18 +83,18 @@ class TestMain:
 
         out = capsys.readouterr().out
         assert code == 0
-        assert _sentinel(project, "competition-name") == "titanic\n"
-        assert _sentinel(project, "eda-only") == "false\n"
-        assert _sentinel(project, "inference-only") == "false\n"
-        assert _sentinel(project, "offline-setup") == "false\n"
-        assert _sentinel(project, "resume") == "old.py\n"
-        assert _sentinel(project, "keep-items") == "plan, decisions\n"
-        assert (project / "work" / ".experiments" / "kaggle").is_dir()
+        assert _sentinel(sentinel_project, "competition-name") == "titanic\n"
+        assert _sentinel(sentinel_project, "eda-only") == "false\n"
+        assert _sentinel(sentinel_project, "inference-only") == "false\n"
+        assert _sentinel(sentinel_project, "offline-setup") == "false\n"
+        assert _sentinel(sentinel_project, "resume") == "old.py\n"
+        assert _sentinel(sentinel_project, "keep-items") == "plan, decisions\n"
+        assert (sentinel_project / "work" / ".experiments" / "kaggle").is_dir()
         assert "Competition: titanic" in out
         assert "Type: tabular" in out
         assert "Resume: old.py" in out
 
-    def test_absent_flags_report_placeholders(self, project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_absent_flags_report_placeholders(self, sentinel_project: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """With only a competition name, the summary shows placeholders and the optional sentinels stay empty."""
         code = main(["--", "titanic"])
 
@@ -113,15 +102,15 @@ class TestMain:
         assert code == 0
         assert "Type: auto-detect" in out
         assert "Resume: none" in out
-        assert _sentinel(project, "resume") == "\n"
-        assert _sentinel(project, "keep-items") == "\n"
+        assert _sentinel(sentinel_project, "resume") == "\n"
+        assert _sentinel(sentinel_project, "keep-items") == "\n"
 
-    def test_clears_stale_contract(self, project: Path) -> None:
+    def test_clears_stale_contract(self, sentinel_project: Path) -> None:
         """A leftover ``.temp/state/skill-contract.md`` from a crashed run is deleted at start.
 
         A stale contract would otherwise leak its preserve items into the next unrelated compaction.
         """
-        contract = project / "work" / ".temp" / "state" / "skill-contract.md"
+        contract = sentinel_project / "work" / ".temp" / "state" / "skill-contract.md"
         contract.parent.mkdir(parents=True)
         contract.write_text("stale", encoding="utf-8")
 
@@ -130,14 +119,14 @@ class TestMain:
         assert code == 0
         assert not contract.exists()
 
-    def test_missing_contract_is_not_an_error(self, project: Path) -> None:
+    def test_missing_contract_is_not_an_error(self, sentinel_project: Path) -> None:
         """A first run with no contract file to clear still exits 0."""
         assert main(["--", "titanic"]) == 0
 
     @pytest.mark.parametrize("arguments", ["--eda-only", ""])
     def test_edge_case_arguments_parse(
         self,
-        project: Path,
+        sentinel_project: Path,
         capsys: pytest.CaptureFixture[str],
         arguments: str,
     ) -> None:
@@ -147,15 +136,15 @@ class TestMain:
 
         assert exc.value.code == 2
         assert "usage:" in capsys.readouterr().err
-        assert not (project / "work" / ".experiments").exists()
-        assert not (project / "sentinels" / "kaggle-competition-name-testsess").exists()
+        assert not (sentinel_project / "work" / ".experiments").exists()
+        assert not (sentinel_project / "sentinels" / "kaggle-competition-name-testsess").exists()
 
-    def test_keep_flag_tolerates_multiple_spaces(self, project: Path) -> None:
+    def test_keep_flag_tolerates_multiple_spaces(self, sentinel_project: Path) -> None:
         """``--keep`` followed by several spaces before its quoted value still extracts the value."""
         code = main(["--", 'comp --keep  "a, b"'])
 
         assert code == 0
-        assert _sentinel(project, "keep-items") == "a, b\n"
+        assert _sentinel(sentinel_project, "keep-items") == "a, b\n"
 
     def test_unwritable_sentinel_dir_exits_one(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """A TMPDIR that does not exist makes the sentinel write fail, so the script exits 1 instead of crashing."""

@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from io import StringIO
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 # Loaded by conftest.py — `find_polluter` is registered in sys.modules there.
 import find_polluter
@@ -437,9 +438,9 @@ class TestMain:
         err = capsys.readouterr().err
         assert "SECURITY" in err or "project root" in err.lower()
 
-    def test_pytest_missing_exits_1(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    @mock.patch.object(find_polluter, "_resolve_pytest_cmd", autospec=True, return_value=None)
+    def test_pytest_missing_exits_1(self, mock_resolve_pytest_cmd, capsys: pytest.CaptureFixture[str]) -> None:
         """Pytest not resolvable → exit 1 with 'pytest not found' message."""
-        monkeypatch.setattr(find_polluter, "_resolve_pytest_cmd", lambda: None)
         rc = find_polluter.main(["tests/test_a.py::test_one"])
         assert rc == 1
         assert "pytest not found" in capsys.readouterr().err

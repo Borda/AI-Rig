@@ -5,8 +5,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
-import pytest
 from _modules import load_module
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
@@ -18,13 +18,13 @@ def _load_conftest() -> ModuleType:
     return load_module("codex_rig_collection_policy", CONFTEST_PATH)
 
 
-def test_simulated_windows_ignores_only_unsupported_posix_lifecycle_files(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(sys, "platform", "win32")
+def test_simulated_windows_ignores_only_unsupported_posix_lifecycle_files() -> None:
     """Keep native Windows away from exact POSIX files without hiding portable coverage.
 
     The conftest is loaded with `sys.platform` forced to win32 so the policy runs on every host: only the four POSIX
     lifecycle paths are ignored there, and darwin and linux ignore nothing.
     """
-    monkeypatch.setattr(sys, "platform", "win32")
     module = _load_conftest()
 
     expected = (

@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import merge_settings_permissions as msp
 import pytest
@@ -697,6 +698,7 @@ def test_concurrent_merge_reads_settings_after_acquiring_lock(tmp_path: Path, us
     ]
 
 
+@mock.patch.object(sys, "platform", "win32")
 def test_windows_lock_uses_first_byte_and_releases_after_error(
     user_settings: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -708,7 +710,6 @@ def test_windows_lock_uses_first_byte_and_releases_after_error(
         calls.append((mode, size, os.lseek(descriptor, 0, os.SEEK_CUR)))
 
     monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(LK_LOCK=1, LK_UNLCK=0, locking=record_lock))
-    monkeypatch.setattr(sys, "platform", "win32")
     with pytest.raises(RuntimeError, match="merge failed"), msp._settings_lock(user_settings):
         raise RuntimeError("merge failed")
     assert calls == [(1, 1, 0), (0, 1, 0)]
@@ -765,6 +766,7 @@ def test_symlink_settings_lock_stays_in_lexical_directory(user_settings: Path, t
     assert user_settings.is_symlink()
 
 
+@mock.patch.object(sys, "platform", "win32")
 def test_windows_lock_retries_contention(user_settings: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A Windows writer keeps waiting after the native lock's finite retry period expires."""
     calls: list[tuple[int, int, int]] = []
@@ -776,7 +778,6 @@ def test_windows_lock_retries_contention(user_settings: Path, monkeypatch: pytes
             raise OSError("lock busy")
 
     monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(LK_LOCK=1, LK_UNLCK=0, locking=contend_then_lock))
-    monkeypatch.setattr(sys, "platform", "win32")
     with msp._settings_lock(user_settings):
         assert calls == [(1, 1, 0)] * 3
     assert calls == [(1, 1, 0)] * 3 + [(0, 1, 0)]

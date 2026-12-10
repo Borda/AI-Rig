@@ -248,13 +248,12 @@ class TestBinScripts:
 class TestCli:
     """Covers the command-line gate and exit codes."""
 
-    def test_without_local_skips(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    @mock.patch("sys.argv", ["check_bin_test_coverage.py"])
+    def test_without_local_skips(self, capsys: pytest.CaptureFixture[str]) -> None:
         """Without --local the check reports a skip and exits 0.
 
         The check is a local-only gate, so a bare invocation must not scan anything.
         """
-        monkeypatch.setattr("sys.argv", ["check_bin_test_coverage.py"])
-
         assert cbtc.main() == 0
         assert "skipped in non-local mode" in capsys.readouterr().out
 

@@ -16,9 +16,9 @@ import sys
 import time
 from pathlib import Path
 from textwrap import indent
-from types import SimpleNamespace
 
 import pytest
+from _bridge_fakes import fstat_reporting_one_byte
 
 _BIN = Path(__file__).resolve().parents[1] / "bin"
 
@@ -50,7 +50,9 @@ finally:
 if "HANG" in task:
     (Path(args[args.index("--workspace") + 1]) / "hang.pid").write_text(str(os.getpid()))
     time.sleep(600)
-time.sleep(1.0)
+# Only the overlap check needs a child that stays alive; every other scenario answers at once.
+if task.startswith("SLOW "):
+    time.sleep(1.0)
 if "SILENT" in task:
     sys.exit(3)
 if task.startswith("RAW "):
@@ -182,10 +184,10 @@ class TestRun:
 
     def test_scopes_run_in_parallel_and_all_complete(self, split: Path, tmp_path: Path) -> None:
         """Three one-second children finish in about one second and merge to ``complete`` with tagged findings."""
-        code, output, seconds = _run(split, tmp_path, ["alpha", "beta", "gamma"], "--run-id", "unit")
+        code, output, seconds = _run(split, tmp_path, ["SLOW alpha", "SLOW beta", "SLOW gamma"], "--run-id", "unit")
         assert code == 0
         assert output["status"] == "complete"
-        assert seconds < 2.8
+        assert 1.0 <= seconds < 2.8  # the lower bound proves the children really stayed alive
         assert [row["run_id"] for row in output["splits"]] == ["unit-s1", "unit-s2", "unit-s3"]
         assert [item["split"] for item in output["findings"]] == [1, 2, 3]
         assert output["blockers"] == []
@@ -418,14 +420,7 @@ class TestAnchoredPlanRead:
         module = _load(split)
         plan = tmp_path / "plan.json"
         plan.write_text(" " * (module.MAX_PLAN_BYTES + 1), encoding="utf-8")
-        real_fstat = os.fstat
-
-        def stale_size(descriptor: int) -> SimpleNamespace:
-            seen = real_fstat(descriptor)
-            fields = {name: getattr(seen, name) for name in dir(seen) if name.startswith("st_")}
-            return SimpleNamespace(**{**fields, "st_size": 1})
-
-        monkeypatch.setattr(module.os, "fstat", stale_size)
+        monkeypatch.setattr(module.os, "fstat", fstat_reporting_one_byte)
         with pytest.raises(ValueError, match=f"{module.MAX_PLAN_BYTES + 1} bytes, limit {module.MAX_PLAN_BYTES}"):
             module._read_anchored(plan)
 

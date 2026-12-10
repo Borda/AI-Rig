@@ -397,20 +397,14 @@ class TestMainCli:
             pytest.param("centrality", _PLAN_ONE, id="centrality"),
         ],
     )
+    @mock.patch.object(msb, "_MAX_INPUT_CHARS", 64)
     def test_oversized_input_file_exits_2_without_git_calls(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        patch_git: PatchGit,
-        capsys: pytest.CaptureFixture[str],
-        oversized: str,
-        plan_text: str,
+        self, tmp_path: Path, patch_git: PatchGit, capsys: pytest.CaptureFixture[str], oversized: str, plan_text: str
     ) -> None:
         """A plan or centrality file over the size cap → exit 2 with a JSON error, before any cherry-pick.
 
         Both files are read whole; a wrong path pointing at something huge must stop the merge, not exhaust memory.
         """
-        monkeypatch.setattr(msb, "_MAX_INPUT_CHARS", 64)
         recorded = patch_git()
         plan_file = _write_plan(tmp_path, plan_text)
         cent_file = tmp_path / "centrality.json"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import release_setup as rs
@@ -21,7 +22,9 @@ _MODES = Path(rs.__file__).resolve().parents[1] / "skills" / "release" / "modes"
         pytest.param(None, "\n", id="next-tag-disappears-before-pinning"),
     ],
 )
+@mock.patch.object(rs, "resolve_plugin_dir", autospec=True, return_value=(str(_MODES.parent), 3))
 def test_same_session_setup_keeps_each_baseline_with_its_invocation(
+    mock_resolve_plugin_dir: mock.Mock,
     tmp_sentinels: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -55,7 +58,6 @@ def test_same_session_setup_keeps_each_baseline_with_its_invocation(
         return subprocess.CompletedProcess(argv, int(value is None), stdout=value or "")
 
     monkeypatch.setattr(rs, "which", lambda _name: git)
-    monkeypatch.setattr(rs, "resolve_plugin_dir", lambda *_args: (str(_MODES.parent), 3))
     monkeypatch.setattr(rs.subprocess, "run", run_command)
 
     assert rs.main([]) == 0, _SIGNATURE

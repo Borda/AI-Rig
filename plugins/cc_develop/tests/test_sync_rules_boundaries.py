@@ -6,6 +6,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -122,13 +123,13 @@ def test_registered_external_install_is_accepted(source: tuple[Path, Path, Path]
     assert dest.resolve() == external / "rules/example.md"
 
 
-def test_backup_collision_keeps_user_file(source: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(sync_rules.time, "time_ns", autospec=True, return_value=123)
+def test_backup_collision_keeps_user_file(mock_time_ns: mock.MagicMock, source: tuple[Path, Path, Path]) -> None:
     """A failed exclusive backup leaves both the destination and previous backup intact."""
     home, root, dest = source
     dest.write_text("mine", encoding="utf-8")
     backup = dest.with_name(f"{dest.name}.bak-123")
     backup.write_text("older backup", encoding="utf-8")
-    monkeypatch.setattr(sync_rules.time, "time_ns", lambda: 123)
     result = sync_rules.sync("develop", root, home, replace_user_files=True)
     assert not dest.is_symlink()
     assert dest.read_text(encoding="utf-8") == "mine"

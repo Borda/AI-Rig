@@ -216,20 +216,21 @@ def test_verified_review_maps_provider_record(
     assert [module for query in output["queries"] for module in query["answer"]["changed_modules"]] == expected
 
 
+@mock.patch.object(_ADAPTER.subprocess, "run", autospec=True)
 def test_missing_launcher_records_nonfatal_reason(
+    mock_run: mock.MagicMock,
     review: tuple[Path, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Record absent Codemap for the review batch also used by remediation."""
     root, run = review
     monkeypatch.setenv("PATH", str(run))
-    monkeypatch.setattr(_ADAPTER.subprocess, "run", mock.Mock(autospec=True))
     artifact = _run_adapter(root, run)
 
     assert artifact["status"] == "absent"
     assert artifact["status_reasons"] == ["context: codemap-not-installed: codemap-py not found on PATH"]
     assert artifact["queries"] == []
-    _ADAPTER.subprocess.run.assert_not_called()
+    mock_run.assert_not_called()
 
 
 @pytest.fixture(params=[True, False])

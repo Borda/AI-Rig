@@ -8,6 +8,7 @@ malformed payload degrades to an empty map or a clean exit code instead of a tra
 from __future__ import annotations
 
 import io
+from unittest import mock
 
 import pytest
 import resolve_centrality as rc
@@ -75,9 +76,9 @@ class TestBuildMaps:
 class TestMainExitCodes:
     """Main: stdin that is not a central JSON object exits 1."""
 
-    def test_deeply_nested_json_returns_one(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch("sys.stdin", new_callable=io.StringIO, initial_value="[" * 200000 + "0" + "]" * 200000)
+    def test_deeply_nested_json_returns_one(self, mock_stdin: io.StringIO) -> None:
         """Excessive JSON nesting returns the normal invalid-input status without a traceback."""
-        monkeypatch.setattr("sys.stdin", io.StringIO("[" * 200000 + "0" + "]" * 200000))
         assert rc.main([]) == 1
 
     @pytest.mark.parametrize(
@@ -94,11 +95,11 @@ class TestMainExitCodes:
         monkeypatch.setattr("sys.stdin", io.StringIO(stdin_text))
         assert rc.main(["--files", "a.py"]) == 1
 
-    def test_oversized_stdin_returns_one(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(rc, "_MAX_STDIN_CHARS", 8)
+    @mock.patch("sys.stdin", new_callable=io.StringIO, initial_value='{"central": []}')
+    def test_oversized_stdin_returns_one(self, mock_stdin: io.StringIO) -> None:
         """Input beyond the size cap is refused instead of being parsed whole.
 
         The cap is lowered to 8 characters so a tiny valid payload exercises the refusal.
         """
-        monkeypatch.setattr(rc, "_MAX_STDIN_CHARS", 8)
-        monkeypatch.setattr("sys.stdin", io.StringIO('{"central": []}'))
         assert rc.main(["--files", "a.py"]) == 1

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from _scan_helpers import index_path_for, init_repo, run_git, run_scan
 
 _CODEMAP_CLI = Path(__file__).resolve().parents[2] / "bin" / "codemap-py"
 _PYTHON_311 = shutil.which("python3.11")
@@ -33,21 +34,6 @@ class WideGraph:
     index: Path
     modules: set[str]
     callers: set[str]
-
-
-def _git(root: Path, *args: str) -> None:
-    """Run a git command in the disposable test repository."""
-    result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-
-
-def _scan(scan_index: Path, root: Path) -> Path:
-    """Build and return the Codemap index for the disposable repository."""
-    result = subprocess.run(
-        [sys.executable, str(scan_index), "--root", str(root)], cwd=root, capture_output=True, text=True
-    )
-    assert result.returncode == 0, result.stderr
-    return root / ".cache" / "codemap" / f"{root.name}.json"
 
 
 def _scan_query(scan_query: Path, graph_root: Path, *args: str, env: dict[str, str] | None = None):
@@ -84,18 +70,17 @@ def _stale_git_project(tmp_path: Path, scan_index: Path) -> tuple[Path, Path]:
     """Create a stale index whose stored graph lacks one committed importer."""
     root = tmp_path / "frozen-query"
     root.mkdir()
-    _git(root, "init", "-q")
-    _git(root, "config", "user.email", "test@example.invalid")
-    _git(root, "config", "user.name", "Codemap test")
+    init_repo(root)
     (root / "leaf.py").write_text("def target(value):\n    return value\n")
     (root / "caller.py").write_text("import leaf\n\n\ndef call(value):\n    return leaf.target(value)\n")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "initial indexed graph")
-    index_path = _scan(scan_index, root)
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "initial indexed graph")
+    run_scan(scan_index, root)
+    index_path = index_path_for(root)
 
     (root / "new_caller.py").write_text("import leaf\n\n\ndef added_call(value):\n    return leaf.target(value)\n")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "new importer after index")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "new importer after index")
     return root, index_path
 
 
@@ -113,7 +98,8 @@ def _wide_reverse_graph(tmp_path: Path, scan_index: Path) -> WideGraph:
         modules.add(module)
         callers.add(f"{module}::{function}")
         (root / f"{module}.py").write_text(f"import leaf\n\n\ndef {function}(value):\n    return leaf.target(value)\n")
-    return WideGraph(root=root, index=_scan(scan_index, root), modules=modules, callers=callers)
+    run_scan(scan_index, root)
+    return WideGraph(root=root, index=index_path_for(root), modules=modules, callers=callers)
 
 
 class TestFrozenExecution:

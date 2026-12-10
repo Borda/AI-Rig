@@ -11,15 +11,10 @@ from pathlib import Path
 
 import pytest
 from _resolve_source import read_resolve_source
+from _resolve_source import section_between as _section
 from _text_io import dispatch_text
 
 _RESOLVE = Path(__file__).resolve().parents[3] / "skills/resolve"
-
-
-def _section(text: str, start: str, end: str) -> str:
-    """Slice ``text`` from the first ``start`` marker up to the first ``end`` marker after it."""
-    begin = text.index(start)
-    return text[begin : text.index(end, begin)]
 
 
 def _dispatch_text() -> str:

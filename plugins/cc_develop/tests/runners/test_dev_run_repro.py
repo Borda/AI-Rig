@@ -238,7 +238,8 @@ class TestRunTail:
 
     @pytest.mark.filterwarnings("error::ResourceWarning")
     @pytest.mark.filterwarnings("error::pytest.PytestUnraisableExceptionWarning")
-    def test_kills_child_holding_stdout_open_at_the_deadline(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(dev_run_repro, "_RUN_TIMEOUT_S", 0.5)
+    def test_kills_child_holding_stdout_open_at_the_deadline(self) -> None:
         """The wall-clock cap covers reading the output, not only waiting after it ends.
 
         The child keeps its stdout open for 30 s; the cap is 0.5 s. Before the read ran on a helper thread, the cap
@@ -246,6 +247,5 @@ class TestRunTail:
         killed child's pipe ends, the output stream is closed: a stream left open surfaces as an unclosed-file
         ``ResourceWarning`` when garbage-collected, which the two warning filters turn into a failure.
         """
-        monkeypatch.setattr(dev_run_repro, "_RUN_TIMEOUT_S", 0.5)
         with pytest.raises(subprocess.TimeoutExpired):
             dev_run_repro.run_tail([sys.executable, "-c", "import time; print('start', flush=True); time.sleep(30)"])

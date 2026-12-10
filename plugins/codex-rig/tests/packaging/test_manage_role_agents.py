@@ -13,6 +13,7 @@ import tempfile  # noqa: F401
 from collections.abc import Callable, Generator
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 import pytest
 from _fixture_files import tree_snapshot
@@ -256,6 +257,7 @@ class TestDiagnose:
         )
         environment = os.environ.copy()
         environment.pop("PYTHONDONTWRITEBYTECODE", None)
+        environment.pop("CODEX_RIG_PYCACHE_DIR", None)
         environment["CODEX_HOME"] = str(codex_home)
         environment["PATH"] = f"{codex_binary.parent}{os.pathsep}{environment.get('PATH', '')}"
         before = tree_snapshot(plugin_root)
@@ -393,6 +395,7 @@ class TestMain:
         assert "classification" in capsys.readouterr().out
         assert tree_snapshot(tmp_path) == before
 
+    @mock.patch("builtins.input", _forbidden)
     def test_install_is_platform_blocked_before_plan_or_approval(
         self,
         manager: ModuleType,
@@ -409,7 +412,6 @@ class TestMain:
         monkeypatch.setenv("CODEX_HOME", str(codex_home))
         monkeypatch.setattr(manager, "plan_mutation", _forbidden)
         monkeypatch.setattr(manager, "plan_recovery", _forbidden)
-        monkeypatch.setattr("builtins.input", _forbidden)
         before = tree_snapshot(tmp_path)
 
         assert manager.main(["install"]) == 5

@@ -121,7 +121,10 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 # A source file cannot contain a bytecode cache directory.
-sys.pycache_prefix = str(Path(__file__).resolve())
+# Only a test run names a cache directory; bytecode beside the source is never read either way.
+sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX_RIG_PYCACHE_DIR")) or str(
+    Path(__file__).resolve()
+)
 
 import collect_diff  # noqa: E402
 import worktree_sandbox  # noqa: E402
@@ -3408,8 +3411,8 @@ def _run_pytest_shards(
 ) -> dict[str, Any]:
     """Run every partition through the canonical gate and summarize it by its representative shard.
 
-    The aggregate takes its status and cause from the representative shard and lists all missing modules.
-    Its logs include other command failures. Gap and provisioning decisions use the individual receipts.
+    The aggregate takes its status and cause from the representative shard and lists all missing modules. Its logs
+    include other command failures. Gap and provisioning decisions use the individual receipts.
     """
     spec = arguments.python_test
     options = spec.arguments[: spec.arguments.index("--") + 1]

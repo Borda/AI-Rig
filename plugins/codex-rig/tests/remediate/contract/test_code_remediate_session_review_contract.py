@@ -12,24 +12,12 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
-from _skill_text import flat, found_phrases, missing_phrases, read_with_references
+from _skill_text import flat, found_phrases, missing_phrases, read_with_references, section_after
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 CODE_REMEDIATE_SKILL = PLUGIN_ROOT / "skills" / "code-remediate" / "SKILL.md"
 REFERENCES_DIR = CODE_REMEDIATE_SKILL.parent / "references"
 REMEDIATE_REFERENCES = ("intake.md", "selection.md", "implementation.md", "completion.md")
-
-
-def _section(text: str, start: str, end: str | None = None) -> str:
-    """Return the whitespace-collapsed text after the first `start` marker, up to the next `end` marker if given.
-
-    Example:
-        >>> _section("# A\\nbody\\n## B\\nmore", "# A", "\\n## ")
-        'body'
-    """
-    assert start in text, f"section marker {start!r} not found"
-    body = text.split(start, 1)[1]
-    return flat(body.split(end, 1)[0] if end else body)
 
 
 def _out_of_order(text: str, phrases: tuple[str, ...]) -> list[str]:
@@ -67,7 +55,7 @@ class TestReportRemediation:
         remediation work, canonical result, merge or fix claim, and must not repeat a declined review request.
         """
         skill = read_with_references(CODE_REMEDIATE_SKILL, *REMEDIATE_REFERENCES, "source-recovery.md")
-        discussion = _section(skill, "## Report discussion after deferred source recovery", "### 03:")
+        discussion = section_after(skill, "## Report discussion after deferred source recovery", "### 03:")
 
         assert (
             missing_phrases(
@@ -176,7 +164,7 @@ class TestTerminalPresentation:
         The question text appears once, the options follow obligation-based groups rather than severity alone, and an
         accepted async question yields immediately instead of claiming a control is visible.
         """
-        scope_contract = _section(
+        scope_contract = section_after(
             skill, "### Terminal Scope Context Contract", "Record in `<run-directory>/resolution-scope.md`"
         )
 
@@ -222,7 +210,7 @@ class TestTerminalPresentation:
 
     def test_scope_validation_preserves_obligation_groups(self, skill: str) -> None:
         """Downstream validation does not reclassify optional medium or required low items."""
-        validation = _section(skill, "Validate before edit:", "Each `out-of-scope`")
+        validation = section_after(skill, "Validate before edit:", "Each `out-of-scope`")
 
         assert (
             missing_phrases(
@@ -239,7 +227,7 @@ class TestTerminalPresentation:
     def test_report_context_does_not_automatically_become_selectable_work(self) -> None:
         """Review limitations stay visible without turning into unsolicited work."""
         selection = (REFERENCES_DIR / "selection.md").read_text(encoding="utf-8")
-        choices = _section(selection, "Selectable items:", "### Terminal Scope Context Contract")
+        choices = section_after(selection, "Selectable items:", "### Terminal Scope Context Contract")
 
         assert (
             missing_phrases(
@@ -263,7 +251,7 @@ class TestTerminalPresentation:
 
     def test_terminal_selection_omits_item_details_but_preserves_saved_evidence(self, skill: str) -> None:
         """Selection stays compact without dropping table rows, relevance counts or durable evidence."""
-        context = _section(skill, "### Terminal Scope Context Contract", "### Upfront Decision Packet")
+        context = section_after(skill, "### Terminal Scope Context Contract", "### Upfront Decision Packet")
 
         assert (
             missing_phrases(
@@ -403,7 +391,7 @@ class TestParallelWorkBuckets:
 
     def test_parent_serializes_protected_checks_after_child_writes(self, parallel_lifecycle: str) -> None:
         """Protected PR checks need an attributable snapshot and verification even when a check is expected to fail."""
-        phase = _section(parallel_lifecycle, "### Parent-coordinated PR verification", "\n### ")
+        phase = section_after(parallel_lifecycle, "### Parent-coordinated PR verification", "\n### ")
         assert (
             _out_of_order(
                 phase.casefold(),
@@ -479,7 +467,7 @@ class TestParallelWorkBuckets:
 
     def test_pr_preparation_parallelism_stops_at_verified_merge_barrier(self, skill: str) -> None:
         """Only read-only preparation may overlap before the merge disposition is joined."""
-        preparation = _section(
+        preparation = section_after(
             skill, "After successful remediation-mode collection", "Write `<run-directory>/merge-prestage.md`"
         )
 
@@ -505,7 +493,7 @@ class TestParallelWorkBuckets:
 
     def test_default_uses_workflow_selected_fallback_without_prompt(self, skill: str) -> None:
         """Eligible parallel work stays the default and a fallback is recorded without an approval prompt."""
-        workplan_contract = _section(
+        workplan_contract = section_after(
             skill, "### 06: Build And Approve The Work Bucket Plan", "### 07: Apply Fixes In Selected Scope"
         )
 
@@ -528,7 +516,7 @@ class TestParallelWorkBuckets:
 
     def test_parent_only_fallback_is_recorded_without_requesting_user_approval(self, skill: str) -> None:
         """A concrete, evidence-checked workflow reason is required for fallback without a new prompt."""
-        quality_gates = _section(skill, "## Quality Gates", "## Calibration Hooks")
+        quality_gates = section_after(skill, "## Quality Gates", "## Calibration Hooks")
 
         assert (
             missing_phrases(

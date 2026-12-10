@@ -3129,35 +3129,29 @@ class TestSubprocessEnv:
         assert variable not in env
 
     @pytest.mark.parametrize("arm", ["plain", "A_plain", "semble", ""])
-    def test_codemap_bin_path_absent_for_non_codemap_arms(
-        self, script_run_agentic: Any, monkeypatch: pytest.MonkeyPatch, arm: str
-    ) -> None:
+    @mock.patch.object(
+        agentic_runner,
+        "codemap_bin_on_path",
+        lambda env: env.update(PATH=f"/sentinel/codemap-bin:{env.get('PATH', '')}") or env,
+    )
+    def test_codemap_bin_path_absent_for_non_codemap_arms(self, script_run_agentic: Any, arm: str) -> None:
         """A/plain environments cannot inherit the benchmark-injected Codemap launcher.
 
         Regression: `_subprocess_env` previously prepended the plugin cache `bin/`
         directory before checking the arm, contradicting A's absent-tool control.
         """
-        monkeypatch.setattr(
-            agentic_runner,
-            "codemap_bin_on_path",
-            lambda env: env.update(PATH=f"/sentinel/codemap-bin:{env.get('PATH', '')}") or env,
-        )
-
         env = script_run_agentic.ModelRunner._subprocess_env(arm)
 
         assert "/sentinel/codemap-bin" not in env.get("PATH", "")
 
     @pytest.mark.parametrize("arm", ["codemap", "combined", "B_auto", "C_strict"])
-    def test_codemap_bin_path_present_for_codemap_arms(
-        self, script_run_agentic: Any, monkeypatch: pytest.MonkeyPatch, arm: str
-    ) -> None:
+    @mock.patch.object(
+        agentic_runner,
+        "codemap_bin_on_path",
+        lambda env, plugin_root: env.update(PATH=f"{plugin_root}/bin:{env.get('PATH', '')}") or env,
+    )
+    def test_codemap_bin_path_present_for_codemap_arms(self, script_run_agentic: Any, arm: str) -> None:
         """Codemap treatments receive the benchmark-injected launcher path."""
-        monkeypatch.setattr(
-            agentic_runner,
-            "codemap_bin_on_path",
-            lambda env, plugin_root: env.update(PATH=f"{plugin_root}/bin:{env.get('PATH', '')}") or env,
-        )
-
         env = script_run_agentic.ModelRunner._subprocess_env(arm)
 
         assert env["PATH"].startswith(f"{script_run_agentic.ModelRunner._codemap_plugin_dir()}/bin:")

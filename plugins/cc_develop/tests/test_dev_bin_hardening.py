@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import NamedTuple
+from unittest import mock
 
 import build_codemap_batch
 import pytest
@@ -82,13 +83,12 @@ class TestHasPythonUnder:
 
         assert resolve_review_target.has_python_under(str(tmp_path)) is False
 
-    def test_stops_at_cap_and_assumes_python(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(resolve_review_target, "_MAX_SCAN_ENTRIES", 3)
+    def test_stops_at_cap_and_assumes_python(self, tmp_path: Path) -> None:
         """Past the entry cap the search gives up and answers True, since absence cannot be proven cheaply.
 
         The cap is lowered to 3 entries over a 6-file tree so the bound is exercised without building a huge tree.
         """
         for index in range(6):
             (tmp_path / f"file{index}.txt").write_text("", encoding="utf-8")
-        monkeypatch.setattr(resolve_review_target, "_MAX_SCAN_ENTRIES", 3)
-
         assert resolve_review_target.has_python_under(str(tmp_path)) is True

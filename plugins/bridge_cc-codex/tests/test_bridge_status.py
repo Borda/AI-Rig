@@ -6,6 +6,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path, PurePath
+from unittest import mock
 
 import pytest
 
@@ -48,8 +49,23 @@ def _status_call(workspace: Path, arguments: object | None = None) -> dict[str, 
 class TestBridgeStatus:
     """Status reports release identity and the host-bound workspace without ever reaching a provider."""
 
+    @mock.patch.object(
+        bridge_mcp,
+        "run_request",
+        autospec=True,
+        side_effect=lambda *args, **kwargs: pytest.fail("bridge_status must not dispatch a provider"),
+    )
+    @mock.patch.object(
+        Path,
+        "write_text",
+        autospec=True,
+        side_effect=lambda *args, **kwargs: pytest.fail("bridge_status must not write filesystem state"),
+    )
     def test_is_read_only_and_bound_to_the_host_workspace(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        mock_write_text,
+        mock_run_request,
+        tmp_path: Path,
     ) -> None:
         """Status is a read-only report bound to the host workspace, never a provider call or write path.
 
@@ -60,12 +76,6 @@ class TestBridgeStatus:
         selected_workspace.mkdir()
         foreign_workspace = tmp_path / "foreign"
         foreign_workspace.mkdir()
-        monkeypatch.setattr(
-            bridge_mcp, "run_request", lambda *args, **kwargs: pytest.fail("bridge_status must not dispatch a provider")
-        )
-        monkeypatch.setattr(
-            Path, "write_text", lambda *args, **kwargs: pytest.fail("bridge_status must not write filesystem state")
-        )
 
         response = _status_call(selected_workspace)
 
@@ -97,18 +107,20 @@ class TestBridgeStatus:
             pytest.param([], id="non-object-arguments"),
         ],
     )
+    @mock.patch.object(
+        bridge_mcp,
+        "run_request",
+        autospec=True,
+        side_effect=lambda *args, **kwargs: pytest.fail("invalid input must not dispatch a provider"),
+    )
     def test_rejects_all_arguments_without_provider_execution(
-        self, tmp_path: Path, arguments: object, monkeypatch: pytest.MonkeyPatch
+        self, mock_run_request, tmp_path: Path, arguments: object
     ) -> None:
         """Any argument, including a non-object, is a protocol error and never reaches request execution.
 
         A model-controlled workspace override or task text would turn the status tool into a provider entry point, so
         invalid input must fail with the invalid-params code before ``run_request`` is touched.
         """
-        monkeypatch.setattr(
-            bridge_mcp, "run_request", lambda *args, **kwargs: pytest.fail("invalid input must not dispatch a provider")
-        )
-
         response = _status_call(tmp_path, arguments)
 
         assert response["error"]["code"] == -32602

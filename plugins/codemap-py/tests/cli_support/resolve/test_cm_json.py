@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import ClassVar
+from unittest import mock
 
 import cm_json
 import pytest
@@ -170,13 +171,12 @@ class TestFirstMatch:
         assert _sentinel(tmp_path, "sym-module") == "\n"
         assert "cannot read JSON" in capsys.readouterr().err
 
-    def test_reads_stdin_when_input_is_dash(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(sys, "stdin", new_callable=io.StringIO, initial_value='{"matches": [{"module": "from.stdin"}]}')
+    def test_reads_stdin_when_input_is_dash(self, mock_stdin, tmp_path: Path) -> None:
         """``--input -`` reads the answer from stdin, so a caller can pipe a captured variable.
 
         Stdin is replaced with an in-memory stream holding one match; the sentinel must carry its value.
         """
-        monkeypatch.setattr(sys, "stdin", io.StringIO('{"matches": [{"module": "from.stdin"}]}'))
-
         cm_json.main(_first_match("-", "module=sym-module"))
 
         assert _sentinel(tmp_path, "sym-module") == "from.stdin\n"
@@ -287,13 +287,14 @@ class TestRdepsSummary:
         assert _sentinel(tmp_path, "rename-RDEP_HINT") == "\n"
         assert "wrote fail-closed defaults" in capsys.readouterr().err
 
-    def test_reads_stdin_when_input_is_dash(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(
+        sys, "stdin", new_callable=io.StringIO, initial_value='{"count": 2, "index": {"query_complete": true}}'
+    )
+    def test_reads_stdin_when_input_is_dash(self, mock_stdin, tmp_path: Path) -> None:
         """``--input -`` lets the skill pipe the captured query answer without a temp file.
 
         A two-caller complete answer arrives on stdin; count and exhaustive sentinels must reflect it.
         """
-        monkeypatch.setattr(sys, "stdin", io.StringIO('{"count": 2, "index": {"query_complete": true}}'))
-
         cm_json.main(["rdeps-summary", "--kind", "fn", "--input", "-", "--output-prefix", _PREFIX])
 
         assert (_sentinel(tmp_path, "rdep-count"), _sentinel(tmp_path, "rename-EXHAUSTIVE")) == ("2\n", "true\n")

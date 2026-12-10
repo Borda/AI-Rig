@@ -11,6 +11,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from _modules import load_module_scoped
@@ -118,11 +119,9 @@ def test_oversize_workflow_text_fails_before_regex_scan(modules: SimpleNamespace
     assert modules.runner.workflow_policy_findings(text, "") == ["workflow-input-too-large"]
 
 
-def test_source_layout_help_declares_code_execution(
-    modules: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys
-) -> None:
+@mock.patch.object(sys, "argv", ["run.py", "--help"])
+def test_source_layout_help_declares_code_execution(modules: SimpleNamespace, capsys) -> None:
     """Make the source-root execution trust requirement visible before running calibration."""
-    monkeypatch.setattr(sys, "argv", ["run.py", "--help"])
     with pytest.raises(SystemExit) as stopped:
         modules.runner.main()
     assert stopped.value.code == 0

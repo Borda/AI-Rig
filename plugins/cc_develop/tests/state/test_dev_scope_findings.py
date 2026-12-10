@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from unittest import mock
 
 import dev_scope_findings as sf
 import pytest
@@ -470,8 +471,9 @@ class TestVerdictAndAcceptance:
         assert not any((run_dir / name).exists() for name in (sf.MAP_NAME, sf.ACCEPTED_NAME, sf.VERDICT_NAME))
 
 
+@mock.patch.object(sf, "_run", autospec=True, return_value=(2, "ERROR collecting tests/test_red.py"))
 def test_baseline_filter_blocks_when_a_file_cannot_be_enumerated(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    mock_run: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A file holding an accepted node that cannot be collected blocks instead of dropping its other tests."""
     monkeypatch.chdir(tmp_path)
@@ -482,7 +484,6 @@ def test_baseline_filter_blocks_when_a_file_cannot_be_enumerated(
     record = {"unpinned": {"F1": ["tests/test_red.py::test_a"]}, **sf._hashes(tmp_path)}
     (tmp_path / sf.ACCEPTED_NAME).write_text(json.dumps(record), encoding="utf-8")
     (tmp_path / "selection.json").write_text(json.dumps({"tests": ["tests/test_red.py"]}), encoding="utf-8")
-    monkeypatch.setattr(sf, "_run", lambda nodes, extra: (2, "ERROR collecting tests/test_red.py"))
     code = sf.main(["baseline-filter", str(tmp_path), str(tmp_path / "selection.json"), str(tmp_path / "out.json")])
     out = capsys.readouterr().out
     assert code == 1

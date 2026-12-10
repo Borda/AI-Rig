@@ -7,6 +7,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 from _evolution_common import (
@@ -461,14 +462,12 @@ class TestCompactStore:
         compact_store(store)
         assert (store.rows.read_bytes().endswith(b"\n"), load_store(store)["dropped"]) == (True, 0)
 
-    def test_rescored_file_over_the_cap_is_readable_again(
-        self, store: StorePaths, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch("_evolution_common.MAX_INPUT_BYTES", 3000)
+    def test_rescored_file_over_the_cap_is_readable_again(self, store: StorePaths) -> None:
         """Repeated rescoring pushes the rows file past the read cap; compaction brings it back under.
 
         Without it the next scan stops with ``exceeds size limit``, as a doubled rf-detr store did on a scorer bump.
         """
-        monkeypatch.setattr("_evolution_common.MAX_INPUT_BYTES", 3000)
         append_fix_result(store, _evidence(), _row())
         line = store.rows.read_text(encoding="utf-8")
         store.rows.write_text(line * (3000 // len(line) + 2), encoding="utf-8", newline="\n")

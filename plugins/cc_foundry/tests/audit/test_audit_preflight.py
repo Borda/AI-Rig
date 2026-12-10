@@ -44,14 +44,31 @@ def cli(
 class TestParseArguments:
     """Splitting the raw argument string into state flags, the --keep text and scope tokens."""
 
-    def test_bare_scope_sets_no_flags(self) -> None:
-        """A plain scope token sets no flags and no keep text.
-
-        The default invocation names only a scope; any flag that came out true here would change the audit mode without
-        the user asking for it.
-        """
-        state, keep, scope = ap.parse_arguments("agents")
-        assert (scope, keep, any(state.values())) == ("agents", "", False)
+    @pytest.mark.parametrize(
+        ("arguments", "keep", "scope", "flags"),
+        [
+            # default invocation names only a scope; any flag set here would change the audit mode unasked
+            pytest.param("agents", "", "agents", set(), id="bare-scope-sets-no-flags"),
+            # keep text carries spaces and commas; splitting on whitespace first would cut it into scope tokens
+            pytest.param(
+                'agents --keep "run-dir, task ids" --local',
+                "run-dir, task ids",
+                "agents",
+                {"local-mode"},
+                id="keep-text-extracted-and-removed",
+            ),
+            # empty value is an empty string, not a missing match
+            pytest.param('plugins --keep ""', "", "plugins", {"local-mode"}, id="empty-keep-value-plugins-is-local"),
+            # substring match would silently switch the run into local mode
+            pytest.param("my--local-notes", "", "my--local-notes", set(), id="flag-name-inside-scope-token"),
+        ],
+    )
+    def test_splits_keep_text_and_scope_from_flags(
+        self, arguments: str, keep: str, scope: str, flags: set[str]
+    ) -> None:
+        """``--keep`` text and scope tokens come out whole, and only flags actually written are set."""
+        state, parsed_keep, parsed_scope = ap.parse_arguments(arguments)
+        assert (parsed_keep, parsed_scope, {key for key, value in state.items() if value}) == (keep, scope, flags)
 
     @pytest.mark.parametrize(
         ("arguments", "keys", "scope"),
@@ -77,28 +94,6 @@ class TestParseArguments:
         """
         state, _, parsed_scope = ap.parse_arguments(arguments)
         assert (all(state[key] is True for key in keys), parsed_scope) == (True, scope)
-
-    def test_keep_text_is_extracted_and_removed(self) -> None:
-        """--keep "..." is captured whole and does not leak into the scope tokens.
-
-        The keep text carries spaces and commas; splitting on whitespace first would cut it into scope tokens.
-        """
-        state, keep, scope = ap.parse_arguments('agents --keep "run-dir, task ids" --local')
-        assert (keep, scope, state["local-mode"]) == ("run-dir, task ids", "agents", True)
-
-    def test_empty_keep_value_is_empty_string(self) -> None:
-        """An empty --keep "" yields an empty string, not a missing match, and leaves the scope intact."""
-        _, keep, scope = ap.parse_arguments('plugins --keep ""')
-        assert (keep, scope) == ("", "plugins")
-
-    def test_flag_name_inside_scope_token_is_not_a_flag(self) -> None:
-        """A scope token containing a flag name is not treated as that flag.
-
-        A path such as ``my--local-notes`` is legitimate scope text; matching flags by substring would silently switch
-        the run into local mode.
-        """
-        state, _, scope = ap.parse_arguments("my--local-notes")
-        assert (state["local-mode"], scope) == (False, "my--local-notes")
 
     def test_scope_tokens_keep_their_order(self) -> None:
         """Scope tokens keep their order with flags removed from between them."""
@@ -315,14 +310,16 @@ class TestWriteState:
         with pytest.raises(PermissionError, match="owned by another user"):
             ap.write_state({"k": "v"})
 
-    def test_symlinked_state_dir_is_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(ap.stat, "S_ISLNK", autospec=True, return_value=True)
+    def test_symlinked_state_dir_is_refused(
+        self, mock_islnk: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """A state directory that is a symlink is not written through.
 
         The link is simulated on the ``lstat`` mode check so the case runs on hosts that cannot create symlinks.
         """
         monkeypatch.setenv("TMPDIR", str(tmp_path))
         monkeypatch.setenv("CSID", "sess5")
-        monkeypatch.setattr(ap.stat, "S_ISLNK", lambda _mode: True)
         with pytest.raises(PermissionError, match="symlink"):
             ap.write_state({"k": "v"})
 

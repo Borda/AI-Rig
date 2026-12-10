@@ -199,15 +199,15 @@ class TestMain:
         assert _NO_PYTHON_PREFIX in capsys.readouterr().out
 
     @mock.patch.object(_mod, "changed_files", autospec=True, return_value=["src/a.py"])
+    @mock.patch.object(_mod, "range_base", autospec=True, return_value=_mod.BranchRange("HEAD~1"))
     def test_committed_flag_reads_last_commit(
-        self, changed_files: mock.MagicMock, capsys: pytest.CaptureFixture[str]
+        self, mock_range_base: mock.MagicMock, changed_files: mock.MagicMock, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """``--committed`` asks for the committed range and labels a one-commit range ``HEAD~1..HEAD``.
 
         A fresh worktree has a clean working tree, so without this flag its review would see an empty diff.
         """
-        with mock.patch.object(_mod, "range_base", return_value=_mod.BranchRange("HEAD~1")):
-            assert main(["--committed", "--", ""]) == 0
+        assert main(["--committed", "--", ""]) == 0
         changed_files.assert_called_once_with(timeout=mock.ANY, committed=True, head="HEAD", base="HEAD~1")
         assert "Reviewing: last commit (HEAD~1..HEAD) (1 Python files)" in capsys.readouterr().out
 
@@ -248,32 +248,21 @@ def test_committed_range_covers_branch(
     """A committed review lists every file the branch changed, not only the last commit's."""
     monkeypatch.chdir(tmp_path)
 
-    def git(*arguments: str) -> None:
-        """Run one git command in the throwaway repository."""
-        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-        subprocess.run(["git", *identity, *arguments], check=True, capture_output=True, timeout=30)
-
-    def commit(name: str) -> None:
-        """Add one file as its own commit."""
-        (tmp_path / name).write_text("x = 1\n", encoding="utf-8")
-        git("add", name)
-        git("commit", "-m", name)
-
-    git("init", "-b", "main")
-    commit("root.py")
-    commit("base.py")
-    git("checkout", "-b", "topic")
+    _git(tmp_path, "init", "-b", "main")
+    _commit_file(tmp_path, "root.py")
+    _commit_file(tmp_path, "base.py")
+    _git(tmp_path, "checkout", "-b", "topic")
     for name in ahead:
-        commit(name)
+        _commit_file(tmp_path, name)
 
     assert changed_files_real(committed=True, base=range_base().base) == expected
 
     # A default branch ahead of its remote counts as unpublished work, all of it under review.
-    git("checkout", "main")
-    git("remote", "add", "origin", str(tmp_path))
-    git("update-ref", "refs/remotes/origin/main", "main~1")
-    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-    commit("unpushed.py")
+    _git(tmp_path, "checkout", "main")
+    _git(tmp_path, "remote", "add", "origin", str(tmp_path))
+    _git(tmp_path, "update-ref", "refs/remotes/origin/main", "main~1")
+    _git(tmp_path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    _commit_file(tmp_path, "unpushed.py")
     assert changed_files_real(committed=True, base=range_base().base) == ["base.py", "unpushed.py"]
 
 
@@ -296,22 +285,11 @@ def test_committed_range_never_narrows_silently(
     """A range that cannot cover the branch is refused or announced, never quietly the last commit."""
     monkeypatch.chdir(tmp_path)
 
-    def git(*arguments: str) -> None:
-        """Run one git command in the throwaway repository."""
-        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-        subprocess.run(["git", *identity, *arguments], check=True, capture_output=True, timeout=30)
-
-    def commit(name: str) -> None:
-        """Add one file as its own commit."""
-        (tmp_path / name).write_text("x = 1\n", encoding="utf-8")
-        git("add", name)
-        git("commit", "-m", name)
-
-    git("init", "-b", default_branch)
-    commit("root.py")
-    git("checkout", "--orphan", "topic")
-    commit("first.py")
-    commit("second.py")
+    _git(tmp_path, "init", "-b", default_branch)
+    _commit_file(tmp_path, "root.py")
+    _git(tmp_path, "checkout", "--orphan", "topic")
+    _commit_file(tmp_path, "first.py")
+    _commit_file(tmp_path, "second.py")
 
     assert main(["--committed", "--", ""]) == exit_code
     assert message in capsys.readouterr().out
@@ -527,12 +505,13 @@ def test_working_tree_review_reports_branch_problems(
     assert message in capsys.readouterr().out
 
 
+@mock.patch.object(
+    _mod, "range_base", autospec=True, side_effect=lambda *_args, **_kwargs: _mod.BranchRange("a" * 40, ref="main")
+)
+@mock.patch.object(_mod, "changed_files", autospec=True, return_value=None)
 def test_failed_branch_diff_stops_with_its_own_reason(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    mock_changed_files, mock_range_base, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A diff git could not produce is never reported as a branch without Python files."""
-    monkeypatch.setattr(_mod, "range_base", lambda *_args, **_kwargs: _mod.BranchRange("a" * 40, ref="main"))
-    monkeypatch.setattr(_mod, "changed_files", lambda *_args, **_kwargs: None)
-
     assert main(["--", ""]) == 1
     assert "! Cannot list the branch diff" in capsys.readouterr().out

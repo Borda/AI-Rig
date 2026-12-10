@@ -6,6 +6,7 @@ import json
 import subprocess
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import resolve_group_replay as replay
@@ -25,7 +26,9 @@ def _installed_claude_plugins() -> None:
         pytest.param(KeyboardInterrupt, pytest.raises(KeyboardInterrupt), None, id="interrupted-before-receipt"),
     ],
 )
+@mock.patch.object(replay, "which", autospec=True, return_value="git")
 def test_rewritten_group_commit_is_recovered_without_a_second_commit(
+    mock_which: mock.MagicMock,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -102,7 +105,6 @@ def test_rewritten_group_commit_is_recovered_without_a_second_commit(
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RESOLVE_APPROVED_HOOKS", "approved")
-    monkeypatch.setattr(replay, "which", lambda _name: "git")
     monkeypatch.setattr(replay.subprocess, "run", run_git)
     monkeypatch.setattr(replay, "commit_with_hooks", stop_after_commit)
 
@@ -134,7 +136,9 @@ def test_rewritten_group_commit_is_recovered_without_a_second_commit(
         pytest.param("1" * 40, "Refresh notes\n", "unrelated.txt", id="rewrite-outside-group"),
     ],
 )
+@mock.patch.object(replay, "which", autospec=True, return_value="git")
 def test_close_out_refuses_to_attribute_an_unrelated_commit(
+    mock_which: mock.MagicMock,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -173,7 +177,6 @@ def test_close_out_refuses_to_attribute_an_unrelated_commit(
         return subprocess.CompletedProcess(argv, 0, replies[command], b"")
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(replay, "which", lambda _name: "git")
     monkeypatch.setattr(replay.subprocess, "run", run_git)
 
     assert replay.main(["--close-out", str(tmp_path)]) == 1, _SIGNATURE

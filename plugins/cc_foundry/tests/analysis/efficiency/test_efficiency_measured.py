@@ -314,36 +314,33 @@ class TestIdleLosses:
         second = em.MCall("b", 1000.0 + gap, model, {"cache_creation_input_tokens": write})
         assert len(em.idle_losses([first, second])) == expected
 
-    def test_unknown_timestamp_never_counts(self) -> None:
-        """A call without a usable timestamp cannot define a gap, so it is never reported as an idle loss.
-
-        The first call has timestamp 0.0 (unknown) and the second is far later with a large write. Without a usable
-        first timestamp the gap is unknowable, so reporting a loss would invent a number.
-        """
-        first = em.MCall("a", 0.0, OPUS, {})
-        second = em.MCall("b", 5000.0, OPUS, {"cache_creation_input_tokens": 80_000})
-        assert em.idle_losses([first, second]) == []
-
-    def test_growth_that_still_reads_the_prefix_is_not_a_loss(self) -> None:
-        """A big write beside a big cache read is new content, not a rewritten prefix.
-
-        Scenario: after a long tool run the next call adds 80K new tokens but reads 200K back from cache; the cache
-        survived, so no dollars were lost to expiry.
-        """
-        first = em.MCall("a", 1000.0, OPUS, {"cache_read_input_tokens": 200_000})
-        second = em.MCall(
-            "b", 1500.0, OPUS, {"cache_creation_input_tokens": 80_000, "cache_read_input_tokens": 200_000}
-        )
-        assert em.idle_losses([first, second]) == []
-
-    def test_a_compaction_is_not_a_loss(self) -> None:
-        """A call whose prompt shrank well below the previous one is a compaction rebuild, not an idle expiry.
-
-        The previous call read 400K tokens from cache and the next writes 80K with no read. A prompt that shrank that
-        far is a compaction rebuild, which has its own check, so it must not be counted as expiry.
-        """
-        first = em.MCall("a", 1000.0, OPUS, {"cache_read_input_tokens": 400_000})
-        second = em.MCall("b", 1500.0, OPUS, {"cache_creation_input_tokens": 80_000})
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            # Timestamp 0.0 is unknown: the gap is unknowable, so reporting a loss would invent a number.
+            pytest.param(
+                em.MCall("a", 0.0, OPUS, {}),
+                em.MCall("b", 5000.0, OPUS, {"cache_creation_input_tokens": 80_000}),
+                id="unknown-timestamp",
+            ),
+            # 80K new tokens but 200K read back from cache: the cache survived, so nothing was lost to expiry.
+            pytest.param(
+                em.MCall("a", 1000.0, OPUS, {"cache_read_input_tokens": 200_000}),
+                em.MCall(
+                    "b", 1500.0, OPUS, {"cache_creation_input_tokens": 80_000, "cache_read_input_tokens": 200_000}
+                ),
+                id="growth-still-reads-the-prefix",
+            ),
+            # A prompt that shrank from 400K to 80K is a compaction rebuild, which has its own check.
+            pytest.param(
+                em.MCall("a", 1000.0, OPUS, {"cache_read_input_tokens": 400_000}),
+                em.MCall("b", 1500.0, OPUS, {"cache_creation_input_tokens": 80_000}),
+                id="compaction",
+            ),
+        ],
+    )
+    def test_big_write_that_is_no_expiry_is_not_a_loss(self, first: em.MCall, second: em.MCall) -> None:
+        """A big write is no idle loss without a known gap, with the prefix still read, or after a compaction."""
         assert em.idle_losses([first, second]) == []
 
     def test_expired_prefix_is_a_loss(self) -> None:

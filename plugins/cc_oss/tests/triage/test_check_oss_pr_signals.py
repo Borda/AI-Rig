@@ -114,12 +114,12 @@ class TestMainArgValidation:
         assert rc == 1
         assert "numeric PR number" in capsys.readouterr().err
 
-    def test_gh_missing_exits_2(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    @mock.patch.object(cops, "which", lambda cmd: None if cmd == "gh" else "/fake/git")
+    def test_gh_missing_exits_2(self, capsys: pytest.CaptureFixture[str]) -> None:
         """The missing-tool exit code 2 is returned when the GitHub CLI is unavailable.
 
         ``which`` finds ``git`` but not ``gh``; the error message must name the absent binary.
         """
-        monkeypatch.setattr(cops, "which", lambda cmd: None if cmd == "gh" else "/fake/git")
         rc = cops.main(["--clean-args", "42"])
         assert rc == 2
         assert "gh" in capsys.readouterr().err
@@ -488,11 +488,11 @@ class TestDiffFileCli:
             pytest.param(lambda snap: snap.write_text("x" * 100, encoding="utf-8"), "too large", id="oversized"),
         ],
     )
+    @mock.patch.object(cops, "_MAX_DIFF_FILE_SIZE", 10)
     def test_unusable_diff_file_falls_back_to_gh(
         self,
         fake_subprocess: dict[str, Any],
         tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
         prepare_snapshot: Callable[[Path], object],
         stderr_note: str,
@@ -502,7 +502,6 @@ class TestDiffFileCli:
         A broken snapshot must degrade to the pre-flag behavior, never to an empty result set that would read as "no
         signals" downstream. The size cap is lowered via monkeypatch instead of writing a real 10 MB file.
         """
-        monkeypatch.setattr(cops, "_MAX_DIFF_FILE_SIZE", 10)
         snap = tmp_path / "pr.diff"
         prepare_snapshot(snap)
         rc = cops.main(["--clean-args", "42", "--diff-file", str(snap)])

@@ -411,17 +411,26 @@ class TestKnownLimits:
         """Packages, the host OS and reasonless entries never qualify as known limits."""
         assert gap_ledger.main(["limits", str(_limits_file(tmp_path, [limit]))]) == 1
 
-    def test_refuses_a_listed_limit_that_is_deducted_again(self, tmp_path: Path) -> None:
-        """A record of a listed limit must carry no deduction: it is shown once, never deducted again."""
+    @pytest.mark.parametrize(
+        ("overrides", "exit_code"),
+        [
+            # A record of a listed limit must carry no deduction: it is shown once, never deducted again.
+            pytest.param({"known_limit": True, "deduction": 0.05}, 1, id="listed-limit-deducted-again-refused"),
+            # Without ``known_limit`` the observation keeps its deduction: the limit is registered after the first one.
+            pytest.param({}, 0, id="unmarked-first-observation-accepted"),
+            # ``known_limit: true`` must name a limit the repository lists.
+            pytest.param(
+                {"id": "rocm-absent", "hardware_class": "rocm", "known_limit": True}, 1, id="unlisted-claim-refused"
+            ),
+        ],
+    )
+    def test_append_checks_a_record_against_the_listed_limits(
+        self, tmp_path: Path, overrides: dict[str, Any], exit_code: int
+    ) -> None:
+        """Appending accepts or refuses a record according to what the known-limits file lists."""
         limits = _limits_file(tmp_path, [_CUDA_LIMIT])
-        _write_lines(tmp_path / "gaps.jsonl.rec", [_cuda_record(known_limit=True, deduction=0.05)])
-        assert gap_ledger.main(["append", str(tmp_path / "gaps.jsonl"), "--known-limits", str(limits)]) == 1
-
-    def test_accepts_an_unmarked_first_observation_of_a_listed_limit(self, tmp_path: Path) -> None:
-        """An observation without ``known_limit`` keeps its deduction: the limit is registered after the first one."""
-        limits = _limits_file(tmp_path, [_CUDA_LIMIT])
-        _write_lines(tmp_path / "gaps.jsonl.rec", [_cuda_record()])
-        assert gap_ledger.main(["append", str(tmp_path / "gaps.jsonl"), "--known-limits", str(limits)]) == 0
+        _write_lines(tmp_path / "gaps.jsonl.rec", [_cuda_record(**overrides)])
+        assert gap_ledger.main(["append", str(tmp_path / "gaps.jsonl"), "--known-limits", str(limits)]) == exit_code
 
     def test_accepts_a_listed_limit_shown_without_deduction(self, tmp_path: Path) -> None:
         """A listed limit marked ``known_limit`` with no deduction appends."""
@@ -442,14 +451,6 @@ class TestKnownLimits:
         assert gap_ledger.apply_known_limit(observation, [gap_ledger.KnownLimit(**_known(invalid))]) == observation
         with pytest.raises(gap_ledger.LedgerInvalidError, match="reason"):
             gap_ledger.read_known_limits(_limits_file(tmp_path, [invalid]))
-
-    def test_refuses_an_unlisted_known_limit_claim(self, tmp_path: Path) -> None:
-        """``known_limit: true`` must name a limit the repository lists."""
-        limits = _limits_file(tmp_path, [_CUDA_LIMIT])
-        _write_lines(
-            tmp_path / "gaps.jsonl.rec", [_cuda_record(id="rocm-absent", hardware_class="rocm", known_limit=True)]
-        )
-        assert gap_ledger.main(["append", str(tmp_path / "gaps.jsonl"), "--known-limits", str(limits)]) == 1
 
     @pytest.mark.parametrize("command", ["append", "validate"])
     def test_refuses_a_known_limit_claim_it_cannot_verify(self, tmp_path: Path, command: str) -> None:

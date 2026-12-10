@@ -12,6 +12,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import commit_lint_fixes as clf
 import pytest
@@ -108,9 +109,9 @@ class TestArgs:
         assert exc.value.code == 0
         assert called == []
 
-    def test_git_missing_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(clf, "which", autospec=True, return_value=None)
+    def test_git_missing_raises(self, mock_which) -> None:
         """A missing ``git`` binary raises ``FileNotFoundError`` naming git."""
-        monkeypatch.setattr(clf, "which", lambda _: None)
         with pytest.raises(FileNotFoundError, match="git"):
             clf.main()
 

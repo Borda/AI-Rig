@@ -7,6 +7,7 @@ race, since the whole point of the module is atomic filesystem behavior.
 from __future__ import annotations
 
 from pathlib import Path, PureWindowsPath
+from unittest import mock
 
 import next_run_dir as nrd
 import pytest
@@ -90,7 +91,10 @@ class TestAllocateRunDir:
         created = nrd.allocate_run_dir(pr_dir)
         assert created == pr_dir / "run-002"
 
-    def test_raises_when_every_attempt_is_contested(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(nrd, "next_index", autospec=True, return_value=1)
+    def test_raises_when_every_attempt_is_contested(
+        self, mock_next_index: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Exhausting the retry budget raises instead of looping forever or silently overwriting.
 
         Scenario: every ``mkdir`` of a run directory reports it already exists, so no attempt can ever succeed.
@@ -105,7 +109,6 @@ class TestAllocateRunDir:
             raise FileExistsError(self)
 
         monkeypatch.setattr(Path, "mkdir", always_exists)
-        monkeypatch.setattr(nrd, "next_index", lambda _pr_dir: 1)
         with pytest.raises(RuntimeError, match="could not allocate"):
             nrd.allocate_run_dir(pr_dir)
 
@@ -122,29 +125,31 @@ class TestMain:
         assert nrd.main(["--pr-dir", str(pr_dir)]) == 0
         assert capsys.readouterr().out.strip() == (pr_dir / "run-001").as_posix()
 
+    @mock.patch.object(
+        nrd, "allocate_run_dir", autospec=True, side_effect=lambda _pr_dir: PureWindowsPath("C:\\repo\\pr-7\\run-001")
+    )
     def test_prints_windows_run_directory_with_forward_slashes(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self, mock_allocate_run_dir, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A Windows path is printed in the form the shell recipes match.
 
         The review recipes record this line and later require ``.reports/review/pr-<N>/run-<NNN>`` with forward slashes.
         """
-        monkeypatch.setattr(nrd, "allocate_run_dir", lambda _pr_dir: PureWindowsPath("C:\\repo\\pr-7\\run-001"))
         assert nrd.main(["--pr-dir", "pr-7"]) == 0
         assert capsys.readouterr().out.strip() == "C:/repo/pr-7/run-001"
 
+    @mock.patch.object(
+        nrd,
+        "allocate_run_dir",
+        autospec=True,
+        side_effect=RuntimeError("could not allocate a run directory under x after 50 attempts"),
+    )
     def test_returns_one_on_allocation_failure(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self, mock_allocate: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """An allocation failure is reported on stderr with a non-zero exit, not a traceback.
 
         Scenario: the allocator exhausts its retries; the CLI turns the ``RuntimeError`` into exit 1 and a message.
         """
-
-        def boom(_pr_dir: Path) -> Path:
-            """Fail like an exhausted retry budget."""
-            raise RuntimeError("could not allocate a run directory under x after 50 attempts")
-
-        monkeypatch.setattr(nrd, "allocate_run_dir", boom)
         assert nrd.main(["--pr-dir", str(tmp_path / "pr-1481")]) == 1
         assert "could not allocate" in capsys.readouterr().err

@@ -336,30 +336,25 @@ def test_await_marker_retries_transient_read_errors(
     assert reads == 2
 
 
-def test_await_marker_times_out_when_access_never_recovers(tmp_path: Path) -> None:
+@mock.patch.object(Path, "read_text", autospec=True, side_effect=PermissionError("marker remains inaccessible"))
+@mock.patch.object(time, "monotonic", autospec=True, side_effect=[0.0, 0.01, 0.02, 0.06])
+def test_await_marker_times_out_when_access_never_recovers(mock_monotonic, mock_read, tmp_path: Path) -> None:
     """Repeated access denial remains a failed wait rather than accepting an unreadable marker."""
     marker = tmp_path / "refresh.marker"
     marker.write_text("published", encoding="utf-8")
 
-    with (
-        mock.patch.object(
-            Path, "read_text", autospec=True, side_effect=PermissionError("marker remains inaccessible")
-        ) as read,
-        mock.patch.object(time, "monotonic", autospec=True, side_effect=[0.0, 0.01, 0.02, 0.06]),
-    ):
-        assert not _await_marker(marker, "published", timeout_s=0.05)
-
-    assert read.call_count == 2
+    assert not _await_marker(marker, "published", timeout_s=0.05)
+    assert mock_read.call_count == 2
 
 
-def test_await_marker_propagates_unexpected_read_errors(tmp_path: Path) -> None:
+@mock.patch.object(Path, "read_text", autospec=True, side_effect=OSError("storage failure"))
+def test_await_marker_propagates_unexpected_read_errors(mock_read, tmp_path: Path) -> None:
     """Unrelated storage errors must stay visible instead of being treated as transient sharing failures."""
     marker = tmp_path / "refresh.marker"
     marker.write_text("published", encoding="utf-8")
 
-    with mock.patch.object(Path, "read_text", autospec=True, side_effect=OSError("storage failure")):
-        with pytest.raises(OSError, match="storage failure"):
-            _await_marker(marker, "published")
+    with pytest.raises(OSError, match="storage failure"):
+        _await_marker(marker, "published")
 
 
 @pytest.mark.parametrize(
@@ -1141,6 +1136,7 @@ class TestInjectPreambleRefreshLock:
         assert not _lock_file(hook_tmp, stale_proj.name).exists(), "lock must be released when scan bin absent"
 
     @mock.patch("subprocess.Popen", autospec=True)
+    @mock.patch.object(_INJECT_MODULE.os, "name", "nt")
     def test_simulated_windows_refresh_uses_python_and_new_process_group(
         self, popen: mock.Mock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -1151,7 +1147,6 @@ class TestInjectPreambleRefreshLock:
         """
         scan_bin = tmp_path / "scan-index"
         scan_bin.write_text("print('scan')\n")
-        monkeypatch.setattr(_INJECT_MODULE.os, "name", "nt")
         monkeypatch.setenv("SystemRoot", "C:\\Windows")
 
         assert _INJECT_MODULE.spawn_refresh(scan_bin, tmp_path, tmp_path)

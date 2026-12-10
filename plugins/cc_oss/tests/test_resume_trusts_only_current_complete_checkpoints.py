@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 from pathlib import Path
 
 import _fence_harness
@@ -28,6 +27,7 @@ from _fence_harness import (
     needs_shell_tools,
     record,
 )
+from _process import git_stdout
 
 _FILES = sorted([*RESOLVE_MODES.glob("*.md"), *REVIEW_MODES.glob("*.md")])
 _SPLICED = re.compile(r"""--value '[^']*'"\$|--value "\{\\"[^"]*\$|--value "\\"\$""")
@@ -84,11 +84,6 @@ def test_checker_flags_both_shapes() -> None:
     assert len(_record_problems(text)) == 2
 
 
-def _git(repo: Path, *args: str) -> str:
-    """Run git in ``repo`` and return its stripped stdout."""
-    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
-
-
 @needs_shell_tools
 class TestFullSuiteResult:
     """The background suite writes its files; a separate block records them, bound to the tested tree."""
@@ -103,8 +98,8 @@ class TestFullSuiteResult:
         harness.sentinel("resolve-is-cross-repo", "false")
         repo = tmp_path / "repo"
         repo.mkdir()
-        _git(repo, "init", "-q")
-        _git(repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "--allow-empty", "-m", "c")
+        git_stdout(repo, "init", "-q")
+        git_stdout(repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "--allow-empty", "-m", "c")
         return harness, impl, repo
 
     def test_suite_result_is_recorded_with_its_tree(self, run: tuple[FenceHarness, Path, Path]) -> None:
@@ -119,7 +114,7 @@ class TestFullSuiteResult:
         done = harness.run(fence_containing(_LINT_QA, 'status: "finished"'), cwd=repo)
         assert done.returncode == 0, done.stdout + done.stderr
         value = record(impl)["decisions"]["full-suite-result"]["value"]
-        assert (value["rc"], value["tree"]) == (3, f"candidate:{_git(repo, 'rev-parse', 'HEAD^{tree}')}")
+        assert (value["rc"], value["tree"]) == (3, f"candidate:{git_stdout(repo, 'rev-parse', 'HEAD^{tree}')}")
         assert value["attempt"] == pending["attempt"]
 
     def test_completion_cannot_settle_another_attempt_on_the_same_tree(

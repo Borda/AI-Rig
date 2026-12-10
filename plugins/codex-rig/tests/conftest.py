@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import sys
+import tempfile
 from collections.abc import Generator
 from pathlib import Path
 
@@ -74,8 +75,24 @@ def hermetic_git_config(tmp_path_factory: pytest.TempPathFactory) -> Generator[N
         yield
 
 
+def _share_bytecode_cache(config: pytest.Config) -> None:
+    """Name one bytecode cache for the helpers this run launches, so each launch does not recompile them.
+
+    Installed users set nothing and keep compiling from source; bytecode beside the sources is never read either way.
+    xdist workers inherit the controller's directory.
+    """
+    if os.environ.get("CODEX_RIG_PYCACHE_DIR"):
+        return
+    cache = tempfile.TemporaryDirectory(prefix="codex-rig-pycache-", ignore_cleanup_errors=True)
+    patch = pytest.MonkeyPatch()
+    patch.setenv("CODEX_RIG_PYCACHE_DIR", cache.name)
+    config.add_cleanup(cache.cleanup)
+    config.add_cleanup(patch.undo)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Register selectors when tests run from a payload without repository configuration."""
+    _share_bytecode_cache(config)
     for marker in (
         "installed_plugin: runs against an installed plugin without repository context",
         "integration: exercises interactions between real components or processes",

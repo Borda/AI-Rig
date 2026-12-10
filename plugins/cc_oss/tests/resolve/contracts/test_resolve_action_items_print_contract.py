@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from _resolve_source import read_resolve_source
+from _resolve_source import section_between as _route
 from _text_io import dispatch_text
 
 _SKILL = Path(__file__).resolve().parents[3] / "skills/resolve/SKILL.md"
@@ -56,12 +57,6 @@ def _unlisted_reply_instructions(root: Path = _RESOLVE_DIR) -> list[tuple[str, s
             if not any(marker in payload for marker in _ALLOWED_REPLY_LINES):
                 found.append((path.relative_to(root).as_posix(), match.group(0)))
     return found
-
-
-def _route(text: str, start: str, end: str) -> str:
-    """Slice ``text`` from the first ``start`` marker up to the first ``end`` marker after it."""
-    begin = text.index(start)
-    return text[begin : text.index(end, begin)]
 
 
 @pytest.fixture

@@ -11,6 +11,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _bridge_link_probes import directory_symlinks_supported, file_symlinks_supported, hardlinks_supported
@@ -414,11 +415,11 @@ class TestHealthTelemetry:
             pytest.param(("status",), "blocked", INVALID_VERDICT, id="invalid"),
         ],
     )
+    @mock.patch.object(os, "fdopen", _reject_health_append)
     def test_write_io_error_keeps_primary_result(
         self,
         tmp_path: Path,
         deliver: Callable[[dict[str, object]], dict[str, object]],
-        monkeypatch: pytest.MonkeyPatch,
         without: tuple[str, ...],
         status: str,
         verdict: str,
@@ -428,8 +429,6 @@ class TestHealthTelemetry:
         The storage layer rejects the health write with a sensitive diagnostic; the caller gets the primary result plus
         a generic warning that does not leak the diagnostic, and the child runs once.
         """
-        monkeypatch.setattr(os, "fdopen", _reject_health_append)
-
         result = deliver(_core(without=without))
 
         assert result["status"] == status

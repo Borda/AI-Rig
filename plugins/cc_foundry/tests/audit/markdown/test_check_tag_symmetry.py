@@ -164,15 +164,13 @@ class TestCheckFile:
         assert result[0].kind is cts.FindingKind.READ_ERROR
         assert "cannot read" in result[0].message
 
-    def test_oversized_file_returns_read_error_without_being_read(
-        self, md_file: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch.object(cts, "_MAX_FILE_SIZE", 8)
+    def test_oversized_file_returns_read_error_without_being_read(self, md_file: Callable[..., Path]) -> None:
         """A file over the size guard is reported as a READ_ERROR, never loaded into memory.
 
         The guard is exercised by lowering ``_MAX_FILE_SIZE`` rather than writing a real 10 MB fixture — the size
         comparison is the behavior under test, not the literal threshold.
         """
-        monkeypatch.setattr(cts, "_MAX_FILE_SIZE", 8)
         result = cts.check_file(md_file("<objective></objective>\n"))
         assert len(result) == 1
         assert result[0].kind is cts.FindingKind.READ_ERROR
@@ -446,14 +444,14 @@ class TestMainSubcheckSelection:
         assert rc == 1
         assert "cannot read" in capsys.readouterr().out
 
+    @mock.patch.object(cts, "_MAX_FILE_SIZE", 8)
     def test_oversized_file_read_error_survives_subcheck_narrowing(
-        self, md_file: Callable[..., Path], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+        self, md_file: Callable[..., Path], capsys: pytest.CaptureFixture[str]
     ) -> None:
         """The size-guard READ_ERROR is never filtered away by a narrowed ``--check`` mode.
 
         A file over the size cap is reported even when only the empty-block subcheck is selected.
         """
-        monkeypatch.setattr(cts, "_MAX_FILE_SIZE", 8)
         rc = cts.main([str(md_file("<constants></constants>\n", name="huge.md")), "--check", "empty-block"])
         assert rc == 1
         assert "exceeds" in capsys.readouterr().out

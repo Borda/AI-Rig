@@ -9,25 +9,12 @@ from __future__ import annotations
 
 import os
 import stat
-import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
 import _sentinel_io as sio
 import pytest
-
-
-def _can_symlink() -> bool:
-    """Report whether this host lets the current user create a symlink (Windows needs a privilege for it)."""
-    with tempfile.TemporaryDirectory() as directory:
-        try:
-            os.symlink(Path(directory) / "target", Path(directory) / "link")
-        except (OSError, NotImplementedError):
-            return False
-    return True
-
-
-_skip_without_symlinks = pytest.mark.skipif(not _can_symlink(), reason="host cannot create symlinks")
+from _process import requires_symlinks
 
 
 @pytest.fixture
@@ -72,7 +59,7 @@ class TestWritePrivateText:
         sio.write_private_text(target, "x\n")
         assert stat.S_IMODE(target.stat().st_mode) == 0o600
 
-    @_skip_without_symlinks
+    @requires_symlinks
     def test_removes_planted_symlink_instead_of_following_it(self, tmp_path: Path) -> None:
         """A symlink planted at the sentinel name is replaced; the file it points at keeps its content.
 

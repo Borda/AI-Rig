@@ -12,13 +12,13 @@ import functools
 import json
 import subprocess
 import sys
-from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 from _artifact_files import read_jsonl
 from _modules import load_module_registered
+from _review_recovery_support import _replay_scenarios
 from test_review_prepare import (
     _CONTEXT_READER,
     HELPER,
@@ -29,7 +29,6 @@ from test_review_prepare import (
     _five_role_review_inputs,
     _prepare,
     _record_native_schedule,
-    _restore_tree,
     _review_inputs,
     _tree_state,
     _write_jsonl,
@@ -123,16 +122,6 @@ def _dispatched_roles(dispatch: dict) -> list[str]:
 def _terminal_message(child: Path) -> str:
     """Return the final agent message of a child session."""
     return read_jsonl(child)[-1]["payload"]["last_agent_message"]
-
-
-def _replay_scenarios(
-    subtests: pytest.Subtests, root: Path, state: dict, scenarios: list[dict], check: Callable[..., None]
-) -> None:
-    """Run each scenario as an independent subtest from a byte-exact restore of one expensive build."""
-    for scenario in scenarios:
-        with subtests.test(**scenario):
-            _restore_tree(root, state)
-            check(**scenario)
 
 
 def _stamp(instant: float) -> str:

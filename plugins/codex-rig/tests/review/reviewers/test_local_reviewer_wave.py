@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -15,6 +14,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from _modules import load_module, load_module_registered
 from _platform import DIRECTORY_SYMLINKS_AVAILABLE
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
@@ -28,12 +28,7 @@ def _adapter() -> ModuleType:
     if _ADAPTER is not None:
         return _ADAPTER
     path = PLUGIN_ROOT / "shared" / "local_reviewer_wave.py"
-    spec = importlib.util.spec_from_file_location("local_reviewer_wave", path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    module = load_module_registered("local_reviewer_wave", path)
     _ADAPTER = module
     return _ADAPTER
 
@@ -1816,11 +1811,7 @@ class TestDispatchAdmission:
             capture_output=True,
         )
         collector_path = PLUGIN_ROOT / "shared" / "collect_diff.py"
-        spec = importlib.util.spec_from_file_location("collect_diff_symlink_test", collector_path)
-        assert spec is not None
-        assert spec.loader is not None
-        collector = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(collector)
+        collector = load_module("collect_diff_symlink_test", collector_path)
         source = collector.capture_source_snapshot(repository, ["directory-link"])
         assert source["files"][0]["kind"] == "symlink"
         _bind_source_snapshot(plan_path, source)
