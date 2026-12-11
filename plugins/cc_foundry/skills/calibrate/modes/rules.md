@@ -40,7 +40,7 @@ Resolve rule files — `rules/*.md` globs are one level deep, so `_full/` detail
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/calibrate-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 RULE_GLOBS='~/.claude/rules/*.md .claude/rules/*.md'; [ "$LOCAL_MODE" = "true" ] && RULE_GLOBS='plugins/*/rules/*.md .claude/rules/*.md'
-python -c "import glob,os,sys;s=set();[s.add(r) or print(p) for g in sys.argv[1].split() for p in sorted(glob.glob(os.path.expanduser(g))) for r in [os.path.realpath(p)] if r not in s]" "$RULE_GLOBS" > "${TMPDIR:-/tmp}/calibrate-state-${CSID}/rule-files"  # timeout: 5000
+python -c "import glob,os,sys;s=set();[s.add(r) or print(p) for g in sys.argv[1].split() for p in sorted(glob.glob(os.path.expanduser(g))) for r in [os.path.realpath(p)] if r not in s]" "$RULE_GLOBS" > "${TMPDIR:-/tmp}/calibrate-state-${CSID}/rule-files";  # timeout: 5000
 [ -s "${TMPDIR:-/tmp}/calibrate-state-${CSID}/rule-files" ] && cat "${TMPDIR:-/tmp}/calibrate-state-${CSID}/rule-files" || echo "! INCOMPLETE — no rule files resolved from: $RULE_GLOBS"
 ```
 

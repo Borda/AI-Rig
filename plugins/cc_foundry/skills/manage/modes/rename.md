@@ -14,7 +14,7 @@ case "$RENAME_SOURCE:$RENAME_TARGET" in *'<'*'>'*) echo "! BLOCKED — rename pa
 if [ -d "$RENAME_SOURCE" ]; then
     [ -d "$RENAME_TARGET" ] || exit 1
     diff -u <(cd "$RENAME_SOURCE" && find . -print | LC_ALL=C sort) <(cd "$RENAME_TARGET" && find . -print | LC_ALL=C sort) || exit 1
-    diff -u <(cd "$RENAME_SOURCE" && find . -type l -exec sh -c 'printf "%s -> %s\n" "$1" "$(readlink "$1")"' sh {} \; | LC_ALL=C sort) <(cd "$RENAME_TARGET" && find . -type l -exec sh -c 'printf "%s -> %s\n" "$1" "$(readlink "$1")"' sh {} \; | LC_ALL=C sort) || exit 1
+    diff -u <(cd "$RENAME_SOURCE" && find . -type l -exec sh -c 'printf "%s -> %s\n" "$1" "$(readlink "$1")"' sh '{}' \; | LC_ALL=C sort) <(cd "$RENAME_TARGET" && find . -type l -exec sh -c 'printf "%s -> %s\n" "$1" "$(readlink "$1")"' sh '{}' \; | LC_ALL=C sort) || exit 1
     RENAME_SOURCE="$RENAME_SOURCE/SKILL.md"
     RENAME_TARGET="$RENAME_TARGET/SKILL.md"
 fi

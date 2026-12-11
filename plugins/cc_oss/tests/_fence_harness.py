@@ -101,7 +101,7 @@ RESUME_FENCES = {
     "resolve-exec-approval-7",
     "resolve-final-report-1",
     "resolve-item-selection-2",
-    "resolve-lint-qa-gate-6",
+    "resolve-lint-qa-gate-8",
     "resolve-push-0",
     "resolve-report-intake-2",
     "resolve-report-merge-2",

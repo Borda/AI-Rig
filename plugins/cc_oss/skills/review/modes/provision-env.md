@@ -18,7 +18,7 @@ IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null 
 PR_HEAD_SHA=$(jq -ber '.headRefOid' "$SNAP_DIR/pr-meta.json") || { echo "⚠ review env not provisioned: snapshot has no PR head"; exit 0; }
 BASE_SHA=$(jq -ber '.baseRefOid' "$SNAP_DIR/pr-meta.json") || BASE_SHA=""
 git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || { echo "⚠ review env not provisioned: base commit not local, every name would be gated"; exit 0; }
-python -I "$PLUGIN_ROOT/bin/review_env_provision.py" --repo . --base "$BASE_SHA" --head "$PR_HEAD_SHA" --probe-import pytest --timeout 500 --lock-wait 60 --budget 540 --out "$RUN_DIR/review-env.json" > /dev/null  # timeout: 600000
+python -I "$PLUGIN_ROOT/bin/review_env_provision.py" --repo . --base "$BASE_SHA" --head "$PR_HEAD_SHA" --probe-import pytest --timeout 500 --lock-wait 60 --budget 540 --out "$RUN_DIR/review-env.json" > /dev/null;  # timeout: 600000
 jq -r '"review env: \(.status) · python \(.env_python // "none") · installed \(.installed | length) · gated \(.skipped_gated | length) · failed \(.failed | length) · host \(.host.os) \(.host.native_arch) \(.host.cpu_model) · accelerators \(.host.accelerators | if length > 0 then join(",") else "none" end)"' "$RUN_DIR/review-env.json" 2>/dev/null || echo "⚠ review env not provisioned: provisioner wrote no document"
 ```
 

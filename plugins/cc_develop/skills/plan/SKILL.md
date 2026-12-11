@@ -38,7 +38,7 @@ Before any later Bash call, use the Write tool to save the exact invocation argu
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}"  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
+echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}";  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
 python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
 ```
@@ -64,7 +64,7 @@ ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluatin
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 PLAN_NS="${TMPDIR:-/tmp}/dev-plan-$$-${CSID}"
 mkdir -m 700 -p "$PLAN_NS"
-echo "$PLAN_NS" > "${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}"  # downstream blocks read back namespace
+echo "$PLAN_NS" > "${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}";  # downstream blocks read back namespace
 python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-plan "$ARGUMENT_BLOB"  # timeout: 5000 — owner-safe clear of a crashed run's stale contract before plan's first idle gate; plan takes no --keep
 python -I "$PLUGIN_ROOT/bin/dev_parse_args.py" --skill plan --write-files "$ARGUMENT_BLOB"
 # written to ${TMPDIR:-/tmp}/dev-plan-<flag>-${CSID} (legacy paths: SKILL_SPECS["plan"])
@@ -110,14 +110,14 @@ ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluatin
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLAN_NS < "${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}" 2>/dev/null || PLAN_NS=""
 [ -n "$PLAN_NS" ] || { echo "! BLOCKED — plan namespace sentinel missing; re-run Flag parsing"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags no-challenge,codemap,no-codemap --value-flags max-depth --keep-state dev-plan-args --inlined -- "$ARGUMENT_BLOB" >/dev/null  # timeout: 5000 — no eval; --inlined: Flag parsing's extract-keep-flag.py already cleared
-IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/dev-plan-args-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""  # CLEAN_ARGS only; a dotted flag value would otherwise outrank the goal's module
-printf '%s\n' "$CLEAN_ARGS" | tr '\n' ' ' > "$PLAN_NS/clean-args"  # Step 2 slug source; tr keeps a multi-line goal readable by `read -r`
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags no-challenge,codemap,no-codemap --value-flags max-depth --keep-state dev-plan-args --inlined -- "$ARGUMENT_BLOB" >/dev/null;  # timeout: 5000 — no eval; --inlined: Flag parsing's extract-keep-flag.py already cleared
+IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/dev-plan-args-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS="";  # CLEAN_ARGS only; a dotted flag value would otherwise outrank the goal's module
+printf '%s\n' "$CLEAN_ARGS" | tr '\n' ' ' > "$PLAN_NS/clean-args";  # Step 2 slug source; tr keeps a multi-line goal readable by `read -r`
 python -I "$PLUGIN_ROOT/bin/derive_codemap_target.py" --keep-state dev-plan -- "$CLEAN_ARGS" || exit $?  # timeout: 5000 — module.path or module.path::fn; both empty when goal names none
 IFS= read -r TARGET_MODULE < "${TMPDIR:-/tmp}/dev-plan-target-module-${CSID}" 2>/dev/null || TARGET_MODULE=""
 IFS= read -r TARGET_FN < "${TMPDIR:-/tmp}/dev-plan-target-fn-${CSID}" 2>/dev/null || TARGET_FN=""
 export TARGET_MODULE TARGET_FN
-echo "$TARGET_MODULE" > "$PLAN_NS/target-module"   # persist — bash resets between calls
+echo "$TARGET_MODULE" > "$PLAN_NS/target-module";  # persist — bash resets between calls
 echo "$TARGET_FN"     > "$PLAN_NS/target-fn"
 IFS= read -r CODEMAP_ENABLED  2>/dev/null < "$PLAN_NS/codemap-enabled" || CODEMAP_ENABLED=false
 echo "CODEMAP_ENABLED=$CODEMAP_ENABLED"

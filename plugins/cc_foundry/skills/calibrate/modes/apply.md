@@ -22,14 +22,14 @@ LATEST=$(find .reports/calibrate -mindepth 3 -maxdepth 3 -type f -path "*/$RUN_S
 TARGET='<TARGET>'
 TARGET_LABEL='<TARGET_LABEL>'
 if [ -z "$LATEST" ]; then
-    LEGACY_NAMES=("${TARGET_LABEL#/}" "$(printf '%s' "${TARGET_LABEL#/}" | tr ' ' '-')")
+    LEGACY_NAMES=(); LEGACY_NAMES[1]="${TARGET_LABEL#/}"; LEGACY_NAMES[2]=$(printf '%s' "${TARGET_LABEL#/}" | tr ' ' '-')
     if [ "$TARGET_LABEL" = "$TARGET" ]; then
-        LEGACY_NAMES+=("${TARGET#/}" "${TARGET##*:}")
+        LEGACY_NAMES[3]="${TARGET#/}"; LEGACY_NAMES[4]="${TARGET##*:}"
     fi
     for LEGACY_DIR in "${LEGACY_NAMES[@]}"; do
         case "$LEGACY_DIR" in ''|*[!A-Za-z0-9_:\ -]*) continue;; esac
         CANDIDATE=$(find .reports/calibrate -mindepth 3 -maxdepth 3 -type f -path "*/$LEGACY_DIR/proposal.md" 2>/dev/null | sort -r | head -1)
-        if [ -n "$CANDIDATE" ] && { [ -z "$LATEST" ] || [ "$CANDIDATE" \> "$LATEST" ]; }; then
+        if [ -n "$CANDIDATE" ] && { [ -z "$LATEST" ] || [[ "$CANDIDATE" > "$LATEST" ]]; }; then
             LATEST=$CANDIDATE
         fi
     done

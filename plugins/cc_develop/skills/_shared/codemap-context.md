@@ -56,11 +56,11 @@ Review orchestrators run v5 pre-flight queries **per changed module** before spa
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/dev-codemap-currency-${CSID}" || CODEMAP_CURRENCY="no_index"
 if [ "$CODEMAP_CURRENCY" = "stale" ]; then export SCAN_NO_AUTOBUILD=1; fi
-codemap-py query --timeout 5 rdeps       "$MODULE"            2>/dev/null  # importer count → risk tier
-codemap-py query --timeout 5 mock-rdeps  "$MODULE"            2>/dev/null  # mock coverage (v4.1)
-codemap-py query --timeout 5 uncovered   --top 20 "$MODULE"   2>/dev/null  # test gaps (v4.2)
-codemap-py query --timeout 5 xrefs --broken      "$MODULE"    2>/dev/null  # stale doc refs (v4.5)
-codemap-py query --timeout 5 undocumented "$MODULE"  2>/dev/null  # doc coverage (v4.4)
+codemap-py query --timeout 5 rdeps       "$MODULE"            2>/dev/null;  # importer count → risk tier
+codemap-py query --timeout 5 mock-rdeps  "$MODULE"            2>/dev/null;  # mock coverage (v4.1)
+codemap-py query --timeout 5 uncovered   --top 20 "$MODULE"   2>/dev/null;  # test gaps (v4.2)
+codemap-py query --timeout 5 xrefs --broken      "$MODULE"    2>/dev/null;  # stale doc refs (v4.5)
+codemap-py query --timeout 5 undocumented "$MODULE"  2>/dev/null;  # doc coverage (v4.4)
 ```
 
 > Per-agent consumption:

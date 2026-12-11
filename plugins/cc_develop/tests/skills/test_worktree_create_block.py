@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from _develop_shell_plugin import shell_path
+from _develop_shell_plugin import render_shell, shell_path
 from _develop_text import bash_blocks
 from dev_parse_args import write_skill_files
 
@@ -59,7 +59,7 @@ def _run_block(
     }
     env.pop("ARGUMENTS", None)
     return subprocess.run(
-        [shutil.which("bash"), "-c", prefix + blocks[0]],
+        [shutil.which("bash"), "-c", render_shell(prefix + blocks[0], _DOC.parents[2], "develop")],
         cwd=cwd,
         env=env,
         capture_output=True,
@@ -93,7 +93,7 @@ def test_guard_allows_creation_from_primary_subdirectory(tmp_path: Path) -> None
     assert (state / "dev-feature-worktree-create").read_text(encoding="utf-8").strip() == "true"
     created = _create(repo / "src", state)
     assert created.returncode == 0, created.stderr
-    assert (repo / ".worktrees/dev-feature-add-thing/src/a.txt").is_file()
+    assert (repo / ".claude/worktrees/dev-feature-add-thing/src/a.txt").is_file()
 
 
 def _can_create_directory_symlink() -> bool:
@@ -113,7 +113,8 @@ def test_creation_reports_and_follows_symlinked_placement_root(tmp_path: Path) -
     repo = _repo(tmp_path)
     destination = tmp_path / "elsewhere"
     destination.mkdir()
-    (repo / ".worktrees").symlink_to(destination, target_is_directory=True)
+    (repo / ".claude").mkdir(exist_ok=True)
+    (repo / ".claude/worktrees").symlink_to(destination, target_is_directory=True)
 
     result = _create(repo, tmp_path / "state")
 
@@ -134,8 +135,8 @@ def test_linked_checkout_creation_uses_primary_checkout(tmp_path: Path) -> None:
     result = _create(linked / "src", tmp_path / "state")
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (repo / ".worktrees/dev-feature-add-thing/src/a.txt").is_file()
-    assert not (linked / ".worktrees").exists()
+    assert (repo / ".claude/worktrees/dev-feature-add-thing/src/a.txt").is_file()
+    assert not (linked / ".claude/worktrees").exists()
 
 
 def test_primary_checkout_with_separate_git_dir_keeps_tree_out_of_git_data(tmp_path: Path) -> None:
@@ -146,8 +147,8 @@ def test_primary_checkout_with_separate_git_dir_keeps_tree_out_of_git_data(tmp_p
     result = _create(repo / "src", tmp_path / "state")
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (repo / ".worktrees/dev-feature-add-thing/src/a.txt").is_file()
-    assert not (tmp_path / "metadata/.worktrees").exists()
+    assert (repo / ".claude/worktrees/dev-feature-add-thing/src/a.txt").is_file()
+    assert not (tmp_path / "metadata/.claude/worktrees").exists()
 
 
 def _separate_git_dir_layout(repo: Path) -> None:
@@ -187,7 +188,7 @@ def test_linked_checkout_without_verifiable_primary_blocks_creation(
 
     assert result.returncode != 0
     assert "! BLOCKED — primary checkout unavailable" in result.stdout
-    assert list(tmp_path.rglob(".worktrees")) == []
+    assert list(tmp_path.rglob(".claude/worktrees")) == []
 
 
 def test_guard_disables_creation_from_linked_checkout(tmp_path: Path) -> None:
@@ -211,12 +212,13 @@ def test_subdirectory_creation_builds_unmarked_ignored_tree_at_root(tmp_path: Pa
     result = _create(repo / "src", tmp_path / "state")
 
     assert result.returncode == 0, result.stderr
-    tree = repo / ".worktrees/dev-feature-add-thing"
+    tree = repo / ".claude/worktrees/dev-feature-add-thing"
     recorded = (tmp_path / "state/dev-feature-wt-create").read_text(encoding="utf-8").strip()
     assert shell_path(recorded).resolve() == tree.resolve()
     assert (tree / "src/a.txt").is_file()
-    assert not (repo / "src/.worktrees").exists()
-    assert (repo / ".worktrees/.gitignore").read_text(encoding="utf-8").split() == ["*"]
+    assert not (repo / "src/.claude/worktrees").exists()
+    assert (repo / ".claude/worktrees/.gitignore").read_text(encoding="utf-8").split() == ["*"]
+    assert (repo / ".worktrees/dev-feature-add-thing").resolve() == tree.resolve()
     assert _git(repo, "status", "--porcelain").strip() == ""
     admin = shell_path(_git(tree, "rev-parse", "--absolute-git-dir").strip())
     assert (admin / _MARKER).is_file()
@@ -235,7 +237,7 @@ def test_invalid_goal_sentinel_blocks_creation(tmp_path: Path, slug: str | None)
 
     assert result.returncode != 0
     assert "! BLOCKED" in result.stdout
-    assert not (repo / ".worktrees").exists()
+    assert not (repo / ".claude/worktrees").exists()
     assert not (state / "dev-feature-wt-create").exists()
     assert _git(repo, "branch", "--list", "dev-feature-*").strip() == ""
 
@@ -260,16 +262,16 @@ def test_repeat_goal_creates_distinct_branches_and_paths(tmp_path: Path) -> None
 
 
 def test_creation_warns_when_existing_ignore_file_misses_worktree(tmp_path: Path) -> None:
-    """A foreign ``.worktrees/.gitignore`` is kept as it was and reported."""
+    """A foreign ``.claude/worktrees/.gitignore`` is kept as it was and reported."""
     repo = _repo(tmp_path)
-    (repo / ".worktrees").mkdir()
-    (repo / ".worktrees/.gitignore").write_text("unrelated\n", encoding="utf-8", newline="\n")
+    (repo / ".claude/worktrees").mkdir(parents=True)
+    (repo / ".claude/worktrees/.gitignore").write_text("unrelated\n", encoding="utf-8", newline="\n")
 
     result = _create(repo, tmp_path / "state")
 
     assert result.returncode == 0, result.stderr
     assert "does not ignore new trees" in result.stdout
-    assert (repo / ".worktrees/.gitignore").read_text(encoding="utf-8") == "unrelated\n"
+    assert (repo / ".claude/worktrees/.gitignore").read_text(encoding="utf-8") == "unrelated\n"
 
 
 @pytest.mark.parametrize(

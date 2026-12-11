@@ -42,7 +42,8 @@ MAX_UNITS=$(jq -b -r '.config.colab_max_units // empty' "$STATE")
 KEEP=$(jq -b -r '.config.colab_keep_runtime == true' "$STATE")
 AUTO=$(jq -b -r '.flags.colab_auto == true' "$STATE")
 METRIC_TIMEOUT=$(jq -b -r '.config.metric_timeout_sec // empty' "$STATE")
-METRIC_TIMEOUT="${VERIFY_TIMEOUT_SEC:-${METRIC_TIMEOUT:-300}}"  # same precedence as the R2 init block
+METRIC_TIMEOUT="${METRIC_TIMEOUT:-300}"
+METRIC_TIMEOUT="${VERIFY_TIMEOUT_SEC:-$METRIC_TIMEOUT}"  # same precedence as the R2 init block
 HW=$(jq -b -er '.colab_hw | select(type == "string" and length > 0)' "$STATE") || { echo "! BLOCKED — Colab request: resolved hardware missing"; exit 1; }
 set -- --hw "$HW" --metric-repeats "$(jq -b -r '.config.metric_repeats // 1' "$STATE")"
 set -- "$@" --metric-timeout "$METRIC_TIMEOUT" --guard-timeout "${VERIFY_TIMEOUT_SEC:-300}"

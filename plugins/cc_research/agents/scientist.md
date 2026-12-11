@@ -87,12 +87,12 @@ Follow Experiment Design Process in `<research-procedures>`.
 Codemap pre-flight — run if `codemap-py query` available + index exists; skip Grep/Read enumeration for symbols codemap already covers (requires `codemap-py` plugin). Own copy — self-contained, no cross-plugin reference.
 
 ```bash
-_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)   # `basename ""` exits 0, so `||` never fired
+_ROOT=$(git rev-parse --show-toplevel 2>/dev/null);  # `basename ""` exits 0, so `||` never fired
 [ -n "$_ROOT" ] || _ROOT="$PWD"
 PROJ=$(basename "$_ROOT")   # raw basename — scanner writes it verbatim, never sanitized
 _IDX="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}"   # root-anchored: agent may run from a subdir
 if command -v codemap-py >/dev/null 2>&1 && [ -f "${_IDX}/${PROJ}.json" ]; then
-    codemap-py query --timeout 5 central --top 5 2>/dev/null  # blast-radius baseline; always run
+    codemap-py query --timeout 5 central --top 5 2>/dev/null;  # blast-radius baseline; always run
     if [ -n "$TARGET_MODULE" ]; then
         codemap-py query --timeout 5 rdeps "$TARGET_MODULE" 2>/dev/null
         [ -n "$TARGET_FN" ] && codemap-py query --timeout 5 fn-rdeps "${TARGET_MODULE}::${TARGET_FN}" --exclude-tests 2>/dev/null

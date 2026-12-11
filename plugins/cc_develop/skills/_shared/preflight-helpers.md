@@ -17,7 +17,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ "${ARGUMENT_BLOB+x}" = x ] || { echo "! BLOCKED — invocation input not loaded; run the calling skill's input-file read block in this Bash call first"; exit 1; }
 # --keep-state: no eval; --inlined: runs mid-skill, the calling skill's contract stays
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags worktree --value-flags plan --keep-state dev-preflight --inlined -- "$ARGUMENT_BLOB" >/dev/null  # timeout: 5000 — both --plan spellings
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags worktree --value-flags plan --keep-state dev-preflight --inlined -- "$ARGUMENT_BLOB" >/dev/null;  # timeout: 5000 — both --plan spellings
 IFS= read -r PLAN_FILE < "${TMPDIR:-/tmp}/dev-preflight-plan-${CSID}" 2>/dev/null || PLAN_FILE=""
 if [ -n "$PLAN_FILE" ] && [ ! -f "$PLAN_FILE" ]; then
   echo "! BREAKING — plan file not found: $PLAN_FILE"

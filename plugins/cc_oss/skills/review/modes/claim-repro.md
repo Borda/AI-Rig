@@ -53,6 +53,7 @@ For eligible claims, the Agent 3 (perf) prompt names `$RUN_DIR/claims.json` and 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "claims: run-dir sentinel missing"; exit 1; }
@@ -65,12 +66,12 @@ refuse_claim_plan() {
 }
 PR_HEAD_SHA=$(jq -ber '.headRefOid | strings | select(length > 0)' "$SNAP_DIR/pr-meta.json") || refuse_claim_plan "frozen PR head unavailable; run record cannot be checked"
 BASE_SHA=$(jq -ber '.baseRefOid | strings | select(length > 0)' "$SNAP_DIR/pr-meta.json") || refuse_claim_plan "snapshot base SHA unavailable"
-if [ -s "$RUN_DIR/claim-bench.py" ]; then _BENCH=(--bench "$RUN_DIR/claim-bench.py"); else _BENCH=(); fi
-_CLAIMS=()
+if [ -s "$RUN_DIR/claim-bench.py" ]; then _BENCH=(); _BENCH[1]=--bench; _BENCH[2]="$RUN_DIR/claim-bench.py"; else _BENCH=(); fi
+_CLAIMS=(); _CLAIMS_N=1
 if [ -s "$RUN_DIR/claim-bench-claims.txt" ]; then
     while IFS= read -r _ID || [ -n "$_ID" ]; do
-        _ID=${_ID%$'\r'}
-        [ -z "$_ID" ] || _CLAIMS+=(--claim "$_ID")
+        _ID=${_ID%$_CR}
+        [ -z "$_ID" ] || { _CLAIMS[_CLAIMS_N]=--claim; _CLAIMS_N=$((_CLAIMS_N+1)); _CLAIMS[_CLAIMS_N]=$_ID; _CLAIMS_N=$((_CLAIMS_N+1)); }
     done < "$RUN_DIR/claim-bench-claims.txt"
 fi
 python -I "$PLUGIN_ROOT/bin/review_claim_repro.py" plan --claims "$RUN_DIR/claims.json" --pr-meta "$SNAP_DIR/pr-meta.json" --comments-json "$SNAP_DIR/pr-comments.json" --env "$RUN_DIR/review-env.json" --repo . --base "$BASE_SHA" --head "$PR_HEAD_SHA" --work-dir "${TMPDIR:-/tmp}/oss-review-claims-${PR_HEAD_SHA:0:12}-${CSID}" "${_BENCH[@]}" "${_CLAIMS[@]}" --out "$RUN_DIR/claim-plan.json" > "$RUN_DIR/claim-plan-refusal.json" || exit $?  # timeout: 120000
@@ -110,6 +111,7 @@ Same-repo PR → nothing to bind (the clause runs it directly). Otherwise only w
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "claims: run-dir sentinel missing"; exit 1; }
@@ -119,7 +121,7 @@ for _SIDE in head base; do
     : > "$RUN_DIR/claim-approval-$_SIDE.txt" || exit $?  # empty = no approval
 done
 IFS= read -r _SANDBOX 2>/dev/null < "${TMPDIR:-/tmp}/oss-review-sandbox-${CSID}" || _SANDBOX=""
-_SANDBOX=${_SANDBOX%$'\r'}
+_SANDBOX=${_SANDBOX%$_CR}
 case "$_SANDBOX" in
     true) _MODE=check-sandbox; _WANT=sandbox; _TIER=(--tier sandbox --decision exact-head) ;;
     false) _MODE=check-scan; _WANT=auto; _TIER=(--tier env-only --decision unsandboxed --decision exact-head) ;;
@@ -127,11 +129,11 @@ case "$_SANDBOX" in
 esac
 grep -q -E '^PR code: run every command that loads or executes PR code only as python -I "[^"]+" run --approval-file "[^"]+" -- <command>' "$RUN_DIR/code-clause.txt" 2>/dev/null || { echo "claims: PR-code clause records no approval — benchmark not run"; exit 0; }
 jq -br '.bind_files[]' "$RUN_DIR/claim-plan.json" > "$RUN_DIR/claim-bind-files.txt" || exit 1
-_BIND=()
-while IFS= read -r _F; do _BIND+=(--bind-file "$_F"); done < "$RUN_DIR/claim-bind-files.txt"
+_BIND=(); _BIND_N=1
+while IFS= read -r _F; do _BIND[_BIND_N]=--bind-file; _BIND_N=$((_BIND_N+1)); _BIND[_BIND_N]=$_F; _BIND_N=$((_BIND_N+1)); done < "$RUN_DIR/claim-bind-files.txt"
 jq -bje '.argv[] + "\u0000"' "$RUN_DIR/claim-plan.json" > "$RUN_DIR/claim-argv.bin" || exit 1
-_ARGV=()
-while IFS= read -r -d '' _A; do _ARGV+=("$_A"); done < "$RUN_DIR/claim-argv.bin"
+_ARGV=(); _ARGV_N=1
+while IFS= read -r -d '' _A; do _ARGV[_ARGV_N]=$_A; _ARGV_N=$((_ARGV_N+1)); done < "$RUN_DIR/claim-argv.bin"
 PLAN_BASE=$(jq -ber '.base' "$RUN_DIR/claim-plan.json") || exit 1
 for _SIDE in head base; do
     _TREE=$(jq -ber ".sides.$_SIDE.tree" "$RUN_DIR/claim-plan.json") || exit 1
@@ -140,7 +142,7 @@ for _SIDE in head base; do
     python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --repo "$_TREE" --head "$_SHA" --base "$_SCOPE_BASE" "${_BIND[@]}" --out "$RUN_DIR/claim-scan-$_SIDE.json" --text > "$RUN_DIR/claim-scan-$_SIDE.txt" || { echo "claims: $_SIDE scan failed — no approval"; continue; }  # timeout: 60000
     python -I "$PLUGIN_ROOT/bin/code_safety_status.py" "$_MODE" --scan "$RUN_DIR/claim-scan-$_SIDE.json" --head "$_SHA" > "$RUN_DIR/claim-check-$_SIDE.txt" || { echo "claims: $_SIDE check failed — no approval"; continue; }
     IFS= read -r _CHECK < "$RUN_DIR/claim-check-$_SIDE.txt" 2>/dev/null || _CHECK=""
-    _CHECK=${_CHECK%$'\r'}
+    _CHECK=${_CHECK%$_CR}
     [ "$_CHECK" = "$_WANT" ] || { echo "claims: $_SIDE scan check is ($_CHECK) — no approval, no new question"; continue; }
     python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --repo "$_TREE" --head "$_SHA" --base "$_SCOPE_BASE" "${_TIER[@]}" "${_BIND[@]}" --env CLAIM_REPRO_RESULT_NONCE --out "$RUN_DIR/claim-approval-$_SIDE.txt" -- "${_ARGV[@]}" > /dev/null && echo "claims: $_SIDE approval bound" || echo "claims: $_SIDE bind refused — no approval"  # timeout: 60000
 done

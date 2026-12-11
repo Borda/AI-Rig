@@ -98,9 +98,10 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT="."
 IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
 END_SHA="${RANGE##*..}"
+_OID_RE='^([0-9a-f]{40}|[0-9a-f]{64})$'
 if [ -z "$END_SHA" ]; then
     echo "scheduled-removal-scan: inconclusive (pinned end commit missing)"
-elif [[ "$RANGE" == "$END_SHA" || ! "$END_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+elif [[ "$RANGE" == "$END_SHA" || ! "$END_SHA" =~ $_OID_RE ]]; then
     echo "scheduled-removal-scan: inconclusive (pinned end commit invalid)"
 else
     python -I "$PLUGIN_ROOT/bin/check_scheduled_removal.py" --repo-root "$REPO_ROOT" --commit "$END_SHA" --discover || echo "scheduled-removal-scan: inconclusive (pinned reader failed)"  # timeout: 75000
@@ -172,10 +173,11 @@ IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/de
 IFS= read -r BRANCH_REF < "${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH_REF" 2>/dev/null || BRANCH_REF=""
 PR_NUM=""
 PR_URL=""
+_PR_URL_RE='^https?://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+/pull/([1-9][0-9]*)$'
 if ! REMOTES=$(git -C "$REPO_ROOT" remote 2>/dev/null); then
     echo "upstream-review: incomplete (Git remote lookup failed)"
 elif [ -n "$REMOTES" ]; then
-    if PR_URL=$(cd -- "$REPO_ROOT" && gh pr view --json url --jq .url 2>/dev/null) && [[ "$PR_URL" =~ ^https?://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+/pull/([1-9][0-9]*)$ ]]; then  # timeout: 15000
+    if PR_URL=$(cd -- "$REPO_ROOT" && gh pr view --json url --jq .url 2>/dev/null) && [[ "$PR_URL" =~ $_PR_URL_RE ]]; then  # timeout: 15000
         PR_NUM="${BASH_REMATCH[1]}"
     else
         PR_URL=""
@@ -229,7 +231,8 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r TARGET < "${TMPDIR:-/tmp}/release-audit-target-${CSID}" 2>/dev/null || TARGET=""
 IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT="."
-python -I "$PLUGIN_ROOT/bin/scan_unreleased_leftovers.py" --repo-root "$REPO_ROOT" ${TARGET:+--version "$TARGET"}; echo "leftovers-rc: $?"  # timeout: 60000
+_TARGET_ARG=(); [ -z "$TARGET" ] || { _TARGET_ARG[1]=--version; _TARGET_ARG[2]=$TARGET; }
+python -I "$PLUGIN_ROOT/bin/scan_unreleased_leftovers.py" --repo-root "$REPO_ROOT" "${_TARGET_ARG[@]}"; echo "leftovers-rc: $?"  # timeout: 60000
 ```
 
 `leftovers-rc: 0` → `Unreleased leftovers` row ✓. `1` → row ✗ with the hit count and verdict `NEEDS_ATTENTION` unless another finding blocks the audit. Any other or missing exit code → row `⚠ Incomplete` with the scanner's error or `scan-partial:` detail and verdict `BLOCKED`. In every case, keep each printed `path:line: <marker>` as a `high` finding. Never auto-edit the docs. After a complete scan, resolving the hits or accepting them as false positives flips the row to ✓ with detail `N fixed; M reviewed false positives accepted` and removes the resolved Findings summary rows and `NEEDS_ATTENTION` items.

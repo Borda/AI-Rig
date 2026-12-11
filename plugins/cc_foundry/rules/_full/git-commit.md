@@ -190,7 +190,7 @@ Co-authored-by: claude[bot] <209825114+claude[bot]@users.noreply.github.com>
 ```bash
 REPO="$(git rev-parse --show-toplevel)"; SINCE="$(git log -1 --format=%ct)"  # timeout: 15000
 DB="$(ls -t "${CODEX_HOME:-$HOME/.codex}"/state_*.sqlite 2>/dev/null | head -1)"
-SQL_REPO="${REPO//\'/\'\'}"
+_SQ="'"; SQL_REPO="${REPO//$_SQ/$_SQ$_SQ}"
 [ -n "$DB" ] && sqlite3 -readonly "$DB" "select count(*) from threads where cwd='$SQL_REPO' and updated_at>$SINCE" 2>/dev/null
 find "$REPO/.temp/bridge" -type f -newermt "$(git log -1 --format=%cI)" 2>/dev/null | head -1
 ```

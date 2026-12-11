@@ -176,18 +176,14 @@ IFS= read -r NEW_NAME < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-NEW_NAME-${C
 IFS= read -r DEPRECATE_DECORATOR < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-DEPRECATE_DECORATOR-${CSID}" 2>/dev/null || DEPRECATE_DECORATOR=""
 IFS= read -r SINCE_VER < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-SINCE_VER-${CSID}" 2>/dev/null || SINCE_VER=""
 IFS= read -r REMOVED_IN_VER < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-REMOVED_IN_VER-${CSID}" 2>/dev/null || REMOVED_IN_VER=""
+set --
 if [ -n "$DEPRECATE_DECORATOR" ]; then
-    DEPRECATION_CODE=$(python -I "$PLUGIN_ROOT/bin/gen_deprecation_wrapper.py" \
-        --decorator "$DEPRECATE_DECORATOR" \
-        --old-name "$OLD_NAME" \
-        ${REMOVED_IN_VER:+--removed-in "$REMOVED_IN_VER"}) || { echo "! gen_deprecation_wrapper failed — check symbol type and names"; exit 1; }
+    [ -n "$REMOVED_IN_VER" ] && set -- --removed-in "$REMOVED_IN_VER"
+    DEPRECATION_CODE=$(python -I "$PLUGIN_ROOT/bin/gen_deprecation_wrapper.py" --decorator "$DEPRECATE_DECORATOR" --old-name "$OLD_NAME" "$@") || { echo "! gen_deprecation_wrapper failed — check symbol type and names"; exit 1; }
 else
-    DEPRECATION_CODE=$(python -I "$PLUGIN_ROOT/bin/gen_deprecation_wrapper.py" \
-        --type "$SYMBOL_TYPE" \
-        --old-name "$OLD_NAME" \
-        --new-name "$NEW_NAME" \
-        ${SINCE_VER:+--since "$SINCE_VER"} \
-        ${REMOVED_IN_VER:+--removed-in "$REMOVED_IN_VER"}) || { echo "! gen_deprecation_wrapper failed — check symbol type and names"; exit 1; }
+    [ -n "$SINCE_VER" ] && set -- --since "$SINCE_VER"
+    [ -n "$REMOVED_IN_VER" ] && set -- "$@" --removed-in "$REMOVED_IN_VER"
+    DEPRECATION_CODE=$(python -I "$PLUGIN_ROOT/bin/gen_deprecation_wrapper.py" --type "$SYMBOL_TYPE" --old-name "$OLD_NAME" --new-name "$NEW_NAME" "$@") || { echo "! gen_deprecation_wrapper failed — check symbol type and names"; exit 1; }
 fi
 printf '%s\n' "$DEPRECATION_CODE"
 ```

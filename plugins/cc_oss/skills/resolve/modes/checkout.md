@@ -104,8 +104,8 @@ else
     FORK_REMOTE="origin"
     PR_REF="#$PR_NUMBER"
 fi
-echo "$PR_REF" > "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}"  # timeout: 3000
-echo "$FORK_REMOTE" > "${TMPDIR:-/tmp}/resolve-fork-remote-${CSID}"  # read by Step 3d push question + Step 10 push
+echo "$PR_REF" > "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}";  # timeout: 3000
+echo "$FORK_REMOTE" > "${TMPDIR:-/tmp}/resolve-fork-remote-${CSID}";  # read by Step 3d push question + Step 10 push
 # soft-verify — layouts vary across gh versions
 git remote get-url "$FORK_REMOTE" >/dev/null 2>&1 \
     || echo "⚠ Remote $FORK_REMOTE not registered — Step 10 will add it before push" # timeout: 3000

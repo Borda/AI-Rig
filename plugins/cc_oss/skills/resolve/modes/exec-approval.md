@@ -17,7 +17,7 @@ A failed scan is never `deferred` past Step 3d: it gives `ask`, and the question
 
 The hook decision passes `--head "$PR_HEAD_OID"`. The helper uses it only while a merge is pending (the Step 3d run after Step 5 staged the base merge): it then compares what the PR head and the checked-out commit commit, plus staged entries that match neither side of the merge, and does not count base-side edits the merge already staged (a version bump in `package.json`) as PR changes. At Step 4 no merge is pending, so it is ignored and the clean checkout is judged exactly as before, staged edits included. A `run` the helper made itself is refreshed the same way here and before every merge commit (`--refresh-approval`, `conflict-resolution.md`); a stale approval it cannot refresh is set aside there, so the run continues with hooks disabled rather than leaving the merge uncommitted.
 
-**Auto — a clean scan skips the question; the runs stay in the sandbox.** Resolve merges the base, pulls later PR commits and edits files before it runs tests, so what runs is never exactly the head any scan read, and a run on unscanned bytes needs the sandbox. Only when all of these hold, checked by `code_safety_status.py check`:
+**Auto — a clean scan skips the question; the runs stay in the sandbox.** This covers every run up to Step 9, which decides for itself (`lint-qa-gate.md` 9.0a). Resolve merges the base, pulls later PR commits and edits files before it runs tests, so what runs is never exactly the head any scan read, and a run on unscanned bytes needs the sandbox. Only when all of these hold, checked by `code_safety_status.py check`:
 
 - `oss:review` scanned this exact head and wrote `code-safety.json` beside its report, risk `none`.
 - This fresh scan of the same head also has risk `none`.
@@ -25,7 +25,7 @@ The hook decision passes `--head "$PR_HEAD_OID"`. The helper uses it only while 
 
 The approval is bound with the default tier, exactly like the **Run PR code in sandbox** answer (never `--decision unsandboxed`), and recorded as `auto`; the Step 11 final report states it with the head (`PR code:` line, from `pr-code-decision.txt`), because Bash output is not reliably shown. The scan is a static heuristic, never a safety claim, so any finding, a different head, or a missing or unscanned review record gives `ask`, with the sandbox as the first option. `Run PR code in sandbox` stays available on every question.
 
-**`--sandbox` — every run in the sandbox, no question unless the scan carries evidence.** The flag (sentinel `resolve-sandbox-<session>`, `true` or `false`) replaces the review-record rule: `code_safety_status.py check-sandbox` on the fresh scan prints `sandbox` when its risk level is `none` or `borderline` and the host has a sandbox; the block then binds `--tier sandbox`, records `sandbox` and asks nothing, so a run that has no review record is still unattended. A host without a usable sandbox prints `deny reason=no-sandbox`: the block records `deny` and the tests are reported as not run, never run with less protection. Any other level (`high`, `likely-malicious`) or an unusable scan keeps the question, which then offers only **Run PR code in sandbox** and **Do not run PR code**. Without the flag nothing changes.
+**`--sandbox` — every run in the sandbox, no question unless the scan carries evidence.** The flag (sentinel `resolve-sandbox-<session>`, `true` or `false`) replaces the review-record rule: `code_safety_status.py check-sandbox` on the fresh scan prints `sandbox` when its risk level is `none` or `borderline` and the host has a sandbox; the block then binds `--tier sandbox`, records `sandbox` and asks nothing, so a run that has no review record is still unattended. A host without a usable sandbox prints `deny reason=no-sandbox`: the block records `deny` and the tests are reported as not run, never run with less protection. Any other level (`high`, `likely-malicious`) or an unusable scan keeps the question, which then offers only **Run PR code in sandbox** and **Do not run PR code**. Without the flag nothing changes. The final lint and QA step is separate: under the flag it asks whether to still use the sandbox (`lint-qa-gate.md` 9.0a).
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
@@ -42,29 +42,32 @@ case "$PR_NUMBER" in ''|*[!0-9]*) _NO_PR=true ;; *) _NO_PR=false ;; esac
 IFS= read -r _PREV < "$IMPL_DIR/exec-plan.txt" 2>/dev/null || _PREV=""
 if [ "$_NO_PR" = true ] || [ -z "$PR_HEAD_OID" ] || [ -z "$BASE_REF" ]; then
     _KEEP=deferred; [ -s "$IMPL_DIR/hooks-inspection.json" ] && [ "${_PREV#*hooks=ask}" != "$_PREV" ] && _KEEP=ask  # a lost sentinel never erases an earlier ask
-    echo "pr-code=deferred hooks=$_KEEP" > "$IMPL_DIR/exec-plan.txt"; cat "$IMPL_DIR/exec-plan.txt"; exit 0
+    printf '%s\n' "pr-code=deferred hooks=$_KEEP" > "$IMPL_DIR/exec-plan.txt"; cat "$IMPL_DIR/exec-plan.txt"; exit 0
 fi
 if [ -e "$IMPL_DIR/approved-hooks.txt" ]; then
     _HOOKS=recorded
     IFS= read -r _HD < "$IMPL_DIR/hooks-decision.txt" 2>/dev/null || _HD=""
-    [ "$_HD" != run ] || python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; }  # timeout: 30000 — helper-made run only: digest must cover the staged merge tree or the merge commit is refused; a user's answer is never re-decided
+    [ "$_HD" != run ] || python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; };  # timeout: 30000 — helper-made run only: digest must cover the staged merge tree or the merge commit is refused; a user's answer is never re-decided
 elif [ -s "$IMPL_DIR/hooks-inspection.json" ] && [ "${_PREV#*hooks=ask}" != "$_PREV" ]; then
     _HOOKS=ask; _RD=""  # an earlier ask never becomes an unasked run; deciding again on the staged merge tree refreshes the digest the question shows
-    echo "the digest below was taken before the base merge was staged (re-inspection failed: $IMPL_DIR/hooks-refresh.err); if the merge changes the hooks, an approval of it no longer matches at the merge commit and hooks then stay disabled" > "$IMPL_DIR/hooks-inspection-note.txt"
-    if python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" > "$IMPL_DIR/hooks-refresh.json" 2> "$IMPL_DIR/hooks-refresh.err"; then  # timeout: 30000
+    printf '%s\n' "the digest below was taken before the base merge was staged (re-inspection failed: $IMPL_DIR/hooks-refresh.err); if the merge changes the hooks, an approval of it no longer matches at the merge commit and hooks then stay disabled" > "$IMPL_DIR/hooks-inspection-note.txt"
+    # timeout: 30000
+    if python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" > "$IMPL_DIR/hooks-refresh.json" 2> "$IMPL_DIR/hooks-refresh.err"; then
         jq -b -r '.decision // empty' "$IMPL_DIR/hooks-refresh.json" > "$IMPL_DIR/hooks-refresh-decision.txt" 2> /dev/null
         IFS= read -r _RD < "$IMPL_DIR/hooks-refresh-decision.txt" 2>/dev/null || _RD=""
     fi
+    # run keeps the question, shown with the merged tree's digest
     case "$_RD" in
-        ask|run) jq -b . "$IMPL_DIR/hooks-refresh.json" > "$IMPL_DIR/hooks-inspection.json" && : > "$IMPL_DIR/hooks-inspection-note.txt" ;;  # run keeps the question, shown with the merged tree's digest
+        ask|run) jq -b . "$IMPL_DIR/hooks-refresh.json" > "$IMPL_DIR/hooks-inspection.json" && : > "$IMPL_DIR/hooks-inspection-note.txt" ;;
         none|disabled)  # no hook would run (none installed, or a saved never policy): nothing left to approve
             jq -b . "$IMPL_DIR/hooks-refresh.json" > "$IMPL_DIR/hooks-inspection.json"; : > "$IMPL_DIR/hooks-inspection-note.txt"
-            : > "$IMPL_DIR/approved-hooks.txt"; echo "$_RD" > "$IMPL_DIR/hooks-decision.txt"; _HOOKS=$_RD
+            : > "$IMPL_DIR/approved-hooks.txt"; printf '%s\n' "$_RD" > "$IMPL_DIR/hooks-decision.txt"; _HOOKS=$_RD
             jq -b -r '"→ repository hooks: " + .decision + " — " + (.reason // "") + "; the earlier hook question is dropped"' "$IMPL_DIR/hooks-inspection.json" ;;
     esac
 else
     _HOOKS=""
-    if python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" > "$IMPL_DIR/hooks-inspection.json" 2> "$IMPL_DIR/hooks-inspection.err"; then  # timeout: 30000
+    # timeout: 30000
+    if python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" > "$IMPL_DIR/hooks-inspection.json" 2> "$IMPL_DIR/hooks-inspection.err"; then
         jq -b -r '.decision // empty' "$IMPL_DIR/hooks-inspection.json" > "$IMPL_DIR/hooks-decision.txt" 2>/dev/null
         IFS= read -r _HOOKS < "$IMPL_DIR/hooks-decision.txt" 2>/dev/null || _HOOKS=""
     fi
@@ -76,7 +79,7 @@ else
 fi
 _DEC=""
 if [ -e "$IMPL_DIR/pr-code-decision.txt" ]; then
-    IFS= read -r _DEC < "$IMPL_DIR/pr-code-decision.txt" || [ -n "$_DEC" ] || _DEC=deny  # an unterminated last line still reads; an empty or unreadable file fails closed as deny
+    IFS= read -r _DEC < "$IMPL_DIR/pr-code-decision.txt" || [ -n "$_DEC" ] || _DEC=deny;  # an unterminated last line still reads; an empty or unreadable file fails closed as deny
 fi
 if [ "$_XREPO" = false ]; then
     _PRCODE=same-repo
@@ -86,7 +89,8 @@ elif [ -s "$IMPL_DIR/code-scan.txt" ] && [ "${_PREV#*pr-code=ask}" != "$_PREV" ]
     _PRCODE=ask  # an earlier ask is kept, never rescanned into a skip
 else
     _PRCODE=ask
-    if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$PR_HEAD_OID" --base "origin/$BASE_REF" --out "$IMPL_DIR/code-scan.json" --text > "$IMPL_DIR/code-scan.txt" 2> "$IMPL_DIR/code-scan.err"; then  # timeout: 60000
+    # timeout: 60000
+    if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$PR_HEAD_OID" --base "origin/$BASE_REF" --out "$IMPL_DIR/code-scan.json" --text > "$IMPL_DIR/code-scan.txt" 2> "$IMPL_DIR/code-scan.err"; then
         if [ "$_SANDBOX" = true ]; then
             python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$IMPL_DIR/code-scan.json" --head "$PR_HEAD_OID" > "$IMPL_DIR/code-safety-check.txt"
             IFS= read -r _CHECK < "$IMPL_DIR/code-safety-check.txt" 2>/dev/null || _CHECK="ask reason=check-failed"
@@ -115,17 +119,17 @@ else
             fi
         fi
     else
-        echo "scan unavailable (see $IMPL_DIR/code-scan.err): no verdict or risk level to show; decide without it" > "$IMPL_DIR/code-scan.txt"
+        printf '%s\n' "scan unavailable (see $IMPL_DIR/code-scan.err): no verdict or risk level to show; decide without it" > "$IMPL_DIR/code-scan.txt"
     fi
 fi
-echo "pr-code=$_PRCODE hooks=$_HOOKS" > "$IMPL_DIR/exec-plan.txt"; cat "$IMPL_DIR/exec-plan.txt"
+printf '%s\n' "pr-code=$_PRCODE hooks=$_HOOKS" > "$IMPL_DIR/exec-plan.txt"; cat "$IMPL_DIR/exec-plan.txt"
 ```
 
 **Stale approvals.** The approval is bound to the PR head, but Step 5 has already merged the base: when that merge changes a dependency manifest, or later work adds a high finding or touches one, the guard refuses the first test as stale (exit 3). The `PR code = stale` block then rescans the committed `HEAD`: when that scan is clean (risk `none`), the host has a sandbox and the approval set aside was a sandbox-tier one the user or a clean scan gave, `check-rebind` renews it at that commit without a question and the run continues; with `--sandbox` the `check-sandbox` rule applies instead, the same one that decided the first question: a rescan of risk `none` or `borderline` on a host with a sandbox renews the approval, whatever the earlier one was, since under the flag every approval is a sandbox one. An earlier unsandboxed answer, any finding or a host without a sandbox keeps the old behaviour: the question is asked once more, at that commit. A second refusal at the same commit (uncommitted work the committed approval cannot cover) is final: the tests are reported as not run.
 
 **Placement — last, never first.** Each value `ask` adds one question. They take the last free slots of the last Step 3d call, after push and topic-group. Where that call already holds 4 questions, they go together in one extra call straight after it, still before Run 2 starts. A bulk answer that stops the run (skip-all) never reaches them. Unanswered or dismissed: record nothing; the Step 8 prelude then asks as its recovery path, never a silent skip.
 
-**PR-code question** (`pr-code` is `ask`; single-select, header `pr-code`). The question text carries the evidence, never reply text before the call (5.5-family models may return that as an empty progress update). It holds why PR code runs (every test the run executes, the QA gate and the full suite), the scan's `verdict`, `risk` and `why` lines copied from `$IMPL_DIR/code-scan.txt`, and `→ $IMPL_DIR/code-scan.txt` for the full evidence, at most 1,500 characters in all. The first line is one plain sentence on why this code is not treated as safe, built from the `why` lines in everyday words (it calls curl, so it can reach the internet), never a bare category name. When risk is `likely-malicious`, lead with "do not run"; choosing to run is the user's explicit override. Options:
+**PR-code question** (`pr-code` is `ask`; single-select, header `pr-code`). The question text carries the evidence, never reply text before the call (5.5-family models may return that as an empty progress update). It holds why PR code runs (every test the run executes, the QA gate and the full suite), the scan's `verdict`, `risk` and `why` lines copied from `$IMPL_DIR/code-scan.txt`, and `→ $IMPL_DIR/code-scan.txt` for the full evidence, at most 1,500 characters in all. The first line is one plain sentence on why this code is not treated as safe, built from the `why` lines in everyday words (it calls curl, so it can reach the internet), never a bare category name. When risk is `likely-malicious`, lead with "do not run"; choosing to run is the user's explicit override. Without `--sandbox`, the text also says in one line that the final lint and QA step runs without the sandbox unless **Do not run PR code** is picked. Options:
 
 - **Run PR code in sandbox** — disposable copy, network denied, home hidden.
 - **Do not run PR code** — tests are reported as not run.
@@ -171,6 +175,7 @@ IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null |
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
 [ ! -e "$IMPL_DIR/code-approval.txt" ] || mv -f "$IMPL_DIR/code-approval.txt" "$IMPL_DIR/code-approval.set-aside" || { echo "! BLOCKED — could not set the approval file aside; a declined approval must not stay usable"; exit 1; }  # runners read only the approval file, so a declined approval must not stay beside the word
 echo deny > "$IMPL_DIR/pr-code-decision.txt"
+: > "$IMPL_DIR/pr-code-declined.txt" || { echo "! BLOCKED — could not record the refusal"; exit 1; }  # the user's own no: Step 9 honours it
 ```
 
 PR code = stale (a guard refusal said the approval is stale, from the full suite, a QA run or an item agent; run from the checkout root; a clean rescan renews a sandbox approval without a question, otherwise the question is asked again at the saved current commit):
@@ -184,12 +189,13 @@ IFS= read -r _SANDBOX < "${TMPDIR:-/tmp}/resolve-sandbox-${CSID}" 2>/dev/null ||
 [ -n "$IMPL_DIR" ] && [ -n "$BASE_REF" ] || { echo "! BLOCKED — IMPL_DIR or base ref sentinel missing"; exit 1; }
 [ ! -e "$IMPL_DIR/code-approval.txt" ] || mv -f "$IMPL_DIR/code-approval.txt" "$IMPL_DIR/code-approval.set-aside" || { echo "! BLOCKED — could not set the stale approval file aside; the runners would still accept it"; exit 1; }  # a stale approval must not stay beside a later Do-not-run answer
 git rev-parse HEAD > "$IMPL_DIR/pr-code-head-now.txt" || { echo "! BLOCKED — could not read the current HEAD for the new approval"; exit 1; }
-IFS= read -r _NOW < "$IMPL_DIR/pr-code-head-now.txt" || [ -n "$_NOW" ] || _NOW=""
-IFS= read -r _SAVED < "$IMPL_DIR/pr-code-rebind-head.txt" 2>/dev/null || [ -n "$_SAVED" ] || _SAVED=""
-if [ -n "$_SAVED" ] && [ "$_SAVED" = "$_NOW" ]; then echo deny > "$IMPL_DIR/pr-code-decision.txt"; echo "⚠ the approval went stale again at the commit it was re-asked for (an uncommitted dependency or high-finding change?); no more questions this run: tests not run — PR-code execution not approved"; exit 0; fi  # a committed rebind cannot cover uncommitted work, so a second refusal at the same commit is final
-echo "$_NOW" > "$IMPL_DIR/pr-code-rebind-head.txt"  # the stale refusal is about work since the PR head, so the new scan and bind use this commit
+_NOW=""; IFS= read -r _NOW < "$IMPL_DIR/pr-code-head-now.txt" || [ -n "$_NOW" ] || _NOW=""
+_SAVED=""; IFS= read -r _SAVED < "$IMPL_DIR/pr-code-rebind-head.txt" 2>/dev/null || [ -n "$_SAVED" ] || _SAVED=""
+if [ -n "$_SAVED" ] && [ "$_SAVED" = "$_NOW" ]; then echo deny > "$IMPL_DIR/pr-code-decision.txt"; echo "⚠ the approval went stale again at the commit it was re-asked for (an uncommitted dependency or high-finding change?); no more questions this run: tests not run — PR-code execution not approved"; exit 0; fi;  # a committed rebind cannot cover uncommitted work, so a second refusal at the same commit is final
+printf '%s\n' "$_NOW" > "$IMPL_DIR/pr-code-rebind-head.txt";  # the stale refusal is about work since the PR head, so the new scan and bind use this commit
 echo stale > "$IMPL_DIR/pr-code-decision.txt"
-if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$_NOW" --base "origin/$BASE_REF" --out "$IMPL_DIR/code-scan.json" --text > "$IMPL_DIR/code-scan.txt" 2> "$IMPL_DIR/code-scan.err"; then  # timeout: 60000 — the rescan covers the merged tree, so a clean result is the validation the user would have been asked to make
+# timeout: 60000 — the rescan covers the merged tree, so a clean result is the validation the user would have been asked to make
+if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$_NOW" --base "origin/$BASE_REF" --out "$IMPL_DIR/code-scan.json" --text > "$IMPL_DIR/code-scan.txt" 2> "$IMPL_DIR/code-scan.err"; then
     if [ "$_SANDBOX" = true ]; then
         python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$IMPL_DIR/code-scan.json" --head "$_NOW" > "$IMPL_DIR/code-rebind-check.txt"
     else
@@ -207,7 +213,7 @@ if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$_NOW" --ba
 fi
 ```
 
-Hooks: **Run these hooks** and **Run and remember for this repo** save the `sha256` shown in `hooks-inspection.json` as the sole line of `$IMPL_DIR/approved-hooks.txt` with the Write tool; **Run and remember** also runs `python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --remember approved --sha <the displayed sha256>` (the saved policy binds the digest the user was shown, never a later inspection), and **Never run hooks in this repo** runs `--remember never`. Every other answer writes an empty `approved-hooks.txt` (hooks disabled). The file existing, even empty, means this run already decided; never inherit it from an earlier run.
+Hooks: **Run these hooks** and **Run and remember for this repo** save the `sha256` shown in `hooks-inspection.json` as the sole line of `$IMPL_DIR/approved-hooks.txt` with the Write tool, ending in a newline; **Run and remember** also runs `python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --remember approved --sha <the displayed sha256>` (the saved policy binds the digest the user was shown, never a later inspection), and **Never run hooks in this repo** runs `--remember never`. Every other answer writes an empty `approved-hooks.txt` (hooks disabled). The file existing, even empty, means this run already decided; never inherit it from an earlier run.
 
 **Mirror the approvals into the run record** — run both blocks once, unedited, right after, and in order behind, every writer of their files: the Decide block (it records `auto`, `sandbox`, `deny` and an empty `approved-hooks.txt` without a question), each answer block above, the `PR code = stale` block, the hooks Write, and the Step 8 prelude's recovery answers. Each reads its compatibility file; the file stays what the guard, hooks and runners read, and the record never stands in for `code-approval.txt`. Nothing decided yet → the block says so and stops, no error.
 

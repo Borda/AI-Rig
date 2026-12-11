@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.91.0
+
+- Skills, the perf-optimizer agent and rule recipes no longer stop mid-run on macOS: Claude Code refused to run their shell blocks on bash 3.2, and the workaround then asked for permission. The commit and GitHub write guards and the pre-approval list now read `NAME[index]=value` as an assignment, so blocks that fill arrays that way run without a question, and the Codex co-author check now handles a repository path containing `'`.
+- Untrusted-content rule: `/oss:resolve`'s final lint and QA step is now a stated exception that runs fork-PR code without the sandbox and without asking, unless the run used `--sandbox` or the user declined PR code.
+- Worktrees created by name now live under `.claude/worktrees/` of the primary checkout, so Claude Code enters them without asking for permission, and each is linked as `.worktrees/<name>` where other coding agents look; a link whose tree is gone is removed on the next run. Real trees already in `.worktrees/` stay covered by cleanup and still prompt on entry until moved with `git worktree move`.
+- An agent-team teammate is no longer woken over and over while a task it will not take stays pending: the idle check now sends a teammate to pending tasks again only after that list changes, and skips tasks that are blocked or owned by someone else.
+
 ## 0.90.3
 
 - Research's Colab commands (`colab_call.py`) run without a permission prompt, while billing and uploads still need the `colab-run` approval, and `/foundry:audit` no longer reports Research's use of the `colab-session` plugin as a cross-plugin violation.

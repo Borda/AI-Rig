@@ -35,6 +35,45 @@ Branch on the printed `BASE_FRESH`:
 
 `BASE_FETCH=failed` with a decided `BASE_FRESH` → the verdict compares the last-known `origin/<BASE_REF>`; say so in the warning line.
 
+### 9.0a: PR code in Step 9 — no sandbox, no question
+
+Run right before 9.1, on every entry. The selected findings are resolved by now, so lint, QA and the full suite of a fork PR run without the sandbox and without asking, whatever Step 3d recorded and whatever the scan found. The guard still gives a disposable copy and a cleared environment. Two exceptions: the user picked **Do not run PR code**, which stays final; a run started with `--sandbox` asks.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
+IFS= read -r _XREPO < "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" 2>/dev/null || _XREPO=true
+IFS= read -r _SANDBOX < "${TMPDIR:-/tmp}/resolve-sandbox-${CSID}" 2>/dev/null || _SANDBOX=false
+[ "$_XREPO" != false ] || { echo "final-gate=same-repo"; exit 0; }
+[ -n "$IMPL_DIR" ] && [ -n "$BASE_REF" ] || { echo "! BLOCKED — IMPL_DIR or base ref sentinel missing"; exit 1; }
+[ ! -e "$IMPL_DIR/pr-code-declined.txt" ] || { echo "final-gate=declined"; exit 0; }
+git rev-parse HEAD > "$IMPL_DIR/pr-code-rebind-head.txt" || { echo "! BLOCKED — could not read HEAD"; exit 1; }  # an answer block binds this commit
+_NOW=""; IFS= read -r _NOW < "$IMPL_DIR/pr-code-rebind-head.txt" || [ -n "$_NOW" ] || _NOW=""
+printf 'PR code: run every command that loads or executes checkout code only as python -I "%s" run --approval-file "%s" -- <command>, adding -p no:xdist to a pytest command; a refusal (exit 3 or 4) means the command did not run: report a gap, never run it bare.\n' "$PLUGIN_ROOT/bin/untrusted_code_guard.py" "$IMPL_DIR/code-approval.txt" > "$IMPL_DIR/pr-code-clause.txt" || exit 1
+[ "$_SANDBOX" != true ] || { echo "final-gate=ask head=$_NOW"; exit 0; }
+_STALE=$(grep -c -x -F -e "$_NOW" "$IMPL_DIR/final-gate-stale-heads.txt" 2>/dev/null)
+[ "${_STALE:-0}" -lt 2 ] || { echo "final-gate=stale-final head=$_NOW"; exit 0; }  # refused twice at this commit: re-approving cannot help
+python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --head "$_NOW" --base "origin/$BASE_REF" --scope run --tier env-only --decision unsandboxed --out "$IMPL_DIR/code-approval.txt" > /dev/null || { echo "! BLOCKED — guard record failed; PR code stays unapproved"; exit 1; }  # timeout: 60000
+echo unsandboxed > "$IMPL_DIR/pr-code-decision.txt"
+jq -bcn '"unsandboxed"' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision pr-code --step exec-approval --value-stdin || { echo "! BLOCKED — run record not updated (reason above)"; exit 1; }  # timeout: 5000
+echo "final-gate=unsandboxed head=$_NOW"
+```
+
+- `final-gate=unsandboxed`, `same-repo` or `declined` → continue to 9.1, no question. `declined` keeps the do-not-run clause already written.
+- `final-gate=stale-final` → the guard refused this commit as stale twice: keep the suite gap in the report, no relaunch, no question.
+- `final-gate=ask` (`--sandbox`) → one `AskUserQuestion`, header `pr-code`. Question text, two lines: `` Long wait? `/compact` now — state persisted in <IMPL_DIR>, resume lossless. `` then "This run used `--sandbox`. Should the final lint and QA step still run in the sandbox?" **Run PR code in sandbox** → run the `PR code = sandbox` block of `exec-approval.md`; **Run without sandbox** → its `PR code = unsandboxed` block. Then its `pr-code` mirror block. A 9.0 restart reuses that answer, no second question.
+
+**Record a stale refusal** — without `--sandbox`, once for each Step 9 guard refusal that says the approval is stale, before any commit:
+
+```bash
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
+git rev-parse HEAD >> "$IMPL_DIR/final-gate-stale-heads.txt" || { echo "! BLOCKED — could not record the stale refusal"; exit 1; }
+```
+
 ### 9.1: Lint and QA
 
 ```bash
@@ -50,15 +89,15 @@ case "$CHANGE_SCOPE" in lint-only|targeted|full) ;; *) CHANGE_SCOPE=targeted ;; 
 [ -n "$RUN_DIR" ] || IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || RUN_DIR=".reports/resolve/$(date -u +%Y-%m-%dT%H-%M-%SZ)"  # expand $RUN_DIR to literal value in prompts below — agents receive text, not shell context
 mkdir -p "$RUN_DIR" # timeout: 5000
-[ -z "$IMPL_DIR" ] || echo "$RUN_DIR" > "$IMPL_DIR/step9-run-dir"
-echo "$RUN_DIR" > "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}"  # Steps 10–11 update the report here; Step 1 empties it per run
+[ -z "$IMPL_DIR" ] || printf '%s\n' "$RUN_DIR" > "$IMPL_DIR/step9-run-dir"
+printf '%s\n' "$RUN_DIR" > "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}";  # Steps 10–11 update the report here; Step 1 empties it per run
 [ -z "$IMPL_DIR" ] || jq -bcn --arg run_dir "$RUN_DIR" '{run_dir: $run_dir}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section scope --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); the step9-run-dir and resolve-run-dir sentinels stay the live state"; exit 1; }  # timeout: 5000
 # durable record from the moment the run dir exists: an incomplete stub, replaced by the Step 11 report
 IFS= read -r _PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || _PR_NUMBER="n/a"
 python -I "$PLUGIN_ROOT/bin/resolve_report_stub.py" mark --run-dir "$RUN_DIR" --pr "$_PR_NUMBER" --impl-dir "$IMPL_DIR" --step "Step 9 — lint and QA gate started"  # timeout: 5000
 IFS= read -r _XREPO < "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" 2>/dev/null || _XREPO=true
-[ -z "$IMPL_DIR" ] || [ "$_XREPO" != false ] || [ -s "$IMPL_DIR/pr-code-clause.txt" ] || echo "PR code: run tests directly in the checkout; no guard." > "$IMPL_DIR/pr-code-clause.txt"  # sentinel false = own code, so write the direct clause when none exists
-[ -z "$IMPL_DIR" ] || [ "$_XREPO" = false ] || [ ! -s "$IMPL_DIR/pr-code-clause.txt" ] || ! grep -v -q -x -E 'PR code: run every command that loads or executes checkout code only as python -I "[^"]+" run --approval-file "[^"]+" -- <command>, adding -p no:xdist to a pytest command; a refusal \(exit 3 or 4\) means the command did not run: report a gap, never run it bare\.|PR code: run no tests and no PR code; report tests not run — PR-code execution not approved as a gap\.' "$IMPL_DIR/pr-code-clause.txt" 2>/dev/null || echo "PR code: run no tests and no PR code; report tests not run — PR-code execution not approved as a gap." > "$IMPL_DIR/pr-code-clause.txt"  # any other answer never keeps a direct clause (forged or mistaken)
+[ -z "$IMPL_DIR" ] || [ "$_XREPO" != false ] || [ -s "$IMPL_DIR/pr-code-clause.txt" ] || echo "PR code: run tests directly in the checkout; no guard." > "$IMPL_DIR/pr-code-clause.txt";  # sentinel false = own code, so write the direct clause when none exists
+[ -z "$IMPL_DIR" ] || [ "$_XREPO" = false ] || [ ! -s "$IMPL_DIR/pr-code-clause.txt" ] || ! grep -v -q -x -E 'PR code: run every command that loads or executes checkout code only as python -I "[^"]+" run --approval-file "[^"]+" -- <command>, adding -p no:xdist to a pytest command; a refusal \(exit 3 or 4\) means the command did not run: report a gap, never run it bare\.|PR code: run no tests and no PR code; report tests not run — PR-code execution not approved as a gap\.' "$IMPL_DIR/pr-code-clause.txt" 2>/dev/null || echo "PR code: run no tests and no PR code; report tests not run — PR-code execution not approved as a gap." > "$IMPL_DIR/pr-code-clause.txt";  # any other answer never keeps a direct clause (forged or mistaken)
 # merge-base for accurate diff range in agent prompts
 BASE_REF_MERGE=$(git merge-base HEAD "origin/$BASE_REF" 2>/dev/null)
 [ -n "$BASE_REF_MERGE" ] || { echo "! BLOCKED — Cannot establish a merge base with origin/$BASE_REF; refusing vacuous QA range"; exit 1; }
@@ -151,7 +190,7 @@ _OUTCOME=failed
 if [ "$_RC" -eq 0 ]; then
     _OUTCOME=passed
 elif [ "$IS_CROSS_REPO" != false ]; then
-    IFS= read -r _FIRST < "$IMPL_DIR/full-suite.log" || [ -n "$_FIRST" ] || _FIRST=""
+    _FIRST=""; IFS= read -r _FIRST < "$IMPL_DIR/full-suite.log" || [ -n "$_FIRST" ] || _FIRST=""
     case "$_FIRST" in
         'untrusted-guard: isolation='*) ;;
         untrusted-guard:*) _OUTCOME=blocked ;;
@@ -183,7 +222,7 @@ jq -bce '. + {status: "finished"}' <<< "$_COMPLETION" |
 
 The record block writes decision `full-suite-result` (`attempt`, `outcome`, `rc`, `seconds`, `tree`). The candidate identity covers all tracked working-tree bytes and Git-visible untracked inputs outside root `.reports/`, `.temp/`, `.cache/` and `.claude/state/`. The launcher names any new untracked suite by-products. The snapshot keeps them out of pending fixes and candidate checks for that attempt. A new launch refuses any remaining Git-visible by-products by name. Before relaunch, stage a previously named by-product for **Commit QA fixes** only if it is a reviewed test-input fixture. Remove generated reports, coverage files and other by-products this run produced. Other changed candidate paths invalidate the pass. Committing modes also require a clean diff against HEAD, including hidden index changes and executable-bit changes on POSIX. Push refuses a pass or skip if the range contains a changed HEAD path absent from the candidate or a deletion outside the sparse rules. Expand the checkout with `git sparse-checkout disable` and rerun the gate. If capture names untracked inputs, commit reviewed test inputs or remove the generated outputs. The launcher clears the result files before recording `status: "pending"`. Run a repeat only after the prior background call has ended, and run **Commit QA fixes** before it. Only `rc` 0 is a pass.
 
-A recorded `outcome: "blocked"` means the guard refused to run the suite. Record `full test suite not run — PR-code execution not approved` as an execution gap in the final report, never as a pass, and when the refusal says the approval is stale, run the `PR code = stale` block of `exec-approval.md` (it sets the approval file aside and writes `stale`, so no leftover approval can authorize a later run), then rescan and ask again per `dispatch-prelude.md` §PR-code approval (the block saves the current `HEAD` commit id in `$IMPL_DIR/pr-code-rebind-head.txt`, which the new scan and bind then use instead of the PR head). `outcome: "passed"` → proceed. `outcome: "failed"` → the failing tests are blocking issues and count against the same 3-iteration gate cap: fix them (gate-loop step 2; the failing ids may be rerun while fixing, but that is never the verification), then **rerun the full suite** — the gate-loop verification for a full-suite failure is always a full-suite rerun — with the same two blocks — background run, rc and log rewritten on disk — because a fix can break something outside the targeted set. Repeat until the full suite exits 0 or the cap is spent; at the cap run **Retire the run approval** in `push.md` and stop with the step 4 message, `! BLOCKED — QA gate blocked push — review findings above, fix errors, then re-run /resolve or push manually after fixing.` A green full-suite run must be the last test evidence before Step 10. Record the command, its source and every run's result in the final report.
+A recorded `outcome: "blocked"` means the guard refused to run the suite. Record `full test suite not run — PR-code execution not approved` as an execution gap in the final report, never as a pass, and when the refusal says the approval is stale: without `--sandbox`, run **Record a stale refusal** (9.0a), then **Commit QA fixes** for pending fixes, then the 9.0a block again and relaunch, no question (`final-gate=stale-final` ends it: keep the gap). With `--sandbox`, run the `PR code = stale` block of `exec-approval.md` (it sets the approval file aside and writes `stale`, so no leftover approval can authorize a later run), then rescan and ask again per `dispatch-prelude.md` §PR-code approval (the block saves the current `HEAD` commit id in `$IMPL_DIR/pr-code-rebind-head.txt`, which the new scan and bind then use instead of the PR head). `outcome: "passed"` → proceed. `outcome: "failed"` → the failing tests are blocking issues and count against the same 3-iteration gate cap: fix them (gate-loop step 2; the failing ids may be rerun while fixing, but that is never the verification), then **rerun the full suite** — the gate-loop verification for a full-suite failure is always a full-suite rerun — with the same two blocks — background run, rc and log rewritten on disk — because a fix can break something outside the targeted set. Repeat until the full suite exits 0 or the cap is spent; at the cap run **Retire the run approval** in `push.md` and stop with the step 4 message, `! BLOCKED — QA gate blocked push — review findings above, fix errors, then re-run /resolve or push manually after fixing.` A green full-suite run must be the last test evidence before Step 10. Record the command, its source and every run's result in the final report.
 
 - Warnings (non-blocking) → record in report; don't block push
 
@@ -194,6 +233,7 @@ When no suite result governs the next step, recover the existing lint watch firs
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
 _PIN_SHA=""
@@ -207,7 +247,7 @@ _CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].
 printf '%s\n' "$_RECORD" | jq -bS --arg s scope '.[$s]'  # timeout: 5000
 _CURRENT_TREE=$(python -I "$PLUGIN_ROOT/bin/run_record.py" suite-tree --run-dir "$IMPL_DIR" --phase resume) || _CURRENT_TREE=""  # timeout: 120000
 IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
-_QA_RESUME=$(python -I "$PLUGIN_ROOT/bin/run_record.py" qa-verdict --run-dir "$IMPL_DIR" --phase resume --base-ref "${BASE_REF%$'\r'}") || exit $?
+_QA_RESUME=$(python -I "$PLUGIN_ROOT/bin/run_record.py" qa-verdict --run-dir "$IMPL_DIR" --phase resume --base-ref "${BASE_REF%$_CR}") || exit $?
 if jq -be '.qa_refresh_lint or .lint_in_flight or .qa_route == "await" or .qa_route == "fix"' <<< "$_QA_RESUME" >/dev/null; then _CURRENT_TREE=""; fi
 printf '%s\n' "$_RECORD" | jq -bc --arg tree "$_CURRENT_TREE" '{reusable_suite_pass: (.decisions["full-suite-result"].value | .status == "finished" and .outcome == "passed" and .rc == 0 and $tree != "" and .tree == $tree)}'
 printf '%s\n' "$_RECORD" | jq -bc --arg tree "$_CURRENT_TREE" '{reusable_suite_skip: (.decisions["full-suite-result"].value | .status == "skipped" and $tree != "" and .tree == $tree)}'
@@ -226,11 +266,12 @@ _ATTEMPT=$(jq -ber '.roles_returned[] | select(.role == "qa-specialist" and .sta
 python -I "$PLUGIN_ROOT/bin/run_record.py" qa-verdict --run-dir "$IMPL_DIR" --phase record --value-file "$IMPL_DIR/qa-verdict-$_ATTEMPT.json" || exit $?  # timeout: 5000
 ```
 
-**Allocate QA dispatch** — run before the initial launch and every re-run. Use Write to set `$IMPL_DIR/qa-dispatch-role.txt` to `both` for lint and QA, `lint` for lint only, or `qa` for QA only. Use the `BASE_REF_MERGE` printed here in the agent prompts when QA is selected. The first QA watch is `agent-watch-qa.tsv`. The first reports are `linting-expert-step9.md` and `qa-specialist-step9.md` in the run directory. Later dispatches insert `.attempt-N` before each watch or report extension. Recover any selected role with an unsettled attempt or existing evidence before dispatching it. Use older reports only as history.
+**Allocate QA dispatch** — run before the initial launch and every re-run. Use Write to set `$IMPL_DIR/qa-dispatch-role.txt`, ending in a newline, to `both` for lint and QA, `lint` for lint only, or `qa` for QA only. Use the `BASE_REF_MERGE` printed here in the agent prompts when QA is selected. The first QA watch is `agent-watch-qa.tsv`. The first reports are `linting-expert-step9.md` and `qa-specialist-step9.md` in the run directory. Later dispatches insert `.attempt-N` before each watch or report extension. Recover any selected role with an unsettled attempt or existing evidence before dispatching it. Use older reports only as history.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$IMPL_DIR" ] && [ -n "$RUN_DIR" ] || { echo "! BLOCKED — missing directories for QA dispatch"; exit 1; }
@@ -239,7 +280,7 @@ _DISPATCH=both
 if [ -e "$IMPL_DIR/qa-dispatch-role.txt" ]; then
     IFS= read -r _DISPATCH < "$IMPL_DIR/qa-dispatch-role.txt" || [ -n "$_DISPATCH" ] || exit 1
 fi
-case "${_DISPATCH%$'\r'}" in
+case "${_DISPATCH%$_CR}" in
     both) _ROLES=(qa-specialist linting-expert) ;;
     qa) _ROLES=(qa-specialist) ;;
     lint) _ROLES=(linting-expert) ;;
@@ -258,7 +299,7 @@ for _ROLE in "${_ROLES[@]}"; do
         python -I "$PLUGIN_ROOT/bin/run_record.py" qa-lint-paths --run-dir "$IMPL_DIR" --attempt "$_ATTEMPT" --phase capture || exit $?  # timeout: 120000
     else
         IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
-        BASE_REF_MERGE=$(python -I "$PLUGIN_ROOT/bin/run_record.py" qa-verdict --run-dir "$IMPL_DIR" --phase capture --attempt "$_ATTEMPT" --base-ref "${BASE_REF%$'\r'}") || exit $?
+        BASE_REF_MERGE=$(python -I "$PLUGIN_ROOT/bin/run_record.py" qa-verdict --run-dir "$IMPL_DIR" --phase capture --attempt "$_ATTEMPT" --base-ref "${BASE_REF%$_CR}") || exit $?
         printf 'BASE_REF_MERGE=%s\n' "$BASE_REF_MERGE"
     fi
     printf '%s_ATTEMPT=%s\n%s_BATCH=%s\n%s_WATCH=%s\n%s_REPORT=%s\n%s_AGENT=%s\n' "$_KIND" "$_ATTEMPT" "$_KIND" "$_BATCH" "$_KIND" "$_WATCH" "$_KIND" "$_REPORT" "$_KIND" "$_AGENT"
@@ -270,6 +311,7 @@ done
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot commit QA fixes"; exit 1; }
 _POLICY=$(python -I "$PLUGIN_ROOT/bin/run_record.py" qa-commit-policy --run-dir "$IMPL_DIR") || exit $?
@@ -279,21 +321,21 @@ case "$_POLICY" in
     *) echo "! BLOCKED — unexpected QA commit policy"; exit 1 ;;
 esac
 export RESOLVE_APPROVED_HOOKS=""
-IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
+RESOLVE_APPROVED_HOOKS=""; IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
 _RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || exit $?
 _ATTEMPT=$(jq -ber '[.roles_spawned[] | select(.role == "linting-expert") | .attempt] | first // 1' <<< "$_RECORD") || exit $?
 _QA_FILES="$IMPL_DIR/qa-commit-files-$_ATTEMPT.txt"
 [ -s "$_QA_FILES" ] || { echo "! BLOCKED — reviewed QA commit path list is missing at $_QA_FILES"; exit 1; }
-_FILES=()
+_FILES=(); _FILES_N=1
 while IFS= read -r _FILE || [ -n "$_FILE" ]; do
-    _FILE=${_FILE%$'\r'}
+    _FILE=${_FILE%$_CR}
     case "$_FILE" in ./*) ;; *) echo "! BLOCKED — invalid QA commit path: $_FILE"; exit 1 ;; esac
     if [ -d "$_FILE" ] || { [ ! -e "$_FILE" ] && [ ! -L "$_FILE" ] &&
         { ! { IFS= read -r -d '' _TRACKED; } < <(git --literal-pathspecs ls-files -z -- "$_FILE") || [ "$_TRACKED" != "${_FILE#./}" ]; }; }; then
         echo "! BLOCKED — invalid QA commit path: $_FILE"
         exit 1
     fi
-    _FILES+=("$_FILE")
+    _FILES[_FILES_N]=$_FILE; _FILES_N=$((_FILES_N+1))
 done < "$_QA_FILES"
 python -I "$PLUGIN_ROOT/bin/commit_action_item.py" --message-file "$IMPL_DIR/qa-commit-message.txt" --files "${_FILES[@]}"  # timeout: 600000
 ```
@@ -309,14 +351,15 @@ IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null |
 python -I "$PLUGIN_ROOT/bin/run_record.py" suite-tree --run-dir "$IMPL_DIR" --phase skip >/dev/null || { echo "! BLOCKED — run record refused the suite skip (reason above)"; exit 1; }  # timeout: 120000
 ```
 
-**Commit-mode answer for QA fixes.** On `qa-commit-mode-required` from either fix fence, ask once using only the **Commit mode** AskUserQuestion from `item-selection.md` Step 3d, verbatim with all four choices. Explain that this answer applies to the current run's QA fixes and that all three commit options commit the reviewed fix batch. Map the selected option as Step 3d does. If dismissed or unanswered, run **Retire the run approval** in `push.md`, stop with `qa-commit-mode-required` and leave the fix for the user to resolve. Use Write to save the mapped answer as one line in `$IMPL_DIR/qa-commit-mode-answer.txt`, then run this block to update the recorded Step 3d answers and mirror the recorded mode. On resume, apply an answer already saved to that file before asking. Resume the fix fence after the record write succeeds. The record governs both lint and QA fixes for the rest of the run.
+**Commit-mode answer for QA fixes.** On `qa-commit-mode-required` from either fix fence, ask once using only the **Commit mode** AskUserQuestion from `item-selection.md` Step 3d, verbatim with all four choices. Explain that this answer applies to the current run's QA fixes and that all three commit options commit the reviewed fix batch. Map the selected option as Step 3d does. If dismissed or unanswered, run **Retire the run approval** in `push.md`, stop with `qa-commit-mode-required` and leave the fix for the user to resolve. Use Write to save the mapped answer as one line ending in a newline in `$IMPL_DIR/qa-commit-mode-answer.txt`, then run this block to update the recorded Step 3d answers and mirror the recorded mode. On resume, apply an answer already saved to that file before asking. Resume the fix fence after the record write succeeds. The record governs both lint and QA fixes for the rest of the run.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
-IFS= read -r _CM < "$IMPL_DIR/qa-commit-mode-answer.txt" || [ -n "$_CM" ] || { echo "! BLOCKED — commit-mode answer missing"; exit 1; }
-_CM=${_CM%$'\r'}
+_CM=""; IFS= read -r _CM < "$IMPL_DIR/qa-commit-mode-answer.txt" || [ -n "$_CM" ] || { echo "! BLOCKED — commit-mode answer missing"; exit 1; }
+_CM=${_CM%$_CR}
 [ -n "$_CM" ] || { echo "! BLOCKED — commit-mode answer missing"; exit 1; }
 _DECISIONS=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR" --section decisions) || exit $?
 _ANSWERS=$(jq -bec --arg mode "$_CM" '.["step-3d-answers"].value | .commit_mode = $mode' <<< "$_DECISIONS") || exit $?

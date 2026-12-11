@@ -249,10 +249,10 @@ def _parse_metadata(args: list[str]) -> tuple[list[str], str]:
 
 def _review_snapshot(root: Path) -> bool:
     """Recognize the checkout location allocated by the detached review workflow."""
-    # A placement alias loses its .worktrees spelling once the shell enters it.
-    return root.name.startswith("oss-review-") and (
-        root.parent.name == ".worktrees" or _review_admin_dir(root) is not None
-    )
+    # A placement alias loses its directory spelling once the shell enters it, so the ownership marker also counts.
+    # ``.worktrees`` still holds snapshots made before placement moved under ``.claude/worktrees``.
+    placed = root.parent.name == ".worktrees" or root.parent.parts[-2:] == (".claude", "worktrees")
+    return root.name.startswith("oss-review-") and (placed or _review_admin_dir(root) is not None)
 
 
 def _in_snapshot(raw: str) -> bool:

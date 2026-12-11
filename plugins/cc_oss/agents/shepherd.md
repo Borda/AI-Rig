@@ -60,7 +60,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _OSS_SHARED=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
 [ -z "$_OSS_SHARED" ] && _OSS_SHARED="plugins/cc_oss/skills/_shared"
 [ -d "$_OSS_SHARED" ] || { echo "[shepherd] FATAL: cannot resolve _OSS_SHARED — oss plugin not installed or path missing"; exit 1; }
-echo "$_OSS_SHARED" > "${TMPDIR:-/tmp}/shepherd-oss-shared-${CSID}"  # sidecar blocks below reload it instead of re-running the resolver; parallel shepherds write the same value
+echo "$_OSS_SHARED" > "${TMPDIR:-/tmp}/shepherd-oss-shared-${CSID}";  # sidecar blocks below reload it instead of re-running the resolver; parallel shepherds write the same value
 ```
 
 If block above printed `FATAL`, stop immediately — do not proceed with workflow steps; report error to user.

@@ -16,9 +16,9 @@ In `prepare` and `audit` modes, delegate gather/explore/validate to subagent via
    GATHER_FILE="$GATHER_DIR/gather.md"
    printf '%s\n' "$GATHER_FILE" > "${TMPDIR:-/tmp}/release-gather-file-${CSID}"
    printf 'GATHER_FILE=%s\n' "$GATHER_FILE"
-   : > "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}"  # set by this gather's envelope validation only
+   : > "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}";  # set by this gather's envelope validation only
    WAIVED_FILE=$(mktemp ".temp/release-waived-$BRANCH-$DATE-XXXXXXXX") || exit 1  # one atomic, distinct ledger per invocation; preserve earlier runs
-   echo "$WAIVED_FILE" > "${TMPDIR:-/tmp}/release-waived-${CSID}"  # persist for downstream reload (Check 41) — see modes/classify-truth-check.md "Waived changes ledger"
+   printf '%s\n' "$WAIVED_FILE" > "${TMPDIR:-/tmp}/release-waived-${CSID}";  # persist for downstream reload (Check 41) — see modes/classify-truth-check.md "Waived changes ledger"
    ```
 2. Before spawning the gather agent, read `modes/classify-truth-check.md` and execute its **Resolve the published baseline** block for this invocation. Bind this invocation's `BASELINE_FILE` and bind `EXPECTED_GATHER_FILE` to the literal printed when allocating the gather directory.
    ```bash
@@ -49,18 +49,18 @@ Include the **Same-release feature+fix dedup** and **Breaking vs Deprecated vs R
 
 > loads: gather-prompt.md `Agent(subagent_type="foundry:sw-engineer", name="gather-changes", description="Gather release range evidence", prompt=<substituted gather-prompt.md content>)`
 
-3. Validate envelope; every "abort" is a hard `exit 1`. Bind `EXPECTED_GATHER_FILE` to the literal path assigned in the spawn prompt. With the Write tool, save the gather agent's returned one-line JSON envelope verbatim to `${TMPDIR:-/tmp}/release-envelope-${CSID}`; the block reloads it as `ENVELOPE`. Validated counts persist to `release-envelope-unconfirmed*` sentinels, which the ledger reconcile block below reloads, so the two blocks need not share one Bash call:
+3. Validate envelope; every "abort" is a hard `exit 1`. Bind `EXPECTED_GATHER_FILE` to the literal path assigned in the spawn prompt. With the Write tool, save the gather agent's returned one-line JSON envelope verbatim, ending in a newline, to `${TMPDIR:-/tmp}/release-envelope-${CSID}`; the block reloads it as `ENVELOPE`. Validated counts persist to `release-envelope-unconfirmed*` sentinels, which the ledger reconcile block below reloads, so the two blocks need not share one Bash call:
    ```bash
    PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
    export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-   [ -n "${ENVELOPE:-}" ] || IFS= read -r ENVELOPE < "${TMPDIR:-/tmp}/release-envelope-${CSID}" 2>/dev/null || ENVELOPE=""
+   [ -n "${ENVELOPE:-}" ] || IFS= read -r ENVELOPE < "${TMPDIR:-/tmp}/release-envelope-${CSID}" 2>/dev/null || [ -n "$ENVELOPE" ] || ENVELOPE=""
    python -I "$PLUGIN_ROOT/bin/parse_release_envelopes.py" --gather-file "$EXPECTED_GATHER_FILE" --envelope-gather "$ENVELOPE" || exit 1  # timeout: 5000
-   BREAKING=$(echo "$ENVELOPE" | jq -r '.breaking // 0' 2>/dev/null)  # default 0 — never skip migration guide on missing field
-   UNCONFIRMED=$(echo "$ENVELOPE" | jq -er 'if (.unconfirmed | type) == "number" and (.unconfirmed >= 0) and (.unconfirmed == (.unconfirmed | floor)) then .unconfirmed else error("invalid unconfirmed") end' 2>/dev/null) || { echo "Error: missing or invalid unconfirmed count" >&2; exit 1; }
-   UNCONFIRMED_BREAKING=$(echo "$ENVELOPE" | jq -er 'if (.unconfirmed_breaking | type) == "number" and (.unconfirmed_breaking >= 0) and (.unconfirmed_breaking == (.unconfirmed_breaking | floor)) then .unconfirmed_breaking else error("invalid unconfirmed_breaking") end' 2>/dev/null) || { echo "Error: missing or invalid unconfirmed_breaking count" >&2; exit 1; }
-   printf '%s\n' "$UNCONFIRMED" > "${TMPDIR:-/tmp}/release-envelope-unconfirmed-${CSID}"  # raw envelope count — never release-unconfirmed (verified-count signal, asserted absent on mismatch)
+   BREAKING=$(printf '%s\n' "$ENVELOPE" | jq -r '.breaking // 0' 2>/dev/null)  # default 0 — never skip migration guide on missing field
+   UNCONFIRMED=$(printf '%s\n' "$ENVELOPE" | jq -er 'if (.unconfirmed | type) == "number" and (.unconfirmed >= 0) and (.unconfirmed == (.unconfirmed | floor)) then .unconfirmed else error("invalid unconfirmed") end' 2>/dev/null) || { echo "Error: missing or invalid unconfirmed count" >&2; exit 1; }
+   UNCONFIRMED_BREAKING=$(printf '%s\n' "$ENVELOPE" | jq -er 'if (.unconfirmed_breaking | type) == "number" and (.unconfirmed_breaking >= 0) and (.unconfirmed_breaking == (.unconfirmed_breaking | floor)) then .unconfirmed_breaking else error("invalid unconfirmed_breaking") end' 2>/dev/null) || { echo "Error: missing or invalid unconfirmed_breaking count" >&2; exit 1; }
+   printf '%s\n' "$UNCONFIRMED" > "${TMPDIR:-/tmp}/release-envelope-unconfirmed-${CSID}";  # raw envelope count — never release-unconfirmed (verified-count signal, asserted absent on mismatch)
    printf '%s\n' "$UNCONFIRMED_BREAKING" > "${TMPDIR:-/tmp}/release-envelope-unconfirmed-breaking-${CSID}"
-   printf '%s\n' "${BREAKING:-0}" > "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}"  # prepare's reuse check reads it, no jq
+   printf '%s\n' "${BREAKING:-0}" > "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}";  # prepare's reuse check reads it, no jq
    ```
 
 Validate the gather result against this invocation's ledger before any artifact phase. Each `unconfirmed` item has exactly one `REMOVED:` or `NET-STATE-ADD:` line; cross-cycle and post-merge entries use other prefixes. Persist the verified count for `prepare` Phase 6, which runs in a fresh shell:
@@ -110,13 +110,13 @@ python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$SKILL_DIR/modes/changelog-a
 
 Prompt (loaded above) — confirm the printed `$GATHER_FILE` is the path assigned to the validated gather, then substitute `$RELEASE_MODE`, `$VERSION` along with the other listed variables and spawn Agent A + Agent B per instructions in that file.
 
-Validate both envelopes: bind `EXPECTED_GATHER_FILE` to the literal gather path given to both agents. With the Write tool, save Agent A's and Agent B's returned one-line JSON envelopes verbatim to `${TMPDIR:-/tmp}/release-envelope-a-${CSID}` and `${TMPDIR:-/tmp}/release-envelope-b-${CSID}`; the block reloads them:
+Validate both envelopes: bind `EXPECTED_GATHER_FILE` to the literal gather path given to both agents. With the Write tool, save Agent A's and Agent B's returned one-line JSON envelopes verbatim, each ending in a newline, to `${TMPDIR:-/tmp}/release-envelope-a-${CSID}` and `${TMPDIR:-/tmp}/release-envelope-b-${CSID}`; the block reloads them:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r ENVELOPE_A < "${TMPDIR:-/tmp}/release-envelope-a-${CSID}" 2>/dev/null || ENVELOPE_A=""
-IFS= read -r ENVELOPE_B < "${TMPDIR:-/tmp}/release-envelope-b-${CSID}" 2>/dev/null || ENVELOPE_B=""
+ENVELOPE_A=""; IFS= read -r ENVELOPE_A < "${TMPDIR:-/tmp}/release-envelope-a-${CSID}" 2>/dev/null || [ -n "$ENVELOPE_A" ] || ENVELOPE_A=""
+ENVELOPE_B=""; IFS= read -r ENVELOPE_B < "${TMPDIR:-/tmp}/release-envelope-b-${CSID}" 2>/dev/null || [ -n "$ENVELOPE_B" ] || ENVELOPE_B=""
 python -I "$PLUGIN_ROOT/bin/parse_release_envelopes.py" --gather-file "$EXPECTED_GATHER_FILE" --envelope-a "$ENVELOPE_A" --envelope-b "$ENVELOPE_B"  # timeout: 5000
 ```
 

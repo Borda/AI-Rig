@@ -684,3 +684,45 @@ def test_contract_clear_requires_worktree_exit(tmp_path: Path, run_dir: Path, sh
     allowed = _run("rm -f .temp/state/skill-contract.md", tmp_path, shell=shell, RUN_DIR=run_dir.as_posix())
     assert allowed.returncode == 0, allowed.stderr
     assert not contract.exists()
+
+
+@_NEEDS_SHELL
+@_SHELLS
+def test_intake_accepts_commit_id_saved_with_crlf(tmp_path: Path, shell: str) -> None:
+    """A carriage return left on the saved commit id passes admission and intake alike."""
+    (tmp_path / "dev-review-clean-args-review-record").write_bytes(b"a.py\n")
+    (tmp_path / "a.py").touch()
+    (tmp_path / "dev-review-classification-review-record").write_bytes(b"FIX\n")
+    assert _run("REVIEWED_COMMIT_SHA=$(git", tmp_path, shell=shell).returncode == 0
+    (tmp_path / "dev-review-commit-sha-review-record").write_bytes(f"{_SHA}\r\n".encode())
+    admitted = _run("/resolve_review_target.py", tmp_path, shell=shell)
+    assert admitted.returncode == 0, admitted.stderr
+    intake = _run("# Review record intake", tmp_path, shell=shell)
+    assert intake.returncode == 0, intake.stderr
+    record = next(tmp_path.glob(".developments/review/*/run-record.json"))
+    assert json.loads(record.read_bytes())["frozen_head"] == _SHA
+
+
+@_NEEDS_SHELL
+@_SHELLS
+def test_intake_refuses_commit_id_with_two_trailing_carriage_returns(tmp_path: Path, shell: str) -> None:
+    """Only one line-ending carriage return is dropped, so a commit id with two never becomes a frozen head."""
+    (tmp_path / "dev-review-clean-args-review-record").write_bytes(b"a.py\n")
+    (tmp_path / "a.py").touch()
+    (tmp_path / "dev-review-classification-review-record").write_bytes(b"FIX\n")
+    assert _run("REVIEWED_COMMIT_SHA=$(git", tmp_path, shell=shell).returncode == 0
+    (tmp_path / "dev-review-commit-sha-review-record").write_bytes(f"{_SHA}\r\r\n".encode())
+    admitted = _run("/resolve_review_target.py", tmp_path, shell=shell)
+    assert admitted.returncode != 0
+    assert b"--head must be a full Git object ID" in admitted.stderr
+    assert not (tmp_path / "dev-review-admitted-scope-review-record").exists()
+
+
+@_NEEDS_SHELL
+@_SHELLS
+def test_recovery_reads_run_locator_saved_without_final_newline(tmp_path: Path, run_dir: Path, shell: str) -> None:
+    """A locator restored with the file tool as one line, with no final newline, still finds its run."""
+    (tmp_path / "dev-review-run-dir-review-record").write_bytes(run_dir.as_posix().encode())
+    resumed = _run("# Review record recovery", tmp_path, shell=shell)
+    assert resumed.returncode == 0, resumed.stderr
+    assert json.loads(resumed.stdout)["frozen_head"] == _SHA

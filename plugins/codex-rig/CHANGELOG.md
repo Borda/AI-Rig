@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.58.1
+
+- The shared untrusted-code guard's built-in documentation now says that Claude's `/oss:resolve` runs its final lint and QA step without a sandbox; what Codex Rig itself runs, and when it asks, is unchanged.
+
 ## 0.58.0
 
 - Code Review validation is faster on large reviews: it searches each review input for credential shapes once per process instead of on every check, with the same verdicts and approval rules (unmeasured).

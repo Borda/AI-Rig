@@ -157,7 +157,7 @@ class TestPrGateAnswers:
     def test_local_path_answer_replaces_the_clean_args(self) -> None:
         """The Q2 path lands in the sentinel Step 1 re-reads; the gate runs after Flag parsing, so no read-back."""
         text = _skill_text()
-        assert 'echo "$Q2_PATH" > "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}"' in text
+        assert 'printf \'%s\\n\' "$Q2_PATH" > "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}"' in text
         assert "dev-review-q2-path" not in text
 
     def test_missing_clean_args_never_falls_back_to_raw_arguments(self) -> None:

@@ -18,7 +18,7 @@ _SENTINEL="${TMPDIR:-/tmp}/resolve-report-file-${CSID}"
 _GATE_OUT="${TMPDIR:-/tmp}/resolve-gate-out-${CSID}"
 _GAPS="${TMPDIR:-/tmp}/resolve-intake-gaps-${CSID}"
 _RERUN="${TMPDIR:-/tmp}/resolve-intake-rerun-${CSID}"
-unsetopt nomatch 2>/dev/null  # zsh: unmatched glob stays literal as in bash, ls drops it; NOMATCH would report a present report missing
+unsetopt nomatch 2>/dev/null;  # zsh: unmatched glob stays literal as in bash, ls drops it; NOMATCH would report a present report missing
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER=""
 IFS= read -r INTAKE_ACCEPTED < "${TMPDIR:-/tmp}/resolve-intake-degraded-${CSID}" 2>/dev/null || INTAKE_ACCEPTED=""
 # PR# → re-run the PR-scoped lookup (idempotent): sentinel trustworthy only if the reject gate ran THIS run for THIS PR,
@@ -32,23 +32,25 @@ case "$PR_NUMBER" in
 esac
 : > "$_GATE_OUT"
 GATE_RC=0
+# missing or codex-lineage: nothing to gate
+# timeout: 6000
 case "$1:$REPORT_FILE" in
-    --report: | --report:.reports/codex/review/*) ;;  # missing or codex-lineage: nothing to gate
-    *) python -I "$PLUGIN_ROOT/bin/find_review_report.py" "$@" --path-out "$_SENTINEL" > "$_GATE_OUT"; GATE_RC=$?; cat "$_GATE_OUT" ;;  # timeout: 6000
+    --report: | --report:.reports/codex/review/*) ;;
+    *) python -I "$PLUGIN_ROOT/bin/find_review_report.py" "$@" --path-out "$_SENTINEL" > "$_GATE_OUT"; GATE_RC=$?; cat "$_GATE_OUT" ;;
 esac
 # exit 1 without the incomplete marker = still-rejected PR, bad --pr or lost path; never swallowed, never triaged
 if [ "$GATE_RC" -ne 0 ]; then
     grep -q 'incomplete-review-report' "$_GATE_OUT" || { echo "REPORT_STATUS=blocked"; rm -f "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}"; exit 1; }
-    python -I "$PLUGIN_ROOT/bin/find_review_report.py" "$@" --assess --path-out "$_SENTINEL" > "$_GAPS"; ASSESS_RC=$?; cat "$_GAPS"  # timeout: 15000 — may call gh for head_moved
+    python -I "$PLUGIN_ROOT/bin/find_review_report.py" "$@" --assess --path-out "$_SENTINEL" > "$_GAPS"; ASSESS_RC=$?; cat "$_GAPS";  # timeout: 15000 — may call gh for head_moved
     # degraded-only gaps can still carry REJECT_: premise problem, never consumable
     grep -q '"gate": "Gate: REJECT_' "$_GAPS" && { : > "$_SENTINEL"; echo "! BLOCKED — incomplete review report still records a rejection — address the ground, then rerun /oss:review"; ASSESS_RC=1; }
     [ "$ASSESS_RC" -eq 1 ] && { echo "REPORT_STATUS=blocked"; rm -f "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}"; exit 1; }
     IFS= read -r REPORT_FILE < "$_SENTINEL" 2>/dev/null || REPORT_FILE=""
     # -ef, not string equality: report mode accepts a relative path, a later PR-scoped lookup publishes it absolute
     if [ "$ASSESS_RC" -ne 0 ] || [ -z "$REPORT_FILE" ] || [ -z "$INTAKE_ACCEPTED" ] || ! [ "$REPORT_FILE" -ef "$INTAKE_ACCEPTED" ]; then
-        : > "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}"  # paused on the triage question; Intake proceed re-arms it
+        : > "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}";  # paused on the triage question; Intake proceed re-arms it
         # targeted-rerun admissibility comes from fill-gaps' own planner, never re-derived in prose
-        python -I "$PLUGIN_ROOT/bin/fill_gaps_scope.py" triage --assessment="$_GAPS" --pr="$PR_NUMBER" > "$_RERUN" || : > "$_RERUN"; cat "$_RERUN"  # timeout: 15000
+        python -I "$PLUGIN_ROOT/bin/fill_gaps_scope.py" triage --assessment="$_GAPS" --pr="$PR_NUMBER" > "$_RERUN" || : > "$_RERUN"; cat "$_RERUN";  # timeout: 15000
         [ "$ASSESS_RC" -eq 0 ] && echo "REPORT_STATUS=gaps" || echo "REPORT_STATUS=gaps-critical"
         echo "GAPS_FILE=$_GAPS"
         echo "RERUN_FILE=$_RERUN"

@@ -53,7 +53,7 @@ Before any later Bash call, use the Write tool to save the exact invocation argu
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}"  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
+echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}";  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
 python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
 # loads: compaction-contract.md
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
@@ -586,11 +586,11 @@ Both tests must **fail** against current code before proceeding, except for the 
 # timeout: 600000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo missing > "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}"; echo missing > "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}"  # reset — a stale or never-written value must block the stop gate
+echo missing > "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}"; echo missing > "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}";  # reset — a stale or never-written value must block the stop gate
 GATE_P1=missing
 FLOW_TEST="tests/integration/<test_file>::test_<bug>_user_flow"
 case "$FLOW_TEST" in ""|*'<'*|*'>'*) echo "! Path 1 test unresolved — resolve the user-flow target before running"; exit 1;; esac
-IFS= read -r PYTEST_CMD < "${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}" 2>/dev/null || PYTEST_CMD=""  # reload (Check 41)
+IFS= read -r PYTEST_CMD < "${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}" 2>/dev/null || PYTEST_CMD="";  # reload (Check 41)
 [ -n "$PYTEST_CMD" ] || { echo "! BLOCKED — PYTEST_CMD sentinel missing; re-run Project Detection"; exit 1; }
 VERDICT_FILE="${TMPDIR:-/tmp}/dev-tests-verdict-${CSID}"
 export DEV_TESTS_VERDICT_NONCE="$$.$RANDOM.$RANDOM"
@@ -600,7 +600,7 @@ VERDICT=""; [ -f "$VERDICT_FILE" ] && [ ! -L "$VERDICT_FILE" ] && [ -O "$VERDICT
 # wrapper writes failed NONCE only for a pytest failure with a summary: exit 1 without it = interpreter died first, 70 = never a reproduction
 [ "$GATE_P1" -eq 1 ] && [ "$VERDICT" != "failed $DEV_TESTS_VERDICT_NONCE" ] && { echo "! exit 1 but no failed verdict from the wrapper — no test ran"; GATE_P1=70; }
 case $GATE_P1 in 0) echo "GATE FAIL (Path 1): test passed — bug not captured";; 1) echo "GATE OK (Path 1): failed as expected (exit 1)";; *) echo "! GATE ERROR (Path 1): pytest could not run (exit $GATE_P1) — not a reproduction";; esac
-echo "$GATE_P1" > "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}"  # 1 = failed as expected; a skipped Path 1 must not read as a pass
+printf '%s\n' "$GATE_P1" > "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}";  # 1 = failed as expected; a skipped Path 1 must not read as a pass
 ```
 
 Path 1 skip alternative — only after documenting why no user-facing flow exists:
@@ -640,7 +640,7 @@ VERDICT=""; [ -f "$VERDICT_FILE" ] && [ ! -L "$VERDICT_FILE" ] && [ -O "$VERDICT
 [ "$GATE_P2" -eq 1 ] && [ "$VERDICT" != "failed $DEV_TESTS_VERDICT_NONCE" ] && { echo "! exit 1 but no failed verdict from the wrapper — no test ran"; GATE_P2=70; }
 case $GATE_P2 in 0) echo "GATE FAIL (Path 2): test passed — bug not captured";; 1) echo "GATE OK (Path 2): failed as expected (exit 1)";; *) echo "! GATE ERROR (Path 2): pytest could not run (exit $GATE_P2) — not a reproduction";; esac
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "$GATE_P2" > "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}"
+printf '%s\n' "$GATE_P2" > "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}"
 ```
 
 Either gate exit is 0 → stop. Bug not reproduced on that path. Do not apply fix. Only exit 1 with the wrapper's `failed` verdict counts as reproduced — any other exit (pytest usage error, no tests collected, runner not found, or exit 1 from an interpreter that never reached the wrapper, recorded as 70) is a gate error, not a reproduction. DMI skill — stop enforced via bash gate check:
@@ -754,20 +754,22 @@ Make minimal change to fix root cause:
    ````bash
    # timeout: 6000
    export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-   IFS= read -r DIAG_FILE < "${TMPDIR:-/tmp}/dev-fix-diag-file-${CSID}" 2>/dev/null || DIAG_FILE=""  # reload — bash resets between calls
+   _CR=$'\r'
+   IFS= read -r DIAG_FILE < "${TMPDIR:-/tmp}/dev-fix-diag-file-${CSID}" 2>/dev/null || DIAG_FILE="";  # reload — bash resets between calls
    REUSED_PYTEST_CMD=""
    if [ -n "$DIAG_FILE" ] && [ ! -f "$DIAG_FILE" ]; then echo "! diagnosis file unavailable — select tests live"; fi
    if [ -n "$DIAG_FILE" ] && grep -q '^## Test Impact (codemap-py)' "$DIAG_FILE" 2>/dev/null; then
        # extract the fenced JSON block that follows the marker heading
        _TI_JSON=$(awk '/^## Test Impact \(codemap-py\)/{f=1} f&&/^```json/{g=1;next} f&&/^```/{g=0} g' "$DIAG_FILE")
-       _HANDOFF_AT=$(grep -m1 'index_scanned_at:' "$DIAG_FILE" | sed 's/.*index_scanned_at:[[:space:]]*//')
+       _HANDOFF_AT=$(grep -m1 'index_scanned_at:' "$DIAG_FILE" | sed 's/.*index_scanned_at:[[:space:]]*//'); _HANDOFF_AT=${_HANDOFF_AT%$_CR}
        _ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$PWD"
        PROJ=$(basename "$_ROOT")   # raw basename — scanner writes it verbatim, never sanitized
        _LIVE_AT=$(grep -o '"scanned_at"[[:space:]]*:[[:space:]]*"[^"]*"' "${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}/${PROJ}.json" 2>/dev/null | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
        case "$_TI_JSON" in *'"stale": true'*|*'"stale":true'*) _TI_STALE=1;; *) _TI_STALE=0;; esac
        _TI_SCOPE_OK=0
        if _TRACKED=$(git diff --name-only HEAD) && _UNTRACKED=$(git ls-files --others --exclude-standard); then
-           _TI_SCOPE_OK=$(TI_JSON="$_TI_JSON" CHANGED_FILES="$(printf '%s\n' "$_TRACKED" "$_UNTRACKED")" python -c 'import json, os, re; data = json.loads(os.environ["TI_JSON"]); module = data.get("qname", ""); changed = set(os.environ["CHANGED_FILES"].splitlines()) - {""}; valid = isinstance(module, str) and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", module); stem = module.replace(".", "/") if valid else ""; covered = {prefix + stem + suffix for prefix in ("", "src/", "lib/") for suffix in (".py", "/__init__.py")}; print(int(bool(valid and changed and changed <= covered and data.get("index", {}).get("stale") is False)))' 2>/dev/null) || _TI_SCOPE_OK=0
+           _CHANGED_FILES=$(printf '%s\n' "$_TRACKED" "$_UNTRACKED")
+           _TI_SCOPE_OK=$(TI_JSON="$_TI_JSON" CHANGED_FILES="$_CHANGED_FILES" python -c 'import json, os, re; data = json.loads(os.environ["TI_JSON"]); module = data.get("qname", ""); changed = set(os.environ["CHANGED_FILES"].splitlines()) - {""}; valid = isinstance(module, str) and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", module); stem = module.replace(".", "/") if valid else ""; covered = {prefix + stem + suffix for prefix in ("", "src/", "lib/") for suffix in (".py", "/__init__.py")}; print(int(bool(valid and changed and changed <= covered and data.get("index", {}).get("stale") is False)))' 2>/dev/null) || _TI_SCOPE_OK=0
        fi
        if [ "$_TI_STALE" -eq 0 ] && [ "$_TI_SCOPE_OK" = 1 ] && [ -n "$_HANDOFF_AT" ] && [ "$_HANDOFF_AT" = "$_LIVE_AT" ]; then
            REUSED_PYTEST_CMD=$(printf '%s' "$_TI_JSON" | grep -o '"pytest_cmd"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')
@@ -776,7 +778,7 @@ Make minimal change to fix root cause:
            echo "→ diagnosis test-impact freshness or scope check failed — re-querying live"
        fi
    fi
-   echo "$REUSED_PYTEST_CMD" > "${TMPDIR:-/tmp}/dev-fix-reused-pytest-cmd-${CSID}"  # always written — an empty value clears a stale one; the next block re-reads it
+   echo "$REUSED_PYTEST_CMD" > "${TMPDIR:-/tmp}/dev-fix-reused-pytest-cmd-${CSID}";  # always written — an empty value clears a stale one; the next block re-reads it
    ````
 
    **Selection and run** — one block: a fresh reused handoff set runs as-is; otherwise one call selects and runs live: `codemap-py query test-impact` per changed module when available, path heuristics otherwise (name-matched tests plus tests importing the module); the regression test from Step 2 is selected as a changed file:
@@ -790,7 +792,8 @@ Make minimal change to fix root cause:
    IFS= read -r PYTEST_CMD < "${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}" 2>/dev/null || PYTEST_CMD=""
    IFS= read -r REUSED_PYTEST_CMD < "${TMPDIR:-/tmp}/dev-fix-reused-pytest-cmd-${CSID}" 2>/dev/null || REUSED_PYTEST_CMD=""
    _REUSED_TESTS=""
-   case "$REUSED_PYTEST_CMD" in "$PYTEST_CMD "*) _REUSED_TESTS="${REUSED_PYTEST_CMD#"$PYTEST_CMD "}";; "pytest "*) _REUSED_TESTS="${REUSED_PYTEST_CMD#pytest }";; esac
+   _PYTEST_PREFIX="$PYTEST_CMD "
+   case "$REUSED_PYTEST_CMD" in "$PYTEST_CMD "*) _N=${#_PYTEST_PREFIX}; _REUSED_TESTS="${REUSED_PYTEST_CMD:$_N}";; "pytest "*) _REUSED_TESTS="${REUSED_PYTEST_CMD#pytest }";; esac
    if [ -n "$_REUSED_TESTS" ] && [ -n "$PYTEST_CMD" ]; then
        printf '%s\n' "$_REUSED_TESTS" | xargs python -I "$PLUGIN_ROOT/bin/run_pytest_short.py" "$PYTEST_CMD"
    else

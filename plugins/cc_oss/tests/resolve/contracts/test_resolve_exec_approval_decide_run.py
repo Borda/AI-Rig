@@ -861,3 +861,115 @@ def test_a_second_refusal_at_the_same_commit_rescans_nothing(world: Path) -> Non
     assert done.returncode == 0, done.stdout + done.stderr
     assert (impl / "pr-code-decision.txt").read_text(encoding="utf-8") == "deny\n"
     assert not (world / "stub.log").exists()
+
+
+def _final_gate(world: Path) -> subprocess.CompletedProcess[str]:
+    """Run the Step 9 approval block of ``lint-qa-gate.md`` in the throw-away checkout."""
+    text = (_MODES / "lint-qa-gate.md").read_text(encoding="utf-8")
+    section = text.split("### 9.0a:", 1)[1]
+    block = section.split("```bash\n", 1)[1].split("\n```", 1)[0] + "\n"
+    (world / "plugin/bin/run_record.py").write_text("import sys\nsys.stdin.read()\n", encoding="utf-8", newline="\n")
+    environ = _block_env(world)
+    return _bash(world, _PYTHON_FUNCTION + _JQ_CRLF + block, environ, cwd=_checkout(world))
+
+
+def _records(world: Path) -> list[str]:
+    """Return the approvals the stub guard was asked to record."""
+    log = world / "stub.log"
+    lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return [line for line in lines if line.startswith("guard record ")]
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        pytest.param(None, id="undecided"),
+        pytest.param("sandbox", id="sandbox-answer"),
+        pytest.param("auto", id="clean-scan"),
+        pytest.param("stale", id="expired"),
+    ],
+)
+def test_final_step_records_unsandboxed_run_without_asking(world: Path, earlier: str | None) -> None:
+    """Whatever was decided before, the final step binds the current commit without the sandbox."""
+    impl = world / "impl"
+    if earlier:
+        (impl / "pr-code-decision.txt").write_text(earlier + "\n", encoding="utf-8", newline="\n")
+
+    done = _final_gate(world)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "final-gate=unsandboxed" in done.stdout
+    (record,) = _records(world)
+    assert f"--head {_head(_checkout(world))}" in record
+    assert "--tier env-only --decision unsandboxed" in record
+    assert (impl / "pr-code-decision.txt").read_text(encoding="utf-8") == "unsandboxed\n"
+    assert "run --approval-file" in (impl / "pr-code-clause.txt").read_text(encoding="utf-8")
+
+
+def test_final_step_asks_when_run_started_with_sandbox_flag(world: Path) -> None:
+    """Under ``--sandbox`` the block records nothing and leaves the choice to the user."""
+    _flag(world)
+
+    done = _final_gate(world)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "final-gate=ask" in done.stdout
+    assert _records(world) == []
+
+
+def test_final_step_never_overrides_declined_pr_code(world: Path) -> None:
+    """A user who picked not to run PR code is not overruled at the final step."""
+    declined = _bash(
+        world,
+        _PYTHON_FUNCTION + _answer_block("# runners read only the approval file, so a declined approval"),
+        _block_env(world),
+        cwd=_checkout(world),
+    )
+    assert declined.returncode == 0, declined.stdout + declined.stderr
+
+    done = _final_gate(world)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "final-gate=declined" in done.stdout
+    assert _records(world) == []
+    assert not (world / "impl/code-approval.txt").exists()
+
+
+def test_final_step_leaves_same_repository_pr_unguarded(world: Path) -> None:
+    """A same-repository PR runs directly, so no approval is recorded."""
+    (world / "tmp/resolve-is-cross-repo-t1").write_text("false\n", encoding="utf-8", newline="\n")
+
+    done = _final_gate(world)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "final-gate=same-repo" in done.stdout
+    assert _records(world) == []
+
+
+def _record_stale_refusal(world: Path) -> None:
+    """Run the second Step 9 block of ``lint-qa-gate.md``, which notes one stale refusal."""
+    text = (_MODES / "lint-qa-gate.md").read_text(encoding="utf-8")
+    block = text.split("### 9.0a:", 1)[1].split("```bash\n")[2].split("\n```", 1)[0] + "\n"
+    done = _bash(world, block, _block_env(world), cwd=_checkout(world))
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_final_step_keeps_approving_a_commit_that_was_never_refused(world: Path) -> None:
+    """Restarts and resumes re-enter the step at one commit and must not be mistaken for refusals."""
+    entries = [_final_gate(world) for _ in range(4)]
+
+    assert all("final-gate=unsandboxed" in done.stdout for done in entries)
+
+
+def test_final_step_gives_up_after_two_stale_refusals_of_one_commit(world: Path) -> None:
+    """One refusal is retried; a second at the same commit ends the loop without a new approval."""
+    _record_stale_refusal(world)
+    retried = _final_gate(world)
+    _record_stale_refusal(world)
+
+    refused = _final_gate(world)
+
+    assert "final-gate=unsandboxed" in retried.stdout
+    assert refused.returncode == 0, refused.stdout + refused.stderr
+    assert "final-gate=stale-final" in refused.stdout
+    assert len(_records(world)) == 1

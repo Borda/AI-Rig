@@ -87,7 +87,7 @@ Skip when `bridge@borda-ai-rig` is absent.
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status";  # timeout: 5000
 IFS= read -r CODEX_STATUS < "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" || CODEX_STATUS="absent"
 if [ "$CODEX_STATUS" = "absent" ]; then
     printf "⚠ SKIPPED: Check 7 — bridge@borda-ai-rig not installed\n"
@@ -171,9 +171,9 @@ fi
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-MEMORY_DIR="$(python -I "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)" # timeout: 10000
+MEMORY_DIR="$(python -I "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)";  # timeout: 10000
 if [ -d "$MEMORY_DIR" ]; then
-    find "$MEMORY_DIR" -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -print 2>/dev/null # timeout: 5000
+    find "$MEMORY_DIR" -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -print 2>/dev/null;  # timeout: 5000
 else
     printf "⚠ SKIPPED: Check 11c — memory dir not found: %s\n" "$MEMORY_DIR"
 fi

@@ -124,9 +124,9 @@ DEFAULT_WORKTREE_MIN_AGE_DAYS = 14
 #: ``.worktrees/`` root, marked as created by an AI Rig skill.
 DEFAULT_MANAGED_PREFIXES: tuple[str, ...] = ("agent-", "oss-", "dev-")
 
-#: Directories swept when ``--root`` is omitted: skills create worktrees under ``.worktrees/``, while the host's
-#: own subagent isolation (``agent-*``) still uses ``.claude/worktrees/``. A default root resolving outside the
-#: repository is skipped and reported; the others are still swept.
+#: Directories swept when ``--root`` is omitted: skills and the host's subagent isolation (``agent-*``) create
+#: worktrees under ``.claude/worktrees/``; ``.worktrees/`` holds older skill trees and other tools' trees. A default
+#: root resolving outside the repository is skipped and reported; the others are still swept.
 DEFAULT_WORKTREE_ROOTS: tuple[str, ...] = (".worktrees", ".claude/worktrees")
 
 #: Root shared with the user and other tools. A managed name proves nothing there, so only trees carrying

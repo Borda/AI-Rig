@@ -39,7 +39,7 @@
    IFS= read -r WAIVED_FILE < "${TMPDIR:-/tmp}/release-waived-${CSID}" 2>/dev/null || WAIVED_FILE=""
    IFS= read -r ARTIFACT < "${TMPDIR:-/tmp}/release-cross-cycle-artifact-${CSID}" 2>/dev/null || ARTIFACT=""
    IFS= read -r MATCHED_TEXT < "${TMPDIR:-/tmp}/release-cross-cycle-text-${CSID}" 2>/dev/null || MATCHED_TEXT=""
-   [ -n "$WAIVED_FILE" ] && [ -n "$MATCHED_TEXT" ] && echo "CROSS_CYCLE_MATCH: $MATCHED_TEXT — superseded, struck from $ARTIFACT" >> "$WAIVED_FILE"  # timeout: 3000
+   [ -n "$WAIVED_FILE" ] && [ -n "$MATCHED_TEXT" ] && echo "CROSS_CYCLE_MATCH: $MATCHED_TEXT — superseded, struck from $ARTIFACT" >> "$WAIVED_FILE";  # timeout: 3000
    ```
 
 No patch-id match, no candidate found, or a candidate inspected but not confirmed → proceed as a normal, purely-additive item (default — never manufacture a match speculatively). A stale bullet surviving the semantic path is an accepted best-effort gap, not silent data loss — the Semantic consistency review pass (`modes/release-draft-template.md`, runs before every write) is the last line of defense that can still catch a surviving contradiction. Collect all `CROSS_CYCLE_MATCH` entries for Audit changelog and Write release draft to consume.

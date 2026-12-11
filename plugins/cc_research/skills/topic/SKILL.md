@@ -75,15 +75,15 @@ One block loads the protocol, extracts `--keep`, runs a single flag parse, and p
 # loads: unsupported-flag-protocol.md
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r _RESEARCH_SHARED < "${TMPDIR:-/tmp}/research-shared-${CSID}" 2>/dev/null || _RESEARCH_SHARED=""  # warm read of the Agent Resolution cold resolve (Check 41)
+IFS= read -r _RESEARCH_SHARED < "${TMPDIR:-/tmp}/research-shared-${CSID}" 2>/dev/null || _RESEARCH_SHARED="";  # warm read of the Agent Resolution cold resolve (Check 41)
 cat "$_RESEARCH_SHARED/unsupported-flag-protocol.md"
 # raw parse keeps the topic's case: topic-clean-args-${CSID} feeds Step 2 search topic, Grep pattern, report heading (raw $ARGUMENTS would carry --team/--keep into them); also topic-keep-items, clears a stale contract
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags team --keep-state topic -- "$ARGUMENTS" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags team --keep-state topic -- "$ARGUMENTS" >/dev/null;  # timeout: 5000
 _ARGS_LC=$(echo "$ARGUMENTS" | tr '[:upper:]' '[:lower:]')  # flag/mode dispatch only — never the topic-string source
 # lowered pass: own prefix so it never overwrites topic-clean-args; --inlined: the raw pass already cleared
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags team --keep-state topic-lc --inlined -- "$_ARGS_LC" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags team --keep-state topic-lc --inlined -- "$_ARGS_LC" >/dev/null;  # timeout: 5000
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/topic-lc-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
-IFS= read -r TEAM_MODE < "${TMPDIR:-/tmp}/topic-lc-team-${CSID}" 2>/dev/null || TEAM_MODE=false  # anchored-token match — never fires on --team inside a --keep value
+IFS= read -r TEAM_MODE < "${TMPDIR:-/tmp}/topic-lc-team-${CSID}" 2>/dev/null || TEAM_MODE=false;  # anchored-token match — never fires on --team inside a --keep value
 # scan CLEAN_ARGS, not raw blob: --team and --keep "<items>" already consumed — flag-shaped word inside a --keep value not reported unknown
 UNKNOWN_FLAGS=$(echo "$CLEAN_ARGS" | tr '[:upper:]' '[:lower:]' | grep -oE -- '--[a-z][a-z0-9-]+' || true)  # timeout: 5000
 FIRST_WORD=$(echo "$CLEAN_ARGS" | tr '[:upper:]' '[:lower:]' | awk '{print $1}')  # timeout: 5000

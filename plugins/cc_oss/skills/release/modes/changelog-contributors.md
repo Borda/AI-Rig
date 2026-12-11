@@ -46,12 +46,12 @@ if [ "$RELEASE_MODE" = notes ]; then
     START_ARG=()
     if [ "$(python -I "$PLUGIN_ROOT/bin/release_append_marker.py" is-valid --branch "$FROZEN_BRANCH" --last-tag "$LAST_TAG")" = true ]; then
         IFS= read -r SAVED_MARKER < ".temp/release-state-v2/$BRANCH_KEY/marker" || exit 1
-        START_ARG=(--start-sha "$SAVED_MARKER")
+        START_ARG[1]=--start-sha; START_ARG[2]=$SAVED_MARKER
     fi
-    EXTRA_ARGS=()
+    EXTRA_ARGS=(); _EXTRA_N=1
     if [ "$DO_APPEND" != true ]; then
-        [ "$DO_SUMMARY" != true ] || EXTRA_ARGS+=(--output ".temp/output-release-summary-$BRANCH-$DATE.md")
-        [ "$DO_MIGRATION" != true ] || EXTRA_ARGS+=(--output ".temp/output-release-migration-$BRANCH-$DATE.md")
+        [ "$DO_SUMMARY" != true ] || { EXTRA_ARGS[_EXTRA_N]=--output; _EXTRA_N=$((_EXTRA_N+1)); EXTRA_ARGS[_EXTRA_N]=".temp/output-release-summary-$BRANCH-$DATE.md"; _EXTRA_N=$((_EXTRA_N+1)); }
+        [ "$DO_MIGRATION" != true ] || { EXTRA_ARGS[_EXTRA_N]=--output; _EXTRA_N=$((_EXTRA_N+1)); EXTRA_ARGS[_EXTRA_N]=".temp/output-release-migration-$BRANCH-$DATE.md"; _EXTRA_N=$((_EXTRA_N+1)); }
     fi
     APPEND_STAGE=$(python -I "$PLUGIN_ROOT/bin/release_append_publish.py" begin --branch "$BRANCH" --changelog "$CHANGELOG_FILE" --head-sha "$FROZEN_HEAD" --marker-sha "$FROZEN_END" --range-start "$FROZEN_START" --last-tag "$LAST_TAG" "${START_ARG[@]}" "${EXTRA_ARGS[@]}" --branch-ref "$FROZEN_BRANCH" --tag-state-file "$FROZEN_TAGS_FILE") || exit 1
     printf '%s\n' "$APPEND_STAGE" > "${TMPDIR:-/tmp}/release-append-stage-${CSID}"
@@ -118,7 +118,7 @@ For each resolved human handle, find a LinkedIn link via this ordered chain — 
 1. **Primary — Social Accounts API** (strongest signal: explicitly added by the person to their own GitHub profile):
 
    ```bash
-   gh api "/users/<login>/social_accounts" --jq '.[] | select(.provider=="linkedin") | .url' 2>/dev/null  # timeout: 6000
+   gh api "/users/<login>/social_accounts" --jq '.[] | select(.provider=="linkedin") | .url' 2>/dev/null;  # timeout: 6000
    ```
 
    Non-empty output → use directly, done.

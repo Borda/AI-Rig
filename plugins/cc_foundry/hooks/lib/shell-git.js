@@ -535,7 +535,9 @@ const GIT_GLOBAL_FLAGS_NO_VALUE = new Set([
   "-h",
   "--help",
 ]);
-const ENVIRONMENT_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+// `name=value`, or `name[index]=value` filling one array element: a binding, never the command word. The index is
+// digits or one variable name, so no command can hide in it.
+const ENVIRONMENT_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[A-Za-z0-9_]+\])?=/;
 // Unquoted `{` `,` `}` stand in a lexed word as these private-use characters until brace expansion,
 // so quoted and escaped ones stay literal.
 const BRACE_OPEN = "\uE000";
@@ -2868,7 +2870,9 @@ function commandStart(words) {
   let s = 0;
   while (
     s < words.length &&
-    (BUILTIN_PREFIXES.has(words[s]) || ENVIRONMENT_ASSIGNMENT.test(words[s]) || (s > 0 && words[s].startsWith("-")))
+    (BUILTIN_PREFIXES.has(words[s]) ||
+      ENVIRONMENT_ASSIGNMENT.test(unmarkGlobs(words[s])) || // the lexer marks an unquoted [ as a glob
+      (s > 0 && words[s].startsWith("-")))
   ) {
     s += 1;
   }

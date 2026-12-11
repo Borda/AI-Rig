@@ -37,13 +37,13 @@ printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]' | jq -c '{step_8: (.
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED="false"  # timeout: 3000
+IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED="false";  # timeout: 3000
 if [ "$CODEMAP_ENABLED" = "true" ]; then
     # index dir anchors at git root, not cwd — subdir invocation otherwise misses an index that exists. _PROJ = raw basename; scanner writes it unsanitized, so `tr -cd` would seek a filename it never wrote.
     _ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$PWD"
     _PROJ=$(basename "$_ROOT")
     _IDX="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}"
-    echo "${_IDX}/${_PROJ}.json" > "${TMPDIR:-/tmp}/resolve-codemap-index-${CSID}"  # timeout: 3000
+    echo "${_IDX}/${_PROJ}.json" > "${TMPDIR:-/tmp}/resolve-codemap-index-${CSID}";  # timeout: 3000
 fi
 ```
 
@@ -54,8 +54,8 @@ Blast radius, top callers and coupling pairs reach each implementation agent thr
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED="false"  # timeout: 3000
-IFS= read -r _IDX_FILE < "${TMPDIR:-/tmp}/resolve-codemap-index-${CSID}" 2>/dev/null || _IDX_FILE=""  # git-root-anchored path from the index-identity block
+IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED="false";  # timeout: 3000
+IFS= read -r _IDX_FILE < "${TMPDIR:-/tmp}/resolve-codemap-index-${CSID}" 2>/dev/null || _IDX_FILE="";  # git-root-anchored path from the index-identity block
 CODEMAP_CACHE_DIR=""
 if [ "$CODEMAP_ENABLED" = "true" ]; then
     CODEMAP_CACHE_DIR=".temp/resolve/codemap-context"  # resolve-owned; stable across the run
@@ -73,7 +73,7 @@ if [ "$CODEMAP_ENABLED" = "true" ]; then
         fi
     fi
 fi
-echo "${CODEMAP_CACHE_DIR}" > "${TMPDIR:-/tmp}/resolve-codemap-cache-dir-${CSID}"  # timeout: 3000
+echo "${CODEMAP_CACHE_DIR}" > "${TMPDIR:-/tmp}/resolve-codemap-cache-dir-${CSID}";  # timeout: 3000
 ```
 
 `dispatch-prelude.md`'s per-item blast-radius scan reads this cache first (freshness-gated `codemap_cache.py read`) and only calls `codemap-py query` on a cache miss — see its **Pre-loop blast-radius scan**. Empty `CODEMAP_CACHE_DIR` (no review artifact, or oss helper absent) → every module is a cache miss and the scan queries live, unchanged from prior behaviour.
@@ -131,7 +131,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot verify child tasks before leaving Step 8"; exit 1; }
 if [ -f "$IMPL_DIR/item-tasks.tsv" ]; then
-    : > "$IMPL_DIR/straggler-check-ids.txt"  # the confirmation loop below reads its ids here, never from a placeholder
+    : > "$IMPL_DIR/straggler-check-ids.txt";  # the confirmation loop below reads its ids here, never from a placeholder
     _SKIPPED_IDS=$(cut -f1 "$IMPL_DIR/skipped-items.txt" 2>/dev/null)
     # anchored right after id= — resolution= is the field placed there, before any free-text field
     # (dispatch-prelude.md's producer template), so a reviewer's quoted text can never match it
@@ -169,7 +169,7 @@ while IFS= read -r _ITEM_ID || [ -n "$_ITEM_ID" ]; do
             # anchored to the literal attribution token commit_action_item.py --build emits, and
             # range-bound to this run's commits — an unanchored, unscoped grep can match a different
             # item's id as a substring (No.1 inside No.12) or a prior run's commit on the same branch
-            _HITS=$(git log --oneline -E --grep="\[resolve No\.${_ITEM_ID}\]" ${_BASE_SHA:+"$_BASE_SHA..HEAD"})  # timeout: 5000
+            _HITS=$(git log --oneline -E --grep="\[resolve No\.${_ITEM_ID}\]" ${_BASE_SHA:+$_BASE_SHA..HEAD})  # timeout: 5000
             [ -n "$_HITS" ] && printf 'MATCH — item %s: %s\n' "$_ITEM_ID" "$_HITS" || echo "NO MATCH — item ${_ITEM_ID} has no [resolve No.${_ITEM_ID}] commit"
             ;;
         grouped)

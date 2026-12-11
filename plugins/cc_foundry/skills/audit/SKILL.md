@@ -182,7 +182,7 @@ VALIDATION_EXIT=0
 printf 'validation_status=not-configured\n' > "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-status.txt"
 if [ -f .pre-commit-config.yaml ]; then
     if command -v pre-commit >/dev/null 2>&1; then
-        pre-commit validate-config .pre-commit-config.yaml > "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt" 2>&1 # timeout: 15000
+        pre-commit validate-config .pre-commit-config.yaml > "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt" 2>&1;  # timeout: 15000
         VALIDATION_EXIT=$?
         printf 'validation_status=%s\n' "$VALIDATION_EXIT" > "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-status.txt"
     else
@@ -209,7 +209,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 STATIC_SCOPE=$( [ "$LOCAL_MODE" = true ] && echo plugins || echo .claude )
 python -I "$PLUGIN_ROOT/bin/audit_churn.py" --limit 300 --path plugins \
-    > "${TMPDIR:-/tmp}/audit-state-${CSID}/churn-signal.json" 2>/dev/null  # timeout: 20000
+    > "${TMPDIR:-/tmp}/audit-state-${CSID}/churn-signal.json" 2>/dev/null;  # timeout: 20000
 python -I "$PLUGIN_ROOT/bin/audit_static.py" --scan-dir "$STATIC_SCOPE" \
     --jsonl "${TMPDIR:-/tmp}/audit-state-${CSID}/static-findings.jsonl"  # timeout: 120000
 ```

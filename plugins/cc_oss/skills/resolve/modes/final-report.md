@@ -129,7 +129,7 @@ IFS= read -r START_HEAD < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/n
 IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR=""
 covered_by_bounds() {
     local _COUNT
-    _COUNT=$(git rev-list --count "$1" --not "$START_HEAD" "$2" ${3:+"$3"}) && [ "$_COUNT" = 0 ]
+    _COUNT=$(git rev-list --count "$1" --not "$START_HEAD" "$2" ${3:+$3}) && [ "$_COUNT" = 0 ]
 }
 
 base_extends_bounds() {

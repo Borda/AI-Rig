@@ -278,6 +278,14 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/cc_research/bin/heal_git_artifacts.py",
         ],
     },
+    # Skills that create a worktree link it into .worktrees/; research creates none through these blocks.
+    {
+        "canonical": "plugins/cc_foundry/bin/worktree_alias.py",
+        "copies": [
+            "plugins/cc_oss/bin/worktree_alias.py",
+            "plugins/cc_develop/bin/worktree_alias.py",
+        ],
+    },
     # --- Self-contained _shared (plugins/CLAUDE.md §Self-Contained _shared) ---
     # These six docs were previously READ OUT OF FOUNDRY'S TREE by sibling plugins
     # (via `resolve_shared_path.py foundry`, `dev_shared_resolve.py --foundry`, or

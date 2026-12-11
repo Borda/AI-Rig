@@ -273,8 +273,8 @@ RUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 RUN_DIR=".experiments/${RUN_ID}"  # hypothesis pipeline + journal outputs (per <constants> note)
 STATE_DIR=".experiments/state/${RUN_ID}"  # per-iteration artifacts (state.json, experiments.jsonl, diary.md)
 mkdir -p "$RUN_DIR" "$STATE_DIR"  # timeout: 5000 — both dirs created before any Write to either
-[ -f .experiments/.gitignore ] || echo '*' > .experiments/.gitignore  # self-ignore: run artifacts never dirty R2 check 1 or Phase 3 porcelain where project doesn't ignore .experiments/
-echo "$RUN_ID" > "${TMPDIR:-/tmp}/research-run-id-${CSID}"  # persist for Phase 8 contract write (Check 41: fresh shell)
+[ -f .experiments/.gitignore ] || echo '*' > .experiments/.gitignore;  # self-ignore: run artifacts never dirty R2 check 1 or Phase 3 porcelain where project doesn't ignore .experiments/
+echo "$RUN_ID" > "${TMPDIR:-/tmp}/research-run-id-${CSID}";  # persist for Phase 8 contract write (Check 41: fresh shell)
 ```
 
 Note: `STATE_DIR` (`.experiments/state/${RUN_ID}/`) is per-iteration artifact dir — distinct from `RUN_DIR`. Both coexist; see `<constants>` block.
@@ -426,7 +426,8 @@ python -I "$PLUGIN_ROOT/bin/colab_call.py" --state-file "$STATE" state fingerpri
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _CFG_NET < "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" 2>/dev/null || _CFG_NET=""
-SANDBOX_NETWORK="${SANDBOX_NETWORK:-${_CFG_NET:-none}}"  # env override > program.md Config sentinel (R1) > none
+_CFG_NET="${_CFG_NET:-none}"
+SANDBOX_NETWORK="${SANDBOX_NETWORK:-$_CFG_NET}"  # env override > program.md Config sentinel (R1) > none
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
 [ -n "$RUN_ID" ] || { echo "! BLOCKED — R2: research run-id sentinel missing"; exit 1; }
 compute=$(jq -b -er '.flags.compute // .config.compute' ".experiments/state/${RUN_ID}/state.json") || { echo "! BLOCKED — R2: resolved compute route missing"; exit 1; }  # timeout: 5000
@@ -440,17 +441,19 @@ if [ -n "$_TIMEOUT_OVERRIDE" ]; then
 fi
 if [ "$compute" = "colab" ]; then
     GUARD_TIMEOUT_MS=$(( ${_TIMEOUT_OVERRIDE:-300} * 1000 ))
-    VERIFY_TIMEOUT_SEC="${VERIFY_TIMEOUT_SEC:-${_METRIC_TIMEOUT:-300}}"
+    _METRIC_TIMEOUT="${_METRIC_TIMEOUT:-300}"
+    VERIFY_TIMEOUT_SEC="${VERIFY_TIMEOUT_SEC:-$_METRIC_TIMEOUT}"
 else
     GUARD_TIMEOUT_MS=$(( ${_TIMEOUT_OVERRIDE:-120} * 1000 ))
-    VERIFY_TIMEOUT_SEC="${VERIFY_TIMEOUT_SEC:-${_METRIC_TIMEOUT:-120}}"
+    _METRIC_TIMEOUT="${_METRIC_TIMEOUT:-120}"
+    VERIFY_TIMEOUT_SEC="${VERIFY_TIMEOUT_SEC:-$_METRIC_TIMEOUT}"
 fi
 case "$VERIFY_TIMEOUT_SEC" in ''|*[!0-9]*|0) echo "! BLOCKED — metric timeout must be positive integer seconds"; exit 1;; esac
 VERIFY_TIMEOUT_SEC=$((10#$VERIFY_TIMEOUT_SEC))
 [ "$VERIFY_TIMEOUT_SEC" -gt 0 ] || { echo "! BLOCKED — metric timeout must be positive"; exit 1; }
 VERIFY_TIMEOUT_MS=$((VERIFY_TIMEOUT_SEC * 1000))
-jq -b --argjson seconds "$VERIFY_TIMEOUT_SEC" '.config.metric_timeout_sec=$seconds' ".experiments/state/${RUN_ID}/state.json" > ".experiments/state/${RUN_ID}/state-timeout.json" && mv ".experiments/state/${RUN_ID}/state-timeout.json" ".experiments/state/${RUN_ID}/state.json" || exit 1  # timeout: 5000
-echo "$VERIFY_TIMEOUT_MS" > "${TMPDIR:-/tmp}/research-run-verify-timeout-ms-${CSID}"  # shell vars die per Bash call; modes/ blocks reload this
+jq -b --argjson seconds "$VERIFY_TIMEOUT_SEC" '.config.metric_timeout_sec=$seconds' ".experiments/state/${RUN_ID}/state.json" > ".experiments/state/${RUN_ID}/state-timeout.json" && mv ".experiments/state/${RUN_ID}/state-timeout.json" ".experiments/state/${RUN_ID}/state.json" || exit 1;  # timeout: 5000
+echo "$VERIFY_TIMEOUT_MS" > "${TMPDIR:-/tmp}/research-run-verify-timeout-ms-${CSID}";  # shell vars die per Bash call; modes/ blocks reload this
 echo "$GUARD_TIMEOUT_MS" > "${TMPDIR:-/tmp}/research-run-guard-timeout-ms-${CSID}"
 echo "SANDBOX_NETWORK=$SANDBOX_NETWORK VERIFY_TIMEOUT_MS=$VERIFY_TIMEOUT_MS GUARD_TIMEOUT_MS=$GUARD_TIMEOUT_MS"
 # Ideation agents follow agent-resolution.md §Agent waits: arm, record batch deadline, then check once per wake-up.
@@ -472,7 +475,8 @@ IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || R
 GUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' ".experiments/state/$RUN_ID/state.json") || { echo "! BLOCKED — R2 guard: state.json unreadable"; exit 1; }  # timeout: 5000
 [ -n "$GUARD_CMD" ] || { echo "! BLOCKED — R2 guard: config.guard_cmd missing from state.json"; exit 1; }
 IFS= read -r _CFG_NET < "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" 2>/dev/null || _CFG_NET=""
-SANDBOX_NETWORK="${SANDBOX_NETWORK:-${_CFG_NET:-none}}" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify "$GUARD_CMD"
+_CFG_NET="${_CFG_NET:-none}"
+SANDBOX_NETWORK="${SANDBOX_NETWORK:-$_CFG_NET}" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify "$GUARD_CMD"
 ```
 
 Use Bash tool `timeout: $GUARD_TIMEOUT_MS` from R2's initialization output. Non-zero exit → show output and stop.
@@ -606,7 +610,7 @@ IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || R
 DONE_ITER=$(jq -b -r '.iteration // 0' ".experiments/state/${RUN_ID}/state.json") || { echo "! BLOCKED — Phase 0: state.json unreadable"; exit 1; }  # timeout: 5000
 I=$((DONE_ITER + 1))
 echo "$I" > "${TMPDIR:-/tmp}/research-run-iter-${CSID}"
-git rev-parse HEAD > "${TMPDIR:-/tmp}/research-run-iter-sha-${CSID}"  # Phase 3 asserts the agent left HEAD here
+git rev-parse HEAD > "${TMPDIR:-/tmp}/research-run-iter-sha-${CSID}";  # Phase 3 asserts the agent left HEAD here
 echo "iteration=$I"
 ```
 
@@ -618,16 +622,16 @@ Build context for ideation agent, write to file — do NOT accumulate inline in 
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""  # reload (Check 41)
+IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID="";  # reload (Check 41)
 IFS= read -r I < "${TMPDIR:-/tmp}/research-run-iter-${CSID}" 2>/dev/null || I=""
 [ -n "$RUN_ID" ] && [ -n "$I" ] || { echo "! BLOCKED — Phase 1: run-id or iteration sentinel missing (run the Phase 0 block first)"; exit 1; }
-git log --oneline -10 >.experiments/state/${RUN_ID}/context-${I}.md  # timeout: 3000
-tail -10 .experiments/state/${RUN_ID}/experiments.jsonl >>.experiments/state/${RUN_ID}/context-${I}.md  # timeout: 5000
+git log --oneline -10 >.experiments/state/${RUN_ID}/context-${I}.md;  # timeout: 3000
+tail -10 .experiments/state/${RUN_ID}/experiments.jsonl >>.experiments/state/${RUN_ID}/context-${I}.md;  # timeout: 5000
 # Fresh repos have <5 commits — fall back to full HEAD diff when shallow
 if [ "$(git rev-list HEAD --count 2>/dev/null)" -gt 5 ]; then
-    git diff --stat HEAD~5 HEAD >>.experiments/state/${RUN_ID}/context-${I}.md  # timeout: 3000
+    git diff --stat HEAD~5 HEAD >>.experiments/state/${RUN_ID}/context-${I}.md;  # timeout: 3000
 else
-    git diff --stat HEAD >>.experiments/state/${RUN_ID}/context-${I}.md  # timeout: 3000
+    git diff --stat HEAD >>.experiments/state/${RUN_ID}/context-${I}.md;  # timeout: 3000
 fi
 ```
 
@@ -799,7 +803,8 @@ IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || R
 GUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' ".experiments/state/$RUN_ID/state.json") || { echo "! BLOCKED — Phase 6: state.json unreadable"; exit 1; }  # timeout: 5000
 [ -n "$GUARD_CMD" ] || { echo "! BLOCKED — Phase 6: config.guard_cmd missing from state.json"; exit 1; }
 IFS= read -r _CFG_NET < "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" 2>/dev/null || _CFG_NET=""
-SANDBOX_NETWORK="${SANDBOX_NETWORK:-${_CFG_NET:-none}}" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify "$GUARD_CMD"
+_CFG_NET="${_CFG_NET:-none}"
+SANDBOX_NETWORK="${SANDBOX_NETWORK:-$_CFG_NET}" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify "$GUARD_CMD"
 ```
 
 Reload `research-run-guard-timeout-ms-${CSID}` from TMPDIR and use that printed value as Bash tool `timeout: $GUARD_TIMEOUT_MS`; stop if missing. The program's metric timeout does not change the guard budget.
@@ -825,7 +830,7 @@ Top-to-bottom; **first match wins**.
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-git rev-parse HEAD > "${TMPDIR:-/tmp}/research-run-rework-sha-${CSID}"  # timeout: 3000
+git rev-parse HEAD > "${TMPDIR:-/tmp}/research-run-rework-sha-${CSID}";  # timeout: 3000
 ```
 
 After each rework returns, fold only its commits back to the saved experiment SHA and re-run the Phase 3 porcelain scope check before any amend:

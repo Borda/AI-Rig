@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.58.0
+
+- `/develop:feature`, `fix`, `review` and `--worktree` runs no longer stop mid-run on macOS: Claude Code refused to run their shell blocks on bash 3.2, and the workaround then asked for permission.
+- `--worktree` runs of `feature`, `fix`, `refactor`, `debug` and `review` no longer stop at a permission prompt to enter their own worktree: new trees live under `.claude/worktrees/` and are linked as `.worktrees/<name>`, where other coding agents look.
+- `/develop:fix` reuses an earlier test selection again when the test command contains `[`, `*` or `?`.
+- `/develop:refactor` keeps excluding the characterization test you accepted as red when its file was saved without a final newline, and `/develop:review` resumes from a restored run directory saved the same way.
+- `/develop:fix`, `refactor` and `review` keep a backslash in saved state, such as a report directory or review arguments, when the shell is zsh, where `echo` used to expand it.
+
 ## 0.57.2
 
 - `/develop:review` without a path reviews every commit of your branch since the default branch, with `--worktree` or without it; without it, uncommitted changes are included too. Before, it saw only uncommitted changes, or with `--worktree` only the last commit. The default branch comes from `upstream` before `origin`, so forks and non-`main` defaults work, unpushed commits on a local default branch count, and the review names the branch it compared with. A renamed Python file is listed under both names. With nothing ahead, you get your uncommitted changes (`--worktree`: the last commit, warned); with no default branch, the same, warned. When git cannot compare the branch with the default, the review stops and says why. An explicit path is reviewed as before. The README lists every stop and warning, and a working-tree review records its range as ending at the working tree. A `git diff` that fails stops the review with its own reason instead of reporting no Python files.

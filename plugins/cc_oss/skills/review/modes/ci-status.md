@@ -6,6 +6,7 @@ Every observation records a gate in a run-scoped state file (Step 0's flag parse
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r PR_TAG < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || PR_TAG=""
 if ! [[ "$PR_TAG" =~ ^[0-9]+$ ]]; then printf 'CI_STATUS=not applicable\nCI_GATE=PASS\n'; exit 0; fi
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
@@ -38,7 +39,7 @@ if [ -n "$PR_HEAD_SHA" ] && [ -n "$CI_DIR" ] &&
     CI_STATUS="unavailable (check data unavailable for reviewed head)"
     # The PR endpoint follows the branch. Discard checks if the head changed across the reads.
     CI_HEAD=$(gh pr view "$PR_URL" --json headRefOid --jq .headRefOid) || CI_HEAD=""
-    CI_HEAD=${CI_HEAD%$'\r'}  # Windows gh may end the line with CR
+    CI_HEAD=${CI_HEAD%$_CR}  # Windows gh may end the line with CR
     if [ "$CI_HEAD" = "$PR_HEAD_SHA" ]; then
         CI_OK=true
         for _CHECK_SET in checks checks-required; do
@@ -55,7 +56,7 @@ if [ -n "$PR_HEAD_SHA" ] && [ -n "$CI_DIR" ] &&
             esac
         done
         CI_HEAD=$(gh pr view "$PR_URL" --json headRefOid --jq .headRefOid) || CI_HEAD=""
-        CI_HEAD=${CI_HEAD%$'\r'}
+        CI_HEAD=${CI_HEAD%$_CR}
     fi
     # A rerun between the all-checks and required-checks responses can change a result on the same SHA.
     if [ "$CI_OK" = true ] && [ "$CI_HEAD" = "$PR_HEAD_SHA" ] && jq -se '(.[1] - .[0]) | length == 0' "$CI_DIR/checks.json" "$CI_DIR/checks-required.json" >/dev/null; then

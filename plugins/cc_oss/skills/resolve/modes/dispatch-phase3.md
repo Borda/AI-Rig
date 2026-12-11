@@ -81,7 +81,7 @@ elif [ -n "$_BASE_SHA" ] && [ "$_NOW_SHA" != "$_BASE_SHA" ]; then
         while IFS= read -r _s; do
             [ -n "$_s" ] || continue
             git show "$_s" 2>/dev/null | git patch-id --stable 2>/dev/null | cut -d' ' -f1
-        done < "$IMPL_DIR/phase2-plan-shas.txt" >> "$_PLAN_IDS_FILE"  # timeout: 15000
+        done < "$IMPL_DIR/phase2-plan-shas.txt" >> "$_PLAN_IDS_FILE";  # timeout: 15000
     fi
     _STRANDED=""
     if [ -s "$_PLAN_IDS_FILE" ]; then
@@ -108,7 +108,7 @@ elif [ -n "$_BASE_SHA" ] && [ "$_NOW_SHA" != "$_BASE_SHA" ]; then
     # re-point the persisted base at the new tip — the merge fence's combined reset targets the record
     # absolutely (git reset --soft --end-of-options <sha>, not HEAD~n); leaving it at the stale pre-drift
     # value would rewind the branch PAST the external commit just detected, making it unreachable from HEAD
-    echo "$_NOW_SHA" > "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}"  # timeout: 3000
+    printf '%s\n' "$_NOW_SHA" > "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}";  # timeout: 3000
 fi
 ```
 
@@ -191,7 +191,7 @@ fi
 # list, no CHERRY_PICK_HEAD, no recovery route — so it must be caught before the cherry-pick runs.
 if [ -s "$IMPL_DIR/c1-deferred-files.txt" ] && [ -s "$PLAN_FILE" ]; then
     _SHAS_FILE=$(mktemp)  # timeout: 3000
-    python -I "$PLUGIN_ROOT/bin/extract_commit_shas.py" plan "$PLAN_FILE" > "$_SHAS_FILE"  # timeout: 5000 — no 2>/dev/null: a read/parse failure here must surface, not silently read as "no shas, no overlap"
+    python -I "$PLUGIN_ROOT/bin/extract_commit_shas.py" plan "$PLAN_FILE" > "$_SHAS_FILE";  # timeout: 5000 — no 2>/dev/null: a read/parse failure here must surface, not silently read as "no shas, no overlap"
     [ $? -eq 0 ] || { echo "! BLOCKED — overlap guard: failed to read plan shas from $PLAN_FILE"; rm -f "$_SHAS_FILE"; exit 1; }
     # -z (NUL-delimited) is required, not cosmetic: a bare `for _f in $(...)` word-splits on
     # IFS, so a path containing a space is silently missed on one side and falsely flagged as an
@@ -207,7 +207,7 @@ if [ -s "$IMPL_DIR/c1-deferred-files.txt" ] && [ -s "$PLAN_FILE" ]; then
         # a resolvable sha with no diff-tree output is legitimate (empty commit), an unresolvable
         # sha is a hard failure that must not silently read as "this sha touches nothing".
         _RAW_DIFF=$(mktemp)  # timeout: 3000
-        git diff-tree --no-commit-id --name-only -r -z --end-of-options "$_sha" > "$_RAW_DIFF"  # timeout: 5000
+        git diff-tree --no-commit-id --name-only -r -z --end-of-options "$_sha" > "$_RAW_DIFF";  # timeout: 5000
         [ $? -eq 0 ] || { echo "! BLOCKED — overlap guard: git diff-tree failed to resolve sha $_sha"; rm -f "$_SHAS_FILE" "$_DIFF_FILES" "$_RAW_DIFF"; exit 1; }
         tr '\0' '\n' < "$_RAW_DIFF" >> "$_DIFF_FILES"
         rm -f "$_RAW_DIFF"
@@ -245,10 +245,12 @@ fi
 # the two-word form relies on the shell field-splitting the expansion result, which bash does
 # but zsh does not (no SH_WORD_SPLIT by default) — under zsh the whole `--base-sha abc123` arrives
 # as ONE argv word and argparse rejects it (rc=2), so Phase 3 never cherry-picks anything.
+_MERGE_ARGS=(); _MERGE_N=1
+[ -z "$CENTRALITY_FILE" ] || { _MERGE_ARGS[_MERGE_N]="--centrality-file=$CENTRALITY_FILE"; _MERGE_N=$((_MERGE_N+1)); }
+[ -z "$_BASE_SHA" ] || { _MERGE_ARGS[_MERGE_N]="--base-sha=$_BASE_SHA"; _MERGE_N=$((_MERGE_N+1)); }
 _MERGE_OUT=$(python -I "$PLUGIN_ROOT/bin/merge_specialist_batch.py" \
     --plan "$PLAN_FILE" --commit-mode "$COMMIT_MODE" \
-    ${CENTRALITY_FILE:+--centrality-file="$CENTRALITY_FILE"} \
-    ${_BASE_SHA:+--base-sha="$_BASE_SHA"})  # timeout: 30000 — same base on every pass (first or resumed) so the combined reset always collapses the WHOLE plan, not just this call's entries
+    "${_MERGE_ARGS[@]}")  # timeout: 30000 — same base on every pass (first or resumed) so the combined reset always collapses the WHOLE plan, not just this call's entries
 _RC=$?
 printf '%s\n' "$_MERGE_OUT"  # command substitution buffers, doesn't stream — print the full captured output (git's own cherry-pick lines included) for this call's own turn
 # the script's cherry-pick subprocess calls inherit stdout (not capture_output=True), so git's own
@@ -267,9 +269,10 @@ python -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$IMPL_DIR/merge-re
 # never gate it like the sibling `|| exit 1` calls above, which would discard `remaining` and turn
 # a recoverable state into an unrecoverable one. Only an argparse/sha-validation failure (rc=2) or
 # an unexpected rc blocks.
+# a failed call never happened, as far as the fingerprint-check's re-point gate and the Conflict route's 'remaining' read are concerned — leaving a stale file here would tell both a pass ran when none did
 case "$_RC" in
     0|1) ;;
-    *) echo "! BLOCKED — merge_specialist_batch.py rc=$_RC (argparse/sha validation error — any JSON already printed above by the script itself, not by this fence)"; rm -f "$IMPL_DIR/merge-result.json"; exit 1 ;;  # a failed call never happened, as far as the fingerprint-check's re-point gate and the Conflict route's 'remaining' read are concerned — leaving a stale file here would tell both a pass ran when none did
+    *) echo "! BLOCKED — merge_specialist_batch.py rc=$_RC (argparse/sha validation error — any JSON already printed above by the script itself, not by this fence)"; rm -f "$IMPL_DIR/merge-result.json"; exit 1 ;;
 esac
 # a real conflict (rc=1, past the parse-validation check above) is the longest human-time window in
 # Phase 3 — the likeliest moment for a teammate commit to land. Snapshot HEAD now so the resumed
@@ -429,7 +432,7 @@ while IFS= read -r _wt; do
                 # The final report can check exact content on divergent tips. Patch equivalence misses merge resolutions.
                 if ! { git merge-base --is-ancestor "refs/heads/$_wt_branch" HEAD && git branch -d -- "$_wt_branch"; }; then
                     _KEPT_UNCONFIRMED="$_KEPT_UNCONFIRMED $_wt_branch"
-                    printf '%s\tunconfirmed\n' "$_wt_branch" >> "$IMPL_DIR/recovery-branches.txt"  # Step 11 lists it with its cleanup command
+                    printf '%s\tunconfirmed\n' "$_wt_branch" >> "$IMPL_DIR/recovery-branches.txt";  # Step 11 lists it with its cleanup command
                     echo "⚠ $_wt_branch: kept for recovery and the final report's landed-content check"
                 fi
             else
@@ -438,7 +441,7 @@ while IFS= read -r _wt; do
                 # only other copy of the work, so deleting it here would be the sole recovery route
                 # gone the moment something goes wrong between here and the commit fence
                 _KEPT_UNCOMMITTED="$_KEPT_UNCOMMITTED $_wt_branch"
-                printf '%s\tuncommitted\n' "$_wt_branch" >> "$IMPL_DIR/recovery-branches.txt"  # Step 11 lists it with its cleanup command
+                printf '%s\tuncommitted\n' "$_wt_branch" >> "$IMPL_DIR/recovery-branches.txt";  # Step 11 lists it with its cleanup command
             fi
         fi
     else
@@ -450,7 +453,7 @@ done < "$IMPL_DIR/specialist-worktrees.txt"
 [ -n "$_KEPT_UNCOMMITTED" ] && echo "→ specialist branches kept as recovery — the staged diff is not yet committed:$_KEPT_UNCOMMITTED"
 if [ -f "$IMPL_DIR/worktrees-before.txt" ]; then
     # Report new worktrees with no envelope separately from reported trees kept above.
-    git worktree list --porcelain | sed -n 's/^worktree //p' > "$IMPL_DIR/worktrees-after-cleanup.txt"  # timeout: 5000
+    git worktree list --porcelain | sed -n 's/^worktree //p' > "$IMPL_DIR/worktrees-after-cleanup.txt";  # timeout: 5000
     comm -13 <(sort -u "$IMPL_DIR/worktrees-before.txt" "$IMPL_DIR/specialist-worktrees.txt") <(sort -u "$IMPL_DIR/worktrees-after-cleanup.txt") > "$IMPL_DIR/worktrees-unreported.txt"
     [ -s "$IMPL_DIR/worktrees-unreported.txt" ] && echo "⚠ worktree(s) created this run but never reported by any group's envelope (a stalled group?) — left untouched, reclaim manually once you've confirmed the group isn't still running: $(tr '\n' ' ' < "$IMPL_DIR/worktrees-unreported.txt")"
 fi
@@ -495,7 +498,7 @@ Type a topic for each item ID (e.g. '1=style 2=logic 3=tests'), or type 'auto' t
 
 `auto` mapping (used by `domain`): topic from each item's `.change` field: `style`→`style`, `test`→`tests`, `docs`→`docs`, `ci`→`ci`, `config`→`config`, `code`|`refactor`→`logic`; default `misc` when unclassified. Every item lands in exactly one group; an implemented item with no label or classification → `misc`; a labelled id that was rejected or skipped is ignored.
 
-Group items by topic label. For each unique topic group (ordered by first item ID in group), create `$IMPL_DIR/group-commit-now.txt` with the Write tool — one line, the topic then that group's item ids, space-separated (`tests 3 7 9`) — and run the commit fence unedited; it consumes the file, so each group writes its own. Run each fence as its own Bash call exactly as written: never copy fence text into a script file or loop over the groups in one command, because the commit guard cannot read a generated script and asks about it. Then close out its tasks in a **separate** fence — this fence's own `git diff-tree`/`git log` calls need the guard reads shared with every other fence, and keeping them apart from the close-out loop's `awk`/`grep` calls keeps both independently covered (`plugins/CLAUDE.md` §Blueprint Blocks).
+Group items by topic label. For each unique topic group (ordered by first item ID in group), create `$IMPL_DIR/group-commit-now.txt` with the Write tool — one line ending in a newline, the topic then that group's item ids, space-separated (`tests 3 7 9`) — and run the commit fence unedited; it consumes the file, so each group writes its own. Run each fence as its own Bash call exactly as written: never copy fence text into a script file or loop over the groups in one command, because the commit guard cannot read a generated script and asks about it. Then close out its tasks in a **separate** fence — this fence's own `git diff-tree`/`git log` calls need the guard reads shared with every other fence, and keeping them apart from the close-out loop's `awk`/`grep` calls keeps both independently covered (`plugins/CLAUDE.md` §Blueprint Blocks).
 
 **SECURITY — file list and per-item summaries are derived from git itself, never from an LLM-typed array.** `phase2-commits.jsonl` (`{item_id, sha, group}`, written by the Phase 2 ledger fence in `dispatch-phase2.md`) already has, for every Phase-2-committed item, the real commit; `git diff-tree`/`git log` against that sha gives the exact files and subject with zero risk of the specialist's self-report omitting one (the residual risk `design-scope.md` already flags).
 
@@ -521,7 +524,7 @@ else
 fi
 # topic + ids from a Write-tool file, never placeholders: block text stays invariant for the blueprint manifest
 _GROUP_NOW="$IMPL_DIR/group-commit-now.txt"
-[ -s "$_GROUP_NOW" ] || { echo "! BLOCKED — $_GROUP_NOW missing; create it with the Write tool (one line: <topic> then this group's item ids, space-separated) before running this block"; exit 1; }
+[ -s "$_GROUP_NOW" ] || { echo "! BLOCKED — $_GROUP_NOW missing; create it with the Write tool (one line ending in a newline: <topic> then this group's item ids, space-separated) before running this block"; exit 1; }
 _TOPIC=$(awk '{gsub(/\r/, "")} NF {n++; t = $1} END {if (n == 1) print t}' "$_GROUP_NOW")
 _GROUP_IDS=$(awk '{gsub(/\r/, "")} NF {n++; $1 = ""; s = $0} END {if (n == 1) print s}' "$_GROUP_NOW")
 case "$_TOPIC" in ''|*[!a-z0-9-]*) echo "! BLOCKED — topic must be lowercase alphanumeric/hyphen (first word of the one line in $_GROUP_NOW)"; exit 1 ;; esac
@@ -530,7 +533,7 @@ case "$_GROUP_IDS" in *[0-9]*) ;; *) echo "! BLOCKED — group ids missing: $_GR
 # consumed: the next group writes its own line, so a stale one never commits twice
 mv "$_GROUP_NOW" "$_GROUP_NOW.done"  # timeout: 3000
 : > "$IMPL_DIR/group-files.txt"; : > "$IMPL_DIR/group-summaries.txt"
-_COMMITTED_IDS=()  # only ids that actually contributed a file/summary below — an id with neither NEVER reaches group-ids.txt or the commit body, so the close-out fence and SKILL.md's straggler gate can't mark an unimplemented item completed
+_COMMITTED_IDS=(); _COMMITTED_N=1  # only ids that actually contributed a file/summary below — an id with neither NEVER reaches group-ids.txt or the commit body, so the close-out fence and SKILL.md's straggler gate can't mark an unimplemented item completed
 _GROUP_CODEX=false  # Codex trailer only for a group holding a C1-recorded item; CODEX_AVAILABLE stays true after a quota stop, so keying on it credited Codex for specialist-only groups
 # cmd-substitution splits under zsh too, a bare $VAR does not
 for _gid in $(printf '%s\n' "$_GROUP_IDS"); do
@@ -540,17 +543,17 @@ for _gid in $(printf '%s\n' "$_GROUP_IDS"); do
         [ "${#_SHA}" -ge 7 ] || { echo "! BLOCKED — sha '$_SHA' for item $_gid too short to be a real commit"; exit 1; }
         git diff-tree --no-commit-id --name-only -r --end-of-options "$_SHA" >> "$IMPL_DIR/group-files.txt" || { echo "! BLOCKED — git diff-tree failed for sha $_SHA"; exit 1; }
         git log -1 --format=%s --end-of-options "$_SHA" >> "$IMPL_DIR/group-summaries.txt" || { echo "! BLOCKED — git log failed for sha $_SHA"; exit 1; }
-        _COMMITTED_IDS+=("$_gid")
+        _COMMITTED_IDS[_COMMITTED_N]=$_gid; _COMMITTED_N=$((_COMMITTED_N+1))
     elif grep -q "^${_gid}$(printf '\t')" "$IMPL_DIR/c1-item-files.tsv" 2>/dev/null; then
         awk -F'\t' -v id="$_gid" '$1==id{print $2}' "$IMPL_DIR/c1-item-files.tsv" >> "$IMPL_DIR/group-files.txt"
         awk -F'\t' -v id="$_gid" '$1==id{print $2; exit}' "$IMPL_DIR/c1-item-summary.tsv" >> "$IMPL_DIR/group-summaries.txt"
-        _COMMITTED_IDS+=("$_gid")
+        _COMMITTED_IDS[_COMMITTED_N]=$_gid; _COMMITTED_N=$((_COMMITTED_N+1))
         _GROUP_CODEX=true
     else
         echo "⚠ item $_gid has no Phase-2 commit and no C1 record (rejected/skipped/stalled?) — excluded from group '$_TOPIC'"
     fi
 done
-printf '%s\n' "${_COMMITTED_IDS[@]}" > "$IMPL_DIR/group-ids.txt"  # persisted AFTER exclusion, from the array still live in this Bash call — close-out fence below (separate call) reads only ids that actually contributed
+printf '%s\n' "${_COMMITTED_IDS[@]}" > "$IMPL_DIR/group-ids.txt";  # persisted AFTER exclusion, from the array still live in this Bash call — close-out fence below (separate call) reads only ids that actually contributed
 sort -u "$IMPL_DIR/group-files.txt" -o "$IMPL_DIR/group-files.txt"
 # presence check only: git quotes unusual names in this list, so the helper derives byte-exact paths from the same records
 [ -s "$IMPL_DIR/group-files.txt" ] || { echo "! BLOCKED — group '$_TOPIC' has no resolvable files across any of its items"; exit 1; }
@@ -559,10 +562,10 @@ IFS= read -r _EXPECTED_BRANCH < "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}" 2>/de
 [ -z "$_EXPECTED_BRANCH" ] || [ "$_BRANCH" = "$_EXPECTED_BRANCH" ] || { echo "! BLOCKED — group commit is on the wrong branch"; exit 1; }
 # message built in Python: item subjects already carry type(scope): — topic never prepended (was "tests: test(x): …")
 # Shared files split by hunk when hooks are disabled and the recorded changes can be separated.
-_BUILD_ARGS=(--impl-dir "$IMPL_DIR" --topic "$_TOPIC" --summaries-file "$IMPL_DIR/group-summaries.txt" --pr "$PR_REF" --items "${_COMMITTED_IDS[*]}" --attempt-id "$_ATTEMPT_ID")
+_BUILD_ARGS=(); _BUILD_ARGS[1]=--impl-dir; _BUILD_ARGS[2]=$IMPL_DIR; _BUILD_ARGS[3]=--topic; _BUILD_ARGS[4]=$_TOPIC; _BUILD_ARGS[5]=--summaries-file; _BUILD_ARGS[6]="$IMPL_DIR/group-summaries.txt"; _BUILD_ARGS[7]=--pr; _BUILD_ARGS[8]=$PR_REF; _BUILD_ARGS[9]=--items; _BUILD_ARGS[10]="${_COMMITTED_IDS[*]}"; _BUILD_ARGS[11]=--attempt-id; _BUILD_ARGS[12]=$_ATTEMPT_ID
 [ "$_GROUP_CODEX" = "true" ] && _BUILD_ARGS+=(--codex)
 export RESOLVE_APPROVED_HOOKS=""
-IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
+RESOLVE_APPROVED_HOOKS=""; IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
 # timeout = harness maximum; the helper budget ends it first, never mid-way with the index on a group tree
 if python -I "$PLUGIN_ROOT/bin/resolve_group_replay.py" "${_BUILD_ARGS[@]}"; then  # timeout: 600000
     echo ok > "$IMPL_DIR/group-commit-status.txt"
@@ -580,6 +583,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
 _CLOSE_OUT=$(python -I "$PLUGIN_ROOT/bin/resolve_group_replay.py" --close-out "$IMPL_DIR") || _CLOSE_OUT=failed  # timeout: 135000
+_NL=$'\n'
 IFS= read -r _STATUS <<< "$_CLOSE_OUT"
 case "$_STATUS" in
     ok) ;;
@@ -593,7 +597,7 @@ if [ -e "$IMPL_DIR/run-record.json" ]; then
     _SHA=$(git rev-parse HEAD) || { echo "! BLOCKED — HEAD unreadable; group commit receipt not recorded"; exit 1; }  # timeout: 3000
     _BRANCH=$(git branch --show-current) && [ -n "$_BRANCH" ] && git check-ref-format "refs/heads/$_BRANCH" || { echo "! BLOCKED — no attached branch for group commit receipt"; exit 1; }  # timeout: 3000
     _DECISIONS=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR" --section decisions) || { echo "! BLOCKED — cannot read existing group receipts"; exit 1; }
-    _RECEIPT=$(printf '%s\n' "${_CLOSE_OUT#*$'\n'}" | jq -bRsc --arg group "$_GROUP" --arg sha "$_SHA" --arg branch "$_BRANCH" '{group: $group, sha: $sha, branch: $branch, items: (split("\n") | map(select(test("^[0-9]+$"))))}') || { echo "! BLOCKED — cannot build the group receipt"; exit 1; }
+    _RECEIPT=$(printf '%s\n' "${_CLOSE_OUT#*$_NL}" | jq -bRsc --arg group "$_GROUP" --arg sha "$_SHA" --arg branch "$_BRANCH" '{group: $group, sha: $sha, branch: $branch, items: (split("\n") | map(select(test("^[0-9]+$"))))}') || { echo "! BLOCKED — cannot build the group receipt"; exit 1; }
     jq -bce 'del(.group)' <<< "$_RECEIPT" |
         python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section commit_receipt --value-stdin || exit $?  # timeout: 5000
     printf '%s\n' "$_DECISIONS" | jq -bc --argjson receipt "$_RECEIPT" '(.commit_receipt.value // []) | map(select(.group != $receipt.group)) + [$receipt]' |
@@ -605,7 +609,7 @@ while IFS= read -r item_id; do
     _TID=$(awk -F'\t' -v id="$item_id" '$1==id{print $2}' "$IMPL_DIR/item-tasks.tsv")
     [ -n "$_TID" ] || { echo "! skipping — item $item_id has no task id in item-tasks.tsv"; continue; }
     echo "TaskUpdate target: item=$item_id task=$_TID"  # timeout: 3000
-done <<< "${_CLOSE_OUT#*$'\n'}"
+done <<< "${_CLOSE_OUT#*$_NL}"
 ```
 
 **Per-group replay.** `resolve_group_replay.py` builds each group's commit in a private index using byte-exact paths from the run records. With hooks disabled, it splits shared files by replaying the group's own item commits onto HEAD. With hooks approved, it stages shared files whole so a formatter can fix adjacent lines without colliding with an unstaged hunk. Whole files come from the collapsed target. A C1 item starts from its working file and, when splitting, the helper reverse-applies later items' recorded changes. After the commit, the helper folds the committed hook rewrites into the saved target and replays pending recorded edits over them.
@@ -631,12 +635,13 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # structurally scoped to grouped — a populated index is stage mode's correct terminal state (it never
 # commits), so running this fence there would false-block on intended behaviour; the heading above
 # said "grouped only" in prose alone, which a fence run out of its documented mode can't enforce
+# fail closed on a lost/empty/bogus sentinel — a bare *) skip here would silently drop the assertion instead of blocking, same class the merge fence's own COMMIT_MODE enumeration guards against
 case "$COMMIT_MODE" in
     grouped)
         git diff --cached --quiet || { echo "! BLOCKED — staged files remain after every group committed: $(git diff --cached --name-only | tr '\n' ' ') — inspect git diff --cached and the group records before continuing. Preserve committed hook edits when reconciling the index."; exit 1; }  # timeout: 5000
         ;;
     each|all|stage) echo "empty-index assertion skipped — COMMIT_MODE=$COMMIT_MODE, not grouped" ;;
-    *) echo "! BLOCKED — COMMIT_MODE is '$COMMIT_MODE', not each/grouped/all/stage"; exit 1 ;;  # fail closed on a lost/empty/bogus sentinel — a bare *) skip here would silently drop the assertion instead of blocking, same class the merge fence's own COMMIT_MODE enumeration guards against
+    *) echo "! BLOCKED — COMMIT_MODE is '$COMMIT_MODE', not each/grouped/all/stage"; exit 1 ;;
 esac
 ```
 
@@ -662,7 +667,7 @@ N_SELF_RESOLVED=$(grep -ciE '^id[[:space:]]*=[[:space:]]*[0-9]+[[:space:]]+resol
 N_REJECTED=$(grep -ciE '^id[[:space:]]*=[[:space:]]*[0-9]+[[:space:]]+resolution[[:space:]]*=[[:space:]]*rejected' "$IMPL_DIR/challenge-log.txt" 2>/dev/null || :); N_REJECTED=${N_REJECTED:-0}  # same anchored pattern as _REJECTED_IDS below — must agree with it or the printed count and the actually-closed ids diverge
 SUMMARIES_FILE=""
 export RESOLVE_APPROVED_HOOKS=""
-IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
+RESOLVE_APPROVED_HOOKS=""; IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
 # Codex trailer only when a C1 item finished (a c1-item-files.tsv row, written for Git-verified C1 DONE items only); CODEX_AVAILABLE stays true after a quota stop, so keying on it credited Codex for specialist-only commits
 python -I "$PLUGIN_ROOT/bin/commit_all_items.py" "$PR_REF" "$N_AS_SUGGESTED" "$N_SELF_RESOLVED" "$N_REJECTED" "$SUMMARIES_FILE" $(awk -F'\t' '$1 ~ /^[0-9]+$/ && $2 != "" {found=1} END {exit !found}' "$IMPL_DIR/c1-item-files.tsv" 2>/dev/null && echo "--codex")  # timeout: 600000
 ```

@@ -51,7 +51,7 @@ _SWEEP_TOKEN='<active-sweep-token>'
 case "$_SWEEP_TOKEN" in '<'*) _SWEEP_TOKEN="";; esac
 IFS= read -r _ACTIVE_SWEEP < "${TMPDIR:-/tmp}/sweep-active-token-${CSID}" 2>/dev/null || _ACTIVE_SWEEP=""
 _INL=""; [ -n "$_SWEEP_TOKEN" ] && [ "$_SWEEP_TOKEN" = "$_ACTIVE_SWEEP" ] && _INL=--inlined
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-validation --keep-state judge $_INL -- "$ARGUMENTS" >/dev/null  # timeout: 5000 — no eval; judge-{skip-validation,clean-args,keep-items}-${CSID} (J3 note block reads skip-validation in a fresh shell), clears a stale contract (not when --inlined)
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-validation --keep-state judge $_INL -- "$ARGUMENTS" >/dev/null;  # timeout: 5000 — no eval; judge-{skip-validation,clean-args,keep-items}-${CSID} (J3 note block reads skip-validation in a fresh shell), clears a stale contract (not when --inlined)
 IFS= read -r SKIP_VALIDATION < "${TMPDIR:-/tmp}/judge-skip-validation-${CSID}" 2>/dev/null || SKIP_VALIDATION=false
 IFS= read -r ARGUMENTS < "${TMPDIR:-/tmp}/judge-clean-args-${CSID}" 2>/dev/null || ARGUMENTS=""
 echo "SKIP_VALIDATION=${SKIP_VALIDATION:-false}"
@@ -87,7 +87,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 PROGRAM_FILE="<resolved program.md path>"
 case "$PROGRAM_FILE" in *'<'*'>'*|"") echo "! BLOCKED — program path not substituted in J1"; exit 1;; esac
 [ -f "$PROGRAM_FILE" ] || { echo "! BLOCKED — program file not found: $PROGRAM_FILE"; exit 1; }
-echo "$PROGRAM_FILE" > "${TMPDIR:-/tmp}/judge-program-file-${CSID}"  # J3 pre-spawn block reads it back
+echo "$PROGRAM_FILE" > "${TMPDIR:-/tmp}/judge-program-file-${CSID}";  # J3 pre-spawn block reads it back
 rm -f "${TMPDIR:-/tmp}/judge-compute-${CSID}.json" "${TMPDIR:-/tmp}/judge-compute-${CSID}.check"  # an earlier judge run in this session left them
 echo "COMPUTE_INPUT=${TMPDIR:-/tmp}/judge-compute-${CSID}.json"  # J2 writes the parsed Config here
 ```
@@ -109,7 +109,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 INPUT="${TMPDIR:-/tmp}/judge-compute-${CSID}.json"
 CHECK="${INPUT%.json}.check"
-python -I "$PLUGIN_ROOT/bin/colab_call.py" check-config "$INPUT" > "$CHECK"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/colab_call.py" check-config "$INPUT" > "$CHECK";  # timeout: 5000
 CHECK_RC=$?
 cat "$CHECK"
 exit "$CHECK_RC"
@@ -163,12 +163,12 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" "judge" ".experiments" 2>/dev/null)  # timeout: 5000
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — make_run_dir.py returned empty; check research plugin install"; exit 1; }
-echo "$RUN_DIR" > "${TMPDIR:-/tmp}/judge-run-dir-${CSID}"  # persist for J3 block (Check 41)
-IFS= read -r PROGRAM_FILE < "${TMPDIR:-/tmp}/judge-program-file-${CSID}" 2>/dev/null || PROGRAM_FILE=""  # J1 persist block (fresh shell per call)
+echo "$RUN_DIR" > "${TMPDIR:-/tmp}/judge-run-dir-${CSID}";  # persist for J3 block (Check 41)
+IFS= read -r PROGRAM_FILE < "${TMPDIR:-/tmp}/judge-program-file-${CSID}" 2>/dev/null || PROGRAM_FILE="";  # J1 persist block (fresh shell per call)
 [ -n "$PROGRAM_FILE" ] || { echo "! BLOCKED — judge-program-file sentinel missing; run the J1 persist-program-path block first"; exit 1; }
 PROGRAM_PATH=$(realpath "$PROGRAM_FILE" 2>/dev/null || echo "$PROGRAM_FILE")
-echo "$PROGRAM_PATH" > "${TMPDIR:-/tmp}/judge-program-path-${CSID}"  # persist for J3 gate and J5a gate (Check 41)
-python -I "$PLUGIN_ROOT/bin/find_judge_verdict.py" --hash-program "$PROGRAM_PATH" > "$RUN_DIR/program.sha256" || exit 1  # timeout: 5000
+echo "$PROGRAM_PATH" > "${TMPDIR:-/tmp}/judge-program-path-${CSID}";  # persist for J3 gate and J5a gate (Check 41)
+python -I "$PLUGIN_ROOT/bin/find_judge_verdict.py" --hash-program "$PROGRAM_PATH" > "$RUN_DIR/program.sha256" || exit 1;  # timeout: 5000
 echo "PROGRAM_PATH=$PROGRAM_PATH RUN_DIR=$RUN_DIR"  # values must reach the transcript: prose substitutes them into prompts and paths
 IFS= read -r SKIP_VALIDATION < "${TMPDIR:-/tmp}/judge-skip-validation-${CSID}" 2>/dev/null || SKIP_VALIDATION="false"
 if [ "${SKIP_VALIDATION:-false}" = "true" ]; then
@@ -180,7 +180,7 @@ echo "SKIP_VALIDATION_NOTE: $SKIP_VALIDATION_NOTE"
 SPAWN_ARCHITECT=$(python -I "$PLUGIN_ROOT/bin/detect-complexity.py" "$PROGRAM_PATH")  # timeout: 5000
 case "$SPAWN_ARCHITECT" in true|false) ;; *) SPAWN_ARCHITECT=true;; esac  # fail closed: any other output runs the full review
 echo "SPAWN_ARCHITECT=$SPAWN_ARCHITECT"
-IFS= read -r _RESEARCH_SHARED < "${TMPDIR:-/tmp}/research-shared-${CSID}" 2>/dev/null || _RESEARCH_SHARED=""  # warm read (Check 41)
+IFS= read -r _RESEARCH_SHARED < "${TMPDIR:-/tmp}/research-shared-${CSID}" 2>/dev/null || _RESEARCH_SHARED="";  # warm read (Check 41)
 cat "$_RESEARCH_SHARED/judge-j3-prompts.md"
 ```
 

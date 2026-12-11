@@ -26,7 +26,8 @@ IFS= read -r _CFG_NET < "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" 2
 IFS= read -r VERIFY_TIMEOUT_MS < "${TMPDIR:-/tmp}/research-run-verify-timeout-ms-${CSID}" 2>/dev/null || VERIFY_TIMEOUT_MS=""
 [ -n "$VERIFY_TIMEOUT_MS" ] || { echo "! BLOCKED — Phase 2a: R2 verify-timeout sentinel missing"; exit 1; }
 echo "VERIFY_TIMEOUT_MS=$VERIFY_TIMEOUT_MS"
-SANDBOX_NETWORK="${SANDBOX_NETWORK:-${_CFG_NET:-none}}" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode explore "$SCRIPT"
+_CFG_NET="${_CFG_NET:-none}"
+SANDBOX_NETWORK="${SANDBOX_NETWORK:-$_CFG_NET}" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode explore "$SCRIPT"
 ```
 
 Use Bash tool `timeout`: `timeout: $VERIFY_TIMEOUT_MS` (R2 computes it from `$VERIFY_TIMEOUT_SEC`, prints it, and persists it to the sentinel the block above reloads; take the number from R2's printed line or the previous script's reload, since the Bash tool needs it before the call). Not shell `timeout` command.

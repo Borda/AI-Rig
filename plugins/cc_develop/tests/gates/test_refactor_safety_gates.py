@@ -372,7 +372,10 @@ def test_baseline_exit_one_without_completed_record_is_runner_failure(tmp_path: 
 
 
 @_skip_no_bash
-@pytest.mark.parametrize("marker_newline", ["\n", "\r\n"])
+@pytest.mark.parametrize(
+    "marker_newline",
+    [pytest.param("\n", id="lf"), pytest.param("\r\n", id="crlf"), pytest.param("", id="no-final-newline")],
+)
 @pytest.mark.parametrize(
     ("existing_passes", "expected_exit", "message"),
     [

@@ -117,6 +117,8 @@ _POST_SELECTION_ASK_ALLOWLIST = (
     "**Commit mode** AskUserQuestion from `item-selection.md` Step 3d, verbatim with all four choices.",
     # Phase 1 Challenge double-timeout gate, step 4: a retry also timed out; user decides, batched per wave
     "4. Then invoke `AskUserQuestion` (actual tool call):",
+    # Step 9, runs started with --sandbox only: whether the final lint and QA step still uses the sandbox
+    "`final-gate=ask` (`--sandbox`)",
 )
 #: Co-author trailer the commit helpers add when Codex implemented part of the committed change.
 _CODEX_TRAILER = "Co-authored-by: Codex <codex@openai.com>"
@@ -2190,7 +2192,7 @@ class TestStep3dWidth:
 
         assert missing == []
         assert "Dispatch-granularity question — multiSelect: FALSE" in skill
-        assert 'echo auto > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}"  # timeout: 3000' in skill
+        assert 'echo auto > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}";  # timeout: 3000' in skill
         assert "| 1 | Q1 bulk · Q2 commit-mode · Q3 dispatch — no item question |" in skill
         assert "| 2-3 | Q1 bulk · Q2 items · Q3 commit-mode · Q4 dispatch |" in skill
         assert (
@@ -2477,8 +2479,9 @@ class TestPush:
         assert "`git -C <WT_PUSH> push <FORK_REMOTE> <HEAD_REF>`" in selection
         assert "(not this session's checkout)" in selection
         assert "git -C <WT_PUSH> push <FORK_REMOTE> <HEAD_REF> # timeout: 30000" in push_step
-        push_lines = {line.split("  #")[0].strip() for line in push_step.splitlines()}
-        assert [line for line in block.splitlines() if line.split("  #")[0].strip() not in push_lines] == []
+        # a `;` may separate a command from its trailing comment in one copy and not the other; same command
+        push_lines = {line.split("  #")[0].strip().rstrip(";") for line in push_step.splitlines()}
+        assert [line for line in block.splitlines() if line.split("  #")[0].strip().rstrip(";") not in push_lines] == []
         assert "`WT_PUSH=unusable`" in selection
         assert "unusable" in push_step
 

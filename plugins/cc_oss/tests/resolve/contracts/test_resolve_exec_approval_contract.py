@@ -274,7 +274,8 @@ def test_skill_and_readme_describe_the_clean_scan_run_without_a_saved_choice() -
         assert "pr-code-remembered" not in text, name
     skill = "\n".join(_lines("SKILL.md"))
     assert "and the tests run in the sandbox, when `oss:review` scanned the same head" in skill
-    assert "without the sandbox" not in skill
+    unsandboxed = [line for line in _lines("SKILL.md") if "without the sandbox" in line]
+    assert [("Final lint and QA step" in line) for line in unsandboxed] == [True], "only Step 9 runs unsandboxed"
     assert "the sandbox as the first option" in skill
 
 

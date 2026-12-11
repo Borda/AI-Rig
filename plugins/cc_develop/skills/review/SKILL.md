@@ -82,7 +82,7 @@ Persist block for Q2 (shared by both branches) — substitute `<Q2 path>` with t
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 Q2_PATH='<Q2 path>'
 case "$Q2_PATH" in *'<'*'>'*|"") echo "! BLOCKED — Q2 path unsubstituted"; exit 1;; esac
-echo "$Q2_PATH" > "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}"
+printf '%s\n' "$Q2_PATH" > "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}"
 ```
 
 `$OSS_AVAILABLE` is `false` → call `AskUserQuestion` ONCE with BOTH questions — Q1: "Looks like you passed a PR/issue number, but oss plugin not installed — `/oss:review` unavailable. Review local code instead?" Options: (a) "Yes — review local code" · (b) "I need oss plugin". Q2: "If reviewing local code: provide the file path or directory (free text; skip if Q1 = b)". On (a): persist the Q2 response with the block above, proceed to Step 1 (Q2 empty → ask once more). On (b): inform user: install with `claude plugin install oss@borda-ai-rig`, then stop — do not enter Step 1.
@@ -136,7 +136,7 @@ rm -f "$INPUT_FILE" || exit 1
 rm -f -- "${TMPDIR:-/tmp}/dev-review-admitted-scope-${CSID}" || exit $?
 (umask 077; set -C; : > "$INPUT_FILE") || exit 1
 printf 'Invocation input file: %s\n' "$INPUT_FILE"
-echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}"  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
+echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}";  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
 python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
 # loads: compaction-contract.md
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
@@ -188,7 +188,7 @@ python -I "$PLUGIN_ROOT/bin/dev_parse_args.py" --skill review --write-files "$AR
 # writes ${TMPDIR:-/tmp}/dev-review-{no-challenge,codemap,clean-args,pr-number}-${CSID} + legacy paths
 IFS= read -r REVIEW_ARGS < "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}" 2>/dev/null || REVIEW_ARGS=""
 # strip --keep so it doesn't leak into find/git diff target path
-REVIEW_ARGS=$(echo "$REVIEW_ARGS" | sed -E 's/ *--keep +"[^"]+"//' | xargs 2>/dev/null || echo "$REVIEW_ARGS")
+REVIEW_ARGS=$(printf '%s\n' "$REVIEW_ARGS" | sed -E 's/ *--keep +"[^"]+"//' | xargs 2>/dev/null || printf '%s\n' "$REVIEW_ARGS")
 IFS= read -r CHALLENGE_ENABLED < "${TMPDIR:-/tmp}/dev-review-challenge-enabled-${CSID}" 2>/dev/null || CHALLENGE_ENABLED="true"
 IFS= read -r CHALLENGE_FORCED < "${TMPDIR:-/tmp}/dev-review-challenge-forced-${CSID}" 2>/dev/null || CHALLENGE_FORCED="false"  # --challenge: no-op, challenger always runs
 # fail-safe impact default — codemap block overrides with review_impact_tier.py verdict; codemap off keeps FULL
@@ -300,10 +300,11 @@ Scope + non-Python impact check + Python filter in ONE pass — a single `git di
 # timeout: 30000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r REVIEW_ARGS < "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}" 2>/dev/null || REVIEW_ARGS=""   # re-derive — bash resets between calls
 IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-review-worktree-${CSID}" 2>/dev/null || WORKTREE_ENABLED=false
 IFS= read -r REVIEWED_COMMIT_SHA 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-commit-sha-${CSID}" || exit $?
-REVIEWED_COMMIT_SHA=${REVIEWED_COMMIT_SHA%$'\r'}
+REVIEWED_COMMIT_SHA=${REVIEWED_COMMIT_SHA%$_CR}
 case "$REVIEWED_COMMIT_SHA" in 'unavailable (non-Git directory or unborn HEAD)') printf -v REVIEWED_COMMIT_SHA '%040d' 0;; esac
 COMMITTED=""; [ "$WORKTREE_ENABLED" = "true" ] && COMMITTED="--committed"  # fresh worktree: working-tree diff is empty, the change is the branch's commits
 if [ -n "$COMMITTED" ]; then set -- "$COMMITTED"; else set --; fi
@@ -372,10 +373,12 @@ Run the record commands through the normal Bash permission flow.
 # Review record intake
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 set -o pipefail
 IFS= read -r REVIEWED_COMMIT_SHA 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-commit-sha-${CSID}" &&
 IFS= read -r REVIEWED_COMMIT_KIND 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-commit-kind-${CSID}" &&
 IFS= read -r SOURCE_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-source-dir-${CSID}" || { echo '! BLOCKED — run-record-intake-missing: capture the source identity first' >&2; exit 1; }
+REVIEWED_COMMIT_SHA=${REVIEWED_COMMIT_SHA%$_CR}
 IFS= read -r REVIEW_ARGS 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}" || REVIEW_ARGS=""
 IFS= read -r WORKTREE_ENABLED 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-worktree-${CSID}" || WORKTREE_ENABLED=false
 IFS= read -r CLASSIFICATION 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-classification-${CSID}" || CLASSIFICATION=""
@@ -399,7 +402,7 @@ REPORT_BASE="$PWD"
 if [ "$WORKTREE_ENABLED" = true ]; then
     IFS= read -r REPORT_BASE 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-orig-root-${CSID}" || REPORT_BASE="$PWD"
 fi
-REPORT_BASE=${REPORT_BASE%$'\r'}
+REPORT_BASE=${REPORT_BASE%$_CR}
 [ -n "$REPORT_BASE" ] || REPORT_BASE="$PWD"
 TIMESTAMP=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 RUN_BASE=""
@@ -416,21 +419,22 @@ jq -bc --arg target "$REVIEW_ARGS" --arg kind "$TARGET_KIND" --arg source "$SOUR
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --section scope --value-stdin || exit $?
 jq -bcn --arg classification "$CLASSIFICATION" '$classification' |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision classification --step intake --value-stdin || exit $?
-printf '%s\n' "$RUN_DIR" > "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || exit $?
+printf '%s\n' "${RUN_DIR%$_CR}" > "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || exit $?
 rm -f -- "$ADMITTED_SCOPE_PATH" || exit $?
 printf 'Review record: %s/run-record.json\n' "$RUN_DIR"
 ```
 
 ### Review record recovery
 
-Run the fence at each resume and before entering a later phase. If the locator disappeared, use the Write tool to restore its single line from the preserved absolute record path, using its containing directory. If no exact path is available, stop with `run-record-missing`; a fresh review creates a new run. On any refusal, report its named reason and stop the affected run. Never choose a timestamp by recency or rebuild progress from sentinels, filenames, or conversation.
+Run the fence at each resume and before entering a later phase. If the locator disappeared, use the Write tool to restore its single line, ending in a newline, from the preserved absolute record path, using its containing directory. If no exact path is available, stop with `run-record-missing`; a fresh review creates a new run. On any refusal, report its named reason and stop the affected run. Never choose a timestamp by recency or rebuild progress from sentinels, filenames, or conversation.
 
 ```bash
 # Review record recovery
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r LOCATED_RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || LOCATED_RUN_DIR=""
-LOCATED_RUN_DIR=${LOCATED_RUN_DIR%$'\r'}
+_CR=$'\r'
+LOCATED_RUN_DIR=""; IFS= read -r LOCATED_RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$LOCATED_RUN_DIR" ] || LOCATED_RUN_DIR=""
+LOCATED_RUN_DIR=${LOCATED_RUN_DIR%$_CR}
 if [ -n "${RUN_DIR:-}" ] && [ -n "$LOCATED_RUN_DIR" ] && [ "$RUN_DIR" != "$LOCATED_RUN_DIR" ]; then
     echo '! BLOCKED — run-record-locator-mismatch' >&2
     exit 1
@@ -469,8 +473,9 @@ Use the dotted modules saved in `scope.target_modules` at admission. An unmappab
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 set -o pipefail
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 SCOPE=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR" --section scope) || exit $?
 CODEMAP_CURRENCY=$(jq -ber '.codemap_currency' <<< "$SCOPE") || exit $?
@@ -481,7 +486,7 @@ REVIEW_ARGS=$(jq -ber '.target' <<< "$SCOPE") || exit $?
 WORKTREE_ENABLED=$(jq -ber '.worktree | tostring' <<< "$SCOPE") || exit $?
 IMPACT_LINE=$(jq -ber '.impact' <<< "$SCOPE") || exit $?
 RANGE_BASE=$(jq -br '.range_base // "HEAD"' <<< "$SCOPE") || exit $?
-RANGE_BASE=${RANGE_BASE%$'\r'}
+RANGE_BASE=${RANGE_BASE%$_CR}
 TARGET_MODULES=$(jq -ber '.target_modules | join(" ")' <<< "$SCOPE") || exit $?
 if [ -n "$REVIEW_ARGS" ] || [ "$WORKTREE_ENABLED" = "true" ]; then
     IMPACT_LINE="FULL · impact unknown: review target is not the working-tree diff"
@@ -554,7 +559,7 @@ Recover the record, check Codex availability, and materialize codemap context in
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 set -o pipefail
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR") || exit $?
 TIMESTAMP=$(basename -- "$RUN_DIR")
@@ -568,7 +573,7 @@ if jq -be '.publication == null' <<< "$RECORD" >/dev/null; then
     jq -bc '{state: "pending", report: null, head: .frozen_head}' <<< "$RECORD" |
         python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --section publication --value-stdin || exit $?
 fi
-echo "$REPORT_DIR" > "${TMPDIR:-/tmp}/dev-review-report-dir-${CSID}"  # persist for contract-write
+printf '%s\n' "$REPORT_DIR" > "${TMPDIR:-/tmp}/dev-review-report-dir-${CSID}";  # persist for contract-write
 REPORT_DIR_LITERAL="$REPORT_DIR"
 CODEX_STATUS=$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo "absent")  # timeout: 5000
 [ "$CODEX_STATUS" = "available" ] && echo "bridge@borda-ai-rig available" || echo "⚠ bridge@borda-ai-rig is ${CODEX_STATUS} — skipping co-review"
@@ -587,8 +592,9 @@ echo "IMPACT=$IMPACT_LINE"
 # Review Codex scope
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 set -o pipefail
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR") || exit $?
 SOURCE_DIR=$(jq -ber '.scope.source_dir' <<< "$RECORD") || exit $?
 if ! LIVE_HEAD=$(git -C "$SOURCE_DIR" rev-parse --verify HEAD 2>/dev/null); then LIVE_HEAD=$(printf '%040d' 0); fi
@@ -597,7 +603,7 @@ FROZEN_HEAD=$(jq -ber '.frozen_head' <<< "$RECORD") || exit $?
 CODEX_WORKSPACE=$(jq -ber '.scope.review_cwd' <<< "$RECORD") || exit $?
 if jq -be '.scope.target_kind | IN("working-tree-diff", "committed-diff")' <<< "$RECORD" >/dev/null; then
     CODEX_WORKSPACE=$(git -C "$SOURCE_DIR" rev-parse --show-toplevel) || exit $?
-    CODEX_WORKSPACE=${CODEX_WORKSPACE%$'\r'}
+    CODEX_WORKSPACE=${CODEX_WORKSPACE%$_CR}
     if command -v cygpath >/dev/null 2>&1; then CODEX_WORKSPACE=$(cygpath -m -- "$CODEX_WORKSPACE") || exit $?; fi
 fi
 CODEX_SCOPE=$(jq -bce --arg workspace "$CODEX_WORKSPACE" --arg head "$FROZEN_HEAD" '
@@ -681,7 +687,8 @@ Problem statement for Agent 0 = that matching plan file, nothing else. A local d
 # timeout: 10000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+_CR=$'\r'
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR") || exit $?
 WORKTREE_ENABLED=$(jq -ber '.scope.worktree | tostring' <<< "$RECORD") || exit $?
@@ -689,7 +696,7 @@ WORKTREE_ENABLED=$(jq -ber '.scope.worktree | tostring' <<< "$RECORD") || exit $
 FROZEN_HEAD=$(jq -ber '.frozen_head' <<< "$RECORD") || exit $?
 if [ "$WORKTREE_ENABLED" = "true" ]; then _NO_RANGE="${FROZEN_HEAD}~1"; else _NO_RANGE="$FROZEN_HEAD"; fi
 PRE_REF=$(jq -br --arg fallback "$_NO_RANGE" '.scope.range_base // $fallback' <<< "$RECORD") || exit $?
-PRE_REF=${PRE_REF%$'\r'}
+PRE_REF=${PRE_REF%$_CR}
 PLAN=$(jq -ber '.decisions["matched-plan"].value.path | strings' <<< "$RECORD") || { echo '! BLOCKED — run-record-matched-plan-missing' >&2; exit 1; }
 if [ -n "$PLAN" ]; then
   CHANGED=$(jq -bce '.scope.paths | arrays | select(length > 0)' <<< "$RECORD") || exit $?
@@ -786,9 +793,11 @@ Supply this fence verbatim with the preamble. `CLAUDE_PLUGIN_ROOT` is rendered b
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${REVIEW_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-$PPID}}"
-IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""
-RUN_DIR=${RUN_DIR%$'\r'}
+_CR=$'\r'
+_CSID_DEFAULT=${CLAUDE_CODE_SESSION_ID:-$PPID}
+export CSID="${REVIEW_SESSION_ID:-$_CSID_DEFAULT}"
+RUN_DIR=""; IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""
+RUN_DIR=${RUN_DIR%$_CR}
 case "${REVIEW_RECORD_PATH:-}" in
     /*/run-record.json|[A-Za-z]:/*/run-record.json) ;;
     *) echo '! BLOCKED — run-record-locator-mismatch: absolute record path required' >&2; exit 1 ;;
@@ -879,7 +888,7 @@ Use the same recorder for the `review`, `verify` and `consolidate` batches. Befo
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 set -o pipefail
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 jq -bce 'select(type == "array" and length > 0 and all(.[]; .status == "spawned"))' "$RUN_DIR/review-roles.json" |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --section roles_spawned --value-stdin || exit $?
@@ -894,7 +903,7 @@ On each wake-up, recover the record first, then run this watch fence once before
 # Review dispatch watch
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR") || exit $?
 WATCH_DIR=$(jq -ber '.scope.watch_dir | strings | select(length > 0)' <<< "$RECORD") || { echo '! BLOCKED — run-record-watch-missing' >&2; exit 1; }
@@ -907,7 +916,7 @@ python -I "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "$WATCH_DIR" || exit $? 
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 set -o pipefail
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 jq -bce 'select(type == "array" and length > 0 and all(.[]; .status | IN("done", "partial", "error", "timed_out")))' "$RUN_DIR/review-roles.json" |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --section roles_returned --value-stdin || exit $?
@@ -923,7 +932,7 @@ Use the Write tool to stage one JSON object `{name, value}` at `$RUN_DIR/review-
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 set -o pipefail
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 DECISION=$(jq -ber '.name' "$RUN_DIR/review-decision.json") || exit $?
 case "$DECISION" in
@@ -958,7 +967,7 @@ Run [Review record recovery](#review-record-recovery). Write the agent phase rep
 # compaction boundary 1 (compaction-contract.md §Lifecycle) — written before entering Step 4
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 _RUN_DIR="$RUN_DIR"
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$_RUN_DIR" --skill review || exit $?
 RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$_RUN_DIR") || exit $?
@@ -1009,7 +1018,7 @@ Run [Review record recovery](#review-record-recovery) and the evidence fence bel
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR") || exit $?
 jq -be '.decisions.validation.value.status | IN("complete", "incomplete")' <<< "$RECORD" >/dev/null || { echo '! BLOCKED — run-record-validation-missing' >&2; exit 1; }
@@ -1095,7 +1104,7 @@ After preparing the report header from the checked report, run [Review record re
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 set -o pipefail
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR") || exit $?
 SOURCE_DIR=$(jq -ber '.scope.source_dir | strings | select(length > 0)' <<< "$RECORD") || exit $?
@@ -1169,7 +1178,7 @@ jq -bc --arg report "$REPORT" '{state: "published", report: $report, head: .froz
 # compaction boundary 2 (compaction-contract.md §Lifecycle)
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 PUBLICATION=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR" --section publication) || exit $?
 REPORT=$(jq -ber 'select(.state == "published") | .report | strings' <<< "$PUBLICATION") || { echo '! BLOCKED — run-record-report-not-published' >&2; exit 1; }
@@ -1183,7 +1192,7 @@ Run [Review record recovery](#review-record-recovery). Read the persisted Codex 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 DECISIONS=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR" --section decisions) || exit $?
 CODEX_OUT=$(jq -ber '."codex-outcome".value | objects | (.output // "")' <<< "$DECISIONS") || { echo '! BLOCKED — run-record-codex-outcome-missing' >&2; exit 1; }  # timeout: 5000
@@ -1226,7 +1235,7 @@ Refresh the contract right before the gate — boundary 2 was written before Ste
 # compaction boundary 3 — immediately before the follow-up idle gate (compaction-contract.md §Lifecycle)
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 PUBLICATION=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR" --section publication) || exit $?
 REPORT=$(jq -ber 'select(.state == "published") | .report | strings' <<< "$PUBLICATION") || { echo '! BLOCKED — run-record-report-not-published' >&2; exit 1; }
@@ -1248,7 +1257,7 @@ Use [Record a decision](#record-a-decision) to save `follow-up` with `status: "p
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || RUN_DIR=""; fi
+if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR") || exit $?
 jq -be '.publication.state == "published" and (.decisions["follow-up"].value.status | IN("complete", "not-required"))' <<< "$RECORD" >/dev/null || { echo '! BLOCKED — run-record-follow-up-incomplete' >&2; exit 1; }

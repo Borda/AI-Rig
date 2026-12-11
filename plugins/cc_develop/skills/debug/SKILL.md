@@ -45,7 +45,7 @@ Before any later Bash call, use the Write tool to save the exact invocation argu
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}"  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
+echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}";  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
 python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
 # loads: compaction-contract.md
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
@@ -161,7 +161,7 @@ ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluatin
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # strip flags first — "123 --no-challenge" would fail integer detection otherwise
 # --keep-state: no eval; own dev-debug-args prefix, never dev_parse_args.py's dev-debug-clean-args; --inlined: Flag parsing already cleared
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags no-challenge,challenge,team,worktree,no-codemap,codemap --value-flags ci-run,repo,issue --keep-state dev-debug-args --inlined -- "$ARGUMENT_BLOB" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags no-challenge,challenge,team,worktree,no-codemap,codemap --value-flags ci-run,repo,issue --keep-state dev-debug-args --inlined -- "$ARGUMENT_BLOB" >/dev/null;  # timeout: 5000
 IFS= read -r VALUE_ISSUE < "${TMPDIR:-/tmp}/dev-debug-args-issue-${CSID}" 2>/dev/null || VALUE_ISSUE=""
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/dev-debug-args-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 if [ -n "$VALUE_ISSUE" ] || [[ "$CLEAN_ARGS" =~ ^#?[0-9]+$ ]]; then
@@ -178,10 +178,10 @@ echo "$DEBUG_MODE" > ${TMPDIR:-/tmp}/dev-debug-mode-${CSID}
 ```bash
 # timeout: 5000
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/dev-debug-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""  # every declared flag (incl. --repo, --ci-run) and its value already stripped by Flag parsing
+IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/dev-debug-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS="";  # every declared flag (incl. --repo, --ci-run) and its value already stripped by Flag parsing
 SLUG=$(echo "$CLEAN_ARGS" | tr ' ' '\n' | grep -v '^--' | grep -v '^[0-9]\+$' | head -4 | tr '\n' '-' | tr '[:upper:]' '[:lower:]' | tr -cd '[:alnum:]-' | sed 's/-$//'); [ -z "$SLUG" ] && SLUG="unnamed-$(date +%s)"
 # grep -v strips bare numeric tokens (CI run IDs) — avoids filenames like debug_12345678.md
-echo "$SLUG" > "${TMPDIR:-/tmp}/dev-debug-slug-${CSID}"  # Step 4 reloads it — bash state lost between calls
+echo "$SLUG" > "${TMPDIR:-/tmp}/dev-debug-slug-${CSID}";  # Step 4 reloads it — bash state lost between calls
 echo "SLUG=$SLUG"
 ```
 
@@ -200,7 +200,7 @@ Team run directory (`TEAM_MODE=true` only; solo runs skip this block) — create
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 TS=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 mkdir -p ".temp/develop/$TS"
-echo "$TS" > "${TMPDIR:-/tmp}/dev-debug-team-ts-${CSID}"  # reload with IFS= read -r — bash state lost between calls
+echo "$TS" > "${TMPDIR:-/tmp}/dev-debug-team-ts-${CSID}";  # reload with IFS= read -r — bash state lost between calls
 echo "TS=$TS"
 ```
 
@@ -249,7 +249,7 @@ if [ -z "$TARGET_MODULE" ]; then
     echo "⚠ TARGET_MODULE not resolved — skipping codemap rdeps/fn-blast query"
 else
     codemap-py query rdeps "$TARGET_MODULE" 2>/dev/null
-    [ -n "$FAILING_FN" ] && codemap-py query fn-blast "$TARGET_MODULE::$FAILING_FN" 2>/dev/null  # v3 index only
+    [ -n "$FAILING_FN" ] && codemap-py query fn-blast "$TARGET_MODULE::$FAILING_FN" 2>/dev/null;  # v3 index only
 fi
 ```
 
@@ -278,7 +278,7 @@ elif [ ! -f "$TEST_PATH" ]; then
   echo "⚠ test path from issue not found on disk: $TEST_PATH — running full suite"
   TEST_PATH=""
 fi
-echo "$TEST_PATH" > "${TMPDIR:-/tmp}/dev-debug-test-path-${CSID}"  # persist — three later blocks consume it
+echo "$TEST_PATH" > "${TMPDIR:-/tmp}/dev-debug-test-path-${CSID}";  # persist — three later blocks consume it
 ```
 
 Run the repro (empty `$TEST_PATH` → full suite). `dev_run_repro.py` reads the `dev-pytest-cmd` and `dev-debug-test-path` sentinels, runs the allowlisted runner with `--tb=long -v` (no shell, no `eval`), prints the last 60 lines, writes `dev-gate-exit`, then prints `Bug reproduced — tests fail. Proceed to fix.` (non-zero exit) or `Tests pass — bug may not be reproducible via pytest; check symptom directly.` (zero). An empty runner prints `! PYTEST_CMD unresolved — re-run §Project Detection (runner-detection.md)` and exits 1 — never read that as a reproduced bug. Only pytest exit 1 counts as reproduced; any other non-zero code (2 collection error, 4 bad node id, 5 nothing collected) prints `! GATE ERROR: pytest exit N …` and exits 1 — fix the test path or collection error and re-run:
@@ -321,7 +321,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 TEST_PATH="<failing-test-path>"  # resolved path, e.g. from Grep of symptom keywords under tests/; FULL_SUITE when none located
 case "$TEST_PATH" in *'<'*'>'*|"") echo "! BLOCKED — TEST_PATH unsubstituted; resolve the failing test path (or FULL_SUITE) first"; exit 1;; FULL_SUITE) TEST_PATH="";; esac
-echo "$TEST_PATH" > "${TMPDIR:-/tmp}/dev-debug-test-path-${CSID}"  # persist — later blocks consume it
+echo "$TEST_PATH" > "${TMPDIR:-/tmp}/dev-debug-test-path-${CSID}";  # persist — later blocks consume it
 python -I "$PLUGIN_ROOT/bin/dev_run_repro.py"  # same repro as above, on the path just persisted
 ```
 

@@ -57,8 +57,8 @@ Check Codex availability once at pipeline start, set `CODEX_AVAILABLE` for all p
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 RUN_DIR='.reports/calibrate/<TIMESTAMP>/<RUN_SLUG>'
 mkdir -p "$RUN_DIR"
-python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "$RUN_DIR/bridge-status" 2>/dev/null || printf '%s\n' absent > "$RUN_DIR/bridge-status"  # timeout: 5000
-[ -s "${RUN_DIR%/*}/codex-blocked.txt" ] && printf '%s\n' codex-blocked:quota > "$RUN_DIR/bridge-status"  # sibling pipeline of this run hit the quota stop
+python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "$RUN_DIR/bridge-status" 2>/dev/null || printf '%s\n' absent > "$RUN_DIR/bridge-status";  # timeout: 5000
+[ -s "${RUN_DIR%/*}/codex-blocked.txt" ] && printf '%s\n' codex-blocked:quota > "$RUN_DIR/bridge-status";  # sibling pipeline of this run hit the quota stop
 IFS= read -r CODEX_STATUS < "$RUN_DIR/bridge-status" || CODEX_STATUS=absent
 if [ "$CODEX_STATUS" = "available" ]; then CODEX_AVAILABLE=true; else CODEX_AVAILABLE=false; fi
 echo "bridge@borda-ai-rig: $CODEX_STATUS"
@@ -110,9 +110,9 @@ elif [ "$LOCAL_MODE" = "true" ]; then
   NAME=$(echo "$BARE" | cut -d: -f2)
   # claude-skills/ holds skills of plugins that ship no agents (bridge, codemap-py)
   if [[ "<TARGET>" == /* ]]; then
-    RELS=("skills/$NAME/SKILL.md" "claude-skills/$NAME/SKILL.md")
+    RELS=(); RELS[1]="skills/$NAME/SKILL.md"; RELS[2]="claude-skills/$NAME/SKILL.md"
   else
-    RELS=("agents/$NAME.md")
+    RELS=(); RELS[1]="agents/$NAME.md"
   fi
   CANDIDATE=""
   for REL in "${RELS[@]}"; do
@@ -242,7 +242,7 @@ Run the deterministic validator over every `problems-*.json` in the run dir (`<F
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python -I "$PLUGIN_ROOT/bin/calibrate_validate_problems.py" --run-dir ".reports/calibrate/<TIMESTAMP>/<RUN_SLUG>" <FLOORS_ARG>  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/calibrate_validate_problems.py" --run-dir ".reports/calibrate/<TIMESTAMP>/<RUN_SLUG>" <FLOORS_ARG>;  # timeout: 15000
 ```
 
 It checks:

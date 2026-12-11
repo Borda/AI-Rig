@@ -61,7 +61,7 @@ IFS= read -r TODAY < "${TMPDIR:-/tmp}/analyse-today-${CSID}" 2>/dev/null || TODA
 mkdir -p .reports/analyse/ecosystem  # timeout: 5000
 REPORT_FILE=".reports/analyse/ecosystem/output-analyse-ecosystem-$TODAY.md"
 # Sentinel rewritten here, before the report exists — enforce-analyse-header.js's Stop check reads this path (SKILL.md Step 6a)
-echo "$REPORT_FILE" > "${TMPDIR:-/tmp}/analyse-report-file-${CSID}"  # timeout: 5000
+echo "$REPORT_FILE" > "${TMPDIR:-/tmp}/analyse-report-file-${CSID}";  # timeout: 5000
 echo "[analyse] report → $REPORT_FILE"
 ```
 

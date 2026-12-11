@@ -27,12 +27,12 @@
     {
       "mode": "0644",
       "path": ".codex-plugin/plugin.json",
-      "sha256": "d555983e2560c46d410f28a96b2e6b71982cf98fb64317b6422d05e08cc1b2df"
+      "sha256": "1527390da8b63037769fc81a959b1d13dd8f4dc0ec03e60c5594083352f413cd"
     },
     {
       "mode": "0644",
       "path": "CHANGELOG.md",
-      "sha256": "7dbd00cb1f1c5db17f2315894e5180667b3a016d2b191178b92f186de4357561"
+      "sha256": "8b0bb94c4b3e8d3ed4487c6ef9ae9b213324928a0cae292a75ca1c5100210d2b"
     },
     {
       "mode": "0644",
@@ -682,7 +682,7 @@
     {
       "mode": "0755",
       "path": "shared/untrusted_code_guard.py",
-      "sha256": "6567d9ba4d3c9aab59b3a62066c8d67913db7c4247c7395e5c8ab13b42c047d0"
+      "sha256": "64165092170c56d5dd5c49daae67540839b3ced0b23c7c9702d259b57eb8a8c6"
     },
     {
       "mode": "0644",
@@ -2656,5 +2656,5 @@
       "path": "skills/sync/SKILL.md"
     }
   ],
-  "version": "0.58.0"
+  "version": "0.58.1"
 }

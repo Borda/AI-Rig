@@ -124,14 +124,14 @@ FORTIFY_DIR_BASE="${FORTIFY_DIR_BASE:-.experiments}"
 # probe first: jq missing would empty METRIC_CMD/GUARD_CMD below → misreported as `.config missing`
 command -v jq >/dev/null 2>&1 || { echo "! MISSING — jq not on PATH; fortify reads state.json with jq. Install jq, then re-run /research:fortify."; exit 1; }
 # --keep-state: no eval; prefix fortify-args so the raw --venue value never overwrites the validated fortify-venue sentinel; --inlined: fortify's first block already cleared
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-run --value-flags venue,max-ablations,runs --keep-state fortify-args --inlined -- "$ARGUMENTS" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-run --value-flags venue,max-ablations,runs --keep-state fortify-args --inlined -- "$ARGUMENTS" >/dev/null;  # timeout: 5000
 IFS= read -r VALUE_RUNS < "${TMPDIR:-/tmp}/fortify-args-runs-${CSID}" 2>/dev/null || VALUE_RUNS=""
 IFS= read -r VALUE_MAX_ABLATIONS < "${TMPDIR:-/tmp}/fortify-args-max-ablations-${CSID}" 2>/dev/null || VALUE_MAX_ABLATIONS=""
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/fortify-args-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 FORTIFY_RUNS="${VALUE_RUNS:-3}"  # METRIC_RUNS_DEFAULT
 case "$FORTIFY_RUNS" in ''|*[!0-9]*) echo "! BLOCKED — --runs '$FORTIFY_RUNS' is not an integer 1-10"; exit 1;; esac
 [ "$FORTIFY_RUNS" -ge 1 ] && [ "$FORTIFY_RUNS" -le 10 ] || { echo "! BLOCKED — --runs $FORTIFY_RUNS outside 1-10"; exit 1; }
-echo "$FORTIFY_RUNS" > "${TMPDIR:-/tmp}/fortify-runs-${CSID}"  # for 4d-record + post-loop rank (Check 41)
+echo "$FORTIFY_RUNS" > "${TMPDIR:-/tmp}/fortify-runs-${CSID}";  # for 4d-record + post-loop rank (Check 41)
 # degenerate --max-ablations: non-numeric treated same as <=1 (avoids bash arithmetic error on e.g. "abc")
 if [ -n "$VALUE_MAX_ABLATIONS" ]; then
   case "$VALUE_MAX_ABLATIONS" in
@@ -149,23 +149,23 @@ else
   RUN_ID=$(python -I "$PLUGIN_ROOT/bin/find_run_id.py" "$STATE_DIR_BASE" 2>/dev/null)
 fi
 [ -z "$RUN_ID" ] && { echo "fortify: No completed run found. Run /research:run first."; exit 1; }
-echo "$RUN_ID" > "${TMPDIR:-/tmp}/fortify-run-id-${CSID}"  # for later blocks (Check 41)
+echo "$RUN_ID" > "${TMPDIR:-/tmp}/fortify-run-id-${CSID}";  # for later blocks (Check 41)
 STATE_JSON="$STATE_DIR_BASE/$RUN_ID/state.json"
 _SOURCE_STATUS=$(jq -b -r '.status // empty' "$STATE_JSON" 2>/dev/null)
 case "$_SOURCE_STATUS" in completed|goal-achieved) ;; *) echo "fortify: run $RUN_ID status '${_SOURCE_STATUS:-missing}' — fortify needs a completed or goal-achieved campaign. Finish it with /research:run first."; exit 1;; esac
 _COMPUTE=$(jq -b -r '.config.compute // "local"' "$STATE_JSON" 2>/dev/null)
 IFS= read -r _SKIP_RUN < "${TMPDIR:-/tmp}/fortify-args-skip-run-${CSID}" 2>/dev/null || _SKIP_RUN=false
 [ "$_COMPUTE" = local ] || [ "$_SKIP_RUN" = true ] || { echo "! UNSUPPORTED — fortify supports local compute only (the source campaign used compute=$_COMPUTE)"; exit 1; }
-METRIC_CMD="${METRIC_CMD:-$(jq -b -r '.config.metric_cmd // empty' "$STATE_JSON" 2>/dev/null)}"
-GUARD_CMD="${GUARD_CMD:-$(jq -b -r '.config.guard_cmd // empty' "$STATE_JSON" 2>/dev/null)}"
+[ -n "$METRIC_CMD" ] || METRIC_CMD=$(jq -b -r '.config.metric_cmd // empty' "$STATE_JSON" 2>/dev/null)
+[ -n "$GUARD_CMD" ] || GUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' "$STATE_JSON" 2>/dev/null)
 if [ -z "$METRIC_CMD" ] || [ -z "$GUARD_CMD" ]; then
   echo "fortify: BLOCKED — $STATE_JSON .config missing metric_cmd/guard_cmd; ablation needs the campaign's real metric and guard commands."
   echo "Re-run /research:run to regenerate state.json, or set METRIC_CMD/GUARD_CMD in the environment."
   exit 1
 fi
 # echo not printf — 4d/4e reload via `read -r VAR<f||VAR=""`; no trailing newline → read fails → || wipes value → false BLOCK
-echo "$METRIC_CMD" > "${TMPDIR:-/tmp}/fortify-metric-cmd-${CSID}"  # for 4d (Check 41)
-echo "$GUARD_CMD" > "${TMPDIR:-/tmp}/fortify-guard-cmd-${CSID}"    # for 4e (Check 41)
+echo "$METRIC_CMD" > "${TMPDIR:-/tmp}/fortify-metric-cmd-${CSID}";  # for 4d (Check 41)
+echo "$GUARD_CMD" > "${TMPDIR:-/tmp}/fortify-guard-cmd-${CSID}";  # for 4e (Check 41)
 python -I "$PLUGIN_ROOT/bin/find_judge_verdict.py" --state-dir-base "${STATE_DIR_BASE:-.experiments/state}" --run-id "$RUN_ID" || exit 1  # timeout: 5000 — writes program-file + judge-verdict sentinels; exit 1 = BLOCKED
 ```
 
@@ -194,7 +194,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 FORTIFY_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" "fortify" ".experiments" 2>/dev/null)  # timeout: 5000
 [ -z "$FORTIFY_DIR" ] && { echo "! make_run_dir.py failed — ensure research plugin installed"; exit 1; }
 mkdir -p "$FORTIFY_DIR"
-echo "$FORTIFY_DIR" > "${TMPDIR:-/tmp}/fortify-dir-${CSID}"  # for F2/F4-loop/F6; make_run_dir non-idempotent (Check 41)
+echo "$FORTIFY_DIR" > "${TMPDIR:-/tmp}/fortify-dir-${CSID}";  # for F2/F4-loop/F6; make_run_dir non-idempotent (Check 41)
 WORKTREE_BASE="$FORTIFY_DIR/worktrees"
 mkdir -p "$WORKTREE_BASE"
 echo "FORTIFY_DIR=$FORTIFY_DIR"  # prose paths ($FORTIFY_DIR/diff.txt …) substitute this printed value
@@ -295,15 +295,15 @@ Run each variant **sequentially** — parallel worktrees would conflict.
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 ORIG_DIR=$(python -c 'import sys; from pathlib import Path; sys.stdout.buffer.write(Path.cwd().resolve().as_posix().encode("utf-8"))') || exit $?  # timeout: 3000
-echo "$ORIG_DIR" > "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}"  # for 4f cleanup cd (Check 41)
-IFS= read -r FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || FORTIFY_DIR=""  # reload (Check 41)
+echo "$ORIG_DIR" > "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}";  # for 4f cleanup cd (Check 41)
+IFS= read -r FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || FORTIFY_DIR="";  # reload (Check 41)
 [ -n "$FORTIFY_DIR" ] || { echo "! BLOCKED — fortify-dir sentinel missing; cannot initialize the loop"; exit 1; }
-echo 1 > "${TMPDIR:-/tmp}/fortify-variant-idx-${CSID}"  # 1-based cursor — loop's only identity across fences (Check 41)
+echo 1 > "${TMPDIR:-/tmp}/fortify-variant-idx-${CSID}";  # 1-based cursor — loop's only identity across fences (Check 41)
 
 STATE_DIR_BASE="${STATE_DIR_BASE:-.experiments/state}"  # default (Check 41)
-IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" 2>/dev/null || RUN_ID=""  # reload (Check 41)
+IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" 2>/dev/null || RUN_ID="";  # reload (Check 41)
 best_commit=$(jq -b -r '.best_commit // empty' "$STATE_DIR_BASE/$RUN_ID/state.json" 2>/dev/null)
-echo "$best_commit" > "${TMPDIR:-/tmp}/fortify-source-best-commit-${CSID}"  # raw value (Check 41)
+echo "$best_commit" > "${TMPDIR:-/tmp}/fortify-source-best-commit-${CSID}";  # raw value (Check 41)
 
 # F-04: must be concrete SHA — branch tip would advance + pollute history on later revert
 if ! best_commit_sha=$(git rev-parse --verify "$best_commit^{commit}" 2>/dev/null); then
@@ -311,7 +311,7 @@ if ! best_commit_sha=$(git rev-parse --verify "$best_commit^{commit}" 2>/dev/nul
     exit 1
 fi
 best_commit="$best_commit_sha"  # worktree add always sees a SHA → detached HEAD
-echo "$best_commit" > "${TMPDIR:-/tmp}/fortify-best-commit-${CSID}"  # for 4a worktree-add (Check 41)
+echo "$best_commit" > "${TMPDIR:-/tmp}/fortify-best-commit-${CSID}";  # for 4a worktree-add (Check 41)
 ```
 
 **On interrupt** (user abort or unexpected error mid-loop): `cd "$ORIG_DIR"` in a separate call, then run the post-loop sweep below. Leave unrelated registrations alone.
@@ -389,8 +389,8 @@ For `no-<component>` variant: revert component's commits.
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r ORIG_DIR < "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}" 2>/dev/null || ORIG_DIR=""
-IFS= read -r FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || FORTIFY_DIR=""  # reload (Check 41)
-IFS= read -r VARIANT_NAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CSID}" 2>/dev/null || VARIANT_NAME=""  # reload (Check 41)
+IFS= read -r FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || FORTIFY_DIR="";  # reload (Check 41)
+IFS= read -r VARIANT_NAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CSID}" 2>/dev/null || VARIANT_NAME="";  # reload (Check 41)
 [ -n "$ORIG_DIR" ] && [ -n "$FORTIFY_DIR" ] || { echo "! BLOCKED — orig-dir/fortify-dir sentinel missing; cannot read revert commits"; exit 1; }
 case "$FORTIFY_DIR" in /*) ;; *) FORTIFY_DIR="$ORIG_DIR/$FORTIFY_DIR";; esac
 # full has nothing to revert; empty the sorted sentinel so a stray Bash call 2 cannot replay the previous variant's SHAs
@@ -402,7 +402,7 @@ REVERT_COMMITS_RAW=$(jq -b -r --arg vn "$VARIANT_NAME" 'def n: if type=="string"
 # topo-order newest-first, independent of input order; one unresolvable SHA fails the whole call → empty → skip
 REVERT_COMMITS_SORTED=$(printf '%s\n' "$REVERT_COMMITS_RAW" | git rev-list --topo-order --no-walk --stdin 2>/dev/null | tr '\n' ' ')
 [ -z "$REVERT_COMMITS_SORTED" ] && { echo "⚠ revert_commits do not resolve for $VARIANT_NAME — skipping"; echo '{"variant":"'$VARIANT_NAME'","status":"revert-missing"}' >> "$FORTIFY_DIR/results.jsonl"; echo "FORTIFY_SKIP_VARIANT=1"; exit 0; }
-echo "$REVERT_COMMITS_SORTED" > "${TMPDIR:-/tmp}/fortify-revert-sorted-${CSID}"  # for git-revert (Check 41)
+echo "$REVERT_COMMITS_SORTED" > "${TMPDIR:-/tmp}/fortify-revert-sorted-${CSID}";  # for git-revert (Check 41)
 ```
 
 **Bash call 2 — apply revert** (separated so first-token allow-list matches `git`):
@@ -628,13 +628,13 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FDIR=""
 if [ -n "$_FDIR" ]; then
-    _SWEEP=(worktrees --root "$_FDIR/worktrees" --managed-prefix 'variant-' --include-orphans --min-age-days 1)
+    _SWEEP=(); _SWEEP[1]=worktrees; _SWEEP[2]=--root; _SWEEP[3]="$_FDIR/worktrees"; _SWEEP[4]=--managed-prefix; _SWEEP[5]='variant-'; _SWEEP[6]=--include-orphans; _SWEEP[7]=--min-age-days; _SWEEP[8]=1
     _STATUS=0
     _IDS=$(python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" "${_SWEEP[@]}" --fortify-identities) || _STATUS=$?
     if [ "$_STATUS" -eq 1 ] && [ -n "$_IDS" ]; then
-        _ONLY=()
+        _ONLY=(); _N=1
         while IFS= read -r _ID; do
-            _ONLY+=("--only=$_ID")
+            _ONLY[_N]="--only=$_ID"; _N=$((_N+1))
         done <<< "$_IDS"
         python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" "${_SWEEP[@]}" --apply "${_ONLY[@]}"  # timeout: 30000
     fi

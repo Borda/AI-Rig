@@ -59,6 +59,7 @@ Example for an API with `items`, `nextPageToken`, and the `pageToken` query para
 ```bash
 next_token=""
 all_items=()
+n=1
 while true; do
     url="https://api.example.com/v1/items"
     [ -n "$next_token" ] && url="${url}?pageToken=${next_token}"
@@ -73,7 +74,7 @@ while true; do
     page_items=$(jq -c '.items[]' <<< "$page") || exit 1
     if [ -n "$page_items" ]; then
         while IFS= read -r item; do
-            all_items+=("$item")
+            all_items[n]=$item; n=$((n+1))
         done <<< "$page_items"
     fi
     next_token=$(jq -r '.nextPageToken // "" | @uri' <<< "$page") || exit 1

@@ -70,18 +70,18 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # flags: --reply, --quick (vitality fast-path: skips codex review + adversarial rework; ignored for N/ecosystem), --keep; evolution-only: --full, --break-lock, --adjudicate, --bug-labels, --tag-prefix (modes/evolution.md reads their sentinels)
 # shared flag/--keep parser (C5; also resolve/review SKILL.md); --keep-state: no eval, writes analyse-{reply,quick,full,break-lock,adjudicate,bug-labels,tag-prefix,clean-args,keep-items}-${CSID} (compaction-contract.md §keep: semantics), owner-safe clear of a crashed run's stale contract (§Lifecycle)
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags reply,quick,full,break-lock,adjudicate --value-flags bug-labels,tag-prefix --keep-state analyse -- "$ARGUMENTS" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags reply,quick,full,break-lock,adjudicate --value-flags bug-labels,tag-prefix --keep-state analyse -- "$ARGUMENTS" >/dev/null;  # timeout: 5000
 IFS= read -r REPLY_MODE < "${TMPDIR:-/tmp}/analyse-reply-${CSID}" 2>/dev/null || REPLY_MODE=false
 IFS= read -r QUICK_MODE < "${TMPDIR:-/tmp}/analyse-quick-${CSID}" 2>/dev/null || QUICK_MODE=false
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/analyse-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 python -I "$PLUGIN_ROOT/bin/parse_analyse_args.py" --mode classify --args "$CLEAN_ARGS" || exit 1  # timeout: 5000
 IFS= read -r DIRECT_PATH_MODE < "${TMPDIR:-/tmp}/analyse-direct-path-mode-${CSID}" 2>/dev/null || DIRECT_PATH_MODE="false"
-if [[ ! "${CLEAN_ARGS#\#}" =~ ^[0-9]+$ ]] && [ "$DIRECT_PATH_MODE" != "true" ]; then
+if [[ ! "${CLEAN_ARGS#[#]}" =~ ^[0-9]+$ ]] && [ "$DIRECT_PATH_MODE" != "true" ]; then
     REPLY_MODE=false
 fi
 # loads: compaction-contract.md
 # cold-start fallback
-_OSS_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
+_OSS_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null);  # timeout: 5000
 # empty _OSS_SHARED → resolve_shared_path.py failed (no python/script/oss plugin) — downstream `[ -f ... ]` silently expands, Step7 fails after full analysis
 # --reply: hard fail; non-reply: degrade gracefully
 if [ -z "$_OSS_SHARED" ]; then
@@ -97,11 +97,11 @@ fi
 # loads: terminal-summaries.md (ships in this plugin's _shared); consumed by modes/thread.md, modes/vitality.md, modes/ecosystem.md
 echo "${_OSS_SHARED:-}" > "${TMPDIR:-/tmp}/analyse-oss-shared-${CSID}"
 # cold-resolve skill dir once; thread.md/vitality.md warm-read this sentinel, skip re-globbing (Check 41)
-_OSS_ANALYSE=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/analyse 2>/dev/null)  # timeout: 5000
+_OSS_ANALYSE=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/analyse 2>/dev/null);  # timeout: 5000
 [ -z "$_OSS_ANALYSE" ] && _OSS_ANALYSE="plugins/cc_oss/skills/analyse"
 echo "$_OSS_ANALYSE" > "${TMPDIR:-/tmp}/analyse-oss-analyse-${CSID}"
 # persist REPLY_MODE/QUICK_MODE/CLEAN_ARGS (Check 41); CLEAN_ARGS stored with leading '#' stripped
-CLEAN_ARGS="${CLEAN_ARGS#\#}"
+CLEAN_ARGS="${CLEAN_ARGS#[#]}"
 echo "$REPLY_MODE" > "${TMPDIR:-/tmp}/analyse-reply-mode-${CSID}"
 echo "$QUICK_MODE" > "${TMPDIR:-/tmp}/analyse-quick-mode-${CSID}"
 echo "$CLEAN_ARGS" > "${TMPDIR:-/tmp}/analyse-clean-args-${CSID}"
@@ -297,9 +297,9 @@ IFS= read -r REPORT_MTIME < "${TMPDIR:-/tmp}/analyse-report-mtime-${CSID}" 2>/de
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/analyse-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 # One call covers all types; writes TYPE/UPDATED_AT/DRIFT to ${TMPDIR:-/tmp}/oss-detect-<var>-${CSID}
 if [ "$FAST_PATH_TENTATIVE" = "true" ]; then
-    python -I "$PLUGIN_ROOT/bin/detect_thread_type.py" --number "$CLEAN_ARGS" --report-mtime "$REPORT_MTIME" 2>/dev/null  # timeout: 15000
+    python -I "$PLUGIN_ROOT/bin/detect_thread_type.py" --number "$CLEAN_ARGS" --report-mtime "$REPORT_MTIME" 2>/dev/null;  # timeout: 15000
 else
-    python -I "$PLUGIN_ROOT/bin/detect_thread_type.py" --number "$CLEAN_ARGS" 2>/dev/null  # timeout: 15000
+    python -I "$PLUGIN_ROOT/bin/detect_thread_type.py" --number "$CLEAN_ARGS" 2>/dev/null;  # timeout: 15000
 fi
 IFS= read -r TYPE < "${TMPDIR:-/tmp}/oss-detect-type-${CSID}" 2>/dev/null || TYPE="unknown"
 IFS= read -r DRIFT < "${TMPDIR:-/tmp}/oss-detect-drift-${CSID}" 2>/dev/null || DRIFT="false"

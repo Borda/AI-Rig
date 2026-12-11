@@ -70,7 +70,7 @@ IFS= read -r _PR_TAG < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null |
 # final observation never starts without a record: withdraw any initial-observation grant Step 0 left unconsumed
 printf 'consumed\n' > "${TMPDIR:-/tmp}/oss-review-ci-initial-${CSID}"
 if [[ "$_PR_TAG" =~ ^[0-9]+$ ]] && IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}"; then
-    echo "$SNAP_DIR/ci-final" > "${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}"
+    printf '%s\n' "$SNAP_DIR/ci-final" > "${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}"
 fi
 IFS= read -r IMPACT_LINE < "${TMPDIR:-/tmp}/oss-review-impact-${_PR_TAG}-${CSID}" 2>/dev/null || IMPACT_LINE="FULL · impact unknown: codemap unavailable"
 echo "IMPACT=$IMPACT_LINE"
@@ -114,10 +114,11 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 _REVIEW_MODE_FILE="${TMPDIR:-/tmp}/oss-review-mode-flags-${CLEAN_ARGS}-${CSID}"
 [ -f "$_REVIEW_MODE_FILE" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in PR_TYPE) PR_TYPE=$_SV ;; DOCS_TYPING_MODE) DOCS_TYPING_MODE=$_SV ;; TESTS_CI_MODE) TESTS_CI_MODE=$_SV ;; CICD_ONLY_MODE) CICD_ONLY_MODE=$_SV ;; DOCS_ONLY_MODE) DOCS_ONLY_MODE=$_SV ;; DOCS_CICD_MODE) DOCS_CICD_MODE=$_SV ;; esac; done < "$_REVIEW_MODE_FILE"
+# domain-match rule: file-handoff-protocol.md §Consolidator
 case "${PR_TYPE:-CODE}" in
     DOCS_TYPING) CONSOLIDATOR_AGENT="foundry:doc-scribe" ;;
     TESTS_CI)    CONSOLIDATOR_AGENT="foundry:qa-specialist" ;;
-    *)           CONSOLIDATOR_AGENT="foundry:sw-engineer" ;;  # domain-match rule: file-handoff-protocol.md §Consolidator
+    *)           CONSOLIDATOR_AGENT="foundry:sw-engineer" ;;
 esac
 echo "CONSOLIDATOR_AGENT=$CONSOLIDATOR_AGENT DOCS_ONLY_MODE=${DOCS_ONLY_MODE:-false}"
 IFS= read -r REVIEW_SKILL_DIR < "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" 2>/dev/null || REVIEW_SKILL_DIR=""
@@ -199,14 +200,17 @@ If the consolidator returns `terminal-ground=<GROUND> | evidence=<path>` instead
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" || exit 1
-IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit 1
+_RUN_DIR=""; IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || [ -n "$_RUN_DIR" ] || exit 1
+_RUN_DIR=${_RUN_DIR%$_CR}
 [[ -n "$_REPORT_DIR" && -n "$_RUN_DIR" ]] || exit 1
 IFS= read -r _ORIGINAL_DIR < "$_RUN_DIR/report-dir.txt" && [[ "$_REPORT_DIR" == "$_ORIGINAL_DIR" ]] ||
     { echo "! BLOCKED — report directory disagrees with the Step 2 run record"; exit 1; }
 IFS= read -r _HEAD < "$_REPORT_DIR/head-sha.txt" 2>/dev/null || _HEAD=""
-_HEAD=${_HEAD%$'\r'}
-[[ "$_HEAD" =~ ^([0-9a-f]{7,40}|[0-9a-f]{64})$ ]] &&
+_HEAD=${_HEAD%$_CR}
+_HEAD_RE='^([0-9a-f]{7,40}|[0-9a-f]{64})$'
+[[ "$_HEAD" =~ $_HEAD_RE ]] &&
     cmp -s "$_RUN_DIR/head-sha.txt" "$_REPORT_DIR/head-sha.txt" || { echo "[gate] parent evidence: head-sha.txt"; exit 1; }
 _REPORT="$_REPORT_DIR/review-report.md"
 sed -n $'s/\r$//; 1d; /^---$/q; /^Gate:/p' "$_REPORT" |
@@ -215,7 +219,8 @@ IFS= read -r _RUN_MODE < "$_RUN_DIR/review-mode.txt" || _RUN_MODE=""
 case "$_RUN_MODE" in
     fill-gaps)
         cmp -s "$_RUN_DIR/fill-gaps.json" "$_REPORT_DIR/fill-gaps.json" || { echo "[gate] parent evidence: fill-gaps.json"; exit 1; }
-        python -I "$PLUGIN_ROOT/bin/fill_gaps_scope.py" verify --report "$_REPORT" || exit 1 ;;  # timeout: 10000
+        # timeout: 10000
+        python -I "$PLUGIN_ROOT/bin/fill_gaps_scope.py" verify --report "$_REPORT" || exit 1 ;;
     fresh)
         [[ ! -e "$_RUN_DIR/fill-gaps.json" && ! -e "$_REPORT_DIR/fill-gaps.json" ]] || { echo "[gate] parent evidence: review-mode.txt"; exit 1; } ;;
     *) echo "[gate] parent evidence: review-mode.txt"; exit 1 ;;
@@ -226,7 +231,7 @@ if [ -e "$_RUN_DIR/run-record.json" ]; then
     if [ "$_RUN_MODE" = fill-gaps ]; then
         # Carry keeps the plan's abbreviated identity; resolve it only against the allocation's frozen snapshot.
         IFS= read -r _SNAP_DIR < "$_RUN_DIR/snapshot-dir.txt" || exit 1
-        _MIRROR_HEAD=$(jq -ber --arg head "$_HEAD" '.headRefOid | select(startswith($head))' "${_SNAP_DIR%$'\r'}/pr-meta.json") || exit 1
+        _MIRROR_HEAD=$(jq -ber --arg head "$_HEAD" '.headRefOid | select(startswith($head))' "${_SNAP_DIR%$_CR}/pr-meta.json") || exit 1
     fi
     jq -e --arg head "$_MIRROR_HEAD" '.frozen_head == $head' <<< "$_RECORD" >/dev/null ||
         { echo "! BLOCKED — rejection head disagrees with the frozen run record"; exit 1; }
@@ -245,16 +250,18 @@ For a terminal release refusal, apply these branches in order:
 
 `FILL_GAPS_MODE=true` → run the carry check (`modes/fill-gaps.md` §Carry check) on the publication summary first; only a passing carry check reaches the publication gate below. Carry check and publication gate share **one** consolidator re-spawn per run: after it returns, re-enter the carry check first, then this gate — a re-spawned consolidator may alter carried records while correcting the envelope.
 
-**Restore report-dir sentinel and parent evidence** — run this fixed block for an interrupted run or a parent evidence refusal. Use the current run-dir sentinel, or, if it was lost, use Write to set `${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}` to the absolute path of the exact run directory saved in the compaction contract. The block restores only the exact `REPORT_DIR` allocated for this run in Step 2 and its parent artifacts. A legacy parent-evidence repair without `run-record.json` leaves the reply flag as it was. If the block refuses, the check stays blocked.
+**Restore report-dir sentinel and parent evidence** — run this fixed block for an interrupted run or a parent evidence refusal. Use the current run-dir sentinel, or, if it was lost, use Write to set `${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}`, as one line ending in a newline, to the absolute path of the exact run directory saved in the compaction contract. The block restores only the exact `REPORT_DIR` allocated for this run in Step 2 and its parent artifacts. A legacy parent-evidence repair without `run-record.json` leaves the reply flag as it was. If the block refuses, the check stays blocked.
 
-When preflight supplies `PENDING_RUN`, resume only the original Step 2 run whose `report-dir.txt` resolves to that directory. Use the verified compaction contract's `RUN_DIR`, or locate the unique matching `report-dir.txt` under `.temp/review/` in the invoking checkout. For an older run that kept output in the detached snapshot, also check that snapshot. Verify the match and restore the absolute `RUN_DIR` to the sentinel. If the original run or its checkpoint cannot be established, stop with `! BLOCKED` and name `PENDING_RUN` and the missing evidence. Restore the recorded mode and snapshot with the block below, then continue at the first unmet checkpoint without allocating a run or repeating completed spawns. If that checkpoint needs working-tree source and `scope.worktree` is recorded, enter that exact snapshot if needed and apply Step 1's frozen source checks before reading or executing source. Use frozen Git reads when those checks cannot pass. Use the printed `REPLY_MODE` for the pending reply decision.
+When preflight supplies `PENDING_RUN`, resume only the original Step 2 run whose `report-dir.txt` resolves to that directory. Use the verified compaction contract's `RUN_DIR`, or locate the unique matching `report-dir.txt` under `.temp/review/` in the invoking checkout. For an older run that kept output in the detached snapshot, also check that snapshot. Verify the match and restore the absolute `RUN_DIR` to the sentinel as one line ending in a newline. If the original run or its checkpoint cannot be established, stop with `! BLOCKED` and name `PENDING_RUN` and the missing evidence. Restore the recorded mode and snapshot with the block below, then continue at the first unmet checkpoint without allocating a run or repeating completed spawns. If that checkpoint needs working-tree source and `scope.worktree` is recorded, enter that exact snapshot if needed and apply Step 1's frozen source checks before reading or executing source. Use frozen Git reads when those checks cannot pass. Use the printed `REPLY_MODE` for the pending reply decision.
 
 **Run record — resume rule.** On entry after a compaction, spawn failure or restart, run the check block first, then restore. Pass → `read` the sections the step needs (`scope`, `roles_spawned`, `roles_returned`, `decisions`, `publication`) instead of inferring state from report text, branch names, fences or conversation. Fail → stop with the printed reason (`run-record-missing`, `run-record-unreadable`, `run-record-version-unsupported`, `run-record-stale-head`, `run-record-wrong-skill`), tell the user to start a fresh `/oss:review <N>`, never guess. The block also requires the record's `frozen_head` and `scope.report_dir` to agree with the run dir's `head-sha.txt` and `report-dir.txt`, so the restore below can only rebuild the sentinel the record names. (The "Step 2 run record" wording in the blocks below means those two files, not `run-record.json`.)
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
+_CR=$'\r'
+_RUN_DIR=""; IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || [ -n "$_RUN_DIR" ] || _RUN_DIR=""
+_RUN_DIR=${_RUN_DIR%$_CR}
 [ -n "$_RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; run record cannot be checked"; exit 1; }
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$_RUN_DIR" --skill review || { echo "! BLOCKED — run record refused (reason above); start a fresh /oss:review"; exit 1; }  # timeout: 5000
 _RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$_RUN_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
@@ -267,7 +274,11 @@ printf '%s\n' "$_RECORD" | jq -bS --arg s scope '.[$s]'  # timeout: 5000
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
+_CR=$'\r'
+_RUN_DIR=""; IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || [ -n "$_RUN_DIR" ] || _RUN_DIR=""
+_RUN_DIR=${_RUN_DIR%$_CR}
+# one line with a final newline again, so every later reader of the locator sees the same text
+[ -z "$_RUN_DIR" ] || printf '%s\n' "$_RUN_DIR" > "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit 1
 _REPORT_RECORD="$_RUN_DIR/report-dir.txt"
 if [[ -z "$_RUN_DIR" || ! -f "$_REPORT_RECORD" || -L "$_REPORT_RECORD" ]] || ! IFS= read -r _REPORT_DIR < "$_REPORT_RECORD"; then
     echo "! BLOCKED — original report-dir record unavailable"
@@ -285,7 +296,8 @@ if [[ -L "$_RUN_DIR" || -L "$_REPORT_DIR" || -L "$_PR_REPORT_DIR" || -L "$_REVIE
     exit 1
 fi
 IFS= read -r _HEAD < "$_RUN_DIR/head-sha.txt" 2>/dev/null || _HEAD=""
-[[ "$_HEAD" =~ ^([0-9a-f]{7,40}|[0-9a-f]{64})$ && ! -L "$_RUN_DIR/head-sha.txt" && ! -L "$_REPORT_DIR/head-sha.txt" ]] ||
+_HEAD_RE='^([0-9a-f]{7,40}|[0-9a-f]{64})$'
+[[ "$_HEAD" =~ $_HEAD_RE && ! -L "$_RUN_DIR/head-sha.txt" && ! -L "$_REPORT_DIR/head-sha.txt" ]] ||
     { echo "! BLOCKED — no safe original head-sha.txt evidence"; exit 1; }
 IFS= read -r _RUN_MODE < "$_RUN_DIR/review-mode.txt" || _RUN_MODE=""
 [[ "$_RUN_MODE" == fresh || "$_RUN_MODE" == fill-gaps ]] || { echo "! BLOCKED — original review mode unavailable"; exit 1; }
@@ -314,7 +326,7 @@ if [[ -e "$_RUN_DIR/lineup.launch.md" || -e "$_REPORT_DIR/lineup.launch.md" || -
     python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$_REPORT_DIR/review-report.md" --restore-lineup || exit 1  # timeout: 5000
 fi
 cp "$_RUN_DIR/head-sha.txt" "$_REPORT_DIR/head-sha.txt" &&
-    printf '%s\n' "$_REPORT_DIR" > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" || exit 1
+    printf '%s\n' "${_REPORT_DIR%$_CR}" > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" || exit 1
 if [[ -s "$_RUN_DIR/snapshot-dir.txt" ]]; then
     IFS= read -r _SNAP_DIR < "$_RUN_DIR/snapshot-dir.txt" || exit 1
     _SNAP_HEAD=$(jq -er --arg pr "${_PR_REPORT_DIR##*/pr-}" 'select((.number | tostring) == $pr) | .headRefOid | select(test("^([0-9a-f]{40}|[0-9a-f]{64})$"))' "$_SNAP_DIR/pr-meta.json") ||
@@ -336,19 +348,21 @@ FILL_GAPS_MODE=false
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 [ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REPLY_MODE) REPLY_MODE=$_SV ;; WT_ENABLED) WT_ENABLED=$_SV ;; FILL_GAPS_MODE) FILL_GAPS_MODE=$_SV ;; DIRECT_PATH_MODE) DIRECT_PATH_MODE=$_SV ;; REVIEW_FILE) REVIEW_FILE=$_SV ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
 IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || _REPORT_DIR=""
 [ -n "$_REPORT_DIR" ] || { echo "! BLOCKED — report-dir sentinel missing; cannot validate publication"; exit 1; }
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
 if [[ -n "$_RUN_DIR" && -e "$_RUN_DIR/run-record.json" ]]; then
     IFS= read -r _HEAD < "$_REPORT_DIR/head-sha.txt" || { echo "[gate] parent evidence: head-sha.txt"; exit 1; }
-    _HEAD=${_HEAD%$'\r'}
-    [[ "$_HEAD" =~ ^([0-9a-f]{7,40}|[0-9a-f]{64})$ ]] || { echo "[gate] parent evidence: head-sha.txt"; exit 1; }
+    _HEAD=${_HEAD%$_CR}
+    _HEAD_RE='^([0-9a-f]{7,40}|[0-9a-f]{64})$'
+    [[ "$_HEAD" =~ $_HEAD_RE ]] || { echo "[gate] parent evidence: head-sha.txt"; exit 1; }
     _MIRROR_HEAD="$_HEAD"
     _RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$_RUN_DIR") || exit $?
     if [ "${FILL_GAPS_MODE:-false}" = true ]; then
         IFS= read -r _SNAP_DIR < "$_RUN_DIR/snapshot-dir.txt" || exit 1
-        _MIRROR_HEAD=$(jq -ber --arg head "$_HEAD" '.headRefOid | select(startswith($head))' "${_SNAP_DIR%$'\r'}/pr-meta.json") || exit 1
+        _MIRROR_HEAD=$(jq -ber --arg head "$_HEAD" '.headRefOid | select(startswith($head))' "${_SNAP_DIR%$_CR}/pr-meta.json") || exit 1
     fi
     jq -e --arg head "$_MIRROR_HEAD" '.frozen_head == $head' <<< "$_RECORD" >/dev/null ||
         { echo "! BLOCKED — publication head disagrees with the frozen run record"; exit 1; }
@@ -386,7 +400,7 @@ Truncation block — leave the pending marker in the durable report directory so
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-: > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}"  # refused publication: the Stop delivery hook must not demand it  # timeout: 3000
+: > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}";  # refused publication: the Stop delivery hook must not demand it  # timeout: 3000
 ```
 
 After parsing confidence: agent < 0.7 → prepend **⚠ LOW CONFIDENCE** to findings section, state gap explicitly. Never drop uncertain findings.
@@ -442,12 +456,13 @@ The checkout has one `.temp/state/skill-contract.md` and `.temp/state/skill-cont
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # delivery checkpoint before worktree exit or on resume
+_CR=$'\r'
 IFS= read -r _WORKTREE < "${TMPDIR:-/tmp}/oss-review-wt-${CSID}" 2>/dev/null || _WORKTREE=""
-_WORKTREE=${_WORKTREE%$'\r'}
+_WORKTREE=${_WORKTREE%$_CR}
 if python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --in-snapshot "$_WORKTREE"; then
     IFS= read -r _INVOKING_CWD 2>/dev/null < "${TMPDIR:-/tmp}/oss-review-invoking-cwd-${CSID}" || _INVOKING_CWD=""
     # Refuse a destination anywhere within the snapshot, including after cwd navigation or a stale sentinel.
-    if [ -z "${_INVOKING_CWD%$'\r'}" ] || ! cd -- "${_INVOKING_CWD%$'\r'}" || python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --in-snapshot "$_WORKTREE"; then
+    if [ -z "${_INVOKING_CWD%$_CR}" ] || ! cd -- "${_INVOKING_CWD%$_CR}" || python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --in-snapshot "$_WORKTREE"; then
         echo "Delivery checkpoint deferred until after ExitWorktree"
         exit 3
     fi
@@ -456,16 +471,16 @@ IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null
 IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || _REPORT_DIR=""
 IFS= read -r _PR_TAG < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || _PR_TAG="n/a"
 IFS= read -r _RESOLVE_PR < "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" 2>/dev/null || _RESOLVE_PR=""
-_PR_TAG=${_PR_TAG%$'\r'}
+_PR_TAG=${_PR_TAG%$_CR}
 REPLY_MODE=false
-[ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REPLY_MODE) REPLY_MODE=${_SV%$'\r'} ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
-if [ "$REPLY_MODE" != true ] && [[ "$_PR_TAG" =~ ^[0-9]+$ ]] && [ "${_RESOLVE_PR%$'\r'}" = "$_PR_TAG" ]; then
+[ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REPLY_MODE) REPLY_MODE=${_SV%$_CR} ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
+if [ "$REPLY_MODE" != true ] && [[ "$_PR_TAG" =~ ^[0-9]+$ ]] && [ "${_RESOLVE_PR%$_CR}" = "$_PR_TAG" ]; then
     IFS= read -r _RESOLVE_RUN < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _RESOLVE_RUN=""
-    if python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --has-owned "oss:resolve" "${_RESOLVE_RUN%$'\r'}"; then
+    if python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --has-owned "oss:resolve" "${_RESOLVE_RUN%$_CR}"; then
         exit 0
     fi
 fi
-python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --preserve-other-owner "oss:review" "delivery (after worktree exit)" "${_RUN_DIR%$'\r'}" "final-report=${_REPORT_DIR%$'\r'}/review-report.md, pr=$_PR_TAG" "resume: re-read the report header and continue with Step 8 (--reply) or the Step 7a follow-up gate. Finish either route with Step 7b's ownership-checked cleanup"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --preserve-other-owner "oss:review" "delivery (after worktree exit)" "${_RUN_DIR%$_CR}" "final-report=${_REPORT_DIR%$_CR}/review-report.md, pr=$_PR_TAG" "resume: re-read the report header and continue with Step 8 (--reply) or the Step 7a follow-up gate. Finish either route with Step 7b's ownership-checked cleanup"  # timeout: 5000
 ```
 
 **Hard gate**: before the follow-up question, the Step 5b header table and plain summary must already be built from the current report file. Not built → go back and do it now (see Step 5b). Delivery timing: Step 5b item 4. Keep "Step 5b: Print report header" `in_progress` until that final delivery.
@@ -479,11 +494,12 @@ python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --preserve-other-owner "oss
 ```bash
 # timeout: 3000
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r _PR_TAG < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || _PR_TAG=""
 IFS= read -r _RESOLVE_PR < "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" 2>/dev/null || _RESOLVE_PR=""
-_PR_TAG=${_PR_TAG%$'\r'}
+_PR_TAG=${_PR_TAG%$_CR}
 _RESOLVE_ACTIVE=false
-[[ "$_PR_TAG" =~ ^[0-9]+$ ]] && [ "${_RESOLVE_PR%$'\r'}" = "$_PR_TAG" ] && _RESOLVE_ACTIVE=true
+[[ "$_PR_TAG" =~ ^[0-9]+$ ]] && [ "${_RESOLVE_PR%$_CR}" = "$_PR_TAG" ] && _RESOLVE_ACTIVE=true
 if [ "$_RESOLVE_ACTIVE" = "true" ]; then
     echo "/oss:resolve already running in this session for PR $_PR_TAG — it already covers these findings. Step 7a gate skipped; resolve will finish and report separately."
 fi
@@ -501,10 +517,11 @@ This gate idles longest (measured up to 11 h on a real review). Refresh the cont
 # compaction boundary 3 — immediately before the 7a idle gate (compaction-contract.md §Lifecycle)
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
 IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || _REPORT_DIR=""
 IFS= read -r _PR_TAG < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || _PR_TAG="n/a"
-python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --preserve-other-owner "oss:review" "follow-up gate (Step 7a)" "${_RUN_DIR%$'\r'}" "final-report=${_REPORT_DIR%$'\r'}/review-report.md, pr=${_PR_TAG%$'\r'}" "resume: re-read report header, re-issue Step 7a AskUserQuestion; /oss:resolve reads the report file directly"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --preserve-other-owner "oss:review" "follow-up gate (Step 7a)" "${_RUN_DIR%$_CR}" "final-report=${_REPORT_DIR%$_CR}/review-report.md, pr=${_PR_TAG%$_CR}" "resume: re-read report header, re-issue Step 7a AskUserQuestion; /oss:resolve reads the report file directly"  # timeout: 5000
 ```
 
 ! IMPORTANT — invoke `AskUserQuestion` tool directly. Never write options as plain text. Not a hollow question: `walk through findings` and `skip` are honored inline, so quality-gates' "Don't ask what you can't honor" never skips this gate — only the already-running check above does. Single call — all options in one. The `/compact` hint rides in the question text, never as reply prose or Bash stdout before the call (text before a tool call can vanish on 5.5-family models):
@@ -536,15 +553,16 @@ While same-PR resolve liveness is recorded, leave the shared checkpoint in place
 # timeout: 5000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r _PR_TAG < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || _PR_TAG=""
 IFS= read -r _RESOLVE_PR < "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" 2>/dev/null || _RESOLVE_PR=""
 # re-check fresh — never trust the already-running check's pre-idle snapshot: 7a idles up to 11h on
 # a real review, long enough for resolve to start or finish inside that window
-_PR_TAG=${_PR_TAG%$'\r'}
-if [[ "$_PR_TAG" =~ ^[0-9]+$ ]] && [ "${_RESOLVE_PR%$'\r'}" = "$_PR_TAG" ]; then
+_PR_TAG=${_PR_TAG%$_CR}
+if [[ "$_PR_TAG" =~ ^[0-9]+$ ]] && [ "${_RESOLVE_PR%$_CR}" = "$_PR_TAG" ]; then
     : # resolve is active for this PR now — never clear a contract it owns
 else
     IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
-    python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear-if-owned "oss:review" "${_RUN_DIR%$'\r'}"
+    python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear-if-owned "oss:review" "${_RUN_DIR%$_CR}"
 fi
 ```

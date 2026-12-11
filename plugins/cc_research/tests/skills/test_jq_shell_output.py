@@ -106,7 +106,8 @@ def test_captured_commands_preserve_native_jq_output(
     state = state_dir / "state.json"
     config = {} if value == "<missing>" else {key: value}
     state.write_text(json.dumps({"config": config}), encoding="utf-8", newline="\n")
-    line = next(item for item in _recipe(relative, f".config.{key} // empty") if item.startswith(f"{variable}="))
+    capture_starts = (f"{variable}=", f'[ -n "${variable}" ] || {variable}=')
+    line = next(item for item in _recipe(relative, f".config.{key} // empty") if item.startswith(capture_starts))
     prefix, env = native_jq
     env.pop(variable, None)
     script = prefix + f"RUN_ID=native-output\nSTATE_JSON={shlex.quote(state.as_posix())}\n" + line

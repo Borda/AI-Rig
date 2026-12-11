@@ -21,9 +21,10 @@ echo "audit scope: target=${TARGET:-none} range=$RANGE"
 IFS= read -r SHIPPED_TAGS < "${TMPDIR:-/tmp}/release-setup-${CSID}/SHIPPED_ELSEWHERE_TAGS" 2>/dev/null || SHIPPED_TAGS=""
 [ -z "$SHIPPED_TAGS" ] || echo "! off-branch tags already shipped: $SHIPPED_TAGS - unreleased-commit and changed-file sections below include their backports; read them against release-shipped-${CSID}"
 AUDIT_RC=0
-AUDIT_OUT=$(python -I "$PLUGIN_ROOT/bin/run_audit_checks.py" \
-    ${TARGET:+--tag "$TARGET"} \
-    ${RANGE:+--range "$RANGE"}) || AUDIT_RC=$?  # timeout: 300000
+_AUDIT_ARGS=(); _AUDIT_N=1
+[ -z "$TARGET" ] || { _AUDIT_ARGS[_AUDIT_N]=--tag; _AUDIT_N=$((_AUDIT_N+1)); _AUDIT_ARGS[_AUDIT_N]=$TARGET; _AUDIT_N=$((_AUDIT_N+1)); }
+[ -z "$RANGE" ] || { _AUDIT_ARGS[_AUDIT_N]=--range; _AUDIT_N=$((_AUDIT_N+1)); _AUDIT_ARGS[_AUDIT_N]=$RANGE; _AUDIT_N=$((_AUDIT_N+1)); }
+AUDIT_OUT=$(python -I "$PLUGIN_ROOT/bin/run_audit_checks.py" "${_AUDIT_ARGS[@]}") || AUDIT_RC=$?  # timeout: 300000
 echo "$AUDIT_OUT"
 echo "audit-rc: $AUDIT_RC"
 printf '%s\n' "$AUDIT_OUT" | grep -q '^pip-audit-status: not-installed' && echo "PIP_AUDIT_MISSING=1" || echo "PIP_AUDIT_MISSING=0"

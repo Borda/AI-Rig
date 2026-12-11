@@ -15,7 +15,7 @@ VERSION="${REST%% *}"; VERSION="${VERSION#v}"
 case "$VERSION" in ""|-*|*/*) echo "! BLOCKED — prepare needs a release version, e.g. /oss:release prepare v1.3.0" >&2; exit 1;; esac
 VERSION="v$VERSION"
 RANGE="${RANGE:-$LAST_TAG..HEAD}"
-echo "$VERSION" > "${TMPDIR:-/tmp}/release-prepare-version-${CSID}"  # persist for later blocks (Check 41)
+printf '%s\n' "$VERSION" > "${TMPDIR:-/tmp}/release-prepare-version-${CSID}";  # persist for later blocks (Check 41)
 case "$RANGE" in *...*|*..*..*) echo "! BLOCKED — release range needs one two-dot endpoint pair" >&2; exit 1;; ?*..?*) ;; *) echo "! BLOCKED — release range base unresolved (LAST_TAG empty)" >&2; exit 1;; esac
 # pin both ends: parallel readers and every Codex wave see one commit set, even if HEAD moves
 START_SHA=$(git rev-parse --verify "${RANGE%%..*}^{commit}" 2>/dev/null) || { echo "! BLOCKED — release range start unresolved" >&2; exit 1; }  # timeout: 3000
@@ -57,7 +57,7 @@ GATHER_REUSE=1
 case "$BREAKING" in ''|*[!0-9]*) GATHER_REUSE=0; BREAKING=0 ;; esac
 if [ "$GATHER_REUSE" = 1 ]; then
     PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-    IFS= read -r ENVELOPE < "${TMPDIR:-/tmp}/release-envelope-${CSID}" 2>/dev/null || ENVELOPE=""
+    ENVELOPE=""; IFS= read -r ENVELOPE < "${TMPDIR:-/tmp}/release-envelope-${CSID}" 2>/dev/null || [ -n "$ENVELOPE" ] || ENVELOPE=""
     [ "$GATHER_REUSE" = 1 ] && python -I "$PLUGIN_ROOT/bin/parse_release_envelopes.py" --gather-file "$EXPECTED_GATHER_FILE" --envelope-gather "$ENVELOPE" || GATHER_REUSE=0  # timeout: 5000
 fi
 # moved HEAD: warn and continue, never stop or re-pin; Phase 2b on reads the checkout
@@ -115,7 +115,8 @@ IFS= read -r VERSION < "${TMPDIR:-/tmp}/release-prepare-version-${CSID}" 2>/dev/
 IFS= read -r CHANGELOG_FILE < "${TMPDIR:-/tmp}/release-changelog-file-${CSID}" 2>/dev/null || CHANGELOG_FILE=""
 IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT="."
 [ -n "$VERSION" ] || { echo "! BLOCKED — release version missing; cannot run the unreleased-leftover gate" >&2; exit 1; }
-python -I "$PLUGIN_ROOT/bin/scan_unreleased_leftovers.py" --repo-root "$REPO_ROOT" --version "$VERSION" ${CHANGELOG_FILE:+--changelog "$CHANGELOG_FILE"}  # timeout: 60000
+_CHANGELOG_ARG=(); [ -z "$CHANGELOG_FILE" ] || { _CHANGELOG_ARG[1]=--changelog; _CHANGELOG_ARG[2]=$CHANGELOG_FILE; }
+python -I "$PLUGIN_ROOT/bin/scan_unreleased_leftovers.py" --repo-root "$REPO_ROOT" --version "$VERSION" "${_CHANGELOG_ARG[@]}"  # timeout: 60000
 ```
 
 Exit 0 → continue. Exit 1 → follow the **Final HEAD check** and stop before Phase 3: print each `path:line: <marker>` row as a `high` blocker, write no further artifacts, never mark the release ready, never auto-edit the docs; tell the user to fix the docs and rerun `/oss:release prepare $VERSION`. Exit 2 → follow the same final check and stop with the scanner's error line.
@@ -149,9 +150,9 @@ python -I "$PLUGIN_ROOT/bin/setup_release_dir.py" "$RELEASE_DIR" "$CHANGELOG_FIL
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r VERSION < "${TMPDIR:-/tmp}/release-prepare-version-${CSID}" 2>/dev/null || VERSION=""  # reload (Check 41)
+IFS= read -r VERSION < "${TMPDIR:-/tmp}/release-prepare-version-${CSID}" 2>/dev/null || VERSION="";  # reload (Check 41)
 DEMO_OUT="releases/$VERSION/demo.py"
-echo "$DEMO_OUT" > "${TMPDIR:-/tmp}/release-prepare-demo-out-${CSID}"  # persist for next block (Check 41)
+printf '%s\n' "$DEMO_OUT" > "${TMPDIR:-/tmp}/release-prepare-demo-out-${CSID}";  # persist for next block (Check 41)
 ```
 
 Write generated script to `$DEMO_OUT` using Write tool. **Execution gate** — run:
@@ -197,7 +198,7 @@ LEDGER_UNCONFIRMED=$(grep -Ec '^(REMOVED|NET-STATE-ADD):' "$WAIVED_FILE" || true
   else
     echo "No changes were waived in this release."
   fi
-} > "$OUT" || { echo "Error: could not write $OUT" >&2; exit 1; }  # timeout: 5000
+} > "$OUT" || { printf '%s\n' "Error: could not write $OUT" >&2; exit 1; }  # timeout: 5000
 echo "→ wrote $OUT"
 ```
 

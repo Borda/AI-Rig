@@ -13,11 +13,12 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 [ "$LOCAL_MODE" = "true" ] && _ROOT="plugins" || _ROOT=".claude"
 printf "%-30s %s\n" "AGENT" "MODEL"
+NO_MODEL="(inherit)"
 find "$_ROOT" -type f -path '*/agents/*.md' ! -path '*/tests/*' ! -path '*/worktrees/*' 2>/dev/null |
 while IFS= read -r f; do # timeout: 5000
     name=$(basename "$f" .md)
     model=$(awk '/^---$/{c++; if(c==2)exit} c==1 && /^model:/{sub(/^model: /,""); print}' "$f")
-    printf "%-30s %s\n" "$name" "${model:-(inherit)}"
+    printf "%-30s %s\n" "$name" "${model:-$NO_MODEL}"
 done
 ```
 

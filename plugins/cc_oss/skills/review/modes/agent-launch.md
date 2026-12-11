@@ -18,6 +18,7 @@ Set up run directory (shared by all agents) and resolve skill paths.
 # timeout: 20000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 TIMESTAMP=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 IFS= read -r _REPORT_BASE < "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" 2>/dev/null || _REPORT_BASE=""
 _RUN_BASE=.
@@ -40,7 +41,7 @@ else
     RUN_DIR=$_ALLOCATED_RUN
 fi
 # Keep the handoff path usable across agent shells and after worktree exit.
-printf '%s\n' "$RUN_DIR" > "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit 1
+printf '%s\n' "${RUN_DIR%$_CR}" > "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit 1
 [ -n "$_REPORT_BASE" ] || _REPORT_BASE="$(pwd)"
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 # fail closed: a lost/emptied sentinel must never fall through into a bare "pr-" directory nothing can find later
@@ -53,7 +54,7 @@ IFS= read -r _FILL_HEAD < "${TMPDIR:-/tmp}/oss-review-fill-head-${CSID}" 2>/dev/
 PR_REPORT_DIR="$_REPORT_BASE/.reports/review/pr-$CLEAN_ARGS"
 REPORT_DIR=$(python -I "$PLUGIN_ROOT/bin/next_run_dir.py" --pr-dir "$PR_REPORT_DIR") || { echo "! BLOCKED — report directory allocation failed"; exit 1; } # timeout: 5000
 [ -n "$REPORT_DIR" ] && [ -d "$REPORT_DIR" ] || { echo "! BLOCKED — report allocator returned no directory"; exit 1; }
-echo "$REPORT_DIR" > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}"  # persist for contract-write
+printf '%s\n' "${REPORT_DIR%$_CR}" > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}";  # persist for contract-write
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 _HEAD_SHA=$(jq -br '.headRefOid // empty' "$SNAP_DIR/pr-meta.json" 2>/dev/null)
 _FROZEN_HEAD="$_HEAD_SHA"  # full snapshot head: the run record freezes it; head-sha.txt keeps the fill-gaps plan string
@@ -65,7 +66,8 @@ if [ -n "$_FILL_HEAD" ]; then
     cp "${TMPDIR:-/tmp}/oss-review-fill-plan-${CSID}" "$RUN_DIR/fill-gaps.json" &&
         cp "$RUN_DIR/fill-gaps.json" "$REPORT_DIR/fill-gaps.json" || exit 1
 fi
-[[ "$_HEAD_SHA" =~ ^([0-9a-f]{7,40}|[0-9a-f]{64})$ ]] || { echo "! BLOCKED — frozen review head unavailable"; exit 1; }
+_HEAD_RE='^([0-9a-f]{7,40}|[0-9a-f]{64})$'
+[[ "$_HEAD_SHA" =~ $_HEAD_RE ]] || { echo "! BLOCKED — frozen review head unavailable"; exit 1; }
 printf '%s\n' "$_HEAD_SHA" > "$RUN_DIR/head-sha.txt" &&
     cp "$RUN_DIR/head-sha.txt" "$REPORT_DIR/head-sha.txt" &&
     printf '%s\n' "$_RUN_MODE" > "$RUN_DIR/review-mode.txt" &&
@@ -88,7 +90,7 @@ jq -bn --arg pr "$CLEAN_ARGS" --arg mode "$_RUN_MODE" --arg identity "$_HEAD_SHA
 cat "$_OSS_SHARED/file-handoff-protocol.md" 2>/dev/null || echo "⚠ file-handoff-protocol.md absent — continuing without it"
 CODEX_STATUS=$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo "absent")
 if [ "$CODEX_STATUS" = "available" ]; then CODEX_AVAILABLE=1; echo "bridge@borda-ai-rig available"; else CODEX_AVAILABLE=0; echo "⚠ bridge@borda-ai-rig is ${CODEX_STATUS} — skipping co-review"; fi
-echo "$CODEX_AVAILABLE" > "${TMPDIR:-/tmp}/oss-review-codex-available-${CSID}"
+printf '%s\n' "$CODEX_AVAILABLE" > "${TMPDIR:-/tmp}/oss-review-codex-available-${CSID}"
 python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/templates/agent-prompts.md"  # timeout: 10000
 ```
 
@@ -176,9 +178,9 @@ Launch the bridge review, the issue agent (one spawn for all linked issues), and
 **Gate Codex quota flag.** `GATE_CODEX=quota-blocked` from the Step 1 gate challenger (`acceptance-gate.md`) changes this launch, and Step 4 challenger verifiers then run without Codex (`post-agent.md`):
 
 - No `bridge:review` call, even with `CODEX_AVAILABLE=1`: after a quota stop no Codex call in the same session can succeed.
-- Write `$RUN_DIR/foundry--codex.md` as one line, `⊘ codex-blocked:quota — gate challenger's Codex cross-check stopped on quota; bridge review not launched`, so the report says why and Step 4 still finds the stop after a compaction. It gets no watch row: no call runs.
+- Write `$RUN_DIR/foundry--codex.md` as one line ending in a newline, `⊘ codex-blocked:quota — gate challenger's Codex cross-check stopped on quota; bridge review not launched`, so the report says why and Step 4 still finds the stop after a compaction. It gets no watch row: no call runs.
 
-**Bridge absent.** `CODEX_AVAILABLE=0` (the prelude printed `bridge@borda-ai-rig is <status> — skipping co-review`) and DOCS_TYPING_MODE/TESTS_CI_MODE false → Write `$RUN_DIR/foundry--codex.md` as one line, `⊘ codex not run: peer-unavailable — bridge@borda-ai-rig is <status>`. `peer-unavailable` is the bridge's own `confidence_null_reason` for a child that never started, so the consolidator names the missing lane with one code set whether the bridge was absent or could not start. It gets no watch row: no call runs.
+**Bridge absent.** `CODEX_AVAILABLE=0` (the prelude printed `bridge@borda-ai-rig is <status> — skipping co-review`) and DOCS_TYPING_MODE/TESTS_CI_MODE false → Write `$RUN_DIR/foundry--codex.md` as one line ending in a newline, `⊘ codex not run: peer-unavailable — bridge@borda-ai-rig is <status>`. `peer-unavailable` is the bridge's own `confidence_null_reason` for a child that never started, so the consolidator names the missing lane with one code set whether the bridge was absent or could not start. It gets no watch row: no call runs.
 
 Append to the bridge `args` and its resulting review prompt before execution: `Reviewed source: <full PR_HEAD_SHA>. Read repository source with git show <PR_HEAD_SHA>:<path> and search with git grep <pattern> <PR_HEAD_SHA> -- <paths>. Working-tree reads, codemap and targeted tests require a clean checkout whose HEAD equals that SHA immediately before use, and a command that loads or executes PR code (a test, a reproduction probe, an overlay run, a type checker or linter that loads project plugins, a build or a dependency export) also follows <RUN_DIR>/code-clause.txt (absolute path substituted; a missing file means no run); otherwise use frozen Git reads and report execution unavailable. Never edit tracked files or mutate the project environment.` Substitute the snapshot SHA as a literal; `<REVIEW_TARGET>` is that frozen commit, never the invoking branch.
 

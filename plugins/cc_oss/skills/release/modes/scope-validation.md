@@ -11,8 +11,8 @@ For top 3–5 significant changes (features, breaking, major behavior), read act
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
-git diff --end-of-options "$RANGE" -- <file>    # timeout: 3000
-git show --end-of-options <commit>:<file>       # timeout: 3000
+git diff --end-of-options "$RANGE" -- <file>;  # timeout: 3000
+git show --end-of-options <commit>:<file>;  # timeout: 3000
 ```
 
 Goal: understand new APIs, parameters, behavior — notes describe real functionality, not just commit subjects. Skip trivial changes (typos, dep bumps, CI config).
@@ -102,7 +102,7 @@ Check each item:
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r MIGRATION_DOC < "${TMPDIR:-/tmp}/release-migration-doc-${CSID}" 2>/dev/null || MIGRATION_DOC=""
-grep -i "<symbol_or_key>" "$MIGRATION_DOC" 2>/dev/null  # timeout: 3000
+grep -i "<symbol_or_key>" "$MIGRATION_DOC" 2>/dev/null;  # timeout: 3000
 ```
 
 **Outcomes**:

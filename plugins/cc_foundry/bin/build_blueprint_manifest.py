@@ -823,6 +823,10 @@ _REDIRECTION_HEAD = re.compile(r"\d*&?[<>]")
 _BARE_REDIRECTION = re.compile(r"\d*(?:>>?|<<?|>\||<>|&>>?)")
 #: A ``NAME+=value`` append assignment, which :func:`_command_words` does not recognise.
 _APPEND_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+=")
+#: A ``NAME[subscript]=value`` array element assignment, the form bash 3.2 hosts accept for filling an array. The
+#: subscript is digits or one variable name: bash reads it as arithmetic, which a block can already do with
+#: ``$((name+1))``, and no command can be written inside it.
+_ELEMENT_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\[[A-Za-z0-9_]+\]=")
 #: Awk constructs that run a command or write a file: ``system(``, ``"cmd" | getline``, ``print > f``/``print | c``.
 _AWK_ESCAPE = re.compile(r"\bsystem\s*\(|\|\s*getline|\|&|\bprintf?\b[^;}]*[|>]")
 #: ``find`` actions that delete or write files.
@@ -1855,8 +1859,9 @@ def _words_unlisted(words: list[str], known: frozenset[str]) -> str | None:
 def _command_start(words: list[str]) -> list[str]:
     """Return the words from the real command word on, past keywords, assignments and leading redirections.
 
-    :func:`_command_words` already skips keywords and ``NAME=value``; this also skips ``NAME+=value`` array appends
-    and a redirection written before the command (``2>/dev/null mv a b`` runs ``mv``).
+    :func:`_command_words` already skips keywords and ``NAME=value``; this also skips ``NAME+=value`` array appends,
+    ``NAME[index]=value`` element assignments and a redirection written before the command (``2>/dev/null mv a b``
+    runs ``mv``).
 
     Args:
         words: Raw words of one command.
@@ -1869,10 +1874,14 @@ def _command_start(words: list[str]) -> list[str]:
         ['echo', 'hi']
         >>> _command_start(["}", ">>", '"$F"'])
         []
+        >>> _command_start(["{", "A[1]=--flag"])
+        []
+        >>> _command_start(["A[n]=$v", "mv", "a", "b"])
+        ['mv', 'a', 'b']
     """
     words = _command_words(" ".join(words))
     while words:
-        if _APPEND_ASSIGNMENT.match(words[0]):
+        if _APPEND_ASSIGNMENT.match(words[0]) or _ELEMENT_ASSIGNMENT.match(words[0]):
             rest = words[_assignment_end(words, 0) :]
         elif _REDIRECTION_HEAD.match(words[0]):
             rest = words[2 if _BARE_REDIRECTION.fullmatch(words[0]) else 1 :]

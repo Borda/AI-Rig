@@ -924,8 +924,8 @@ git() {
     calls = (tmp_path / "git-calls").read_text().splitlines()
     assert next(call for call in calls if call.startswith("worktree add --detach ")).endswith(" " + _SHA)
     worktree = native_path((tmp_path / "oss-review-wt-safety").read_text().strip())
-    assert worktree.parent == tmp_path / ".worktrees"
-    assert (tmp_path / ".worktrees/.gitignore").read_bytes() == b"*\n"
+    assert worktree.parent == tmp_path / ".claude/worktrees"
+    assert (tmp_path / ".claude/worktrees/.gitignore").read_bytes() == b"*\n"
     assert worktree.name.startswith(f"oss-review-7-{_SHA[:8]}-")
 
 
@@ -1209,8 +1209,9 @@ def test_real_worktree_is_clean_detached_and_discoverable(
     )
     assert result.returncode == 0, result.stdout + result.stderr
     worktree = native_path((tmp_path / "oss-review-wt-safety").read_text().strip())
-    assert worktree in list((checkout / ".worktrees").glob("oss-*/"))
-    assert "⚠" not in result.stdout, "healthy run: ignored tree, ownership marker written"
+    assert worktree in list((checkout / ".claude/worktrees").glob("oss-*/"))
+    assert "⚠" not in result.stdout, "healthy run: ignored tree, ownership marker written, shared link made"
+    assert (checkout / ".worktrees" / worktree.name).resolve() == worktree.resolve()
     assert (Path(_git(worktree, "rev-parse", "--absolute-git-dir").strip()) / "ai-rig-managed").is_file()
     assert _git(worktree, "rev-parse", "HEAD") == head
     assert _git(worktree, "status", "--porcelain") == ""
@@ -1226,7 +1227,8 @@ def test_snapshot_creation_uses_shared_placement_alias(local_pr: tuple[Path, Pat
     checkout, _, _, head = local_pr
     placement = checkout / "trees"
     placement.mkdir()
-    (checkout / ".worktrees").symlink_to(placement, target_is_directory=True)
+    (checkout / ".claude").mkdir(exist_ok=True)
+    (checkout / ".claude/worktrees").symlink_to(placement, target_is_directory=True)
 
     result = _snapshot_from(checkout, tmp_path)
 
@@ -1240,7 +1242,7 @@ def test_snapshot_creation_uses_shared_placement_alias(local_pr: tuple[Path, Pat
 
 @_skip_no_bash
 def test_linked_checkout_snapshot_uses_primary_checkout(local_pr: tuple[Path, Path, str, str], tmp_path: Path) -> None:
-    """A review launched inside a linked checkout snapshots under the primary checkout's ``.worktrees``.
+    """A review launched inside a linked checkout snapshots under the primary checkout's ``.claude/worktrees``.
 
     A snapshot nested in the linked checkout would sit outside both sweep roots and inside a tree that can itself be
     swept. The recorded report root stays the invoking checkout, so deliverables land where the user ran the review.
@@ -1253,8 +1255,8 @@ def test_linked_checkout_snapshot_uses_primary_checkout(local_pr: tuple[Path, Pa
 
     assert result.returncode == 0, result.stdout + result.stderr
     worktree = native_path((tmp_path / "oss-review-wt-safety").read_text().strip())
-    assert worktree.parent.resolve() == (checkout / ".worktrees").resolve()
-    assert not (linked / ".worktrees").exists()
+    assert worktree.parent.resolve() == (checkout / ".claude/worktrees").resolve()
+    assert not (linked / ".claude/worktrees").exists()
     assert native_path((tmp_path / "oss-review-orig-root-safety").read_text().strip()).resolve() == linked.resolve()
     assert (native_path(_git(worktree, "rev-parse", "--absolute-git-dir")) / "ai-rig-managed").is_file()
     assert _git(worktree, "rev-parse", "HEAD") == head
@@ -1295,9 +1297,16 @@ def test_legacy_snapshot_exit_leaves_checkpoint_pair(tmp_path: Path, monkeypatch
 
 
 @pytest.mark.skipif(not _can_link_directory(), reason="host cannot create directory symlinks")
-def test_snapshot_checkpoint_refuses_redirect_within_snapshot(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "placement",
+    [
+        pytest.param(".claude/worktrees", id="current-root"),
+        pytest.param(".worktrees", id="earlier-root"),
+    ],
+)
+def test_snapshot_checkpoint_refuses_redirect_within_snapshot(tmp_path: Path, placement: str) -> None:
     """A snapshot checkpoint never enters a different directory through a checkout-owned link."""
-    checkout = tmp_path / ".worktrees/oss-review-7-example"
+    checkout = tmp_path / placement / "oss-review-7-example"
     reports = checkout / ".reports"
     reports.mkdir(parents=True)
     (checkout / ".temp").symlink_to(reports, target_is_directory=True)
@@ -1438,7 +1447,7 @@ def test_detached_exit_keeps_checkpoint_readable_in_both_checkouts(
     assert created.returncode == 0, created.stdout + created.stderr
     worktree_path = (tmp_path / "oss-review-wt-safety").read_text(encoding="utf-8").strip()
     worktree = native_path(worktree_path)
-    assert worktree.parent.resolve() == (checkout / ".worktrees").resolve()
+    assert worktree.parent.resolve() == (checkout / ".claude/worktrees").resolve()
     assert _git(worktree, "rev-parse", "HEAD") == head
 
     allocation = 'cd "$WORKTREE" || exit 1\ndate() { printf "2026-01-02T03-04-05Z\\n"; }\n' + _block(
@@ -1542,7 +1551,7 @@ def test_linked_checkout_snapshot_without_verifiable_primary_blocks(
 
     assert result.returncode != 0
     assert "! BLOCKED — primary checkout unavailable" in result.stdout
-    assert list(tmp_path.rglob(".worktrees")) == []
+    assert list(tmp_path.rglob(".claude/worktrees")) == []
 
 
 def _snapshot_from(directory: Path, tmp_path: Path) -> subprocess.CompletedProcess[str]:

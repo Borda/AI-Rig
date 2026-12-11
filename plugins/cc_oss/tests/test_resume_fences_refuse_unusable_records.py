@@ -11,7 +11,15 @@ import json
 from pathlib import Path
 
 import pytest
-from _fence_harness import HEAD, RESUME_FENCES, FenceHarness, init_record, needs_shell_tools, resume_fences
+from _fence_harness import (
+    HEAD,
+    RESUME_FENCES,
+    FenceHarness,
+    fence_containing,
+    init_record,
+    needs_shell_tools,
+    resume_fences,
+)
 
 _FENCES = resume_fences(requires_read=False)
 
@@ -62,3 +70,18 @@ def test_resume_fence_stops_with_the_named_reason(
     done = harness.run(fence, cwd=tmp_path)
     assert done.returncode != 0, done.stdout + done.stderr
     assert reason in done.stdout + done.stderr
+
+
+@needs_shell_tools
+def test_restored_review_locator_without_final_newline_is_rewritten_whole(tmp_path: Path) -> None:
+    """A locator saved with the file tool as one line is read whole and stored again ending in a newline."""
+    post_agent = Path(__file__).resolve().parents[1] / "skills/review/modes/post-agent.md"
+    fence = fence_containing(post_agent, "one line with a final newline again")
+    harness = FenceHarness(tmp_path)
+    run_dir = tmp_path / "run"
+    init_record(run_dir, "review")
+    locator = harness.tmpdir / "oss-review-run-dir-fence-session"
+    harness.sentinel("oss-review-run-dir", run_dir)
+    locator.write_text(run_dir.as_posix(), encoding="utf-8", newline="\n")
+    harness.run(fence, cwd=tmp_path)
+    assert locator.read_text(encoding="utf-8") == run_dir.as_posix() + "\n"

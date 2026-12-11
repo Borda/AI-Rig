@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.39.1
+
+- `/research:fortify`, `plan`, `retro`, `run` and `sweep` no longer stop mid-run on macOS: Claude Code refused to run their shell blocks on bash 3.2, and the workaround then asked for permission.
+- `/research:plan` and `sweep` pass the requested compute backend correctly when the shell is zsh, where flag and value arrived as one argument.
+- `/research:plan` and `sweep` keep a backslash in the saved file and output arguments when the shell is zsh, where `echo` used to expand it.
+
 ## 0.39.0
 
 - Run research campaigns on Colab with the separate `colab-session` plugin (`claude plugin install colab-session@borda-ai-rig`), which replaces the colab-mcp server. ! BREAKING: bare `--colab` now requests a `T4`.

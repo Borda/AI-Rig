@@ -75,13 +75,14 @@ Step 3b does not run in report mode, so Step 3a owns the item directory and its 
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IMPL_DIR=$(mktemp -d)
-printf '%s\n' "$IMPL_DIR" > "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}"  # timeout: 3000
+printf '%s\n' "$IMPL_DIR" > "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}";  # timeout: 3000
 # run record: born with the run dir, beside the sentinel; frozen head = PR head, else local HEAD (no PR to pin)
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER="n/a"
+# timeout: 6000
 case "$PR_NUMBER" in
     ''|n/a) _FROZEN=$(git rev-parse HEAD) || { echo "! BLOCKED — cannot read HEAD for the run record"; exit 1; } ;;
     *[!0-9]*) echo "! BLOCKED — PR number sentinel is neither a PR number nor n/a"; exit 1 ;;
-    *) _FROZEN=$(gh pr view "$PR_NUMBER" --json headRefOid --jq .headRefOid) || { echo "! BLOCKED — could not read the PR head for the run record"; exit 1; } ;;  # timeout: 6000
+    *) _FROZEN=$(gh pr view "$PR_NUMBER" --json headRefOid --jq .headRefOid) || { echo "! BLOCKED — could not read the PR head for the run record"; exit 1; } ;;
 esac
 [ -e "$IMPL_DIR/run-record.json" ] || python -I "$PLUGIN_ROOT/bin/run_record.py" init --run-dir "$IMPL_DIR" --skill resolve --head "$_FROZEN" || exit $?  # timeout: 5000
 jq -bcn --arg v "$IMPL_DIR" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision impl-dir --step step-3a --value-stdin || exit $?  # timeout: 5000

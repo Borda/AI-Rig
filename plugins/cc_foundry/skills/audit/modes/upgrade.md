@@ -154,9 +154,10 @@ Mark "Apply config proposals" in_progress. Each **config** proposal, in sequence
    ```bash
    export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
    IFS= read -r TARGET_FILE < "${TMPDIR:-/tmp}/audit-state-${CSID}/upgrade-target" || exit 1
+   # timeout: 5000
    case "$TARGET_FILE" in
-     *.json) python -m json.tool "$TARGET_FILE" > /dev/null && echo "✓ valid JSON" || echo "✗ invalid JSON" ;; # timeout: 5000
-     *.js) node --check "$TARGET_FILE" && echo "✓ valid JavaScript" || echo "✗ invalid JavaScript" ;; # timeout: 5000
+     *.json) python -m json.tool "$TARGET_FILE" > /dev/null && echo "✓ valid JSON" || echo "✗ invalid JSON" ;;
+     *.js) node --check "$TARGET_FILE" && echo "✓ valid JavaScript" || echo "✗ invalid JavaScript" ;;
    esac
    ```
    `node --check` parses only its first file argument, hence one call per hook.

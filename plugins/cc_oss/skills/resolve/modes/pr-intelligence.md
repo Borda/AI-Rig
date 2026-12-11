@@ -38,7 +38,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [[ "$IMPL_DIR" = /* ]] || IMPL_DIR=$(mktemp -d)
 mkdir -p "$IMPL_DIR"  # timeout: 3000
 [[ "$IMPL_DIR" = /* && -d "$IMPL_DIR" ]] || { echo "! BLOCKED — run directory could not be created; nothing was recorded"; exit 1; }
-echo "$IMPL_DIR" > "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}"  # persist at creation — Step 3d gate can idle past a compaction; sentinel is how Step 8 finds the dir
+echo "$IMPL_DIR" > "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}";  # persist at creation — Step 3d gate can idle past a compaction; sentinel is how Step 8 finds the dir
 REPO_NAME=$(gh repo view --json name --jq .name 2>/dev/null)  # timeout: 6000
 # run record: born with the run dir, beside the sentinel; init skips a record that already exists
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER=""
@@ -265,7 +265,7 @@ if [ "$_RC" != 1 ]; then
     exit 1
 fi
 # read as data, never sourced: agent-written values stay literal text
-while IFS='=' read -r _SK _SV || [ -n "$_SK" ]; do _SV=${_SV#\'}; _SV=${_SV%\'}; case "$_SK" in RESOLVED_THREAD_IDS_COUNT) RESOLVED_THREAD_IDS_COUNT=$_SV ;; ACTION_ITEMS_TOTAL) ACTION_ITEMS_TOTAL=$_SV ;; ACTION_ITEMS_REQ) ACTION_ITEMS_REQ=$_SV ;; ACTION_ITEMS_SUGGEST) ACTION_ITEMS_SUGGEST=$_SV ;; ACTION_ITEMS_DONE) ACTION_ITEMS_DONE=$_SV ;; ACTION_ITEMS_INLINE) ACTION_ITEMS_INLINE=$_SV ;; ACTION_ITEMS_DISCUSSION) ACTION_ITEMS_DISCUSSION=$_SV ;; PR_MOTIVATION) PR_MOTIVATION=$_SV ;; esac; done < "$IMPL_DIR/pr-vars.sh"
+_SQ="'"; while IFS='=' read -r _SK _SV || [ -n "$_SK" ]; do _SV=${_SV#$_SQ}; _SV=${_SV%$_SQ}; case "$_SK" in RESOLVED_THREAD_IDS_COUNT) RESOLVED_THREAD_IDS_COUNT=$_SV ;; ACTION_ITEMS_TOTAL) ACTION_ITEMS_TOTAL=$_SV ;; ACTION_ITEMS_REQ) ACTION_ITEMS_REQ=$_SV ;; ACTION_ITEMS_SUGGEST) ACTION_ITEMS_SUGGEST=$_SV ;; ACTION_ITEMS_DONE) ACTION_ITEMS_DONE=$_SV ;; ACTION_ITEMS_INLINE) ACTION_ITEMS_INLINE=$_SV ;; ACTION_ITEMS_DISCUSSION) ACTION_ITEMS_DISCUSSION=$_SV ;; PR_MOTIVATION) PR_MOTIVATION=$_SV ;; esac; done < "$IMPL_DIR/pr-vars.sh"
 [ "${RESOLVED_THREAD_IDS_COUNT:-unknown}" = "unknown" ] && echo "⚠ Could not fetch resolved thread status — some items may already be resolved; review table carefully"  # timeout: 3000
 ```
 

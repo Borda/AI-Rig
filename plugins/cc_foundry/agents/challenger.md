@@ -55,7 +55,7 @@ _ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$P
 PROJ=$(basename "$_ROOT")
 _IDX="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}"
 if command -v codemap-py >/dev/null 2>&1 && [ -f "${_IDX}/${PROJ}.json" ]; then
-    codemap-py query central --top 5 2>/dev/null  # always run; highest-blast modules = highest challenge priority
+    codemap-py query central --top 5 2>/dev/null;  # always run; highest-blast modules = highest challenge priority
     if [ -n "$TARGET_MODULE" ]; then
         codemap-py query rdeps "$TARGET_MODULE" 2>/dev/null
         [ -n "$TARGET_FN" ] && codemap-py query fn-blast "${TARGET_MODULE}::${TARGET_FN}" 2>/dev/null

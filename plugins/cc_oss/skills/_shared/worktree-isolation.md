@@ -4,7 +4,7 @@
 
 Opt-in. Offload the run into an isolated git worktree so the caller's working tree + branch are never touched. Gated on `WT_ENABLED=true`; flag absent → run in main tree as today.
 
-Base = current `HEAD` (deterministic). Do NOT lean on `EnterWorktree(name=…)` alone — its default `worktree.baseRef` is `fresh` (branches from `origin/<default>`), wrong base. Create off `HEAD` explicitly, enter by `path`.
+Base = current `HEAD` (deterministic). Do NOT lean on `EnterWorktree(name=…)` alone — its default `worktree.baseRef` is `fresh` (branches from `origin/<default>`), wrong base. Create off `HEAD` explicitly, enter by `path`. Keep the tree under `.claude/worktrees/`: the host asks the user before `EnterWorktree(path=…)` enters a tree anywhere else. The tree is also linked as `.worktrees/<name>`, where other agents look (`bin/worktree_alias.py`, which also removes its own links whose tree is gone); pass `EnterWorktree` the real path.
 
 ## §Enter
 
@@ -38,6 +38,7 @@ fi
 
 ```bash
 # timeout: 15000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 WT_SLUG=""
 IFS= read -r WT_SLUG 2>/dev/null < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" || :
@@ -59,7 +60,7 @@ else
         && [ "$(git -C "$_PRIMARY_ROOT" rev-parse --path-format=absolute --git-dir)" = "$_COMMON_DIR" ] \
         || { echo "! BLOCKED — primary checkout unavailable (bare repository, separate git dir or core.worktree)"; exit 1; }
 fi
-WT_ROOT="$_PRIMARY_ROOT/.worktrees"
+WT_ROOT="$_PRIMARY_ROOT/.claude/worktrees"
 if [ -L "$WT_ROOT" ]; then printf '⚠ following symlinked worktree placement root: %s\n' "$WT_ROOT"; fi
 WT_BASE="oss-resolve-$WT_SLUG"
 WT_NAME="$WT_BASE"
@@ -74,8 +75,9 @@ mkdir -p "$WT_ROOT" && { [ -f "$WT_ROOT/.gitignore" ] || printf '*\n' > "$WT_ROO
 WT="$WT_ROOT/$WT_NAME"
 git -C "$_PRIMARY_ROOT" check-ignore -q "$WT" || echo "⚠ $WT_ROOT/.gitignore does not ignore new trees — add a '*' line, else git add -A stages them"
 git worktree add -b "$WT_NAME" "$WT" HEAD || exit $?   # branch off HEAD, not origin/default; failed add → no marker on a foreign path
-WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written — cleanup will keep this tree"   # .worktrees is shared: cleanup removes only marked trees
-printf '%s\n' "$WT" > "${TMPDIR:-/tmp}/oss-resolve-wt-${CSID}"   # final path, read by EnterWorktree below
+WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written"   # marks tree as skill-owned
+printf '%s\n' "$WT" > "${TMPDIR:-/tmp}/oss-resolve-wt-${CSID}" || exit 1   # final path, read by EnterWorktree below
+python -I "$PLUGIN_ROOT/bin/worktree_alias.py" "$WT" || echo "⚠ .worktrees link not made — tree still usable"   # other agents look in .worktrees
 ```
 
 > An existing branch or path gets a numeric suffix on both the new branch and path. If another run claims the selected name during creation, rerun the same block once. If creation still fails, run the report before deciding whether to apply cleanup.
@@ -99,16 +101,17 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _APPROVED="${TMPDIR:-/tmp}/oss-resolve-worktree-approved-${CSID}"
 [ -s "$_APPROVED" ] || exit 0
 _ONLY=()
+n=1
 while IFS= read -r _NAME || [ -n "$_NAME" ]; do
     [ -n "$_NAME" ] || continue
-    _ONLY+=("--only=$_NAME")
+    _ONLY[n]="--only=$_NAME"; n=$((n+1))
 done < "$_APPROVED" || exit 1
 [ "${#_ONLY[@]}" -gt 0 ] || exit 0
 : > "$_APPROVED" || exit 1
 python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --include-orphans --apply "${_ONLY[@]}"
 ```
 
-> The preview can mark a checkout `eligible to retire in place` or `eligible to finish retirement`. `locked`, `retired` and `retirement incomplete` describe preserved checkouts. Approved registered candidates are locked with reason `retired by heal_git_artifacts.py` and their HEAD is detached. The original directory remains occupied, so creation must select an available name. To reclaim the disk after reviewing the files, run `git worktree unlock <path>`, then `git worktree remove <path>`. Legacy `retired-*` directories are still recognized. Both calls pass `--include-orphans` so eligible empty unregistered directories can be removed. Symlinks are never followed or removed. Worktrees with held work stay in place, including edits Git is told to skip, uncommitted or untracked files, ignored files other than rebuildable caches, nested worktrees and commits held only by the checkout.
+> The preview can mark a checkout `eligible to retire in place` or `eligible to finish retirement`. `locked`, `retired` and `retirement incomplete` describe preserved checkouts. Approved registered candidates are locked with reason `retired by heal_git_artifacts.py` and their HEAD is detached. The original directory remains occupied, so creation must select an available name. To reclaim the disk after reviewing the files, run `git worktree unlock <path>`, then `git worktree remove <path>`. Legacy `retired-*` directories are still recognized. Both calls pass `--include-orphans` so eligible empty unregistered directories can be removed. Cleanup never follows or removes symlinks. Worktrees with held work stay in place, including edits Git is told to skip, uncommitted or untracked files, ignored files other than rebuildable caches, nested worktrees and commits held only by the checkout.
 
 > Only eligible `agent-*`, `oss-*` and `dev-*` trees at least 14 days old are covered. In the shared `.worktrees/` directory, unmarked trees and orphans are kept. Lock healing (`oss:resolve` Step 8) is unconditional and unaffected.
 

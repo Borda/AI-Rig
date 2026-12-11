@@ -87,21 +87,21 @@ Follow Gate A and Gate B.
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-BRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')  # timeout: 3000
+BRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main');  # timeout: 3000
 DATE=$(date -u +%Y-%m-%d)  # timeout: 3000
-RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" "verify" ".experiments" 2>/dev/null)  # timeout: 5000
+RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" "verify" ".experiments" 2>/dev/null);  # timeout: 5000
 mkdir -p .reports/research
 OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "verify-$BRANCH-$DATE")  # timeout: 5000
 # persist for V3/V4/V5 (fresh shell each Bash call) — verify-latest-tag lets each shell rehydrate; epoch suffix distinguishes concurrent runs same branch/day
 _VTAG="${BRANCH}-${DATE}-$(date +%s)"
 echo "$RUN_DIR" > "${TMPDIR:-/tmp}/verify-${_VTAG}-run-dir-${CSID}"
 echo "$OUT"     > "${TMPDIR:-/tmp}/verify-${_VTAG}-out-${CSID}"
-echo "$_VTAG"   > "${TMPDIR:-/tmp}/verify-latest-tag-${CSID}"  # pointer for rehydration blocks
+echo "$_VTAG"   > "${TMPDIR:-/tmp}/verify-latest-tag-${CSID}";  # pointer for rehydration blocks
 echo "RUN_DIR=$RUN_DIR OUT=$OUT"
 # --dim validation (same block; V2 applies the filter): persist status so V3 (separate Bash shell) can short-circuit — bash `exit 2` only terminates this shell, not the V3 invocation
 # --strict included only to satisfy parse-skill-flags.py's non-empty --flags requirement
 # --keep-state: no eval; --inlined: the contract is cleared at V4/V6, never here
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags strict --value-flags dim --keep-state verify --inlined -- "$ARGUMENTS" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags strict --value-flags dim --keep-state verify --inlined -- "$ARGUMENTS" >/dev/null;  # timeout: 5000
 IFS= read -r DIM < "${TMPDIR:-/tmp}/verify-dim-${CSID}" 2>/dev/null; DIM="${DIM:-F,H,E,N,C}"
 V2_STATUS="ok"
 for _DIM_VAL in $(echo "$DIM" | tr ',' ' '); do

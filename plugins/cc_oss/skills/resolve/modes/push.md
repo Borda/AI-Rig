@@ -62,7 +62,7 @@ if [ "$_WTON" = true ]; then
     git rev-parse --show-toplevel > "$_WTF.top"
     IFS= read -r _WT < "$_WTF.top" 2>/dev/null || _WT=""
     case "$_WT" in ''|*[!A-Za-z0-9_./:-]*) _WT=unusable ;; /*|[A-Za-z]:/*) ;; *) _WT=unusable ;; esac
-    echo "$_WT" > "$_WTF"
+    printf '%s\n' "$_WT" > "$_WTF"
 fi
 printf 'WT_PUSH='; cat "$_WTF"
 # target may have moved since Step 9 (push question idles for hours); runs first so derive_fork_remote's exit stays the block's
@@ -154,10 +154,10 @@ Any other spelling is refused by the guard. Unsubstituted `<…>` text is a redi
 An authorized push still stops on its own failures — never retried in a loop, never forced, never re-asked. The push guard and the absent `git push` allow rule are deliberate user safety controls: never weaken, bypass, or work around either, and never create, touch, or edit a guard's authorization file yourself.
 
 - **Blocked by a push guard on the run push** (`PUSH_AUTH=push-run`: the token expired, the session restarted, or HEAD is not on the line of the PR head the question named) → print the guard's reason verbatim and ask the **push confirmation** (Q1, `git-push`) once; on `Approve` push with plain `git push`, or the `git -C <WT_PUSH>` spelling when `WT_PUSH` is a path; any further guard refusal follows the next bullet. This is the only path where a `push-run` run asks about pushing at Step 10.
-- **Blocked by a push guard** (a hook rejects the call and asks for the `git-push` question: no `Approve` on record, the token expired, or HEAD moved since the answer) → print the guard's reason verbatim, do not retry, record `blocked-guard`, and write the push command it refused — copied character for character, no paraphrase — with the Write tool to `$IMPL_DIR/push-unblock.txt`, so the user can run it from their own shell or approve a new `git-push` question in a later run. Continue to Step 11.
-- **Blocked by a denied permission** (the harness permission prompt for `git push` was refused) → do not retry, record `blocked-permission`, and write the exact push command that was denied (`git push`) with the Write tool to `$IMPL_DIR/push-unblock.txt`. Continue to Step 11.
+- **Blocked by a push guard** (a hook rejects the call and asks for the `git-push` question: no `Approve` on record, the token expired, or HEAD moved since the answer) → print the guard's reason verbatim, do not retry, record `blocked-guard`, and write the push command it refused — copied character for character, no paraphrase — with the Write tool, ending in a newline, to `$IMPL_DIR/push-unblock.txt`, so the user can run it from their own shell or approve a new `git-push` question in a later run. Continue to Step 11.
+- **Blocked by a denied permission** (the harness permission prompt for `git push` was refused) → do not retry, record `blocked-permission`, and write the exact push command that was denied (`git push`) with the Write tool, ending in a newline, to `$IMPL_DIR/push-unblock.txt`. Continue to Step 11.
 - **Rejected as non-fast-forward** (the PR branch moved on the remote) → no force and no retry. Print `! BLOCKED — Push rejected (non-fast-forward) — the PR branch moved; merge the remote branch, then push manually.`, record `rejected-non-ff`, and continue to Step 11.
-- **Rejected by the remote or transport** (403, permission denied, expired authentication, network failure, a server error such as HTTP 500, or another remote error) → the push was asked and approved, so this is a failed push, never a hand-off. Print the error, do not retry, record `rejected-remote`, write git's decisive error line (the `remote:` or `error:` line, verbatim) to `$IMPL_DIR/push-error.txt` and the exact push command that failed, copied character for character, to `$IMPL_DIR/push-unblock.txt`, both with the Write tool. Continue to Step 11, whose report flags it.
+- **Rejected by the remote or transport** (403, permission denied, expired authentication, network failure, a server error such as HTTP 500, or another remote error) → the push was asked and approved, so this is a failed push, never a hand-off. Print the error, do not retry, record `rejected-remote`, write git's decisive error line (the `remote:` or `error:` line, verbatim) to `$IMPL_DIR/push-error.txt` and the exact push command that failed, copied character for character, to `$IMPL_DIR/push-unblock.txt`, both with the Write tool, each ending in a newline. Continue to Step 11, whose report flags it.
 - **No upstream or wrong tracking** (plain `git push` cannot resolve its destination) → the manual-push hand-off below; the agent never runs a second push.
 - **Push lands** → record `pushed` after the verification block below.
 
@@ -172,7 +172,7 @@ IFS= read -r HEAD_REF < "${TMPDIR:-/tmp}/resolve-remote-head-ref-${CSID}" 2>/dev
 printf 'git push %s HEAD:refs/heads/%s\n' "$FORK_REMOTE" "$HEAD_REF"  # timeout: 3000
 ```
 
-The block exits non-zero → record `not-attempted`. Otherwise print `→ Push needs your shell — local alias, remote failure or unavailable tracking; run: <printed line>`, write the printed line — copied character for character — with the Write tool to `$IMPL_DIR/push-unblock.txt`, record `blocked-needs-manual-push`, and continue to Step 11.
+The block exits non-zero → record `not-attempted`. Otherwise print `→ Push needs your shell — local alias, remote failure or unavailable tracking; run: <printed line>`, write the printed line — copied character for character — with the Write tool, ending in a newline, to `$IMPL_DIR/push-unblock.txt`, record `blocked-needs-manual-push`, and continue to Step 11.
 
 Verify push reached GitHub — the PR head oid must equal local HEAD (headlines alone pass on matching subjects pushed to another ref); the last headlines are printed for the report:
 
@@ -183,8 +183,8 @@ case "$PR_NUMBER" in ''|n/a|*[!0-9]*) echo "! BLOCKED — Step 10 PR number sent
 IFS= read -r PR_HTML_URL < "${TMPDIR:-/tmp}/resolve-pr-html-url-${CSID}" 2>/dev/null || PR_HTML_URL=""
 _PR_HEAD_FILE="${TMPDIR:-/tmp}/resolve-pr-head-${CSID}"
 _LOCAL_HEAD_FILE="${TMPDIR:-/tmp}/resolve-local-head-${CSID}"
-gh pr view "${PR_HTML_URL:-$PR_NUMBER}" --json headRefOid,commits --jq '.headRefOid, (.commits[-3:] | .[].messageHeadline)' > "$_PR_HEAD_FILE" || : > "$_PR_HEAD_FILE"  # timeout: 6000
-git rev-parse HEAD > "$_LOCAL_HEAD_FILE" || : > "$_LOCAL_HEAD_FILE"  # timeout: 3000
+gh pr view "${PR_HTML_URL:-$PR_NUMBER}" --json headRefOid,commits --jq '.headRefOid, (.commits[-3:] | .[].messageHeadline)' > "$_PR_HEAD_FILE" || : > "$_PR_HEAD_FILE";  # timeout: 6000
+git rev-parse HEAD > "$_LOCAL_HEAD_FILE" || : > "$_LOCAL_HEAD_FILE";  # timeout: 3000
 IFS= read -r _LOCAL_HEAD < "$_LOCAL_HEAD_FILE" || _LOCAL_HEAD=""
 IFS= read -r _PR_HEAD < "$_PR_HEAD_FILE" || _PR_HEAD=""
 _OID_RE='^([0-9a-f]{40}|[0-9a-f]{64})$'  # SHA-1 or SHA-256 object id; a variable keeps ( | ) out of the =~ word
@@ -200,56 +200,56 @@ Unverified → re-run the block once (GitHub lags a few seconds); still unverifi
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo pushed > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}"  # timeout: 3000
+echo pushed > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
 ```
 
 `blocked-guard`:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo blocked-guard > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}"  # timeout: 3000
+echo blocked-guard > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
 ```
 
 `blocked-permission`:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo blocked-permission > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}"  # timeout: 3000
+echo blocked-permission > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
 ```
 
 `blocked-needs-manual-push`:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo blocked-needs-manual-push > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}"  # timeout: 3000
+echo blocked-needs-manual-push > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
 ```
 
 `rejected-non-ff`:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo rejected-non-ff > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}"  # timeout: 3000
+echo rejected-non-ff > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
 ```
 
 `rejected-remote`:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo rejected-remote > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}"  # timeout: 3000
+echo rejected-remote > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
 ```
 
 `skipped-by-user`:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo skipped-by-user > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}"  # timeout: 3000
+echo skipped-by-user > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
 ```
 
 `not-attempted`:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo not-attempted > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}"  # timeout: 3000
+echo not-attempted > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
 ```
 
 **Retire the run approval** — run this fence after the outcome block and before the record mirror, whatever the outcome. Also run before every terminal stop after the Step 3d push question and at Step 11 entry. Pending primary and slot grants are revoked across worktrees; spent claims and active reservations stay intact. A refusal leaves retirement unverified: report it as the blocker.

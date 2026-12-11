@@ -277,7 +277,7 @@ ______________________________________________________________________
 | `--repo <owner/repo>` | Route issue fetch to upstream repo. Use when working in fork and issue on original repo (e.g. `--repo owner/my-project`).                                                                                                               |
 | `--plan <path>`       | Read classification, scope, approach from existing plan file                                                                                                                                                                            |
 | `--team`              | Spawn parallel `foundry:sw-engineer` + `foundry:qa-specialist` + `foundry:doc-scribe` teammates. Use when feature spans 3+ modules, changes public API, or touches auth/payment/data scope                                              |
-| `--worktree`          | Run the whole skill in an isolated git worktree (`.worktrees/`) on a new branch — you review + merge (never auto-merged). Codemap index is per-worktree, so parallel runs never race one index. Composes with `--team`.                 |
+| `--worktree`          | Run the whole skill in an isolated git worktree (`.claude/worktrees/`) on a new branch — you review + merge (never auto-merged). Codemap index is per-worktree, so parallel runs never race one index. Composes with `--team`.          |
 | `--no-batch`          | Default on, opt out with this flag. TDD loop groups non-overlapping tests/edits into fewer runs instead of one run per piece of functionality; bisects per-edit on batch failure to preserve attribution. Scoped to Step 3's loop only. |
 | `--no-codemap`        | Disable codemap even if available                                                                                                                                                                                                       |
 | `--codemap`           | Require Codemap and an index; stop when unavailable                                                                                                                                                                                     |
@@ -345,7 +345,7 @@ ______________________________________________________________________
 | `--plan <path>`       | Read scope and approach from existing plan file                                                                                                                                                                                                                            |
 | `--diagnosis <path>`  | Read confirmed root cause and reproduction fields from `/develop:debug`; skip only Step 1's root-cause analysis, retaining its premise, scope, planning and challenge gates. Reuse an existing reproduction test after confirming its failure.                             |
 | `--team`              | Spawn 2-3 `foundry:sw-engineer` teammates, each investigating distinct root-cause hypothesis independently (read-only: they share your working tree, so no tracked-file edits or `git stash`/`checkout`/`reset`/`restore`; probes run in a temp copy or the run directory) |
-| `--worktree`          | Run the whole skill in an isolated git worktree (`.worktrees/`) on a new branch — you review + merge (never auto-merged). Codemap index is per-worktree, so parallel runs never race one index. Composes with `--team`.                                                    |
+| `--worktree`          | Run the whole skill in an isolated git worktree (`.claude/worktrees/`) on a new branch — you review + merge (never auto-merged). Codemap index is per-worktree, so parallel runs never race one index. Composes with `--team`.                                             |
 | `--no-challenge`      | Skip challenger adversarial gate entirely                                                                                                                                                                                                                                  |
 | `--challenge`         | Accepted for compatibility; no effect, since the challenger runs at every size unless `--no-challenge`                                                                                                                                                                     |
 | `--keep "<items>"`    | Append items to compaction contract preserve field — keeps key context if auto-compaction fires mid-skill                                                                                                                                                                  |
@@ -399,18 +399,18 @@ ______________________________________________________________________
 
 **Flags**:
 
-| Flag               | Description                                                                                                                                                                                                             |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--plan <path>`    | Read scope and approach from existing plan file                                                                                                                                                                         |
-| `--team`           | Run `foundry:qa-specialist` characterization first, then `foundry:sw-engineer` refactoring against that green baseline. Use when target is a directory or spans multiple modules.                                       |
-| `--worktree`       | Run the whole skill in an isolated git worktree (`.worktrees/`) on a new branch — you review + merge (never auto-merged). Codemap index is per-worktree, so parallel runs never race one index. Composes with `--team`. |
-| `--no-batch`       | Default on, opt out with this flag. Step 4 groups non-overlapping focused changes into fewer test runs instead of one run per change; bisects per-edit on batch failure to preserve attribution.                        |
-| `--no-codemap`     | Disable codemap even if available                                                                                                                                                                                       |
-| `--codemap`        | Require Codemap and an index; stop when unavailable                                                                                                                                                                     |
-| `--accept-no-plan` | Skip inline plan generation for medium/large scope                                                                                                                                                                      |
-| `--no-challenge`   | Skip challenger adversarial gate                                                                                                                                                                                        |
-| `--challenge`      | Accepted for compatibility; no effect, since the challenger runs at every size unless `--no-challenge`                                                                                                                  |
-| `--keep "<items>"` | Append items to compaction contract preserve field — keeps key context if auto-compaction fires mid-skill                                                                                                               |
+| Flag               | Description                                                                                                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--plan <path>`    | Read scope and approach from existing plan file                                                                                                                                                                                |
+| `--team`           | Run `foundry:qa-specialist` characterization first, then `foundry:sw-engineer` refactoring against that green baseline. Use when target is a directory or spans multiple modules.                                              |
+| `--worktree`       | Run the whole skill in an isolated git worktree (`.claude/worktrees/`) on a new branch — you review + merge (never auto-merged). Codemap index is per-worktree, so parallel runs never race one index. Composes with `--team`. |
+| `--no-batch`       | Default on, opt out with this flag. Step 4 groups non-overlapping focused changes into fewer test runs instead of one run per change; bisects per-edit on batch failure to preserve attribution.                               |
+| `--no-codemap`     | Disable codemap even if available                                                                                                                                                                                              |
+| `--codemap`        | Require Codemap and an index; stop when unavailable                                                                                                                                                                            |
+| `--accept-no-plan` | Skip inline plan generation for medium/large scope                                                                                                                                                                             |
+| `--no-challenge`   | Skip challenger adversarial gate                                                                                                                                                                                               |
+| `--challenge`      | Accepted for compatibility; no effect, since the challenger runs at every size unless `--no-challenge`                                                                                                                         |
+| `--keep "<items>"` | Append items to compaction contract preserve field — keeps key context if auto-compaction fires mid-skill                                                                                                                      |
 
 **Workflow**:
 
@@ -760,7 +760,7 @@ Add `--team` to any code-changing skill. Spawns parallel specialist agents explo
 
 ### Isolated runs — `--worktree`
 
-Add `--worktree` to run the **entire** skill inside a fresh git worktree under `.worktrees/` on a new branch **based off your current `HEAD`** (via `git worktree add HEAD` + the harness `EnterWorktree`/`ExitWorktree` tools — not `origin/<default>`).
+Add `--worktree` to run the **entire** skill inside a fresh git worktree under `.claude/worktrees/` (also linked as `.worktrees/<name>`) on a new branch **based off your current `HEAD`** (via `git worktree add HEAD` + the harness `EnterWorktree`/`ExitWorktree` tools — not `origin/<default>`).
 
 - The branch is named after the goal; a repeated run for the same goal gets a numbered name instead of failing.
 - The main working tree is never touched; on completion the skill leaves the worktree + branch on disk and reports the path/branch — **you** review and merge (never auto-merged).
@@ -784,7 +784,7 @@ Add `--worktree` to run the **entire** skill inside a fresh git worktree under `
 - A `--worktree` run never checks or asks about other worktrees up front.
 - Only when creating its own worktree still fails after one retry does it report leaked worktrees it could reclaim and ask whether to apply cleanup. Approved IDs retire eligible `agent-*`, `oss-*` and `dev-*` checkouts in place by locking them and detaching HEAD. Eligible empty unregistered folders are removed. A retired checkout still occupies its path. To reclaim disk, review its files, run `git worktree unlock <path>`, then `git worktree remove <path>`.
 - Separately, with `foundry` installed, starting or resuming a session names `agent-*`/`oss-*`/`dev-*` trees left idle for two hours or more; no session hook removes a worktree.
-- `.worktrees/` is shared with you and other tools. Develop and OSS mark the checkouts they create. Cleanup requires the ownership marker for eligible trees in this directory and keeps unmarked checkouts.
+- Develop and OSS create their checkouts under `.claude/worktrees/`, so Claude Code enters them without a permission prompt, and link each one as `.worktrees/<name>` where other coding agents look. A link whose tree is gone is removed on the next run. `.worktrees/` is shared with you and other tools: cleanup there never follows links, requires the ownership marker for real checkouts and keeps unmarked ones.
 - Trees holding uncommitted work are listed and kept at any age, including `dev-*` trees you still work in.
 
 ______________________________________________________________________

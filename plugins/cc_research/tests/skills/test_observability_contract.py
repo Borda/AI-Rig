@@ -10,6 +10,7 @@ are pinned separately by their visible equivalent. Removing an output deletes it
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,21 @@ def _flat(relative: str) -> str:
     return flat(_text(relative))
 
 
+def _without_separator(line: str) -> str:
+    """Drop the ``;`` that separates a command from its trailing comment; the command and its output are unchanged."""
+    return re.sub(r";?[ \t]+(?=#)", " ", line)
+
+
+#: An ``echo`` of a variable into a file or pipe and the ``printf '%s\n'`` of the same text print the same line in bash;
+#: zsh ``echo`` also interprets backslash escapes in the value, so the shipped blocks use ``printf``.
+_ECHO_OF_VARIABLE = re.compile(r'\becho ("[^"\\\n]*\$[^"\\\n]*")(?=\s*(?:>>?\s*\S|\|(?!\|)))')
+
+
+def _printf_form(line: str) -> str:
+    """Return ``line`` with each ``echo "...$X..."`` that feeds a file or pipe written as ``printf '%s\\n'``."""
+    return _ECHO_OF_VARIABLE.sub(lambda match: "printf '%s\\n' " + match.group(1), line)
+
+
 @pytest.mark.parametrize(("relative", "marker"), _ROWS)
 def test_head_visible_output_still_present(relative: str, marker: str) -> None:
     """Every output line the file showed at HEAD is still there verbatim.
@@ -42,7 +58,8 @@ def test_head_visible_output_still_present(relative: str, marker: str) -> None:
     Each marker is a line that prints progress, a header, a checkpoint or a task update; losing one silently removes
     something the user saw before the turn-budget pass.
     """
-    assert marker in _text(relative)
+    text = _without_separator(_text(relative))
+    assert _without_separator(marker) in text or _without_separator(_printf_form(marker)) in text
 
 
 def test_sweep_keeps_stage_tasks() -> None:

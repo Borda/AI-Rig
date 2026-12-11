@@ -108,7 +108,7 @@ The validation below uses Python’s standard JSON parser, so jq is not required
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 SETUP_BAK_TS=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 echo "$SETUP_BAK_TS" > "${TMPDIR:-/tmp}/research-setup-bak-ts-${CSID}"
-[ -f ~/.claude/settings.json ] || printf '{}\n' > ~/.claude/settings.json  # created in-bash — no Write-tool prompt, headless-safe
+[ -f ~/.claude/settings.json ] || printf '{}\n' > ~/.claude/settings.json;  # created in-bash — no Write-tool prompt, headless-safe
 cp ~/.claude/settings.json "$HOME/.claude/settings.json.bak-${SETUP_BAK_TS}"  # timeout: 5000
 ```
 

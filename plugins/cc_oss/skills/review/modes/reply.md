@@ -17,8 +17,9 @@ cat "$_OSS_SHARED/shepherd-reply-protocol.md"  # timeout: 5000
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r _FROZEN_OUT < "${TMPDIR:-/tmp}/oss-review-reply-out-${CSID}" 2>/dev/null || _FROZEN_OUT=""
-printf 'FROZEN_REPLY_PATH=%s\n' "${_FROZEN_OUT%$'\r'}"
+printf 'FROZEN_REPLY_PATH=%s\n' "${_FROZEN_OUT%$_CR}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "no run record: this reply reuses a saved report, no run dir allocated"; exit 0; }
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
@@ -41,8 +42,9 @@ Step 0 clears the previous invocation's reply sentinel. On fresh entry to Step 8
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r PR_NUM < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || PR_NUM=""
-PR_NUM=${PR_NUM%$'\r'}
+PR_NUM=${PR_NUM%$_CR}
 [ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REVIEW_FILE) REVIEW_FILE=$_SV ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
 # Direct-report mode stores a report path in the PR tag; derive its PR number from the report instead.
 [[ "$PR_NUM" =~ ^[0-9]+$ ]] || PR_NUM=$(python -I "$PLUGIN_ROOT/bin/extract_review_pr.py" "$REVIEW_FILE")  # timeout: 5000
@@ -63,9 +65,10 @@ Mirror the frozen path into the run record (`bin/run_record.py`) beside that sen
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 IFS= read -r _FROZEN_OUT < "${TMPDIR:-/tmp}/oss-review-reply-out-${CSID}" 2>/dev/null || _FROZEN_OUT=""
-_FROZEN_OUT=${_FROZEN_OUT%$'\r'}
+_FROZEN_OUT=${_FROZEN_OUT%$_CR}
 [ -n "$_FROZEN_OUT" ] || { echo "! BLOCKED — reply output path not frozen; run the freeze block first"; exit 1; }
 [ -n "$RUN_DIR" ] || { echo "no run record: this reply reuses a saved report, no run dir allocated"; exit 0; }
 jq -bcn --arg out "$_FROZEN_OUT" '{out: $out}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision reply --step reply --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); the oss-review-reply-out sentinel stays the live state; a resume check stops on it"; exit 1; }  # timeout: 5000
@@ -76,6 +79,7 @@ jq -bcn --arg out "$_FROZEN_OUT" '{out: $out}' | python -I "$PLUGIN_ROOT/bin/run
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 if [ -n "$RUN_DIR" ]; then
     IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
@@ -89,7 +93,7 @@ if [ -n "$RUN_DIR" ]; then
         { echo "! BLOCKED — current shepherd attempt has not returned its output"; exit 1; }
 else
     IFS= read -r REPLY_OUT < "${TMPDIR:-/tmp}/oss-review-reply-out-${CSID}" 2>/dev/null || REPLY_OUT=""  # timeout: 5000
-    REPLY_OUT=${REPLY_OUT%$'\r'}
+    REPLY_OUT=${REPLY_OUT%$_CR}
 fi
 [ -n "$REPLY_OUT" ] || { echo "! BLOCKED — shepherd handoff path missing"; exit 1; }
 if [ -z "$RUN_DIR" ]; then

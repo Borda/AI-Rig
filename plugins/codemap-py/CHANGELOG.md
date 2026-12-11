@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.46.4
+
+- `/codemap-py:rename-refs` and `scan-codebase` no longer stop mid-run on macOS: Claude Code refused to run their shell blocks on bash 3.2, and the workaround then asked for permission.
+
 ## 0.46.3
 
 - Reference search and Python indexing skip linked worktree copies, recognised by their Git registration wherever they sit, so an ordinary folder named like a worktree root, `.worktrees` included, is searched and indexed; a copy whose Git `worktrees` folder is a symlink is skipped too again. Reference scopes given through a symlink keep their hits.

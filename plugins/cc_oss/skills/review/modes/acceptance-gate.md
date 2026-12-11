@@ -12,7 +12,7 @@ CHANGED_FILES=$(cat "${TMPDIR:-/tmp}/oss-review-changed-files-${CSID}" 2>/dev/nu
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 PR_BODY=$(jq -r '.body // ""' "$SNAP_DIR/pr-meta.json" 2>/dev/null)  # timeout: 5000
 PR_HEAD_SHA=$(jq -r '.headRefOid // ""' "$SNAP_DIR/pr-meta.json" 2>/dev/null)  # timeout: 5000
-echo "$PR_BODY" > "${TMPDIR:-/tmp}/oss-review-pr-body-${CSID}"
+printf '%s\n' "$PR_BODY" > "${TMPDIR:-/tmp}/oss-review-pr-body-${CSID}"
 
 # cheap mechanical signals for grounds 3/5/6 below — reuses data already fetched, one small gh call per linked issue
 SCOPE_LABEL_HIT=false
@@ -37,10 +37,10 @@ while IFS= read -r N; do
 done <<< "$SOLVING_ISSUES"
 
 REVERT_CANDIDATE=""
-_CHANGED_PATHS=()
-while IFS= read -r _PATH; do [ -z "$_PATH" ] || _CHANGED_PATHS+=("$_PATH"); done < "$SNAP_DIR/files.txt"
-if [ "${#_CHANGED_PATHS[@]}" -gt 0 ]; then
-    REVERT_CANDIDATE=$(git --literal-pathspecs log --all --max-count=3 --grep='^Revert' --oneline -- "${_CHANGED_PATHS[@]}") || { echo "! BLOCKED — revert history read failed"; exit 1; }  # timeout: 10000
+set --  # changed paths as positional parameters
+while IFS= read -r _PATH; do [ -z "$_PATH" ] || set -- "$@" "$_PATH"; done < "$SNAP_DIR/files.txt"
+if [ "$#" -gt 0 ]; then
+    REVERT_CANDIDATE=$(git --literal-pathspecs log --all --max-count=3 --grep='^Revert' --oneline -- "$@") || { echo "! BLOCKED — revert history read failed"; exit 1; }  # timeout: 10000
 fi
 echo "scope_label=$SCOPE_LABEL_HIT duplicate=$DUPLICATE_HIT revert_candidate=${REVERT_CANDIDATE:+yes}"
 ```
@@ -87,7 +87,8 @@ IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit 1
 [[ -n "$RUN_DIR" ]] && IFS= read -r _ORIGINAL_DIR < "$RUN_DIR/report-dir.txt" &&
     [[ "$REPORT_DIR" == "$_ORIGINAL_DIR" ]] || { echo "! BLOCKED — report directory disagrees with the Step 2 run record"; exit 1; }
 IFS= read -r PR_HEAD_SHA < "$REPORT_DIR/head-sha.txt" 2>/dev/null || PR_HEAD_SHA=""
-[[ "$PR_HEAD_SHA" =~ ^([0-9a-f]{7,40}|[0-9a-f]{64})$ ]] &&
+_HEAD_RE='^([0-9a-f]{7,40}|[0-9a-f]{64})$'
+[[ "$PR_HEAD_SHA" =~ $_HEAD_RE ]] &&
     cmp -s "$RUN_DIR/head-sha.txt" "$REPORT_DIR/head-sha.txt" || { echo "[gate] parent evidence: head-sha.txt"; exit 1; }
 [[ ! -L "$REPORT_DIR/review-publication.pending" ]] && : > "$REPORT_DIR/review-publication.pending" || exit 1
 printf 'REPORT_DIR=%s\nPR_HEAD_SHA=%s\n' "$REPORT_DIR" "$PR_HEAD_SHA"
@@ -101,19 +102,20 @@ cat "$_OSS_SHARED/gap-emission.md" 2>/dev/null || echo "⚠ gap-emission.md abse
 
 For a parent evidence refusal, use the fixed parent recovery block in `modes/post-agent.md`, then retry this block once.
 
-After the block above succeeds, Write the canonical ground code (one line, the `REJECT_` code from the eight grounds) to `$REPORT_DIR/reject-ground.txt` and the contributor-derived evidence to `$REPORT_DIR/reject-evidence.md` with the Write tool (the printed `REPORT_DIR`, expanded). Then record the gate with the one block that matches the route: **Initial route** for a Stage 1 reject, **Late route** for a late terminal conflict (`modes/post-agent.md`); never edit either block. The block reads both files as data, refuses a ground outside the eight and an empty or symlinked evidence file, and records ground, evidence path, route and report directory. A refusal (`run-record-missing`, `-unreadable`, `-version-unsupported`) stops the route with its named reason.
+After the block above succeeds, Write the canonical ground code (one line ending in a newline, the `REJECT_` code from the eight grounds) to `$REPORT_DIR/reject-ground.txt` and the contributor-derived evidence to `$REPORT_DIR/reject-evidence.md` with the Write tool (the printed `REPORT_DIR`, expanded). Then record the gate with the one block that matches the route: **Initial route** for a Stage 1 reject, **Late route** for a late terminal conflict (`modes/post-agent.md`); never edit either block. The block reads both files as data, refuses a ground outside the eight and an empty or symlinked evidence file, and records ground, evidence path, route and report directory. A refusal (`run-record-missing`, `-unreadable`, `-version-unsupported`) stops the route with its named reason.
 
 **Initial route**:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; the gate cannot reach the run record"; exit 1; }
 IFS= read -r REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || REPORT_DIR=""
 [[ -n "$REPORT_DIR" && -d "$REPORT_DIR" ]] || { echo "! BLOCKED — original report directory unavailable"; exit 1; }
-IFS= read -r _GROUND < "$REPORT_DIR/reject-ground.txt" 2>/dev/null || [ -n "$_GROUND" ] || _GROUND=""
-_GROUND=${_GROUND%$'\r'}
+_GROUND=""; IFS= read -r _GROUND < "$REPORT_DIR/reject-ground.txt" 2>/dev/null || [ -n "$_GROUND" ] || _GROUND=""
+_GROUND=${_GROUND%$_CR}
 case "$_GROUND" in
     REJECT_GOAL|REJECT_CONDUCT|REJECT_SCOPE|REJECT_LICENSE|REJECT_DUPLICATE|REJECT_REVERTED|REJECT_SPAM|REJECT_PHILOSOPHY) ;;
     *) echo "! BLOCKED — reject-ground.txt holds no canonical ground code; write one of the eight and rerun"; exit 1 ;;
@@ -129,12 +131,13 @@ jq -bcn --arg ground "$_GROUND" --arg evidence "$_EVIDENCE" --arg dir "$REPORT_D
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; the gate cannot reach the run record"; exit 1; }
 IFS= read -r REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || REPORT_DIR=""
 [[ -n "$REPORT_DIR" && -d "$REPORT_DIR" ]] || { echo "! BLOCKED — original report directory unavailable"; exit 1; }
-IFS= read -r _GROUND < "$REPORT_DIR/reject-ground.txt" 2>/dev/null || [ -n "$_GROUND" ] || _GROUND=""
-_GROUND=${_GROUND%$'\r'}
+_GROUND=""; IFS= read -r _GROUND < "$REPORT_DIR/reject-ground.txt" 2>/dev/null || [ -n "$_GROUND" ] || _GROUND=""
+_GROUND=${_GROUND%$_CR}
 case "$_GROUND" in
     REJECT_GOAL|REJECT_CONDUCT|REJECT_SCOPE|REJECT_LICENSE|REJECT_DUPLICATE|REJECT_REVERTED|REJECT_SPAM|REJECT_PHILOSOPHY) ;;
     *) echo "! BLOCKED — reject-ground.txt holds no canonical ground code; write one of the eight and rerun"; exit 1 ;;

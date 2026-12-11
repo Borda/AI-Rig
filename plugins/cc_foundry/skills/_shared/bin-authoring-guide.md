@@ -60,7 +60,7 @@ Missing-file case works either way (`grep` prints nothing, fallback clean) — w
 
 ```bash
 G="plugins/*/skills/*/SKILL.md"; for f in $G; do ...     # ✗ zsh: 1 literal iteration, 0 files
-while IFS= read -r f; do ... done < <(find plugins -path "*/skills/*/SKILL.md")   # ✓ identical in both shells
+while IFS= read -r f; do ... done < <(find plugins -path "*/skills/*/SKILL.md");  # ✓ identical in both shells
 ```
 
 Keep variables holding **plain paths**, never patterns; enumerate with `find` piped into `while IFS= read -r`. Note `find -path "*/agents/*.md"` recurses (`*` matches `/`) where glob `*/agents/*.md` doesn't — add `! -path "*/agents/*/*"` for flat scope.

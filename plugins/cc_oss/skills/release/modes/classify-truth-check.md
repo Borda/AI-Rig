@@ -142,7 +142,7 @@ When `CODEMAP_OK` non-zero:
    [ -s "$QUERIES_FILE" ] || { echo "! BLOCKED — $QUERIES_FILE missing or empty; write the step-2 query array first"; exit 1; }
    mkdir -p .temp  # timeout: 5000
    codemap-py query batch "$QUERIES_FILE" 2>/dev/null \
-     | python -I "$PLUGIN_ROOT/bin/classify_breaking.py" > "$BREAKING_FILE"  # timeout: 15000
+     | python -I "$PLUGIN_ROOT/bin/classify_breaking.py" > "$BREAKING_FILE";  # timeout: 15000
    CLASSIFY_RC=$?
    # rc 2 = batch output not JSON; never publish its error object as a classification
    [ "$CLASSIFY_RC" -eq 0 ] || { echo "! classify_breaking.py rc=$CLASSIFY_RC — Breaking classification failed; human Classify labels stand, report as unverified"; exit 1; }

@@ -241,28 +241,28 @@ Set `DISPATCH_MODE`:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo auto > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}"  # timeout: 3000
+echo auto > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}";  # timeout: 3000
 ```
 
 `(b)` sequential:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo sequential > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}"  # timeout: 3000
+echo sequential > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}";  # timeout: 3000
 ```
 
 `(c)` per specialist:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo per-specialist > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}"  # timeout: 3000
+echo per-specialist > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}";  # timeout: 3000
 ```
 
 `(d)` custom — records `preview`, the internal value the boundary gate keys on:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo preview > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}"  # timeout: 3000
+echo preview > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}";  # timeout: 3000
 ```
 
 Persist every answer once the menus resolve — Step 8's merge fence passes `--commit-mode` to `merge_specialist_batch.py`, its after-loop grouping reads the strategy (and `group-labels.tsv` for `labels`), Phase 2 reads the dispatch mode, and Steps 10–11 read the push and post-PR answers; none survives a fence boundary or a compaction on its own.
@@ -275,57 +275,57 @@ Run **exactly one** commit-mode block for the selected answer or dismissal, then
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo each > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}"  # timeout: 3000
+echo each > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}";  # timeout: 3000
 ```
 
 `(b)` grouped:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo grouped > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}"  # timeout: 3000
+echo grouped > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}";  # timeout: 3000
 ```
 
 `(c)` all:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo all > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}"  # timeout: 3000
+echo all > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}";  # timeout: 3000
 ```
 
 `(d)` stage:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo stage > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}"  # timeout: 3000
+echo stage > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}";  # timeout: 3000
 ```
 
 Dismissed or unanswered:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo unset > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}"  # timeout: 3000
+echo unset > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}";  # timeout: 3000
 ```
 
 Strategy — `grouped` only; skip otherwise (Step 0 already wrote the `domain` default):
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo domain > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}"  # timeout: 3000
+echo domain > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}";  # timeout: 3000
 ```
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo file > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}"  # timeout: 3000
+echo file > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}";  # timeout: 3000
 ```
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo specialist > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}"  # timeout: 3000
+echo specialist > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}";  # timeout: 3000
 ```
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo labels > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}"  # timeout: 3000
+echo labels > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}";  # timeout: 3000
 ```
 
 <!-- branch: main-path — push (follow-up call in every band; one push-only call only at zero pending with no closed items; omitted when no PR number exists) -->
@@ -362,10 +362,10 @@ IFS= read -r _WTON < "${TMPDIR:-/tmp}/oss-resolve-worktree-${CSID}" 2>/dev/null 
 _WTF="${TMPDIR:-/tmp}/resolve-push-worktree-${CSID}"
 echo none > "$_WTF"
 if [ "$_WTON" = true ]; then
-    git rev-parse --show-toplevel > "$_WTF.top"  # the session's own checkout: the worktree after Step 4's EnterWorktree
+    git rev-parse --show-toplevel > "$_WTF.top";  # the session's own checkout: the worktree after Step 4's EnterWorktree
     IFS= read -r _WT < "$_WTF.top" 2>/dev/null || _WT=""
     case "$_WT" in ''|*[!A-Za-z0-9_./:-]*) _WT=unusable ;; /*|[A-Za-z]:/*) ;; *) _WT=unusable ;; esac
-    echo "$_WT" > "$_WTF"
+    printf '%s\n' "$_WT" > "$_WTF"
 fi
 printf 'WT_PUSH='; cat "$_WTF"  # timeout: 5000
 ```
@@ -392,35 +392,35 @@ Push = push-run:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo push-run > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}"  # read back at Step 10  # timeout: 3000
+echo push-run > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}";  # read back at Step 10  # timeout: 3000
 ```
 
 Push = push:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo push > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}"  # read back at Step 10  # timeout: 3000
+echo push > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}";  # read back at Step 10  # timeout: 3000
 ```
 
 Push = skip:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo skip > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}"  # read back at Step 10  # timeout: 3000
+echo skip > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}";  # read back at Step 10  # timeout: 3000
 ```
 
 Post-PR = open:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo open > "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}"  # read back at the end of Step 11  # timeout: 3000
+echo open > "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}";  # read back at the end of Step 11  # timeout: 3000
 ```
 
 Post-PR = skip:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo skip > "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}"  # read back at the end of Step 11  # timeout: 3000
+echo skip > "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}";  # read back at the end of Step 11  # timeout: 3000
 ```
 
 **Batch the answer blocks.** The matching commit-mode, strategy, dispatch, push and post-PR blocks each write a different file, so issue all of them in **one response**, never one block per turn. Run the confirm block below in the next response, beside the Step 7b join's first tool call — the echoed line must match the user's answers before Step 3e starts:
@@ -435,11 +435,12 @@ IFS= read -r _PP < "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}" 2>/dev/null 
 echo "commit-mode=$_CM group-strategy=$_GS dispatch-mode=$_DM push=$_PA post-pr=$_PP"  # timeout: 3000
 ```
 
-After confirming the answers, use Write to save the selected IDs on one line in `$IMPL_DIR/step-3d-selection.txt` (space-separated decimal IDs, or `none` for confirmed empty scope). For `none`, also write one line to `$IMPL_DIR/step-3d-route.txt`: `stop` for Skip all with no explicit picks, `merge-only` for any empty selection that continues, including the push-only route and Select all on a closed-only PR without typed IDs. A dismissed push question does not change that route. Nonempty selection records `implement`. Run the fence before proceeding to Step 3e, Run 2 or a direct Step 11 jump. The fence saves the answers, route and selected IDs together, then publishes the compatibility file.
+After confirming the answers, use Write to save the selected IDs on one line ending in a newline in `$IMPL_DIR/step-3d-selection.txt` (space-separated decimal IDs, or `none` for confirmed empty scope). For `none`, also write one line ending in a newline to `$IMPL_DIR/step-3d-route.txt`: `stop` for Skip all with no explicit picks, `merge-only` for any empty selection that continues, including the push-only route and Select all on a closed-only PR without typed IDs. A dismissed push question does not change that route. Nonempty selection records `implement`. Run the fence before proceeding to Step 3e, Run 2 or a direct Step 11 jump. The fence saves the answers, route and selected IDs together, then publishes the compatibility file.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR=""
 [ -n "$_IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; Step 3a/3b never ran"; exit 1; }
 IFS= read -r _CM < "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" 2>/dev/null || _CM="unset"
@@ -447,15 +448,15 @@ IFS= read -r _GS < "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}" 2>/dev/null 
 IFS= read -r _DM < "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}" 2>/dev/null || _DM="unset"
 IFS= read -r _PA < "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" 2>/dev/null || _PA="unset"
 IFS= read -r _PP < "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}" 2>/dev/null || _PP="unset"
-IFS= read -r _IDS < "$_IMPL_DIR/step-3d-selection.txt" 2>/dev/null || [ -n "$_IDS" ] || _IDS=""
-_IDS=${_IDS%$'\r'}
+_IDS=""; IFS= read -r _IDS < "$_IMPL_DIR/step-3d-selection.txt" 2>/dev/null || [ -n "$_IDS" ] || _IDS=""
+_IDS=${_IDS%$_CR}
 _ROUTE=implement
 case "$_IDS" in
     none)
         _IDS=""
         _ROUTE=""
-        IFS= read -r _ROUTE < "$_IMPL_DIR/step-3d-route.txt" 2>/dev/null || [ -n "$_ROUTE" ] || _ROUTE=""
-        _ROUTE=${_ROUTE%$'\r'}
+        _ROUTE=""; IFS= read -r _ROUTE < "$_IMPL_DIR/step-3d-route.txt" 2>/dev/null || [ -n "$_ROUTE" ] || _ROUTE=""
+        _ROUTE=${_ROUTE%$_CR}
         case "$_ROUTE" in
             stop|merge-only) ;;
             *) echo "! BLOCKED — confirmed empty Step 3d route missing or invalid"; exit 1 ;;

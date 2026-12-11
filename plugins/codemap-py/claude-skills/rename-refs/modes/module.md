@@ -63,7 +63,7 @@ if [ -z "$new_file_path" ]; then
     # fallback dotted→path; import root = old_file_path minus whole dotted→/ relative path (bash % strip, not sed: "/" delim collides)
     # a dirname-based strip was a no-op for top-level modules → ".newtop.py" / "srcnewtop.py"
     _OLD_REL="$(printf '%s' "$OLD_MODULE_PATH" | tr '.' '/').py"
-    _IMPORT_ROOT="${old_file_path%"$_OLD_REL"}"
+    _IMPORT_ROOT="${old_file_path%$_OLD_REL}"
     [ "${_IMPORT_ROOT}${_OLD_REL}" = "$old_file_path" ] || { printf "! Cannot derive import root: %s does not end in %s — stop before edits\n" "$old_file_path" "$_OLD_REL" >&2; exit 1; }
     case "$_IMPORT_ROOT" in ""|*/) ;; *) printf "! Import root '%s' is not a directory prefix of %s — stop before edits\n" "$_IMPORT_ROOT" "$old_file_path" >&2; exit 1 ;; esac
     new_file_path="${_IMPORT_ROOT}$(printf '%s' "$NEW_MODULE_PATH" | tr '.' '/').py"

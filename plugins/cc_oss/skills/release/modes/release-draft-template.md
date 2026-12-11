@@ -272,7 +272,7 @@ Tripped (block exits 1 naming the artifact) → restore that artifact to the exa
   IFS= read -r RELEASE_MODE < "${TMPDIR:-/tmp}/release-mode-${CSID}" 2>/dev/null || RELEASE_MODE="notes"
   if [ "$RELEASE_MODE" = notes ]; then
       IFS= read -r STORED_CHANGELOG_FILE < "${TMPDIR:-/tmp}/release-changelog-file-${CSID}" 2>/dev/null || STORED_CHANGELOG_FILE=""
-      CHANGELOG_FILE="${STORED_CHANGELOG_FILE:-${CHANGELOG_FILE:-}}"
+      CHANGELOG_FILE=${CHANGELOG_FILE:-}; CHANGELOG_FILE="${STORED_CHANGELOG_FILE:-$CHANGELOG_FILE}"
       IFS= read -r APPEND_STAGE < "${TMPDIR:-/tmp}/release-append-stage-${CSID}" 2>/dev/null || APPEND_STAGE=""
       [ -n "$APPEND_STAGE" ] && [ -f "$APPEND_STAGE/candidate.json" ] || { echo "Error: append candidate missing during validation" >&2; exit 1; }
       [ -n "$CHANGELOG_FILE" ] && [ -f "$APPEND_STAGE/$CHANGELOG_FILE" ] || { echo "Error: staged changelog missing during append validation" >&2; exit 1; }

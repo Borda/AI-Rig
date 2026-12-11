@@ -15,6 +15,7 @@ Flags, `CLEAN_ARGS`, and `DIRECT_PATH_MODE` were parsed in Step 0 — reuse thos
 **Worktree isolation** — when `WT_ENABLED=true` and this is a PR review: create a detached worktree at the fetched PR SHA, never branch from the invoking HEAD. Run this block before codemap preparation or any repository-source read:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REPLY_MODE) REPLY_MODE=$_SV ;; WT_ENABLED) WT_ENABLED=$_SV ;; FILL_GAPS_MODE) FILL_GAPS_MODE=$_SV ;; DIRECT_PATH_MODE) DIRECT_PATH_MODE=$_SV ;; REVIEW_FILE) REVIEW_FILE=$_SV ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
@@ -42,13 +43,14 @@ if [ "${WT_ENABLED:-false}" = "true" ]; then
             && [ "$(git -C "$_PRIMARY_ROOT" rev-parse --path-format=absolute --git-dir)" = "$_COMMON_DIR" ] \
             || { echo "! BLOCKED — primary checkout unavailable (bare repository, separate git dir or core.worktree)"; exit 1; }
     fi
-    mkdir -p "$_PRIMARY_ROOT/.worktrees" || exit 1
-    [ -f "$_PRIMARY_ROOT/.worktrees/.gitignore" ] || printf '*\n' > "$_PRIMARY_ROOT/.worktrees/.gitignore" || exit 1
-    WT=$(mktemp -d "$_PRIMARY_ROOT/.worktrees/oss-review-${CLEAN_ARGS}-${PR_HEAD_SHA:0:8}-XXXXXX") || exit 1
+    mkdir -p "$_PRIMARY_ROOT/.claude/worktrees" || exit 1   # elsewhere EnterWorktree(path) prompts user
+    [ -f "$_PRIMARY_ROOT/.claude/worktrees/.gitignore" ] || printf '*\n' > "$_PRIMARY_ROOT/.claude/worktrees/.gitignore" || exit 1
+    WT=$(mktemp -d "$_PRIMARY_ROOT/.claude/worktrees/oss-review-${CLEAN_ARGS}-${PR_HEAD_SHA:0:8}-XXXXXX") || exit 1
     git worktree add --detach "$WT" "$PR_HEAD_SHA" || { echo "! BLOCKED — detached PR worktree creation failed"; exit 1; }  # timeout: 15000
-    git -C "$_PRIMARY_ROOT" check-ignore -q "$WT" || echo "⚠ $_PRIMARY_ROOT/.worktrees/.gitignore does not ignore new trees — add a '*' line, else git add -A stages them"
-    _WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$_WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written — cleanup will keep this tree"  # .worktrees is shared: cleanup removes only marked trees
-    printf '%s\n' "$WT" > "${TMPDIR:-/tmp}/oss-review-wt-${CSID}"
+    git -C "$_PRIMARY_ROOT" check-ignore -q "$WT" || echo "⚠ $_PRIMARY_ROOT/.claude/worktrees/.gitignore does not ignore new trees — add a '*' line, else git add -A stages them"
+    _WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$_WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written"  # marks tree as skill-owned
+    printf '%s\n' "$WT" > "${TMPDIR:-/tmp}/oss-review-wt-${CSID}" || exit 1
+    python -I "$PLUGIN_ROOT/bin/worktree_alias.py" "$WT" || echo "⚠ .worktrees link not made — tree still usable"   # other agents look in .worktrees
 fi
 ```
 
@@ -69,14 +71,14 @@ _TREE_DIRTY=$(git status --porcelain) || { echo "! BLOCKED — checkout status u
 if [ "$_TREE_SHA" != "$PR_HEAD_SHA" ] || [ -n "$_TREE_DIRTY" ]; then
     IFS= read -r _STRICT_CODEMAP < "${TMPDIR:-/tmp}/oss-review-codemap-${CSID}" 2>/dev/null || _STRICT_CODEMAP=false
     [ "$_STRICT_CODEMAP" != "true" ] || { echo "! BLOCKED — strict codemap requires a clean checkout of the frozen PR head — rerun with --worktree"; exit 1; }
-    python -I "$_DETECT_CODEMAP" --prefix review --force-off 2>&1  # timeout: 5000
+    python -I "$_DETECT_CODEMAP" --prefix review --force-off 2>&1;  # timeout: 5000
 else
-    python -I "$_DETECT_CODEMAP" --prefix review --arguments "$ARGUMENTS" 2>&1  # timeout: 5000
+    python -I "$_DETECT_CODEMAP" --prefix review --arguments "$ARGUMENTS" 2>&1;  # timeout: 5000
 fi
 [ $? -ne 0 ] && { echo "! BLOCKED — codemap strict mode requested but codemap not installed or index missing"; exit 1; }
 IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/review-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED="false"
 IFS= read -r CODEMAP_CURRENCY < "${TMPDIR:-/tmp}/review-codemap-currency-${CSID}" 2>/dev/null || CODEMAP_CURRENCY="off"
-IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/review-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""  # reload (Check 41)
+IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/review-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED="";  # reload (Check 41)
 IFS= read -r CODEMAP_FORCE_OFF < "${TMPDIR:-/tmp}/review-codemap-forced-off-${CSID}" 2>/dev/null || CODEMAP_FORCE_OFF="false"
 [ "$CODEMAP_FORCE_OFF" = "true" ] || python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_SHARED/codemap-gates.md"  # timeout: 5000
 ```

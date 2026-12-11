@@ -376,7 +376,8 @@ Get the UTC timestamp with `date -u +%Y-%m-%dT%H:%M:%SZ`. Use the Write tool to 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 ITEM="<matched slug>"
-[[ "$ITEM" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || { echo "! BLOCKED — resolve the matched slug before logging"; exit 1; }
+SLUG_RE='^[a-z0-9]+(-[a-z0-9]+)*$'
+[[ "$ITEM" =~ $SLUG_RE ]] || { echo "! BLOCKED — resolve the matched slug before logging"; exit 1; }
 python -I "$PLUGIN_ROOT/bin/session_store.py" append session/dropped.jsonl --from .temp/state/session-stage-dropped.jsonl  # timeout: 5000
 ```
 

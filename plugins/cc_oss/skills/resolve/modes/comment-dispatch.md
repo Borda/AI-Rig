@@ -27,12 +27,12 @@ IMPL_DIR=$(mktemp -d)  # timeout: 3000
 printf '%s\n' "$IMPL_DIR" > "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}"
 HEAD_SHA=$(git rev-parse HEAD 2>/dev/null) || HEAD_SHA=""  # timeout: 3000
 python -I "$PLUGIN_ROOT/bin/run_record.py" init --run-dir "$IMPL_DIR" --skill resolve --head "$HEAD_SHA" && jq -bcn '{entry: "comment"}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section scope --value-stdin || { echo "! BLOCKED — comment run record not created (reason above)"; exit 1; }  # timeout: 5000
-: > "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}"  # no PR branch: Step 9.0 takes its n/a path
-echo targeted > "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}"  # no per-item effort classification here
-: > "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}"  # a helper that fails early must not leave an earlier run's false readable
+: > "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}";  # no PR branch: Step 9.0 takes its n/a path
+echo targeted > "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}";  # no per-item effort classification here
+: > "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}";  # a helper that fails early must not leave an earlier run's false readable
 python -I "$PLUGIN_ROOT/bin/resolve_pr_refs.py" --local-base  # timeout: 15000
 IFS= read -r _XREPO < "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" 2>/dev/null || _XREPO=true
-[ "$_XREPO" != false ] || echo "PR code: run tests directly in the checkout; no guard." > "$IMPL_DIR/pr-code-clause.txt"  # own-code branch only; 12a and 12b read this file, so it exists before them
+[ "$_XREPO" != false ] || echo "PR code: run tests directly in the checkout; no guard." > "$IMPL_DIR/pr-code-clause.txt";  # own-code branch only; 12a and 12b read this file, so it exists before them
 ```
 
 Exit 1 → surface the printed message and stop before 12a: the gate cannot run without a base. `$IMPL_DIR` is the directory 12a's `agent-watch-comment.tsv` lives in, and the run record `run-record.json` lives there too (the block above creates it; this entry point skips the Steps 3–4 that create it for PR and report runs).

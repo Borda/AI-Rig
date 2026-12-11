@@ -17,7 +17,7 @@ for _T in "$@"; do
     case "$_T" in --*|-[a-zA-Z]*) ;; *'->'*) RANGE="${_T/->/..}"; break ;; *..*) RANGE="$_T"; break ;; esac
 done
 RANGE="${RANGE:-$LAST_TAG..HEAD}"
-echo "$RANGE" > "${TMPDIR:-/tmp}/release-demo-range-${CSID}"  # persist for later blocks (Check 41)
+echo "$RANGE" > "${TMPDIR:-/tmp}/release-demo-range-${CSID}";  # persist for later blocks (Check 41)
 ```
 
 ### Phase 1: Gather and pick headline features
@@ -141,7 +141,7 @@ IFS= read -r DATE < "${TMPDIR:-/tmp}/release-setup-${CSID}/DATE" 2>/dev/null || 
 # always .temp/; prepare mode uses releases/$VERSION/
 DEMO_OUT=".temp/release-demo-$BRANCH-$DATE.py"
 mkdir -p .temp  # timeout: 5000
-echo "$DEMO_OUT" > "${TMPDIR:-/tmp}/release-demo-out-${CSID}"  # same sentinel SKILL.md's demo gate reloads
+echo "$DEMO_OUT" > "${TMPDIR:-/tmp}/release-demo-out-${CSID}";  # same sentinel SKILL.md's demo gate reloads
 echo "DEMO_OUT=$DEMO_OUT"
 ```
 

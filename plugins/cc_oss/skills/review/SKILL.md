@@ -184,7 +184,7 @@ for export in $CHANGED_EXPORTS; do
     gh api "search/code" --method GET --field "q=$export language:python" --jq '.items[:5] | .[].repository.full_name' || echo "⚠ Usage search failed for $export — downstream usage unknown" # timeout: 30000
 done
 
-grep -A2 "deprecated" "$SNAP_DIR/pr.diff" 2>/dev/null # timeout: 5000
+grep -A2 "deprecated" "$SNAP_DIR/pr.diff" 2>/dev/null;  # timeout: 5000
 ```
 
 ### 3b: OSS checks

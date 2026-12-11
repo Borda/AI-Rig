@@ -54,17 +54,17 @@ Extract first positional token (strip all `--<flag>` tokens from `$ARGUMENTS`, t
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # --keep-state: no eval; --inlined: this step keeps no compaction contract, so it clears none
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags team --keep-state research-plan --inlined -- "$ARGUMENTS" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags team --keep-state research-plan --inlined -- "$ARGUMENTS" >/dev/null;  # timeout: 5000
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/research-plan-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 # CLEAN_ARGS has flags and --keep "<items>" removed; sed pair still strips user's own
 # wrapping quotes — no flag parser touches those
-_STRIPPED=$(echo "$CLEAN_ARGS" | sed -E 's/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/')  # timeout: 5000
-NONFLAG_TOKEN_COUNT=$(echo "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | wc -l | tr -d ' ')  # timeout: 5000
-FILE_ARG=$(echo "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | head -1)  # timeout: 5000
-SECOND_ARG=$(echo "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | sed -n '2p')  # timeout: 5000
-echo "$FILE_ARG" > "${TMPDIR:-/tmp}/research-plan-file-arg-${CSID}"
+_STRIPPED=$(printf '%s\n' "$CLEAN_ARGS" | sed -E 's/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/')  # timeout: 5000
+NONFLAG_TOKEN_COUNT=$(printf '%s\n' "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | wc -l | tr -d ' ')  # timeout: 5000
+FILE_ARG=$(printf '%s\n' "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | head -1)  # timeout: 5000
+SECOND_ARG=$(printf '%s\n' "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | sed -n '2p')  # timeout: 5000
+printf '%s\n' "$FILE_ARG" > "${TMPDIR:-/tmp}/research-plan-file-arg-${CSID}"
 OUT_ARG=""; [ "$NONFLAG_TOKEN_COUNT" = "2" ] && case "$FILE_ARG" in *.py) [ -f "$FILE_ARG" ] && case "$SECOND_ARG" in *.md) OUT_ARG="$SECOND_ARG";; esac ;; esac
-echo "$OUT_ARG" > "${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}"  # empty = no override, P-P2b defaults to program.md
+printf '%s\n' "$OUT_ARG" > "${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}";  # empty = no override, P-P2b defaults to program.md
 FILE_EXISTS=false; { [ "$NONFLAG_TOKEN_COUNT" = "1" ] || [ "$NONFLAG_TOKEN_COUNT" = "2" ]; } && case "$FILE_ARG" in *.py) [ -f "$FILE_ARG" ] && FILE_EXISTS=true ;; esac  # 3+ tokens are goal text: never test -f
 echo "NONFLAG_TOKEN_COUNT=$NONFLAG_TOKEN_COUNT FILE_ARG=$FILE_ARG FILE_EXISTS=$FILE_EXISTS OUT_ARG=$OUT_ARG"  # classification rules below read these values
 ```
@@ -95,14 +95,14 @@ If `PROFILE_ELIGIBLE=false`, set `PROFILE_AVAILABLE=false` and go directly to th
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r FILE_ARG < "${TMPDIR:-/tmp}/research-plan-file-arg-${CSID}" 2>/dev/null || FILE_ARG=""   # re-derive — bash state lost between Bash() calls
+IFS= read -r FILE_ARG < "${TMPDIR:-/tmp}/research-plan-file-arg-${CSID}" 2>/dev/null || FILE_ARG="";  # re-derive — bash state lost between Bash() calls
 PROFILE_AVAILABLE=true
 case "$FILE_ARG" in *.py) ;; *) echo "⚠ Not a Python file — falling back to goal-string path."; PROFILE_AVAILABLE=false ;; esac
 grep -q '__main__' "$FILE_ARG" 2>/dev/null || { echo "⚠ File has no __main__ guard — cProfile will produce empty output. Falling back to goal-string path."; PROFILE_AVAILABLE=false; }
 if [ "$PROFILE_AVAILABLE" != "false" ]; then
     CPROFILE_OUT=$(mktemp -t research-plan-XXXX)  # timeout: 3000
     echo "→ profiling $FILE_ARG under cProfile (≤600 s) — runs the script"
-    python -m cProfile -s cumtime "$FILE_ARG" > "$CPROFILE_OUT" 2>&1  # timeout: 600000
+    python -m cProfile -s cumtime "$FILE_ARG" > "$CPROFILE_OUT" 2>&1;  # timeout: 600000
     PROFILE_EXIT=$?
     if [ $PROFILE_EXIT -ne 0 ]; then
         echo "⚠ cProfile failed (exit $PROFILE_EXIT) — continuing without profile data. Wizard will prompt for goal string instead."
@@ -196,7 +196,8 @@ case "$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY" in *'<'*'>'*)
 case "$PROGRAM_COMPUTE" in ''|local|docker|colab) ;; *) echo "! BLOCKED — compute must be local, docker or colab"; exit 1;; esac
 case "$ACCELERATOR" in ''|*[!A-Za-z0-9]*) echo "! BLOCKED — accelerator must be none, gpu, tpu or a hardware name"; exit 1;; esac
 case "$PREFERRED_HW" in *[!A-Za-z0-9]*) echo "! BLOCKED — colab_hw must be a hardware name"; exit 1;; esac
-python -I "$PLUGIN_ROOT/bin/colab_call.py" resolve-compute ${PROGRAM_COMPUTE:+--program-compute "$PROGRAM_COMPUTE"} --accelerator "$ACCELERATOR" --colab-hw "$PREFERRED_HW" --colab-auto "$COLAB_AUTO_KEY"  # timeout: 180000 — availability probe runs one `colab usage` call, 60 s limit
+set --; [ -n "$PROGRAM_COMPUTE" ] && set -- --program-compute "$PROGRAM_COMPUTE"
+python -I "$PLUGIN_ROOT/bin/colab_call.py" resolve-compute "$@" --accelerator "$ACCELERATOR" --colab-hw "$PREFERRED_HW" --colab-auto "$COLAB_AUTO_KEY"  # timeout: 180000 — availability probe runs one `colab usage` call, 60 s limit
 ```
 
 `COMPUTE=colab` → print `→ evaluator dry-run skipped (compute resolves to Colab — commands run only on the Colab runtime)`, record `evaluator dry-run: skipped (Colab)` in the config artifact, continue to P-P2b. Otherwise print any `WARNING=` line once and dry-run locally.

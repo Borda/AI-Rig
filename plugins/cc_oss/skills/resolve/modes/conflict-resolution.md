@@ -125,7 +125,7 @@ IFS= read -r PR_HEAD_OID < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/
 export RESOLVE_APPROVED_HOOKS=""
 if [ -n "$IMPL_DIR" ] && [ -f "$IMPL_DIR/approved-hooks.txt" ]; then
     python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; echo "⚠ hook approval refresh failed — hooks stay disabled for the rest of this run"; }  # timeout: 30000
-    IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
+    RESOLVE_APPROVED_HOOKS=""; IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
     _HOOKS=approved; [ -s "$IMPL_DIR/approved-hooks.txt" ] || _HOOKS=disabled
     jq -bcn --arg v "$_HOOKS" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision hooks --step step-5 --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); approved-hooks.txt stays the live state"; exit 1; }  # timeout: 5000
 fi
@@ -313,7 +313,7 @@ IFS= read -r PR_HEAD_OID < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/
 export RESOLVE_APPROVED_HOOKS=""
 if [ -n "$IMPL_DIR" ] && [ -f "$IMPL_DIR/approved-hooks.txt" ]; then
     python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; echo "⚠ hook approval refresh failed — hooks stay disabled for the rest of this run"; }  # timeout: 30000
-    IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
+    RESOLVE_APPROVED_HOOKS=""; IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
     _HOOKS=approved; [ -s "$IMPL_DIR/approved-hooks.txt" ] || _HOOKS=disabled
     jq -bcn --arg v "$_HOOKS" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision hooks --step step-7b --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); approved-hooks.txt stays the live state"; exit 1; }  # timeout: 5000
 fi

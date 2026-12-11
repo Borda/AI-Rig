@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.75.0
+
+- `/oss:review`, `/oss:resolve`, `/oss:release` and `/oss:analyse` no longer stop mid-run on macOS: Claude Code refused to run their shell blocks on bash 3.2, and the workaround then asked for permission.
+- `/oss:resolve` no longer asks about the sandbox at its final lint and QA step: after the selected findings are resolved, a fork PR's lint, QA and full test suite run **without the sandbox**, whatever the scan found, so that code can reach the network, SSH keys, keychain and `gh` token. A **Do not run PR code** answer still stops it, and a run started with `--sandbox` asks at that step whether to still use the sandbox. A commit refused twice as stale is not approved again, and the report shows the suite as not run.
+- `/oss:resolve --worktree` and `/oss:review --worktree` no longer stop at a permission prompt to enter their own worktree: new trees live under `.claude/worktrees/` and are linked as `.worktrees/<name>`, where other coding agents look. Reusing a real tree that already sits in `.worktrees/` still prompts.
+- `/oss:release` reads a gather or audit envelope saved without a final newline instead of treating it as missing.
+- `/oss:review` and `/oss:resolve` read a run location, code choice, commit-mode answer or dropped-item list saved without a final newline whole instead of stopping with a false "missing", and a saved answer that is absent no longer falls back to a same-named value left over from an earlier step.
+- `/oss:review`, `/oss:resolve` and `/oss:release` keep a backslash in saved state when the shell is zsh, such as a PR body, a review path or a snapshot directory, where zsh `echo` used to expand `\n` or cut the value at `\c`.
+
 ## 0.74.1
 
 - Quality-gate rules: beside foundry's rules, `oss-quality-gates.md` no longer repeats the adversarial-loop trigger and the Codex quota stop that foundry's copy already carries, cutting about 2K characters from every session's startup context. `/oss:setup` installs that shorter form only when foundry's rule actually contains both blocks, and keeps the complete rule beside an older foundry release, so no omitted rule is lost at install time; after foundry's rules are later upgraded, removed or downgraded, re-run `/oss:setup` so the link switches to the matching form. (unmeasured) Setup judges foundry's rule through the installed link itself, and the complete rule grows by about 190 characters of maintainer comments naming the installer copies that repeat the loop text. (unmeasured)

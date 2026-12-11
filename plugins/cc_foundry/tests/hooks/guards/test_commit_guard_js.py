@@ -1394,6 +1394,45 @@ class TestLocalGitPassesGuards:
 
 
 @_skip_git_unavailable
+class TestArrayElementAssignment:
+    """``NAME[index]=value`` fills an array: shipped blocks use it, and it never hides the command around it."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param('A=()\nA[1]=x\ngit status --short "${A[@]}"', id="literal-index"),
+            pytest.param('A=(); n=1\nA[n]=$V; n=$((n+1))\ngit status --short "${A[@]}"', id="counter-index"),
+        ],
+    )
+    @pytest.mark.parametrize("hook", ["commit-guard.js", "gh-write-guard.js"])
+    def test_filling_array_asks_nothing(self, run_hook: Callable, git_repo: Path, hook: str, command: str) -> None:
+        """A block that builds an argument list and runs a local Git read gets no verdict at all."""
+        result = run_hook(
+            hook,
+            {**_bash_event(command), "cwd": str(git_repo)},
+            cwd=git_repo,
+            env_extra={"CLAUDE_PROJECT_DIR": str(git_repo), "GH_TOKEN": "dummy", "GH_HOST": "x.invalid"},
+        )
+
+        assert (result.returncode, result.stderr) == (0, ""), result.stderr
+        assert '"ask"' not in result.stdout
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("A[1]=x git push --force origin main", id="force-push-after-element-prefix"),
+            pytest.param("A[1]=x\ngit push --force origin main", id="force-push-on-next-line"),
+            pytest.param("A[1]=$(git push --force origin main)", id="force-push-in-element-value"),
+        ],
+    )
+    def test_force_push_beside_element_still_blocked(self, run_hook: Callable, git_repo: Path, command: str) -> None:
+        """Reading the element as an assignment still reaches the push written beside or inside it."""
+        result = _event(run_hook, git_repo, _bash_event(command))
+
+        assert result.returncode == 2, result.stdout + result.stderr
+
+
+@_skip_git_unavailable
 class TestTokenValidity:
     """Only an unexpired token of a known version and scope, in the session project's own common dir, at the current
     branch and HEAD, is spent."""

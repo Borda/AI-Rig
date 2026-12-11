@@ -110,7 +110,7 @@ Create the file on first install, back it up before any write — a standalone i
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 SETUP_BAK_TS=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 echo "$SETUP_BAK_TS" > "${TMPDIR:-/tmp}/develop-setup-bak-ts-${CSID}"
-[ -f ~/.claude/settings.json ] || printf '{}\n' > ~/.claude/settings.json  # created in-bash — no Write-tool prompt, headless-safe
+[ -f ~/.claude/settings.json ] || printf '{}\n' > ~/.claude/settings.json;  # created in-bash — no Write-tool prompt, headless-safe
 cp ~/.claude/settings.json "$HOME/.claude/settings.json.bak-develop-${SETUP_BAK_TS}"  # timeout: 5000
 ```
 
@@ -130,7 +130,7 @@ Writeback happens in-bash above (atomic rename). Report from the script's two ou
 Validate what was written; settings.json that no longer parses is restored from the backup taken above:
 
 ```bash
-python -m json.tool ~/.claude/settings.json > /dev/null  # timeout: 5000 — Step 1 guarantees python; jq may be absent (native Windows), and its exit 127 would restore the backup over a good merge
+python -m json.tool ~/.claude/settings.json > /dev/null;  # timeout: 5000 — Step 1 guarantees python; jq may be absent (native Windows), and its exit 127 would restore the backup over a good merge
 ```
 
 Zero exit → continue to Step 6. Non-zero exit → restore, report the failure, and stop:

@@ -11,10 +11,12 @@
 //   2. TeammateIdle: validate team_name is safe (basename check), then read
 //      ~/.claude/tasks/<team_name>/*.json from the user home
 //      (Claude Code stores agent-team task files there — not a project artifact dir)
-//   3. Filter task files to those with status === "pending"
-//   4. Pending tasks found: write task list to stderr and exit 2 — Claude Code
-//      surfaces the message to the teammate, redirecting it back to claim a task
-//   5. No pending tasks (or task directory absent): exit 0 — teammate idles normally
+//   3. Keep the tasks this teammate can claim: status "pending", no owner or owned by
+//      this teammate, and no blocker that is still pending or in progress
+//   4. That list changed since this teammate's last idle: record it in the task
+//      directory, write it to stderr and exit 2 — Claude Code surfaces the message
+//      to the teammate, redirecting it back to claim a task
+//   5. List empty or unchanged (or task directory absent): exit 0 — teammate idles
 //   6. TaskCompleted: always exit 0 — rejection loops are worse than missing validation
 //
 // HOOK EVENT RESPONSIBILITIES
@@ -23,11 +25,13 @@
 //     Fires when a teammate finishes its current task and has nothing to do.
 //     Checks for pending tasks in the shared task list for the current team
 //     (~/.claude/tasks/<team>/*.json — Claude Code's internal agent-teams state dir).
-//     If any pending tasks exist, writes a redirect message to stderr and exits 2 —
-//     Claude Code interprets exit 2 as "feedback for the teammate", re-activating it
-//     with the message as context so it can claim and complete the next task.
-//     If no pending tasks are found (or the task directory is absent), exits 0
-//     and the teammate idles normally.
+//     If the claimable list is non-empty and differs from the one at this teammate's
+//     last idle, writes a redirect message to stderr and exits 2 — Claude Code
+//     interprets exit 2 as "feedback for the teammate", re-activating it with the
+//     message as context so it can claim and complete the next task.
+//     An unchanged list never redirects twice: a teammate that was told and idles
+//     again has judged those tasks are not its own, and repeating the message would
+//     loop it for as long as they stay pending. Otherwise exits 0.
 //
 //   TaskCompleted
 //     Fires when a teammate signals it has completed a task.
@@ -38,7 +42,7 @@
 //
 // EXIT CODES
 //   0  No action needed (idle is fine, or task completion accepted).
-//   2  Pending tasks found → stderr message redirects the teammate back to work.
+//   2  Changed list of claimable tasks → stderr message redirects the teammate back to work.
 //      Never exit 2 on TaskCompleted — rejection loops are worse than gaps.
 //
 // ERROR HANDLING
@@ -50,6 +54,43 @@
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
+const crypto = require("crypto");
+
+// Tasks this teammate could take now. A blocker whose file is gone counts as done.
+function claimableTasks(tasks, teammate) {
+  const open = new Set(
+    tasks.filter((t) => t.status === "pending" || t.status === "in_progress").map((t) => String(t.id)),
+  );
+  return tasks.filter(
+    (t) =>
+      t.status === "pending" &&
+      (!t.owner || t.owner === teammate) &&
+      !(Array.isArray(t.blockedBy) && t.blockedBy.some((id) => open.has(String(id)))),
+  );
+}
+
+// True when the claimable list differs from the one at this teammate's last idle, and saving it worked.
+// An unreadable or unwritable record means false: a redirect that cannot be remembered repeats forever.
+function listChanged(tasksDir, teammate, tasks) {
+  const current = JSON.stringify(tasks.map((t) => `${t.id} ${t.subject || t.title || ""}`).sort());
+  const key = crypto.createHash("sha256").update(teammate).digest("hex").slice(0, 16);
+  const record = path.join(tasksDir, `.redirected-${key}`);
+  let previous = "[]";
+  try {
+    previous = fs.readFileSync(record, "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") return false;
+  }
+  if (previous === current) return false;
+  try {
+    const staged = `${record}.${process.pid}`;
+    fs.writeFileSync(staged, current);
+    fs.renameSync(staged, record);
+  } catch (_) {
+    return false;
+  }
+  return true;
+}
 
 let raw = "";
 process.stdin.setEncoding("utf8");
@@ -79,7 +120,8 @@ process.stdin.on("end", () => {
         // lets the teammate go idle without redirecting it to an unknown task.
         const tasksDir = path.join(os.homedir(), ".claude", "tasks", team_name);
         const taskFiles = fs.readdirSync(tasksDir).filter((f) => f.endsWith(".json"));
-        const pendingTasks = taskFiles
+        const teammate = typeof data.teammate_name === "string" ? data.teammate_name : "";
+        const tasks = taskFiles
           .map((f) => {
             try {
               return JSON.parse(fs.readFileSync(path.join(tasksDir, f), "utf8"));
@@ -87,9 +129,12 @@ process.stdin.on("end", () => {
               return null;
             }
           })
-          .filter((t) => t && t.status === "pending");
+          .filter(Boolean);
+        const pendingTasks = claimableTasks(tasks, teammate);
+        // Saved even when empty, so a task that is released again counts as a change.
+        const changed = listChanged(tasksDir, teammate, pendingTasks);
 
-        if (pendingTasks.length > 0) {
+        if (changed && pendingTasks.length > 0) {
           const taskList = pendingTasks.map((t) => `- ${t.id}: ${t.subject || t.title || "(untitled)"}`).join("\n");
           process.stderr.write(
             `There are ${pendingTasks.length} pending task(s) in the shared task list:\n${taskList}\n` +

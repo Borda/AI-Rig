@@ -498,7 +498,8 @@ class TestResolveNoPrClause:
     def _run(tmp_path: Path, sentinel: str | None, existing: str | None) -> str | None:
         """Run the sentinel read and two clause lines of the QA setup; return the clause text or None."""
         lines = _lines(_SKILLS / "resolve/modes/lint-qa-gate.md")
-        start = next(i for i, line in enumerate(lines) if line.startswith("IFS= read -r _XREPO"))
+        setup = next(i for i, line in enumerate(lines) if line.startswith("### 9.1:"))  # 9.0a reads the sentinel too
+        start = next(i for i, line in enumerate(lines) if i > setup and line.startswith("IFS= read -r _XREPO"))
         script = "\n".join(lines[start : start + 3])
         impl = tmp_path / "impl"
         impl.mkdir()

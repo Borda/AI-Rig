@@ -76,10 +76,11 @@ IFS= read -r SKIP_RUFF < "${TMPDIR:-/tmp}/quality-stack-skip-ruff-${CSID}" 2>/de
 IFS= read -r SKIP_MYPY < "${TMPDIR:-/tmp}/quality-stack-skip-mypy-${CSID}" 2>/dev/null || SKIP_MYPY=0
 IFS= read -r USE_PRECOMMIT < "${TMPDIR:-/tmp}/quality-stack-precommit-${CSID}" 2>/dev/null || USE_PRECOMMIT=0
 CHANGED_FILES=()
+n=1
 _path=""
 while IFS= read -r _path || [ -n "$_path" ]; do
     case "$_path" in ""|*'<'*|*'>'*) echo "! BLOCKED — changed file target missing or unresolved"; exit 1;; esac
-    CHANGED_FILES+=("$_path")
+    CHANGED_FILES[n]=$_path; n=$((n+1))
 done < "${TMPDIR:-/tmp}/quality-stack-changed-files-${CSID}"
 [ "${#CHANGED_FILES[@]}" -gt 0 ] || { echo "! BLOCKED — changed files missing; resolve targets first"; exit 1; }
 set -o pipefail
@@ -91,7 +92,7 @@ fi
 MYPY_EXIT=skipped
 _QS_MYPY_LOG="${TMPDIR:-/tmp}/quality-stack-mypy-${CSID}.log"
 if [ "${SKIP_MYPY:-0}" -ne 1 ]; then
-    "${R[@]}" mypy "${CHANGED_FILES[@]}" --no-error-summary > "$_QS_MYPY_LOG" 2>&1  # timeout: 30000
+    "${R[@]}" mypy "${CHANGED_FILES[@]}" --no-error-summary > "$_QS_MYPY_LOG" 2>&1;  # timeout: 30000
     MYPY_EXIT=$?
     head -30 "$_QS_MYPY_LOG"
 fi
@@ -122,10 +123,11 @@ DOCTEST_MERGED=false
 IFS= read -r TEST_DIR < "${TMPDIR:-/tmp}/quality-stack-test-dir-${CSID}" 2>/dev/null || TEST_DIR=""
 case "$TEST_DIR" in ""|*'<'*|*'>'*) echo "! BLOCKED — test directory missing or unresolved"; exit 1;; esac
 TARGET_MODULES=()
+n=1
 _path=""
 while IFS= read -r _path || [ -n "$_path" ]; do
     case "$_path" in ""|*'<'*|*'>'*) echo "! BLOCKED — doctest module target missing or unresolved"; exit 1;; esac
-    TARGET_MODULES+=("$_path")
+    TARGET_MODULES[n]=$_path; n=$((n+1))
 done < "${TMPDIR:-/tmp}/quality-stack-target-modules-${CSID}"
 [ "${#TARGET_MODULES[@]}" -gt 0 ] || { echo "! BLOCKED — doctest modules missing; resolve targets first"; exit 1; }
 _QS_COLLECT_LOG="${TMPDIR:-/tmp}/quality-stack-doctest-collect-${CSID}.log"
@@ -150,15 +152,19 @@ IFS= read -r DOCTEST_MERGED < "${TMPDIR:-/tmp}/quality-stack-doctest-merged-${CS
 IFS= read -r TEST_DIR < "${TMPDIR:-/tmp}/quality-stack-test-dir-${CSID}" 2>/dev/null || TEST_DIR=""
 case "$TEST_DIR" in ""|*'<'*|*'>'*) echo "! BLOCKED — test directory missing or unresolved"; exit 1;; esac
 TARGET_MODULES=()
+n=1
 _path=""
 while IFS= read -r _path || [ -n "$_path" ]; do
     case "$_path" in ""|*'<'*|*'>'*) echo "! BLOCKED — doctest module target missing or unresolved"; exit 1;; esac
-    TARGET_MODULES+=("$_path")
+    TARGET_MODULES[n]=$_path; n=$((n+1))
 done < "${TMPDIR:-/tmp}/quality-stack-target-modules-${CSID}"
 [ "${#TARGET_MODULES[@]}" -gt 0 ] || { echo "! BLOCKED — doctest modules missing; resolve targets first"; exit 1; }
 _QS_LOG="${TMPDIR:-/tmp}/quality-stack-run1-${CSID}.log"
 _QS_DOCTEST_ARGS=()
-[ "$DOCTEST_MERGED" = "true" ] && _QS_DOCTEST_ARGS=(--doctest-modules "${TARGET_MODULES[@]}")
+if [ "$DOCTEST_MERGED" = "true" ]; then
+    _QS_DOCTEST_ARGS[1]=--doctest-modules; n=2
+    for _path in "${TARGET_MODULES[@]}"; do _QS_DOCTEST_ARGS[n]=$_path; n=$((n+1)); done
+fi
 XDIST=()
 [ "$XDIST_ARGS" = "-n auto" ] && XDIST=(-n auto)
 echo pending > "${TMPDIR:-/tmp}/quality-stack-suite-exit-${CSID}"
@@ -167,7 +173,7 @@ echo false > "${TMPDIR:-/tmp}/quality-stack-flaky-detected-${CSID}"
 : > "${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}"
 # Redirect to log, not pipe: pytest exit stays in $? (tee failure on unwritable $TMPDIR can't mask real exit-5 config error);
 # log complete on disk before next line greps it (`> >(tee ...)` runs async in bash and zsh — grep would race a flushing tee).
-"${R[@]}" pytest "$TEST_DIR" "${_QS_DOCTEST_ARGS[@]}" -v --tb=short -rfE "${XDIST[@]}" > "$_QS_LOG" 2>&1  # timeout: 600000
+"${R[@]}" pytest "$TEST_DIR" "${_QS_DOCTEST_ARGS[@]}" -v --tb=short -rfE "${XDIST[@]}" > "$_QS_LOG" 2>&1;  # timeout: 600000
 SUITE_EXIT=$?
 echo "SUITE_EXIT=$SUITE_EXIT"
 tail -20 "$_QS_LOG"
@@ -236,8 +242,9 @@ echo pending > "${TMPDIR:-/tmp}/quality-stack-retry-a-exit-${CSID}"
 # which every parametrized id contains). File redirection, not a pipe: a piped loop runs in a subshell and loses the array;
 # not a heredoc: heredoc breaks fence parsing in list-item context and drops whole fence from blueprint manifest.
 RETRY=()
+n=1
 while IFS= read -r _id; do
-    [ -n "$_id" ] && RETRY+=("$_id")
+    [ -n "$_id" ] && RETRY[n]=$_id && n=$((n+1))
 done < "${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}"
 "${R[@]}" pytest --tb=short -v "${RETRY[@]}"  # timeout: 600000
 RETRY_A_EXIT=$?
@@ -306,10 +313,11 @@ IFS= read -r RUNNER < "${TMPDIR:-/tmp}/quality-stack-runner-${CSID}" 2>/dev/null
 case "$RUNNER" in "uv run") R=(uv run);; "poetry run") R=(poetry run);; "python -m") R=(python -m);; *) echo "! BLOCKED — runner state missing or not one of: uv run, poetry run, python -m (re-run Tool detection)"; exit 1;; esac
 IFS= read -r DOCTEST_MERGED < "${TMPDIR:-/tmp}/quality-stack-doctest-merged-${CSID}" 2>/dev/null || DOCTEST_MERGED=false
 TARGET_MODULES=()
+n=1
 _path=""
 while IFS= read -r _path || [ -n "$_path" ]; do
     case "$_path" in ""|*'<'*|*'>'*) echo "! BLOCKED — doctest module target missing or unresolved"; exit 1;; esac
-    TARGET_MODULES+=("$_path")
+    TARGET_MODULES[n]=$_path; n=$((n+1))
 done < "${TMPDIR:-/tmp}/quality-stack-target-modules-${CSID}"
 [ "${#TARGET_MODULES[@]}" -gt 0 ] || { echo "! BLOCKED — doctest modules missing; resolve targets first"; exit 1; }
 set -o pipefail

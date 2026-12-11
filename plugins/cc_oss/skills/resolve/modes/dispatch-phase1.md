@@ -155,9 +155,12 @@ Drop block — (b) only. Use Write to save the space-separated item IDs to `$IMP
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
-IFS= read -r _DROP_IDS < "$IMPL_DIR/challenge-drop-items.txt" && [ -n "$_DROP_IDS" ] || { echo "! BLOCKED — no drop IDs saved"; exit 1; }
+_DROP_IDS=""; IFS= read -r _DROP_IDS < "$IMPL_DIR/challenge-drop-items.txt" || [ -n "$_DROP_IDS" ] || _DROP_IDS=""
+_DROP_IDS=${_DROP_IDS%$_CR}
+[ -n "$_DROP_IDS" ] || { echo "! BLOCKED — no drop IDs saved"; exit 1; }
 for _id in $(printf '%s\n' "$_DROP_IDS"); do  # cmd-substitution splits under zsh too, a bare $VAR does not
     case "$_id" in *[!0-9]*) echo "! BLOCKED — drop id '$_id' is not numeric"; exit 1 ;; esac
 done
@@ -206,7 +209,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
 [ -e "$IMPL_DIR/c1-quota-blocked.txt" ] || { echo "→ no Codex quota stop to record"; exit 0; }
-IFS= read -r _MARK < "$IMPL_DIR/c1-quota-blocked.txt" || [ -n "$_MARK" ] || _MARK=""
+_MARK=""; IFS= read -r _MARK < "$IMPL_DIR/c1-quota-blocked.txt" || [ -n "$_MARK" ] || _MARK=""
 jq -bcn --arg v "$_MARK" '$v' |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision c1-quota-blocked --step dispatch-phase1 --value-stdin || { echo "! BLOCKED — run record not updated (reason above); the quota stop stays in c1-quota-blocked.txt only"; exit 1; }  # timeout: 5000
 ```
@@ -229,7 +232,8 @@ IFS= read -r CODEMAP_ENABLED  2>/dev/null < "${TMPDIR:-/tmp}/resolve-codemap-ena
 CODEMAP_MAPS="$IMPL_DIR/codemap-maps.json"
 DEPS_MAP="$IMPL_DIR/codemap-deps.jsonl"; : > "$DEPS_MAP"
 if command -v codemap-py >/dev/null 2>&1 && [ -f "$IMPL_DIR/action-items.jsonl" ]; then
-    _FILES=$(for _id in $(printf '%s\n' "$SELECTED_ITEMS"); do  # cmd-substitution splits in both shells — bare `$VAR` is a silent 1-iteration no-op under zsh
+    # cmd-substitution splits in both shells — bare `$VAR` is a silent 1-iteration no-op under zsh
+    _FILES=$(for _id in $(printf '%s\n' "$SELECTED_ITEMS"); do
         jq -b -r "select(.id == $_id) | .file // empty" "$IMPL_DIR/action-items.jsonl"
     done | paste -sd, -)  # timeout: 5000
     _ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$PWD"
@@ -246,7 +250,7 @@ if command -v codemap-py >/dev/null 2>&1 && [ -f "$IMPL_DIR/action-items.jsonl" 
     if [ -s "$CODEMAP_MAPS" ]; then
         for _m in $(python -I -c 'import json,sys; sys.stdout.write(" ".join(sorted({v for v in json.load(open(sys.argv[1]))["file_module"].values() if v})))' "$CODEMAP_MAPS"); do
             codemap-py query deps "$_m" 2>/dev/null \
-                | python -I -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps({d["module"]: d.get("direct_imports", [])}))' >> "$DEPS_MAP"  # timeout: 5000
+                | python -I -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps({d["module"]: d.get("direct_imports", [])}))' >> "$DEPS_MAP";  # timeout: 5000
         done
     fi
 fi
@@ -288,7 +292,8 @@ IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null |
 _ROLE_TAIL=${CHALLENGE_ROLE#challenge-}
 _AGENT="challenge-${_ROLE_TAIL%-item-*}-retry-${_ROLE_TAIL##*-item-}"
 _BATCH="challenge-retry-$_ROLE_TAIL"
-[[ "${ROLE_CANONICAL%/*}" -ef "$IMPL_DIR" && "${ROLE_CANONICAL##*/}" = "challenge-verdicts-${_AGENT#challenge-}.json" ]] || exit 1
+_ROLE_DIR=${ROLE_CANONICAL%/*}; _ROLE_FILE=${ROLE_CANONICAL##*/}; _ROLE_ID=${_AGENT#challenge-}
+{ [ "$_ROLE_DIR" -ef "$IMPL_DIR" ] && [ "$_ROLE_FILE" = "challenge-verdicts-$_ROLE_ID.json" ]; } || exit 1
 if [ "$ROLE_ATTEMPT" -gt 1 ]; then _AGENT="$_AGENT-attempt-$ROLE_ATTEMPT"; _BATCH="$_BATCH.attempt-$ROLE_ATTEMPT"; fi
 _WATCH_DIR="$IMPL_DIR/challenge-retry-watches"
 _WATCH_PATH="$_WATCH_DIR/agent-watch-$_BATCH.tsv"
@@ -332,8 +337,9 @@ After the single-item recorder reports `returned`, run the block below. Pass the
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
-IMPL_DIR=${IMPL_DIR%$'\r'}
+IMPL_DIR=${IMPL_DIR%$_CR}
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
 _CHALLENGE_DIMENSION=${CHALLENGE_ROLE:-}
 _CHALLENGE_DIMENSION=${_CHALLENGE_DIMENSION#challenge-}

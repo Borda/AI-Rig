@@ -56,8 +56,9 @@ repos:
       - id: check-added-large-files
         name: "📦 check-added-large-files"
         args: ["--maxkb=256", "--enforce-all"]
-        # Generated blueprint inventories and the cumulative calibration fixture grow with shipped contracts.
-        exclude: ^plugins/(?:[^/]+/blueprint-manifest|codex-rig/runtime/calibration/behavioral-cases)\.json$
+        # Generated blueprint inventories, the cumulative calibration fixture and the Codex Rig changelog grow with
+        # shipped contracts.
+        exclude: ^plugins/(?:(?:[^/]+/blueprint-manifest|codex-rig/runtime/calibration/behavioral-cases)\.json|codex-rig/CHANGELOG\.md)$
       - id: detect-private-key
         name: "🔐 detect-private-key"
         # These journal tests assert that PEM private-key markers are redacted, so they carry the markers with
@@ -572,6 +573,13 @@ repos:
         entry: python3 scripts/check_pure_kernels.py
         pass_filenames: false
         always_run: true
+
+      - id: check-bash32-blocks
+        name: "🐚 skill shell blocks run on macOS bash 3.2"
+        language: system
+        entry: python3 scripts/check_bash32_blocks.py
+        # A refused block makes the model improvise a script file, which ends in a permission prompt mid-run.
+        files: ^plugins/.*\.md$
 
       - id: codex-rig-package-manifest
         name: "🔐 Codex Rig package manifest update"

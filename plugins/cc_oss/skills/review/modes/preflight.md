@@ -34,7 +34,8 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # loads: review-section-taxonomy.md
 # loads: compaction-contract.md
 # cold-start fallback (sets $_OSS_SHARED)
-_OSS_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
+_CR=$'\r'
+_OSS_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null);  # timeout: 5000
 # --reply needs $_OSS_SHARED (Step8 shepherd-reply-protocol.md); else degrades gracefully
 if [ ! -d "$_OSS_SHARED" ]; then
     # Guard runs before the full flag parse below, so derive --reply the same way
@@ -46,15 +47,15 @@ if [ ! -d "$_OSS_SHARED" ]; then
         echo "⚠ _OSS_SHARED resolved to '$_OSS_SHARED' but dir absent — continuing with degraded functionality (oss skill-specific shared helpers unavailable; --reply mode will not work in this run)"
     fi
 fi
-echo "$_OSS_SHARED" > "${TMPDIR:-/tmp}/review-oss-shared-${CSID}"  # cross-block (Check 41)
+printf '%s\n' "$_OSS_SHARED" > "${TMPDIR:-/tmp}/review-oss-shared-${CSID}";  # cross-block (Check 41)
 [ -d "$_OSS_SHARED" ] && cat "$_OSS_SHARED/agent-resolution.md"  # timeout: 5000
 
 REVIEW_SKILL_DIR="$PLUGIN_ROOT/skills/review"
-echo "$REVIEW_SKILL_DIR" > "${TMPDIR:-/tmp}/review-skill-dir-${CSID}"  # cross-block (Check 41)
+printf '%s\n' "$REVIEW_SKILL_DIR" > "${TMPDIR:-/tmp}/review-skill-dir-${CSID}";  # cross-block (Check 41)
 
 # parses --reply/--no-challenge/--worktree/--full/--keep + --fill-gaps/--roles/--candidates values; codemap flags detected-only, re-derived independently below
 # shared flag/--keep parser (C5; also resolve/analyse SKILL.md); --keep-state: no eval, one oss-review-<flag>-${CSID} sentinel per flag + clean-args + keep-items (compaction-contract.md §keep: semantics), owner-safe clear of a crashed run's stale contract (§Lifecycle)
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags reply,no-challenge,no-codemap,codemap,worktree,full,sandbox --value-flags fill-gaps,roles,candidates --keep-state oss-review -- "$ARGUMENTS" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags reply,no-challenge,no-codemap,codemap,worktree,full,sandbox --value-flags fill-gaps,roles,candidates --keep-state oss-review -- "$ARGUMENTS" >/dev/null;  # timeout: 5000
 IFS= read -r FLAG_FULL < "${TMPDIR:-/tmp}/oss-review-full-${CSID}" 2>/dev/null || FLAG_FULL=false
 IFS= read -r REPLY_MODE < "${TMPDIR:-/tmp}/oss-review-reply-${CSID}" 2>/dev/null || REPLY_MODE=false
 IFS= read -r WT_ENABLED < "${TMPDIR:-/tmp}/oss-review-worktree-${CSID}" 2>/dev/null || WT_ENABLED=false
@@ -64,7 +65,7 @@ IFS= read -r VALUE_ROLES < "${TMPDIR:-/tmp}/oss-review-roles-${CSID}" 2>/dev/nul
 IFS= read -r VALUE_CANDIDATES < "${TMPDIR:-/tmp}/oss-review-candidates-${CSID}" 2>/dev/null || VALUE_CANDIDATES=""
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 if [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
-    CLEAN_ARGS=${CLEAN_ARGS#"${CLEAN_ARGS%%[!0]*}"}
+    _ZEROS=${CLEAN_ARGS%%[!0]*}; CLEAN_ARGS=${CLEAN_ARGS#$_ZEROS}
     CLEAN_ARGS=${CLEAN_ARGS:-0}
 fi
 FANOUT_CAP=3; [ "$FLAG_FULL" = "true" ] && FANOUT_CAP=0  # 0 = no cap: all scope-preselected dimensions
@@ -90,12 +91,12 @@ rm -f "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" "${TMPDIR:-/tmp}/oss-review
 
 # flags sentinel; CHALLENGE_ENABLED kept in its own sentinel so the challenge-skip fence can rewrite it alone
 {
-    echo "REPLY_MODE=$REPLY_MODE"
-    echo "WT_ENABLED=$WT_ENABLED"
-    echo "FILL_GAPS_MODE=$FILL_GAPS_MODE"
+    printf '%s\n' "REPLY_MODE=$REPLY_MODE"
+    printf '%s\n' "WT_ENABLED=$WT_ENABLED"
+    printf '%s\n' "FILL_GAPS_MODE=$FILL_GAPS_MODE"
 } > "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
-echo "$CHALLENGE_ENABLED" > "${TMPDIR:-/tmp}/oss-review-challenge-enabled-${CSID}"
-printf '%s\n' "$CLEAN_ARGS" > "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" || exit 1
+printf '%s\n' "$CHALLENGE_ENABLED" > "${TMPDIR:-/tmp}/oss-review-challenge-enabled-${CSID}"
+printf '%s\n' "${CLEAN_ARGS%$_CR}" > "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" || exit 1
 
 DIRECT_PATH_MODE=false
 if [[ "$CLEAN_ARGS" == *.md ]]; then
@@ -104,7 +105,8 @@ if [[ "$CLEAN_ARGS" == *.md ]]; then
         echo "Error: plan files cannot be used as review report input. Pass a review report from .reports/review/pr-<N>/run-<NNN>/review-report.md or a PR number."
         exit 1
     fi
-    if [ -f "$CLEAN_ARGS" ] && grep -qE '^(Outcome: *(APPROVE|MINOR_EDITS|MAJOR_REVISION|NEEDS_WORK|INSUFFICIENT_BUT_PROMISING|REJECT|REQUEST_CHANGES)|Gate: *(REVIEW_V1_)?(PASS|BLOCK|REJECT_[A-Z]+))([[:space:]]|$)' "$CLEAN_ARGS" 2>/dev/null; then  # timeout: 5000
+    # timeout: 5000
+    if [ -f "$CLEAN_ARGS" ] && grep -qE '^(Outcome: *(APPROVE|MINOR_EDITS|MAJOR_REVISION|NEEDS_WORK|INSUFFICIENT_BUT_PROMISING|REJECT|REQUEST_CHANGES)|Gate: *(REVIEW_V1_)?(PASS|BLOCK|REJECT_[A-Z]+))([[:space:]]|$)' "$CLEAN_ARGS" 2>/dev/null; then
         # Intake returns nonzero for REJECT even when the report is valid. Drafting can use that publication.
         _INTAKE_PATH="${TMPDIR:-/tmp}/oss-review-direct-intake-${CSID}"
         : > "$_INTAKE_PATH" || exit 1
@@ -118,8 +120,8 @@ if [[ "$CLEAN_ARGS" == *.md ]]; then
     fi
 fi
 {
-    echo "DIRECT_PATH_MODE=$DIRECT_PATH_MODE"
-    [ "$DIRECT_PATH_MODE" = "true" ] && echo "REVIEW_FILE=$REVIEW_FILE"
+    printf '%s\n' "DIRECT_PATH_MODE=$DIRECT_PATH_MODE"
+    [ "$DIRECT_PATH_MODE" = "true" ] && printf '%s\n' "REVIEW_FILE=$REVIEW_FILE"
 } >> "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
 ```
 
@@ -165,8 +167,8 @@ if [ "$DIRECT_PATH_MODE" = "false" ] && [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
     [ -s "$SNAP_DIR/pr.diff" ] && [ -s "$SNAP_DIR/files.txt" ] || { echo "! BLOCKED — PR diff or changed-file snapshot empty"; exit 1; }
     _REMOTE_HEAD=$(git ls-remote "$_PR_SOURCE" "refs/pull/$CLEAN_ARGS/head") || { echo "! BLOCKED — PR head recheck failed for $_PR_REPO_URL"; exit 1; }  # timeout: 15000
     [ "${_REMOTE_HEAD%%[[:space:]]*}" = "$PR_HEAD_SHA" ] || { echo "! BLOCKED — PR head moved while collecting diff and files; restart Step 0"; exit 1; }
-    echo "$SNAP_DIR" > "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}"
-    echo "$SNAP_DIR" > "${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}"
+    printf '%s\n' "$SNAP_DIR" > "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}"
+    printf '%s\n' "$SNAP_DIR" > "${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}"
     echo granted > "${TMPDIR:-/tmp}/oss-review-ci-initial-${CSID}"
 fi
 ```
@@ -294,13 +296,14 @@ Selected (b) → bind the selected report below. Skip new review work and close 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r REVIEW_FILE < "${TMPDIR:-/tmp}/oss-review-prior-report-${CSID}" || exit 1
 [ -s "$REVIEW_FILE" ] || { echo "! BLOCKED — selected review report unavailable: $REVIEW_FILE"; exit 1; }
 python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$REVIEW_FILE" --publication-state || exit $?  # timeout: 5000
 # A separate request to show the same report in this session needs a fresh delivery check.
 rm -f "${TMPDIR:-/tmp}/report-delivered-oss-review-report-dir-${CSID}" || exit 1
 REPORT_DIR="${REVIEW_FILE%/*}"
-printf '%s\n' "$REPORT_DIR" > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" || exit 1
+printf '%s\n' "${REPORT_DIR%$_CR}" > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" || exit 1
 echo "REPORT_DIR=$REPORT_DIR"  # timeout: 3000
 ```
 
@@ -317,7 +320,7 @@ python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$REVIEW_FILE" --pub
 # later lines win when the sentinel is read back — the Step 0 REPLY_MODE=false line stays, this overrides it
 {
     echo "REPLY_MODE=true"
-    echo "REVIEW_FILE=$REVIEW_FILE"
+    printf '%s\n' "REVIEW_FILE=$REVIEW_FILE"
 } >> "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
 echo "REVIEW_FILE=$REVIEW_FILE"  # timeout: 3000
 ```
@@ -335,15 +338,15 @@ if [ "$DIRECT_PATH_MODE" = "false" ] && [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
     _CHANGED=$(cat "$SNAP_DIR/files.txt" 2>/dev/null)
     # no `|| echo 0`: grep -c already prints 0 & exits 1 — fallback would double it to "0\n0", breaking `-eq 0` tests below
     # test patterns anchored to a path segment: unanchored `test_` made latest_version.py a test file
-    _PY_LOGIC_COUNT=$(echo "$_CHANGED" | grep -E '\.py$' | grep -cvE '((^|/)test_[^/]*|_test|(^|/)conftest)\.py$|(^|/)tests?/' 2>/dev/null)
-    _ALL_COUNT=$(echo "$_CHANGED" | grep -c . 2>/dev/null)
+    _PY_LOGIC_COUNT=$(printf '%s\n' "$_CHANGED" | grep -E '\.py$' | grep -cvE '((^|/)test_[^/]*|_test|(^|/)conftest)\.py$|(^|/)tests?/' 2>/dev/null)
+    _ALL_COUNT=$(printf '%s\n' "$_CHANGED" | grep -c . 2>/dev/null)
     # docs = md|rst only: .txt (requirements manifests) and .ipynb (executable) stay CODE → qa/OWASP path
     _DOC_PATTERN='\.(md|rst|pyi)$'
-    _DOC_COUNT=$(echo "$_CHANGED" | grep -cE "$_DOC_PATTERN" 2>/dev/null)
+    _DOC_COUNT=$(printf '%s\n' "$_CHANGED" | grep -cE "$_DOC_PATTERN" 2>/dev/null)
     # no .github/ or YAML: Actions changes route via scope detection to oss:cicd-steward, with CI status, acceptance gate and challenger
     _TEST_CI_PATTERN='((^|/)test_[^/]*|_test|(^|/)conftest)\.py$|(^|/)tests?/|(^|/)(tox\.ini|Makefile)$'
-    _DOC_OR_TEST_COUNT=$(echo "$_CHANGED" | grep -vE '(^|/)\.github/' | grep -cE "$_DOC_PATTERN|$_TEST_CI_PATTERN" 2>/dev/null)
-    _GITHUB_COUNT=$(echo "$_CHANGED" | grep -cE '(^|/)\.github/' 2>/dev/null)
+    _DOC_OR_TEST_COUNT=$(printf '%s\n' "$_CHANGED" | grep -vE '(^|/)\.github/' | grep -cE "$_DOC_PATTERN|$_TEST_CI_PATTERN" 2>/dev/null)
+    _GITHUB_COUNT=$(printf '%s\n' "$_CHANGED" | grep -cE '(^|/)\.github/' 2>/dev/null)
 
     if [ "${_PY_LOGIC_COUNT:-0}" -eq 0 ] && [ "${_ALL_COUNT:-0}" -gt 0 ] && [ "$_GITHUB_COUNT" -eq 0 ]; then
         if [ "$_DOC_COUNT" -eq "$_ALL_COUNT" ]; then
@@ -356,16 +359,16 @@ if [ "$DIRECT_PATH_MODE" = "false" ] && [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
 fi
 # persist PR_TYPE/mode flags (Check 41) — reloaded by Steps 2/5
 {
-    echo "PR_TYPE=$PR_TYPE"
-    echo "DOCS_TYPING_MODE=$DOCS_TYPING_MODE"
-    echo "TESTS_CI_MODE=$TESTS_CI_MODE"
+    printf '%s\n' "PR_TYPE=$PR_TYPE"
+    printf '%s\n' "DOCS_TYPING_MODE=$DOCS_TYPING_MODE"
+    printf '%s\n' "TESTS_CI_MODE=$TESTS_CI_MODE"
 } > "${TMPDIR:-/tmp}/oss-review-mode-flags-${CLEAN_ARGS}-${CSID}"
 # challenge skip — challenger adds no value for non-logic PRs
 IFS= read -r CHALLENGE_ENABLED < "${TMPDIR:-/tmp}/oss-review-challenge-enabled-${CSID}" 2>/dev/null; [ "$CHALLENGE_ENABLED" = "false" ] || CHALLENGE_ENABLED=true
 if [ "$PR_TYPE" = "DOCS_TYPING" ] || [ "$PR_TYPE" = "TESTS_CI" ]; then
     CHALLENGE_ENABLED=false
 fi
-echo "$CHALLENGE_ENABLED" > "${TMPDIR:-/tmp}/oss-review-challenge-enabled-${CSID}"
+printf '%s\n' "$CHALLENGE_ENABLED" > "${TMPDIR:-/tmp}/oss-review-challenge-enabled-${CSID}"
 ```
 
 Agent lineup — `PR_TYPE != CODE` overrides scope-based rules in Step 1:

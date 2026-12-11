@@ -53,7 +53,7 @@ Before any later Bash call, use the Write tool to save the exact invocation argu
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}"  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
+echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}";  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
 python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
 # loads: compaction-contract.md
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
@@ -125,7 +125,7 @@ INPUT_FILE="${TMPDIR:-/tmp}/dev-feature-arguments-${CSID}.txt"
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
 DEV_DIR=$(python -I "$PLUGIN_ROOT/bin/dev_run_dir.py" --persist feature)  # timeout: 5000 — also writes the dev-feature-dev-dir sentinel
-: > "${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID}"; : > "${TMPDIR:-/tmp}/dev-feature-tdd-start-${CSID}"  # fresh TDD caps per run; Step 3 init keeps them across Step 4→3 returns
+: > "${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID}"; : > "${TMPDIR:-/tmp}/dev-feature-tdd-start-${CSID}";  # fresh TDD caps per run; Step 3 init keeps them across Step 4→3 returns
 python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-feature "$ARGUMENT_BLOB"  # timeout: 5000 — parses --keep, clears stale contract
 python -I "$PLUGIN_ROOT/bin/dev_parse_args.py" \
     --skill feature --write-files "$ARGUMENT_BLOB"  # timeout: 10000
@@ -143,7 +143,7 @@ ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluatin
 # timeout: 6000
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # --keep-state: no eval; --inlined: Flag parsing already cleared
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags worktree --value-flags issue --keep-state dev-feature-args --inlined -- "$ARGUMENT_BLOB" >/dev/null  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags worktree --value-flags issue --keep-state dev-feature-args --inlined -- "$ARGUMENT_BLOB" >/dev/null;  # timeout: 5000
 IFS= read -r ISSUE_REF < "${TMPDIR:-/tmp}/dev-feature-args-issue-${CSID}" 2>/dev/null || ISSUE_REF=""
 echo "$ISSUE_REF" > "${TMPDIR:-/tmp}/dev-issue-ref-${CSID}"
 if [ -n "$ISSUE_REF" ]; then
@@ -445,7 +445,8 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PYTEST_CMD < "${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}" 2>/dev/null || PYTEST_CMD=""
 DEMO_SCRIPT=""
 DEMO_TEAM_PROOF="${DEMO_TEAM_PROOF:-}"
-export DEV_TESTS_VERDICT_NONCE="${DEMO_TEAM_NONCE:-$$.$RANDOM.$RANDOM}"
+_SHELL_PID=$$
+export DEV_TESTS_VERDICT_NONCE="${DEMO_TEAM_NONCE:-$_SHELL_PID.$RANDOM.$RANDOM}"
 set -o pipefail  # PIPESTATUS is bash-only, absent under zsh (Claude Code's Bash tool login shell on macOS)
 if [ -n "$DEMO_SCRIPT" ]; then
     COLLECT_EXIT=5
@@ -454,7 +455,7 @@ if [ -n "$DEMO_SCRIPT" ]; then
     echo "$DEMO_SCRIPT" > ${TMPDIR:-/tmp}/dev-feature-demo-script-${CSID}
 else
     [ -n "$PYTEST_CMD" ] && [ -n "$MODULE_PATH" ] || { echo "! BLOCKED — PYTEST_CMD or MODULE_PATH empty; re-run Project Detection and resolve MODULE_PATH"; exit 1; }
-    echo "$MODULE_PATH" > ${TMPDIR:-/tmp}/dev-feature-module-path-${CSID}  # later blocks reload it — bash state is lost between calls
+    echo "$MODULE_PATH" > ${TMPDIR:-/tmp}/dev-feature-module-path-${CSID};  # later blocks reload it — bash state is lost between calls
     python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest --tail 5 -- --collect-only --doctest-modules "$MODULE_PATH" -q; COLLECT_EXIT=$?
     if [ "$COLLECT_EXIT" -eq 5 ]; then
         echo "⚠ GATE FAIL: no demo tests collected — demo file missing or doctest malformed"
@@ -533,7 +534,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PYTEST_CMD < "${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}" 2>/dev/null || PYTEST_CMD=""
 [ -n "$PYTEST_CMD" ] || { echo "! BLOCKED — PYTEST_CMD unresolved; re-run Project Detection"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/run_pytest_short.py" "$PYTEST_CMD" <target_test_dir>  # timeout: 600000
+python -I "$PLUGIN_ROOT/bin/run_pytest_short.py" "$PYTEST_CMD" <target_test_dir>;  # timeout: 600000
 GATE_EXIT=$?
 case $GATE_EXIT in
     0|5) ;;
@@ -556,7 +557,7 @@ esac
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 if python -I "$PLUGIN_ROOT/bin/dev_batch_gate.py" feature; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" batch-mode.md; fi  # timeout: 5000 — batch mode on: writes dev-batch-skill, which batch-mode.md's own fences read back (never a literal <skill> placeholder); off: prints the verdict, loads nothing — gate exits 1, `if` keeps the call at 0 so the opt-out never renders as an error
-[ -s "${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID}" ] || echo "0"           > ${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID}  # once per run (Flag parsing truncates): Step 4→3 returns keep counting
+[ -s "${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID}" ] || echo "0"           > ${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID};  # once per run (Flag parsing truncates): Step 4→3 returns keep counting
 [ -s "${TMPDIR:-/tmp}/dev-feature-tdd-start-${CSID}" ] || echo "$(date +%s)" > ${TMPDIR:-/tmp}/dev-feature-tdd-start-${CSID}
 ```
 

@@ -6,11 +6,15 @@
     },
     "01cc3dbc5de742b78c84e5976b344f88e438a7367a020d112c3c2f4d33c3b257": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:466"
+      "src": "skills/run/SKILL.md:469"
+    },
+    "02c56fd21ef5f7b2ce250aa74b70ba01049b41bbf92a26b9f09654a2bbf98a77": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:119"
     },
     "04f81437c2eeb7550ea0cd0087c2722da9c62ac90e31901b04a6f8ea9d38c5d5": {
       "kind": "command",
-      "src": "skills/sweep/SKILL.md:248"
+      "src": "skills/sweep/SKILL.md:250"
     },
     "050ca7fbc61aa32af6bf006570420e1c03d6466c725def3d3d92684af65ec208": {
       "kind": "command",
@@ -22,11 +26,11 @@
     },
     "055a3ab1719269bab0271bb2e88f01fd5de7781662de64101eaa4b485d634170": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:793"
+      "src": "skills/run/SKILL.md:797"
     },
     "056e36dd928d0cd89e6e3b82ea02dbd660ee7886a05ca2b0b3141fc1a8b7db50": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:619"
+      "src": "skills/run/SKILL.md:623"
     },
     "0586b1ca8b62f1a544c65de664ebb0b979daeab4c2f8e665fbeb79fd5abb85cb": {
       "kind": "block",
@@ -34,7 +38,7 @@
     },
     "058cb3e381d9cddece1886181e69d084792500a11ae8b01ef4e304e26551d5f7": {
       "kind": "block",
-      "src": "skills/retro/SKILL.md:295",
+      "src": "skills/retro/SKILL.md:296",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nmkdir -p .reports/research\nBRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')\nOUT=$(python -I \"$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py\" .reports/research \"retro-$BRANCH-$(date +%Y-%m-%d)\")\necho \"OUT=$OUT\""
     },
     "05b2f082a0ea152f386f36e9547a9017ba629f455a7ac9aa8c8682024ee57268": {
@@ -47,11 +51,11 @@
     },
     "06466ddd08303d44fb77efe90647a66966f9048f76caea39b8249823be292dec": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:601"
+      "src": "skills/run/SKILL.md:605"
     },
     "076fcf42a0ffc8c1580ac45c6584be128aef12bd7ba566572d1f7b044b5f0691": {
       "kind": "block",
-      "src": "skills/sweep/SKILL.md:309",
+      "src": "skills/sweep/SKILL.md:311",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\ncase \"<VERDICT>|<JUDGE_REPORT>\" in *'<'*'>'*) echo \"! BLOCKED \u2014 contract placeholders not substituted\"; exit 1;; esac\nIFS= read -r _OUT < \"${TMPDIR:-/tmp}/sweep-out-path-${CSID}\" 2>/dev/null || _OUT=\"program.md\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel sweep-keep-items \"research:sweep\" \"run-gate (after S3 judge+refinement)\" \"n/a\" \"program-path=${_OUT}, judge-verdict=<VERDICT>, judge-report=<JUDGE_REPORT>\" \"S4 gate on verdict \u2192 S5 run program if approved\" -- calls_ahead=20 \"drop=judge loop prompts, fixes and agent output\"\npython -I \"$PLUGIN_ROOT/bin/compaction_boundary.py\""
     },
     "07e3a72cb48a9d23855496beb3dc2a6816169d24dcc5085a91b4af3e82236da0": {
@@ -60,7 +64,7 @@
     },
     "0897445dbe456265b31e3ce253617a583cdfb71bd42b9b520418339ac2a1a9af": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:146"
+      "src": "skills/retro/SKILL.md:147"
     },
     "08a7f9b1d4203d0a406587f97d9b8ff04d23fadcf01608639e180cf912329e3a": {
       "kind": "command",
@@ -73,6 +77,10 @@
     "093160bc663fb8afc33ff0ac367e46eb164d0506b3b1d3668b2da46cf351d0c0": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:532"
+    },
+    "097f5c46a87fec84c63751722caf4d1e055302c90e9a6336e5a3f9a332dc8589": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:426"
     },
     "099da3de51068c46c695b290385826faf9112d8c96cdf25be94f667b598f67fa": {
       "kind": "block",
@@ -89,7 +97,7 @@
     },
     "0a51b2a572231936d57d31836fabfdef51e5e2a3395939148dc014fc30548b5b": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1014"
+      "src": "skills/run/SKILL.md:1019"
     },
     "0a5e539b20fc38542f7a74c2196c04b6b484d20b38c974138b5b0818cb6ad22e": {
       "kind": "block",
@@ -104,11 +112,6 @@
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:278"
     },
-    "0ab9e08f42c3619a4b7bb132b139d83b0238b751a1e4ab9559e6371919f45e60": {
-      "kind": "block",
-      "src": "skills/plan/SKILL.md:189",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nPROGRAM_COMPUTE='<proposed compute, empty when omitted>'\nACCELERATOR='<proposed accelerator, none when unset>'\nPREFERRED_HW='<proposed colab_hw or empty>'\nCOLAB_AUTO_KEY='<true or false>'\ncase \"$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY\" in *'<'*'>'*) echo \"! BLOCKED \u2014 compute placeholders not substituted\"; exit 1;; esac\ncase \"$PROGRAM_COMPUTE\" in ''|local|docker|colab) ;; *) echo \"! BLOCKED \u2014 compute must be local, docker or colab\"; exit 1;; esac\ncase \"$ACCELERATOR\" in ''|*[!A-Za-z0-9]*) echo \"! BLOCKED \u2014 accelerator must be none, gpu, tpu or a hardware name\"; exit 1;; esac\ncase \"$PREFERRED_HW\" in *[!A-Za-z0-9]*) echo \"! BLOCKED \u2014 colab_hw must be a hardware name\"; exit 1;; esac\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" resolve-compute ${PROGRAM_COMPUTE:+--program-compute \"$PROGRAM_COMPUTE\"} --accelerator \"$ACCELERATOR\" --colab-hw \"$PREFERRED_HW\" --colab-auto \"$COLAB_AUTO_KEY\""
-    },
     "0b047d8d373cfbfe1135edd98e57b19c0db6f96a0779f7a7bbab0789c317393b": {
       "kind": "command",
       "src": "skills/run/SKILL.md:144"
@@ -120,7 +123,7 @@
     },
     "0b5c7f50d6c36a424734f1d426585b8ac383e32e89f31f92c91e6b91059b296d": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "0b613167384a043d462c4fa63f63f17297e6ccb77d4a0d587f2d3fabb1506452": {
       "kind": "block",
@@ -132,15 +135,11 @@
     },
     "0cad799103ed9d2554bfc0c24ed2dc4ff043cf64277fe8e1e55a05d4ba0f75d9": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:195"
+      "src": "skills/retro/SKILL.md:196"
     },
     "0d0de1c69faddcf75a1decf21e444d39e915a86dd09c605a36d0b6edf7318b2c": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:973"
-    },
-    "0d6308af0e762024368b94158f8eeaa97cf0bdb75153145a0166186740db9901": {
-      "kind": "command",
-      "src": "skills/plan/SKILL.md:53"
+      "src": "skills/run/SKILL.md:978"
     },
     "0d733689b0a3d4c1adce978054cbf68f28915ec92128b0a934b62bc4fc8f3eb4": {
       "kind": "block",
@@ -153,12 +152,16 @@
     },
     "0dc78e949b648cc51e475c2d5c9b052830be1610862b711a474f7cc8d217c963": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1065",
+      "src": "skills/run/SKILL.md:1070",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\npython -I \"$PLUGIN_ROOT/bin/codex_state.py\" bump --state \".experiments/state/${RUN_ID}/codex-state\" --outcome blocked"
     },
     "0dea8b484dd378c06296f13f130c748066a5a0b6cf3c8bc406bfc18e00416579": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:103"
+      "src": "skills/run/modes/colab-setup.md:104"
+    },
+    "0df68e7fea4c38bbd28b92ac074eb50e3195b44e54c1f8a79a990f5cb9b509a8": {
+      "kind": "command",
+      "src": "skills/judge/SKILL.md:161"
     },
     "0e38f9a9d832428516be54bd91d95ef8f85e2f34faacba74e06965ae6e35b3c2": {
       "kind": "command",
@@ -174,7 +177,7 @@
     },
     "0e73a2f5e4a7faf1a01d5f84a72fd37fa6047cb50321f5961834edd0914aad02": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1104",
+      "src": "skills/run/SKILL.md:1109",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r CLAUDE_SKILL_DIR < \"${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}\" 2>/dev/null || CLAUDE_SKILL_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$CLAUDE_SKILL_DIR/modes/colab-setup.md\""
     },
     "0e765baf0f24e932d81bb45092e2c298d2980fee529e3e5501469f347888a683": {
@@ -184,12 +187,8 @@
     },
     "0e9f17da1cea9ad7732bdb5c28f78b53d7447289fe7f37a7ffe881851b2c9a92": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:268",
+      "src": "skills/run/modes/colab-setup.md:269",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab stop: research run-id sentinel missing\"; exit 1; }\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=\"\"\nset -- --reason \"environment changed\"\n[ -z \"$I\" ] || set -- \"$@\" --iteration \"$I\"\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \".experiments/state/$RUN_ID/state.json\" state stop set \"$@\""
-    },
-    "0edff87d74d98eea87cd64440a208512caa7c13f2da3cbe17d0ff8bb2dfa4149": {
-      "kind": "command",
-      "src": "skills/judge/SKILL.md:85"
     },
     "0ee9983605a1e18012522d00035c11d5b64192df90b59f6fd3e2da18e9b0ae5f": {
       "kind": "command",
@@ -206,7 +205,7 @@
     },
     "0f76f5b14d8d701e87baed206acfdfb6fcf3db7ef54e976be291b1f32c850c13": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:951"
+      "src": "skills/run/SKILL.md:956"
     },
     "0fcfbf9881a93b7419b55c7ca47b9b0645ae5a3a22b2c0f8d2dba765376479f4": {
       "kind": "command",
@@ -216,9 +215,9 @@
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:27"
     },
-    "1038a284ee9fa2aa71f013dd5c85ef04edf11f1a5f9fdaf62a3dcff35bb7b535": {
+    "10599832caf7c2743e6e6757ef3ca727627d3cc0ea09e1dad797fa8d0b9a65a3": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:53"
+      "src": "skills/run/SKILL.md:623"
     },
     "106058de1cf5c4718e91c7afec1aa87cfe9658cd5797a8689d5dfa7f6d58e54e": {
       "kind": "command",
@@ -236,6 +235,10 @@
       "kind": "command",
       "src": "skills/fortify/SKILL.md:119"
     },
+    "12983709fef51c28c1d3d764a8255c09f49920c8b8c81ff6d18e3c47ffaacca8": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:426"
+    },
     "12e7eced337e1af59442e71798eaac6e95fdaaa29adb2668aabe1de04ec41c70": {
       "kind": "command",
       "src": "skills/run/SKILL.md:192"
@@ -244,14 +247,9 @@
       "kind": "command",
       "src": "skills/fortify/SKILL.md:429"
     },
-    "138dbaa641793b69dd9b7254c74abce28db2d65d819f6c978c5be00abb267762": {
-      "kind": "block",
-      "src": "skills/fortify/SKILL.md:626",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _FDIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || _FDIR=\"\"\nif [ -n \"$_FDIR\" ]; then\n    _SWEEP=(worktrees --root \"$_FDIR/worktrees\" --managed-prefix 'variant-' --include-orphans --min-age-days 1)\n    _STATUS=0\n    _IDS=$(python -I \"$PLUGIN_ROOT/bin/heal_git_artifacts.py\" \"${_SWEEP[@]}\" --fortify-identities) || _STATUS=$?\n    if [ \"$_STATUS\" -eq 1 ] && [ -n \"$_IDS\" ]; then\n        _ONLY=()\n        while IFS= read -r _ID; do\n            _ONLY+=(\"--only=$_ID\")\n        done <<< \"$_IDS\"\n        python -I \"$PLUGIN_ROOT/bin/heal_git_artifacts.py\" \"${_SWEEP[@]}\" --apply \"${_ONLY[@]}\"\n    fi\nfi\n\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/fortify-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\nIFS= read -r _FORTIFY_DIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || _FORTIFY_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel fortify-keep-items \"research:fortify\" \"post-ablation (after F4 worktrees complete)\" \"${_FORTIFY_DIR}\" \"run-id=${_RUN_ID}, fortify-dir=${_FORTIFY_DIR}, results=${_FORTIFY_DIR}/results.jsonl, metric-runs=${_FORTIFY_DIR}/metric-runs.jsonl, deltas=${_FORTIFY_DIR}/results-deltas.jsonl (post-loop)\" \"F5 rank importance \u2192 F6 reviewer Q&A \u2192 F7 report\" -- calls_ahead=12 \"drop=per-variant worktree, metric and guard output\"\npython -I \"$PLUGIN_ROOT/bin/compaction_boundary.py\""
-    },
     "13c8fde51de6328f8d12c9d978705e6887bd4b316294e4e96e448e003879022a": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1051"
+      "src": "skills/run/SKILL.md:1056"
     },
     "1412692aac92b14af06124cb6664a71d829d035a9eaa48a6647eb7cd2d0b66b5": {
       "kind": "block",
@@ -262,13 +260,9 @@
       "kind": "command",
       "src": "agents/data-steward.md:243"
     },
-    "14453ebd6418fd5a32e394dc46e21d9acdd93b7650ba209813c77f9f9a864c0f": {
-      "kind": "command",
-      "src": "skills/retro/SKILL.md:66"
-    },
     "14468fd6dd97d9acada7fa233d31feadac12a3835a57d7bc1edc5f51b3fdb7c8": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:861"
+      "src": "skills/run/SKILL.md:866"
     },
     "147ec8f8c1856e6d99c930349db741899afca5f4f7f186e0cbdf662faca89f99": {
       "kind": "command",
@@ -281,6 +275,15 @@
     "14e052f1c086ed96b9953b177e837698e75b777e5ef274d93eead04db8a74f82": {
       "kind": "command",
       "src": "skills/topic/SKILL.md:249"
+    },
+    "14f37b493701448943f38919bf8f984a5dc4abcbda4133fb559ce6be4a1fdb47": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:53"
+    },
+    "1524f49aad72fa2e1d2a4a373003acd2b47113f0224815dedde72bba48f88b9d": {
+      "kind": "block",
+      "src": "skills/run/SKILL.md:797",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\ncommand -v jq >/dev/null 2>&1 || { echo \"! MISSING \u2014 jq not on PATH; install jq and retry\"; exit 1; }\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Phase 6: run-id sentinel missing\"; exit 1; }\nGUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' \".experiments/state/$RUN_ID/state.json\") || { echo \"! BLOCKED \u2014 Phase 6: state.json unreadable\"; exit 1; }\n[ -n \"$GUARD_CMD\" ] || { echo \"! BLOCKED \u2014 Phase 6: config.guard_cmd missing from state.json\"; exit 1; }\nIFS= read -r _CFG_NET < \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" 2>/dev/null || _CFG_NET=\"\"\n_CFG_NET=\"${_CFG_NET:-none}\"\nSANDBOX_NETWORK=\"${SANDBOX_NETWORK:-$_CFG_NET}\" python -I \"$PLUGIN_ROOT/bin/docker_sandbox_run.py\" --mode verify \"$GUARD_CMD\""
     },
     "15b8ce34c004adb16b26ea84cb9d9b9e21003778e29b23be0145b6d58c16b12e": {
       "kind": "block",
@@ -302,6 +305,11 @@
       "kind": "command",
       "src": "skills/plan/SKILL.md:96"
     },
+    "1813c76681baea546901fbb9a3302926736cfae7d698a7c7c67016c9d2b10033": {
+      "kind": "block",
+      "src": "skills/run/SKILL.md:469",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\ncommand -v jq >/dev/null 2>&1 || { echo \"! MISSING \u2014 jq not on PATH; install jq and retry\"; exit 1; }\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 R2 guard: run-id sentinel missing\"; exit 1; }\nGUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' \".experiments/state/$RUN_ID/state.json\") || { echo \"! BLOCKED \u2014 R2 guard: state.json unreadable\"; exit 1; }\n[ -n \"$GUARD_CMD\" ] || { echo \"! BLOCKED \u2014 R2 guard: config.guard_cmd missing from state.json\"; exit 1; }\nIFS= read -r _CFG_NET < \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" 2>/dev/null || _CFG_NET=\"\"\n_CFG_NET=\"${_CFG_NET:-none}\"\nSANDBOX_NETWORK=\"${SANDBOX_NETWORK:-$_CFG_NET}\" python -I \"$PLUGIN_ROOT/bin/docker_sandbox_run.py\" --mode verify \"$GUARD_CMD\""
+    },
     "1859fb103db51dd67563108574bb9cd27ae1d17f08d2875fc3272cff08e4d13e": {
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:27"
@@ -318,11 +326,6 @@
       "kind": "command",
       "src": "skills/retro/SKILL.md:66"
     },
-    "19fcd85c58b1f15c76445bd11e9f248723427fb4b02880ff8560fe35abbda028": {
-      "kind": "block",
-      "src": "skills/run/modes/phase5-metric.md:18",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\ncommand -v jq >/dev/null 2>&1 || { echo \"! MISSING \u2014 jq not on PATH; install jq and retry\"; exit 1; }\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Phase 5: run-id sentinel missing\"; exit 1; }\nMETRIC_CMD=$(jq -b -r '.config.metric_cmd // empty' \".experiments/state/$RUN_ID/state.json\") || { echo \"! BLOCKED \u2014 Phase 5: state.json unreadable\"; exit 1; }\n[ -n \"$METRIC_CMD\" ] || { echo \"! BLOCKED \u2014 Phase 5: config.metric_cmd missing from state.json\"; exit 1; }\nIFS= read -r VERIFY_TIMEOUT_MS < \"${TMPDIR:-/tmp}/research-run-verify-timeout-ms-${CSID}\" 2>/dev/null || VERIFY_TIMEOUT_MS=\"\"\n[ -n \"$VERIFY_TIMEOUT_MS\" ] || { echo \"! BLOCKED \u2014 R2 verify-timeout sentinel missing\"; exit 1; }\nIFS= read -r _CFG_NET < \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" 2>/dev/null || _CFG_NET=\"\"\nSANDBOX_NETWORK=\"${SANDBOX_NETWORK:-${_CFG_NET:-none}}\" SANDBOX_TIMEOUT_SEC=\"$((VERIFY_TIMEOUT_MS / 1000))\" python -I \"$PLUGIN_ROOT/bin/docker_sandbox_run.py\" --mode verify \"$METRIC_CMD\""
-    },
     "1a60cc00ef1aab889c521b645bc1bf7051682301ab3d01ec5adacaef7a533993": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:504"
@@ -331,17 +334,9 @@
       "kind": "command",
       "src": "skills/setup/SKILL.md:50"
     },
-    "1ad987eef40ed0fe6a1158ba93314dec8f661eef6aecdb25672f171eb90d0c20": {
-      "kind": "command",
-      "src": "skills/run/SKILL.md:426"
-    },
-    "1b10eea74fcc4213172ff93d147bb873fba076c843d7d42ecca0b29bc8c00772": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:119"
-    },
     "1b26ce0103c596ef0b57f8d5f71b62f867875986bb59efb765469f0f1b1b4b5b": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:636"
+      "src": "skills/run/SKILL.md:640"
     },
     "1b9f6a511cff6c9e193d0e8c4e7b342db18f3cfc57f7a149cc9fa9cb50b5ed5a": {
       "kind": "command",
@@ -365,7 +360,7 @@
     },
     "1d49f6f5f73c24dbd375aeb50032da2e38569f84a2bbe05478cf18abe5eeed03": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:295"
+      "src": "skills/fortify/SKILL.md:325"
     },
     "1d4eb52f102229cc742b72e413ddc1474723b59b143d7a7d18616c0c0132fc2e": {
       "kind": "command",
@@ -380,22 +375,21 @@
       "src": "skills/setup/SKILL.md:71",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/sync_rules.py\" --plugin-name research --plugin-root \"$PLUGIN_ROOT\" --approve"
     },
+    "1e2eab9019e3886b6a08a11286f1c7431b34e9de7e4cebb609ac4ed1d6e9414a": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:53"
+    },
     "1e5850d8ec21243f783f0908119dae3fd1fdccacab9efb39e1bf037033aea6f0": {
       "kind": "command",
       "src": "skills/judge/SKILL.md:358"
     },
     "1ed2d99dcc23c7c63e9e18e92979528c3e0aecd4fba58c6428272be3673bd2fc": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:241"
+      "src": "skills/run/modes/colab-setup.md:242"
     },
     "1edae6d93a93412ccf6740e18cb2d152cdac324e366a16fdbac6ea5eef1ece22": {
       "kind": "command",
       "src": "skills/retro/SKILL.md:66"
-    },
-    "1f55261413e33046cbd0e4894b87ddad2cfe779c789ce65c5c2b4d7f672ce617": {
-      "kind": "block",
-      "src": "skills/run/SKILL.md:793",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\ncommand -v jq >/dev/null 2>&1 || { echo \"! MISSING \u2014 jq not on PATH; install jq and retry\"; exit 1; }\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Phase 6: run-id sentinel missing\"; exit 1; }\nGUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' \".experiments/state/$RUN_ID/state.json\") || { echo \"! BLOCKED \u2014 Phase 6: state.json unreadable\"; exit 1; }\n[ -n \"$GUARD_CMD\" ] || { echo \"! BLOCKED \u2014 Phase 6: config.guard_cmd missing from state.json\"; exit 1; }\nIFS= read -r _CFG_NET < \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" 2>/dev/null || _CFG_NET=\"\"\nSANDBOX_NETWORK=\"${SANDBOX_NETWORK:-${_CFG_NET:-none}}\" python -I \"$PLUGIN_ROOT/bin/docker_sandbox_run.py\" --mode verify \"$GUARD_CMD\""
     },
     "204951f7f6bc86dae96c83c0f9cb61c48d20e247c9cf648fa5652dd1ecd5d1fb": {
       "kind": "command",
@@ -407,38 +401,35 @@
     },
     "20a1e7deb5817aa1ca421d1354563ce6f6736b86f18f59e6129107e4fcebc1f2": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:761"
-    },
-    "20b98337fe6576148cb942e38bf75921a34ef9bfd55b259515f2d07f24ec077f": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:295"
+      "src": "skills/run/SKILL.md:765"
     },
     "20cfac9fd45829b7dcfa72c017b4d69a7f32a64bbf1d548c374ae751810aa7d5": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:103"
+      "src": "skills/run/modes/colab-setup.md:104"
     },
     "20d8c17b829c432a3b4a333b256d41bfe3a08386fa2a06f65918b8c36b9072e6": {
       "kind": "block",
       "src": "skills/_shared/agent-resolution.md:50",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r WATCH_DIR < \"${TMPDIR:-/tmp}/research-agent-watch-dir-${CSID}\" 2>/dev/null || WATCH_DIR=\"\"\n[ -n \"$WATCH_DIR\" ] || { echo \"! BLOCKED \u2014 agent-watch dir sentinel missing; run the arm block before spawning\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/agent_watch.py\" --state-dir \"$WATCH_DIR\""
     },
-    "20eba876240ba41871cfe23bd1db6cdf0b77d8dd432561492a94801e078197bc": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:295"
-    },
     "20effe2a307e9c595b81cd1e28876827e54adca5f17b7c4e9605d2e7b05919d0": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:848",
+      "src": "skills/run/SKILL.md:853",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=\"\"\n[ -n \"$RUN_ID\" ] && [ -n \"$I\" ] || { echo \"! BLOCKED \u2014 Phase 7: run-id or iteration sentinel missing (run the Phase 0 block first)\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/run_metric_stats.py\" decide \".experiments/state/$RUN_ID\" --iteration \"$I\""
     },
     "215305c90ad0da769ae21ad15ea741b4e0c9db18fa140e6382d6b030b7b6949c": {
       "kind": "block",
-      "src": "skills/sweep/SKILL.md:230",
+      "src": "skills/sweep/SKILL.md:232",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r _OUT < \"${TMPDIR:-/tmp}/sweep-out-path-${CSID}\" 2>/dev/null || _OUT=\"program.md\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel sweep-keep-items \"research:sweep\" \"judge-gate (after S2 plan written)\" \"n/a\" \"program-path=${_OUT}\" \"S3 judge+refinement loop against ${_OUT}\" -- calls_ahead=60 \"drop=S1 probe output and S2 plan drafting\"\npython -I \"$PLUGIN_ROOT/bin/compaction_boundary.py\"\nIFS= read -r _RESEARCH_SHARED < \"${TMPDIR:-/tmp}/research-shared-${CSID}\" 2>/dev/null || _RESEARCH_SHARED=\"\"\n_RESEARCH_SKILLS=\"${_RESEARCH_SHARED%/_shared}\"\n[ -z \"$_RESEARCH_SKILLS\" ] && _RESEARCH_SKILLS=\"$PLUGIN_ROOT/skills\"\nset -o pipefail\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_RESEARCH_SKILLS/judge/SKILL.md\" | sed -n '/^## Judge Mode/,$p' || exit $?"
+    },
+    "21b3a68a6e9f388e7e644c4b9309957e1eaf10eec08babd1e16e40a3a2da66ea": {
+      "kind": "block",
+      "src": "skills/run/modes/colab-setup.md:27",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab request: research run-id sentinel missing\"; exit 1; }\nSTATE=\".experiments/state/$RUN_ID/state.json\"\nSCOPE_LIST=\"${TMPDIR:-/tmp}/research-run-colab-scope-${CSID}\"\nREFUSAL_FILE=\"${TMPDIR:-/tmp}/research-run-colab-refusal-${CSID}\"\n: > \"$REFUSAL_FILE\"\njq -b -r '.config.scope_files[]?' \"$STATE\" > \"$SCOPE_LIST\" || { echo \"! BLOCKED \u2014 Colab request: state.json unreadable\"; exit 1; }\nMETRIC_CMD=$(jq -b -r '.config.metric_cmd // empty' \"$STATE\")\nGUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' \"$STATE\")\nSETUP_CMD=$(jq -b -r '.config.colab_setup // empty' \"$STATE\")\nENV_FILE=$(jq -b -r '.config.colab_env_file // empty' \"$STATE\")\nMAX_UNITS=$(jq -b -r '.config.colab_max_units // empty' \"$STATE\")\nKEEP=$(jq -b -r '.config.colab_keep_runtime == true' \"$STATE\")\nAUTO=$(jq -b -r '.flags.colab_auto == true' \"$STATE\")\nMETRIC_TIMEOUT=$(jq -b -r '.config.metric_timeout_sec // empty' \"$STATE\")\nMETRIC_TIMEOUT=\"${METRIC_TIMEOUT:-300}\"\nMETRIC_TIMEOUT=\"${VERIFY_TIMEOUT_SEC:-$METRIC_TIMEOUT}\"\nHW=$(jq -b -er '.colab_hw | select(type == \"string\" and length > 0)' \"$STATE\") || { echo \"! BLOCKED \u2014 Colab request: resolved hardware missing\"; exit 1; }\nset -- --hw \"$HW\" --metric-repeats \"$(jq -b -r '.config.metric_repeats // 1' \"$STATE\")\"\nset -- \"$@\" --metric-timeout \"$METRIC_TIMEOUT\" --guard-timeout \"${VERIFY_TIMEOUT_SEC:-300}\"\nset -- \"$@\" --setup-timeout \"$(jq -b -r '.config.colab_setup_timeout_sec // 480' \"$STATE\")\"\nset -- \"$@\" --max-runtime-minutes \"$(jq -b -r '.config.colab_max_runtime_minutes // 120' \"$STATE\")\" --wait-minutes \"$(jq -b -r '.config.colab_wait_minutes // 10' \"$STATE\")\"\n[ -z \"$ENV_FILE\" ] || set -- \"$@\" --env-file \"$ENV_FILE\"\n[ -z \"$MAX_UNITS\" ] || set -- \"$@\" --max-units \"$MAX_UNITS\"\n[ \"$KEEP\" != true ] || set -- \"$@\" --keep-runtime\nPREFLIGHT=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" preflight \"$@\"); PREFLIGHT_RC=$?\nprintf '%s\\n' \"$PREFLIGHT\"\n\n[ \"$PREFLIGHT_RC\" -eq 0 ] || {\n    printf '%s\\n' \"$PREFLIGHT\" | grep -m1 -E '^(REFUSED|COLAB_FAIL|USAGE|APPROVAL)=' > \"$REFUSAL_FILE\" || echo 'preflight failed' > \"$REFUSAL_FILE\"\n    exit \"$PREFLIGHT_RC\"\n}\nset -- \"$@\" --metric-cmd \"$METRIC_CMD\" --guard-cmd \"$GUARD_CMD\"\n[ -z \"$SETUP_CMD\" ] || set -- \"$@\" --setup-cmd \"$SETUP_CMD\"\n[ \"$AUTO\" != true ] || set -- \"$@\" --auto\nwhile IFS= read -r SCOPE_FILE; do [ -z \"$SCOPE_FILE\" ] || set -- \"$@\" --scope-file \"$SCOPE_FILE\"; done < \"$SCOPE_LIST\"\nREQUEST=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" request \"$@\"); REQUEST_RC=$?\nprintf '%s\\n' \"$REQUEST\"\n[ \"$REQUEST_RC\" -eq 0 ] || {\n    printf '%s\\n' \"$REQUEST\" | grep -m1 -E '^(REFUSED|COLAB_FAIL|USAGE|APPROVAL)=' > \"$REFUSAL_FILE\" || echo 'request failed' > \"$REFUSAL_FILE\"\n    exit \"$REQUEST_RC\"\n}"
     },
     "21fe883c18d54caf20b50c733eac5a62e767f26230d328f0ed88d1ec257d269a": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:137"
+      "src": "skills/run/modes/colab-setup.md:138"
     },
     "2201e64662c9ec44bc373d3750efb3d8d4ac72425e63db0689d8e3d6f15ca04f": {
       "kind": "command",
@@ -454,11 +445,11 @@
     },
     "222fd929a066c7cf0b233c5ad3ed030ac1135588536568819609e25ad513b94e": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1014"
+      "src": "skills/run/SKILL.md:1019"
     },
     "224e4104cefa5579c2a740a7b8c4f9b291de7544cb5ede99e8391bb9fd3cf105": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:146"
+      "src": "skills/retro/SKILL.md:147"
     },
     "2266bbdde6bdbe11b98d4d4dada9610889d147217615751eadb145c4aeab8c92": {
       "kind": "block",
@@ -480,7 +471,7 @@
     },
     "231dbee3e6988b4217ea755f3de81e6f63b0ae9fc9aad1815d4b0cab104071b1": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:206"
+      "src": "skills/run/modes/colab-setup.md:207"
     },
     "23d55fa72bc25f7273e7aea99a63b7774f7b1b89566b5c16d2096e35a054cee2": {
       "kind": "command",
@@ -489,6 +480,14 @@
     "24caa015b7452c8553d871e061e23ee987d423cf64a9c5efc3eab1143d56c058": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:278"
+    },
+    "24d314bf120438ffbafa82526c8f8d0c6caaeed441ccbf641c284bba54962848": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:270"
+    },
+    "24fcadfa8f55173b9a14b82c4e6fb2c7200d5b097fb8c99bb5fd529b4db9fe8d": {
+      "kind": "block",
+      "src": "skills/run/SKILL.md:605"
     },
     "25aa5d8bbb8ce0e69b1b0c91c6d35a846c29d3016d40cee1d946b69fea00860f": {
       "kind": "command",
@@ -504,7 +503,11 @@
     },
     "26f6d739ea32a63fe4258e79949600091fd097258d7e1272e18228a04bb1546f": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:267"
+      "src": "skills/plan/SKILL.md:268"
+    },
+    "2722398524147224a80eec79966cf3cec63d9927ffed3340516ed333fb5f0307": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:605"
     },
     "279086ffcfce7c3889a3df2ce1e78873ac4318b1dd8e8e7e28e90b8dd266bf0a": {
       "kind": "command",
@@ -518,26 +521,17 @@
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:27"
     },
-    "28e6a4eef2659357bcd8d1ce802abad1ce7d64a3cb92b475127dd38fcf3eff44": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:295"
-    },
     "2943b9d2a19427f975898da1c3cb78d9dcbfcb6b652608fa5c7f079e567ae52c": {
       "kind": "command",
       "src": "skills/sweep/SKILL.md:143"
     },
     "295281899a9e2f4247f328c95a178e5b7767390a9d97042e9588973035ce8c40": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
-    },
-    "2968f6ead8f8719ab5ddf3f8af0f4b1bbbf4ca8c5b6d64de9cfc257fcf9327f5": {
-      "kind": "block",
-      "src": "skills/retro/SKILL.md:66",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags retro --value-flags compare,threshold,alpha --keep-state retro --inlined -- \"$ARGUMENTS\" >/dev/null\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/retro-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\nIFS= read -r VALUE_ALPHA < \"${TMPDIR:-/tmp}/retro-alpha-${CSID}\" 2>/dev/null || VALUE_ALPHA=\"\"\nIFS= read -r VALUE_COMPARE < \"${TMPDIR:-/tmp}/retro-compare-${CSID}\" 2>/dev/null || VALUE_COMPARE=\"\"\nRUN_ID_ARG=$(echo \"$CLEAN_ARGS\" | awk '{for (i=1; i<=NF; i++) if ($i !~ /^--/) { print $i; exit }}')\nRUN_ID_ARG=\"${RUN_ID_ARG:-}\"\necho \"$RUN_ID_ARG\" > \"${TMPDIR:-/tmp}/retro-run-id-${CSID}\"\necho \"${VALUE_ALPHA:-0.05}\" > \"${TMPDIR:-/tmp}/retro-alpha-${CSID}\"\nRUN_ID=\"${RUN_ID_ARG:-$(python -I \"$PLUGIN_ROOT/bin/find_run_id.py\" .experiments/state 2>/dev/null)}\"\n\n[ -z \"$RUN_ID\" ] && { echo \"! Failed to resolve run ID \u2014 no completed run found or bin/find_run_id.py unavailable; check research plugin install.\"; exit 1; }\necho \"$RUN_ID\" > \"${TMPDIR:-/tmp}/retro-run-id-resolved-${CSID}\"\nRUN_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" \"retro\" \".experiments\" 2>/dev/null)\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 retro T1: make_run_dir.py returned empty; check research plugin install\"; exit 1; }\nmkdir -p \"$RUN_DIR/scripts\"\necho \"$RUN_DIR\" > \"${TMPDIR:-/tmp}/retro-run-dir-${CSID}\"\nRAW_JSONL=\".experiments/state/$RUN_ID/experiments.jsonl\"\n[ -f \"$RAW_JSONL\" ] || { echo \"! BLOCKED \u2014 retro T1: $RAW_JSONL not found; run-id '$RUN_ID' has no iteration history\"; exit 1; }\n\nif tail -n 1 \"$RAW_JSONL\" | python -m json.tool >/dev/null 2>&1; then cp \"$RAW_JSONL\" \"$RUN_DIR/experiments-clean.jsonl\"; else echo \"\u26a0 experiments.jsonl last line truncated \u2014 dropped from sanitized copy\"; sed '$d' \"$RAW_JSONL\" > \"$RUN_DIR/experiments-clean.jsonl\"; fi\necho \"$RUN_DIR/experiments-clean.jsonl\" > \"${TMPDIR:-/tmp}/retro-jsonl-path-${CSID}\"\necho \"$VALUE_COMPARE\" > \"${TMPDIR:-/tmp}/retro-compare-id-${CSID}\"\nif [ -n \"$VALUE_COMPARE\" ]; then\n  RAW2=\".experiments/state/$VALUE_COMPARE/experiments.jsonl\"\n  [ -f \"$RAW2\" ] || { echo \"Compare target not found: .experiments/state/$VALUE_COMPARE/. Check run ID and retry.\"; exit 1; }\n  if tail -n 1 \"$RAW2\" | python -m json.tool >/dev/null 2>&1; then cp \"$RAW2\" \"$RUN_DIR/experiments-clean-2.jsonl\"; else echo \"\u26a0 compare run: experiments.jsonl last line truncated \u2014 dropped from sanitized copy\"; sed '$d' \"$RAW2\" > \"$RUN_DIR/experiments-clean-2.jsonl\"; fi\n  echo \"$RUN_DIR/experiments-clean-2.jsonl\" > \"${TMPDIR:-/tmp}/retro-jsonl2-path-${CSID}\"\nfi\necho \"RUN_ID=$RUN_ID RUN_DIR=$RUN_DIR\""
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "29dbbec9a56be07e43d8038c624bb9d1834a35ae810a1feebc76cd40d5450c92": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:619"
+      "src": "skills/run/SKILL.md:623"
     },
     "29f9b081e6fb5091f801782bd3d31325c853e7ea87c741dc19b6ddcd6ff1fd79": {
       "kind": "block",
@@ -561,7 +555,7 @@
     },
     "2af3279f1c78e7e7b3cec261731118eaacb159cde569b141a49056022e6367ec": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:636"
+      "src": "skills/run/SKILL.md:640"
     },
     "2b003b4186da782a99935dc6c5d673f0b3af4292b076c5476ce1633c99b14029": {
       "kind": "command",
@@ -579,9 +573,13 @@
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:27"
     },
+    "2c2515f26d0c357c35af791c8182d21cb41dbd63ce9e00e3a19d390902f45630": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:119"
+    },
     "2c4008fb64271b5665bb9bb7c6b05a3efab8dc42dc0341de6dbaf361dd77bc98": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:146"
+      "src": "skills/retro/SKILL.md:147"
     },
     "2c58e3cce5d4f6eff6005dbd0f78ce348af7c6d476b585db439d52f8e7356299": {
       "kind": "command",
@@ -589,7 +587,7 @@
     },
     "2cf94962af3ab5d81cdf6c76466b3673fc68a935eae391696456d9e7ab29d9f8": {
       "kind": "block",
-      "src": "skills/sweep/SKILL.md:343",
+      "src": "skills/sweep/SKILL.md:345",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _RESEARCH_SHARED < \"${TMPDIR:-/tmp}/research-shared-${CSID}\" 2>/dev/null || _RESEARCH_SHARED=\"\"\n_RESEARCH_SKILLS=\"${_RESEARCH_SHARED%/_shared}\"\n[ -z \"$_RESEARCH_SKILLS\" ] && _RESEARCH_SKILLS=\"$PLUGIN_ROOT/skills\"\nset -o pipefail\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_RESEARCH_SKILLS/run/SKILL.md\" | sed '1,/^<\\/objective>$/d' || exit $?"
     },
     "2d25fb968a7e020d08bac0194201cb74995b3e2a4ca13f524740f4a0de1ad8cc": {
@@ -603,7 +601,7 @@
     },
     "2dd0292eda1e6d4e7d8dd74b03007e5e83d9796ae529dd8429aab4d7f6cb69ab": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:466"
+      "src": "skills/run/SKILL.md:469"
     },
     "2def23941d9876ff632624b1bd0545928f4167505c128d904f9a718083cc2dca": {
       "kind": "command",
@@ -617,13 +615,17 @@
       "kind": "block",
       "src": "skills/kaggle/SKILL.md:93"
     },
+    "2e743dec2510a92bb3cfdf953e7acc274a8037efe93df37474b33da0d38fdb2a": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:295"
+    },
     "2e9f95443850bde472766ecfad0fc26c8e25fce065b540a08ef71bd8305b7550": {
       "kind": "command",
       "src": "skills/topic/SKILL.md:249"
     },
     "2f8f221bc8d9c8baab1f96738c093deac8adeb252849ef6bdbbe22cc371ac786": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:833"
+      "src": "skills/run/SKILL.md:838"
     },
     "2fa2252c9703d2f9b171431c08a3d024ef7f0ed71267fe4e9bbd8ed94c07c783": {
       "kind": "block",
@@ -633,10 +635,6 @@
       "kind": "block",
       "src": "skills/run/SKILL.md:212",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\n_SWEEP_TOKEN='<active-sweep-token>'\ncase \"$_SWEEP_TOKEN\" in '<'*) _SWEEP_TOKEN=\"\";; esac\nIFS= read -r _ACTIVE_SWEEP < \"${TMPDIR:-/tmp}/sweep-active-token-${CSID}\" 2>/dev/null || _ACTIVE_SWEEP=\"\"\n_RUN_ARGS=\"$ARGUMENTS\"\nif [ -n \"$_SWEEP_TOKEN\" ] && [ \"$_SWEEP_TOKEN\" = \"$_ACTIVE_SWEEP\" ]; then\n    IFS= read -r _RUN_ARGS < \"${TMPDIR:-/tmp}/sweep-run-args-${CSID}\" || { echo \"! BLOCKED \u2014 sweep run arguments missing\"; exit 1; }\nfi\nCODEMAP_RAW=$(python -I \"$PLUGIN_ROOT/bin/codemap-flag.py\" research-run \"$_RUN_ARGS\") || exit 1"
-    },
-    "308db54c2081b885b520203dad2234bfadbf6c40e2096519c3d8d58575ead30c": {
-      "kind": "command",
-      "src": "skills/topic/SKILL.md:74"
     },
     "30fe623fd8251b5865fb7a1724dd520a202b6b5f8c5e078ff2b7048396aee825": {
       "kind": "command",
@@ -648,28 +646,20 @@
     },
     "31d7f187c19ed55fdf66f0c86b216b22032a2f615b85414d5221cee9099fd36a": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:550",
+      "src": "skills/run/SKILL.md:554",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r CLAUDE_SKILL_DIR < \"${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}\" 2>/dev/null || CLAUDE_SKILL_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$CLAUDE_SKILL_DIR/modes/team.md\""
     },
     "31f06a2de41c288e64ec9fce55eeeb79690a706e766ab20ec467b870fc31b351": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:504"
     },
-    "31f7ab904a536f895716b1cc6d95179ab5f04b921b02b9c1eaddc8d646f6d441": {
-      "kind": "block",
-      "src": "skills/run/SKILL.md:826"
-    },
-    "325c35d12e5ee7fb74330570c9b562e8fa73a980cbaa48b70d27b0511ef7d78f": {
-      "kind": "command",
-      "src": "skills/sweep/SKILL.md:157"
-    },
     "32a27e239871c125e8e39448f9e0ba1f676dc0ccace43a4220a2c311608358ab": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "32ed38ef86ec7a11b17884bfcb44681f10fb8003b78ae6f8a157e9ac0c3166b6": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:521",
+      "src": "skills/run/SKILL.md:525",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 R4: research run-id sentinel missing; metric-runs.jsonl.rec left in place\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/append_ledger.py\" \".experiments/state/$RUN_ID/metric-runs.jsonl\"\npython -I \"$PLUGIN_ROOT/bin/run_metric_stats.py\" status \".experiments/state/$RUN_ID\" --iteration 0"
     },
     "32f420d388d1bb5e13dd655709cbf2de3ae99b2965e61f9130fc0078f2dd05d3": {
@@ -678,11 +668,15 @@
     },
     "331b390e1e3017f5e219ce6dac8d1ab11fd37d73a1fde4aa63c23e3b2652a044": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "333d23fe9a15bf0322264fa999eec264d38f1797ee116ed8464eeb866e868ac7": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:267"
+      "src": "skills/plan/SKILL.md:268"
+    },
+    "3409699a725e8e5ed2d68d562dd0fa5e046bbd0180eb748b90dcca956b5f9c8f": {
+      "kind": "block",
+      "src": "skills/fortify/SKILL.md:295"
     },
     "34b0b0d414c724996df52121fa8d720a2c00ffd79bf866705f572583b71edd7c": {
       "kind": "block",
@@ -698,12 +692,12 @@
     },
     "355055e896ba5ca053401db04e0525a1d2566e167426ac0b02cf06487c0bb975": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:951",
+      "src": "skills/run/SKILL.md:956",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\n[ -n \"$_RUN_ID\" ] || { echo \"! BLOCKED \u2014 research run-id sentinel missing; staged iteration records left in place\"; exit 1; }\nfor _LEDGER in \".experiments/state/$_RUN_ID/experiments.jsonl\" \".experiments/state/$_RUN_ID/diary.md\" \".experiments/$_RUN_ID/checkpoint.jsonl\" \".experiments/$_RUN_ID/journal.md\"; do\n    python -I \"$PLUGIN_ROOT/bin/append_ledger.py\" \"$_LEDGER\" || exit 1\ndone"
     },
     "35d6a4dbe0227ed1cd704618c14c2d21f378d8f0552daecc65ac7fca81748cf2": {
       "kind": "block",
-      "src": "skills/sweep/SKILL.md:378",
+      "src": "skills/sweep/SKILL.md:380",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 sweep: run-id sentinel missing; run R1 first\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/codex_state.py\" block --state \".experiments/state/${RUN_ID}/codex-state\""
     },
     "36768f2967630c6e866bd8b36c60a4e577da33d40111344fd69c7832dee77db4": {
@@ -712,7 +706,7 @@
     },
     "367c4884aeab16a6ca3f6eec4c464fab5eb568f52a95d4d716e2657af6fd8c2b": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "369cc87fd959650821b820c7f317add7195fb37986afcede385e69308a3cf4c2": {
       "kind": "command",
@@ -726,6 +720,10 @@
       "kind": "command",
       "src": "skills/fortify/SKILL.md:532"
     },
+    "3715a10c85e388c08d9bdc0870efce3f8027d8ff8ef894306a48c4cd759271b0": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:831"
+    },
     "3724b1dc5335810e9882a9148e1668870f7c859d7d75077a3996a6bfb70804d8": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:119"
@@ -736,19 +734,15 @@
     },
     "3786e7a8c42fcb6200654d994ec0ce5c00bbe96d3272ee1b3e82c1f527a7ff1f": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:103"
+      "src": "skills/run/modes/colab-setup.md:104"
     },
     "3883752a04f3cd6d2502109fee485b24799cd9677cc741e2dd851a7202b291e4": {
       "kind": "command",
-      "src": "skills/sweep/SKILL.md:255"
+      "src": "skills/sweep/SKILL.md:257"
     },
     "388a804871e8091287d165c47826bcf166114d5818b40ca8e5245b4ab803a5c6": {
       "kind": "command",
       "src": "skills/run/SKILL.md:192"
-    },
-    "38be9209ac7e1ec6b360d4365487d8f6496e880b0d39f13c4acbaf776d375f84": {
-      "kind": "command",
-      "src": "skills/run/SKILL.md:426"
     },
     "38e7b777257993f03f0de7afccfd8861408f6bafc88134aa0afe23dca386cfed": {
       "kind": "command",
@@ -786,7 +780,7 @@
     },
     "3b1cf18990af2980bf4316ea26b1acc4583331fb01886113c971d7498a1b9e88": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:105"
+      "src": "skills/retro/SKILL.md:106"
     },
     "3b732d766ec76f9cf2aee7cb244c31f7955e586bf5114410b87ce85d42120836": {
       "kind": "block",
@@ -806,9 +800,13 @@
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:27"
     },
+    "3c3352f3d81c04514bd238dd17efbe659578b30fe76d808262c440337073594e": {
+      "kind": "block",
+      "src": "skills/sweep/SKILL.md:157"
+    },
     "3cc99774ad709728ce51dd6902e129118db0afa9660a0545ee0bc3706807e521": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "3cda7e97335475dc6e450baf6a6d12fa92de1a7e37c877afdd52e54cf9ce7d11": {
       "kind": "command",
@@ -816,7 +814,7 @@
     },
     "3db82545a90fa8925a6f83a8209098d17ffab4f4f9530a08773d742e8964c318": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:146"
+      "src": "skills/retro/SKILL.md:147"
     },
     "3dccd3439f350f0b67e786f2f1a347c1962844abafce6a1d8951caa3ce99ede2": {
       "kind": "command",
@@ -848,27 +846,32 @@
     },
     "3f21119602593506ec72ad0a568267a3c931ded38144f2897bf9e9812de6d31a": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:636"
+      "src": "skills/run/SKILL.md:640"
     },
     "3f373dc809e5cbfabe372af93bd5984d2ae449a51bc93355ba75d15a59fcf878": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:191"
     },
+    "3f455dc50f34f5e1326c3de9bc42d81c4ab55c85e3a9c1739926e02a2bb51f84": {
+      "kind": "command",
+      "src": "skills/retro/SKILL.md:66"
+    },
     "3f5745e79993ed6f4ac50d29f500ecea889bf99f94f8dac0f7d2c0ed51c48c18": {
       "kind": "command",
       "src": "skills/judge/SKILL.md:251"
     },
+    "3f73a6f39b91b699f4769e986d50981712cb9abd79eba70d5ddf5885ef218500": {
+      "kind": "block",
+      "src": "skills/topic/SKILL.md:74",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _RESEARCH_SHARED < \"${TMPDIR:-/tmp}/research-shared-${CSID}\" 2>/dev/null || _RESEARCH_SHARED=\"\";\ncat \"$_RESEARCH_SHARED/unsupported-flag-protocol.md\"\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags team --keep-state topic -- \"$ARGUMENTS\" >/dev/null;\n_ARGS_LC=$(echo \"$ARGUMENTS\" | tr '[:upper:]' '[:lower:]')\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags team --keep-state topic-lc --inlined -- \"$_ARGS_LC\" >/dev/null;\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/topic-lc-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\nIFS= read -r TEAM_MODE < \"${TMPDIR:-/tmp}/topic-lc-team-${CSID}\" 2>/dev/null || TEAM_MODE=false;\n\nUNKNOWN_FLAGS=$(echo \"$CLEAN_ARGS\" | tr '[:upper:]' '[:lower:]' | grep -oE -- '--[a-z][a-z0-9-]+' || true)\nFIRST_WORD=$(echo \"$CLEAN_ARGS\" | tr '[:upper:]' '[:lower:]' | awk '{print $1}')\necho \"UNKNOWN_FLAGS=$UNKNOWN_FLAGS\"\necho \"TEAM_MODE=$TEAM_MODE FIRST_WORD=$FIRST_WORD\"\n[ \"$FIRST_WORD\" = plan ] && [ \"$TEAM_MODE\" = true ] && echo \"\u26a0 --team has no effect in plan mode \u2014 ignored\""
+    },
     "3fe5fab5d862cec91bc14cc054d135ee3f3f60f1b8204d14952c9c49198023e8": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:105"
+      "src": "skills/retro/SKILL.md:106"
     },
     "40b287ccb5d31cc51ccea9c64fed4b42899df7cf48950b6b7235be05577ed16a": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:117"
-    },
-    "4279be97a1fa780cd559785c2a89c0fca36b7cc22865baa4d412c86378cfd961": {
-      "kind": "command",
-      "src": "agents/scientist.md:89"
     },
     "42b750c15eb4f4f2aa6b3459e5d0027b98832a4eb2180be6b80f9ef304780808": {
       "kind": "command",
@@ -880,7 +883,7 @@
     },
     "436eb92ddaa0783e29c94955e6bf7fde19337d6a5785d48318b0ba6b48e61b58": {
       "kind": "block",
-      "src": "skills/run/modes/phase5-metric.md:42",
+      "src": "skills/run/modes/phase5-metric.md:43",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=\"\"\n[ -n \"$RUN_ID\" ] && [ -n \"$I\" ] || { echo \"! BLOCKED \u2014 Phase 5: run-id or iteration sentinel missing; metric-runs.jsonl.rec left in place\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/append_ledger.py\" \".experiments/state/$RUN_ID/metric-runs.jsonl\"\npython -I \"$PLUGIN_ROOT/bin/run_metric_stats.py\" status \".experiments/state/$RUN_ID\" --iteration \"$I\""
     },
     "4395649aa95b49f220171906bf4a0174b384e5224b095ad4f50c8d14d46b5df1": {
@@ -898,7 +901,7 @@
     },
     "44263774288e16ce9705da4d6f98a7df5b6cc550a7f9fb3a25a520a989bce615": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:137",
+      "src": "skills/run/modes/colab-setup.md:138",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab up: research run-id sentinel missing\"; exit 1; }\nUP=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \".experiments/state/$RUN_ID/state.json\" up); UP_RC=$?\nprintf '%s\\n' \"$UP\"\ncase \"$UP_RC\" in\n    0|3) ;;\n    *)\n        REFUSAL_FILE=\"${TMPDIR:-/tmp}/research-run-colab-refusal-${CSID}\"\n        printf '%s\\n' \"$UP\" | grep -m1 -E '^(REFUSED|COLAB_FAIL|USAGE|APPROVAL)=' > \"$REFUSAL_FILE\" || echo 'up failed' > \"$REFUSAL_FILE\"\n        ;;\nesac\nexit \"$UP_RC\""
     },
     "449a1f70844ed7aeb1e457c742b016e2fd71cb918db9af0ae29dfeb7372d57a0": {
@@ -913,13 +916,21 @@
       "kind": "block",
       "src": "skills/run/SKILL.md:144"
     },
+    "45cb176766c46c3d076f928af7cc399f311ba7c91d50da8d62665ff6dc043932": {
+      "kind": "command",
+      "src": "skills/retro/SKILL.md:66"
+    },
     "4601419ca648796faabf4a40ddb015e90c5dccb6219faf76de8cee4071294901": {
       "kind": "block",
-      "src": "skills/plan/SKILL.md:267"
+      "src": "skills/plan/SKILL.md:268"
     },
     "462a05698ec6bcf2233e6e2a4da719f11b6564de28e8b424466916d30994f627": {
       "kind": "command",
       "src": "skills/run/SKILL.md:144"
+    },
+    "46ba9ca51784fc47380c864a1fec475d7f6dbbf057aab798169a49a1dd2ac43c": {
+      "kind": "command",
+      "src": "skills/verify/SKILL.md:87"
     },
     "46d232982807a7d74b16f026d7896a251ae684851aede485dc21ef76ec352aab": {
       "kind": "command",
@@ -929,13 +940,9 @@
       "kind": "command",
       "src": "skills/retro/SKILL.md:66"
     },
-    "4792a1a2b4bd71bc4a9304f9b27921ce0784f0be149e6f1ca409e5c3132056f5": {
-      "kind": "block",
-      "src": "skills/setup/SKILL.md:107"
-    },
     "47bac30905b9b7a4ad502ca739a3337be9784014367fc47447ec16d2630394d8": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:195"
+      "src": "skills/retro/SKILL.md:196"
     },
     "47e87619f2b6d44bf821898e45590b11c0440011ccc987ba5978bf9534dc3751": {
       "kind": "command",
@@ -949,10 +956,9 @@
       "kind": "command",
       "src": "skills/sweep/SKILL.md:66"
     },
-    "496a7b56fdfba661045f238c9f0f7c3b68e3b9dabc6e4a061f544a4a6d9e9044": {
-      "kind": "block",
-      "src": "skills/run/modes/compute-docker.md:15",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Phase 2a: research run-id sentinel missing\"; exit 1; }\nSCRIPT=\"<one filename from Phase 2's returned scripts list>\"\ncase \"$SCRIPT\" in\n    \"\"|*'<'*|*'>'*) echo \"! BLOCKED \u2014 Phase 2a: returned script filename missing or unresolved\"; exit 1 ;;\nesac\nSCRIPT=\".experiments/state/${RUN_ID}/scripts/${SCRIPT}\"\nIFS= read -r _CFG_NET < \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" 2>/dev/null || _CFG_NET=\"\"\nIFS= read -r VERIFY_TIMEOUT_MS < \"${TMPDIR:-/tmp}/research-run-verify-timeout-ms-${CSID}\" 2>/dev/null || VERIFY_TIMEOUT_MS=\"\"\n[ -n \"$VERIFY_TIMEOUT_MS\" ] || { echo \"! BLOCKED \u2014 Phase 2a: R2 verify-timeout sentinel missing\"; exit 1; }\necho \"VERIFY_TIMEOUT_MS=$VERIFY_TIMEOUT_MS\"\nSANDBOX_NETWORK=\"${SANDBOX_NETWORK:-${_CFG_NET:-none}}\" python -I \"$PLUGIN_ROOT/bin/docker_sandbox_run.py\" --mode explore \"$SCRIPT\""
+    "49a174f1eee7addb59bee7c29c69150905a47d24585f3b458c197f8746756f7c": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:295"
     },
     "49e4db222eb975c8f60639c48e4917fe607624d7e1ad7a65c3cace7ebe04242e": {
       "kind": "command",
@@ -967,87 +973,77 @@
       "kind": "command",
       "src": "skills/topic/SKILL.md:249"
     },
-    "4ae4061f3af07a48f3ebcd511e4ae15dd8eb39b9a628dc686d8bbd287ec4fc0d": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:119"
-    },
     "4b18c4930910f6da4483bdb50f3e582c88036b0111f387568b29e9f4b300865b": {
       "kind": "command",
       "src": "skills/verify/SKILL.md:332"
-    },
-    "4cbb5eb04526c3a4846a7d0241c60e3746ee331f360332adfcdb6a39dca3c1dd": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:389"
     },
     "4d388624e88a10a363f6cff5526da74422b41b06ba4040f5da8a26c49173eaba": {
       "kind": "command",
       "src": "skills/run/SKILL.md:144"
     },
-    "4d6958ff710b4e7a03a744eb465246f4e46663d9e02eb1fdbc580d22457752a1": {
-      "kind": "block",
-      "src": "skills/fortify/SKILL.md:119",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nSTATE_DIR_BASE=\"${STATE_DIR_BASE:-.experiments/state}\"\nFORTIFY_DIR_BASE=\"${FORTIFY_DIR_BASE:-.experiments}\"\n\ncommand -v jq >/dev/null 2>&1 || { echo \"! MISSING \u2014 jq not on PATH; fortify reads state.json with jq. Install jq, then re-run /research:fortify.\"; exit 1; }\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags skip-run --value-flags venue,max-ablations,runs --keep-state fortify-args --inlined -- \"$ARGUMENTS\" >/dev/null\nIFS= read -r VALUE_RUNS < \"${TMPDIR:-/tmp}/fortify-args-runs-${CSID}\" 2>/dev/null || VALUE_RUNS=\"\"\nIFS= read -r VALUE_MAX_ABLATIONS < \"${TMPDIR:-/tmp}/fortify-args-max-ablations-${CSID}\" 2>/dev/null || VALUE_MAX_ABLATIONS=\"\"\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/fortify-args-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\nFORTIFY_RUNS=\"${VALUE_RUNS:-3}\"\ncase \"$FORTIFY_RUNS\" in ''|*[!0-9]*) echo \"! BLOCKED \u2014 --runs '$FORTIFY_RUNS' is not an integer 1-10\"; exit 1;; esac\n[ \"$FORTIFY_RUNS\" -ge 1 ] && [ \"$FORTIFY_RUNS\" -le 10 ] || { echo \"! BLOCKED \u2014 --runs $FORTIFY_RUNS outside 1-10\"; exit 1; }\necho \"$FORTIFY_RUNS\" > \"${TMPDIR:-/tmp}/fortify-runs-${CSID}\"\n\nif [ -n \"$VALUE_MAX_ABLATIONS\" ]; then\n  case \"$VALUE_MAX_ABLATIONS\" in\n    *[!0-9]*) echo \"\u26a0 --max-ablations $VALUE_MAX_ABLATIONS leaves no components to ablate beyond the full baseline \u2014 importance-ranking table (F7) will be empty. Did you mean a higher value?\" ;;\n    *) [ \"$VALUE_MAX_ABLATIONS\" -le 1 ] && echo \"\u26a0 --max-ablations $VALUE_MAX_ABLATIONS leaves no components to ablate beyond the full baseline \u2014 importance-ranking table (F7) will be empty. Did you mean a higher value?\" ;;\n  esac\nfi\n_ARG1=$(echo \"$CLEAN_ARGS\" | awk '{print $1}')\nif [ -n \"$_ARG1\" ] && [ \"${_ARG1#-}\" = \"$_ARG1\" ] && [ ! -f \"$_ARG1\" ] && [ -d \"$STATE_DIR_BASE/$_ARG1\" ]; then\n  RUN_ID=\"$_ARG1\"\nelif [ -n \"$_ARG1\" ] && [ -f \"$_ARG1\" ]; then\n\n  RUN_ID=$(python -I \"$PLUGIN_ROOT/bin/find_run_id.py\" \"$STATE_DIR_BASE\" --match-program \"$_ARG1\" 2>/dev/null)\nelse\n  RUN_ID=$(python -I \"$PLUGIN_ROOT/bin/find_run_id.py\" \"$STATE_DIR_BASE\" 2>/dev/null)\nfi\n[ -z \"$RUN_ID\" ] && { echo \"fortify: No completed run found. Run /research:run first.\"; exit 1; }\necho \"$RUN_ID\" > \"${TMPDIR:-/tmp}/fortify-run-id-${CSID}\"\nSTATE_JSON=\"$STATE_DIR_BASE/$RUN_ID/state.json\"\n_SOURCE_STATUS=$(jq -b -r '.status // empty' \"$STATE_JSON\" 2>/dev/null)\ncase \"$_SOURCE_STATUS\" in completed|goal-achieved) ;; *) echo \"fortify: run $RUN_ID status '${_SOURCE_STATUS:-missing}' \u2014 fortify needs a completed or goal-achieved campaign. Finish it with /research:run first.\"; exit 1;; esac\n_COMPUTE=$(jq -b -r '.config.compute // \"local\"' \"$STATE_JSON\" 2>/dev/null)\nIFS= read -r _SKIP_RUN < \"${TMPDIR:-/tmp}/fortify-args-skip-run-${CSID}\" 2>/dev/null || _SKIP_RUN=false\n[ \"$_COMPUTE\" = local ] || [ \"$_SKIP_RUN\" = true ] || { echo \"! UNSUPPORTED \u2014 fortify supports local compute only (the source campaign used compute=$_COMPUTE)\"; exit 1; }\nMETRIC_CMD=\"${METRIC_CMD:-$(jq -b -r '.config.metric_cmd // empty' \"$STATE_JSON\" 2>/dev/null)}\"\nGUARD_CMD=\"${GUARD_CMD:-$(jq -b -r '.config.guard_cmd // empty' \"$STATE_JSON\" 2>/dev/null)}\"\nif [ -z \"$METRIC_CMD\" ] || [ -z \"$GUARD_CMD\" ]; then\n  echo \"fortify: BLOCKED \u2014 $STATE_JSON .config missing metric_cmd/guard_cmd; ablation needs the campaign's real metric and guard commands.\"\n  echo \"Re-run /research:run to regenerate state.json, or set METRIC_CMD/GUARD_CMD in the environment.\"\n  exit 1\nfi\n\necho \"$METRIC_CMD\" > \"${TMPDIR:-/tmp}/fortify-metric-cmd-${CSID}\"\necho \"$GUARD_CMD\" > \"${TMPDIR:-/tmp}/fortify-guard-cmd-${CSID}\"\npython -I \"$PLUGIN_ROOT/bin/find_judge_verdict.py\" --state-dir-base \"${STATE_DIR_BASE:-.experiments/state}\" --run-id \"$RUN_ID\" || exit 1"
-    },
     "4d9f7dab7209f8ddda6d47eeb1704bb6d199de62197ef1e37402e6e5f58aabc3": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:105"
+      "src": "skills/retro/SKILL.md:106"
     },
     "4de43839fcd7248ae75cdc277adeb4df0e9ef1886801eb95ced5cd16baf21941": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:226"
+      "src": "skills/run/modes/colab-setup.md:227"
     },
     "4df99b623454f5c352fd69afd7ef8bd07f5d5d94514ea9191b03327ed2c22d9e": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:728",
+      "src": "skills/run/SKILL.md:732",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r CLAUDE_SKILL_DIR < \"${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}\" 2>/dev/null || CLAUDE_SKILL_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$CLAUDE_SKILL_DIR/modes/codex-copilot.md\""
     },
-    "4e519e50bdc4dd5001d7be391a16f58eed2d1507a6dbe914249c2b4b6fc99eea": {
-      "kind": "block",
-      "src": "skills/sweep/SKILL.md:190",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nCOMPUTE_FLAG='<S1 flag or empty>'\nPROGRAM_COMPUTE='<proposed compute, empty when omitted>'\nACCELERATOR='<proposed accelerator, none when unset>'\nPREFERRED_HW='<proposed colab_hw or empty>'\nCOLAB_AUTO_KEY='<false when colab_auto is false, otherwise true>'\ncase \"$COMPUTE_FLAG|$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY\" in *'<'*'>'*) echo \"! BLOCKED \u2014 compute placeholders not substituted\"; exit 1;; esac\ncase \"$COMPUTE_FLAG\" in ''|--colab|--colab=*|--compute=local|--compute=docker|--compute=colab) ;; *) echo \"! BLOCKED \u2014 unsupported compute flag\"; exit 1;; esac\ncase \"$PROGRAM_COMPUTE\" in ''|local|docker|colab) ;; *) echo \"! BLOCKED \u2014 compute must be local, docker or colab\"; exit 1;; esac\ncase \"$ACCELERATOR\" in ''|*[!A-Za-z0-9]*) echo \"! BLOCKED \u2014 accelerator must be none, gpu, tpu or a hardware name\"; exit 1;; esac\ncase \"$PREFERRED_HW\" in *[!A-Za-z0-9]*) echo \"! BLOCKED \u2014 colab_hw must be a hardware name\"; exit 1;; esac\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" resolve-compute ${COMPUTE_FLAG:+\"$COMPUTE_FLAG\"} ${PROGRAM_COMPUTE:+--program-compute \"$PROGRAM_COMPUTE\"} --accelerator \"$ACCELERATOR\" --colab-hw \"$PREFERRED_HW\" --colab-auto \"$COLAB_AUTO_KEY\""
+    "4e88ad03315e72c23ab95639d73b4b8b20cf5b27bdcb4a91dd889bd75664b863": {
+      "kind": "command",
+      "src": "skills/judge/SKILL.md:85"
     },
     "4e978c16a4cd89ae3c89f546539d9421b2a29accbcda8d394e2cd6c4aed8e8e6": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1091",
+      "src": "skills/run/SKILL.md:1096",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r CLAUDE_SKILL_DIR < \"${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}\" 2>/dev/null || CLAUDE_SKILL_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$CLAUDE_SKILL_DIR/modes/resume.md\""
     },
     "4f35473ab062a4a9cf9f72bcc324ec4974253afa4d154480b0dca1b9f7a70a16": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:973",
+      "src": "skills/run/SKILL.md:978",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\n_STATE_JSON=\".experiments/state/${_RUN_ID}/state.json\"\n_ITER=$(jq -b -r '.iteration // 0' \"$_STATE_JSON\" 2>/dev/null || echo \"?\")\n_BEST=$(jq -b -r '.best_metric // \"?\"' \"$_STATE_JSON\" 2>/dev/null || echo \"?\")\n_PROG=$(jq -b -r '.program_file // \"\"' \"$_STATE_JSON\" 2>/dev/null || echo \"\")\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel research-run-keep-items \"research:run\" \"iteration-loop (after iter ${_ITER})\" \".experiments/${_RUN_ID}\" \"state-json=${_STATE_JSON}, program=${_PROG}, iter=${_ITER}, best-metric=${_BEST}, cat-once-files=_shared/codemap-context.md + modes/compute-docker.md + modes/codex-copilot.md + modes/phase5-metric.md + modes/colab-setup.md (re-cat after compaction only)\" \"continue R5 from iter $(( _ITER + 1 )) or proceed to R6 when loop done; Colab compute: first \\`state pending get\\` (modes/resume.md Colab state block) \u2014 PENDING or STOP set \u2192 finish recovery in resume.md step 5 order on the standing approval, then down block before ideation\" -- calls_ahead=30 \"drop=iteration diff, metric and guard output, ideation prompts\"\npython -I \"$PLUGIN_ROOT/bin/compaction_boundary.py\""
     },
     "4f380deed1f45a18cdd27ea9e49b6f35ad9874ccb0e062a5ca24ed6eff1d07c4": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:154"
+      "src": "skills/run/modes/colab-setup.md:155"
     },
     "50111af49f7908ae0a0ec53727cac08fa968744d4fc3d721f261c25c72193726": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:206"
+      "src": "skills/run/modes/colab-setup.md:207"
     },
     "5033e28753b80ed1f2ee21e24f8284e21d347e2863f1d943260fda9dfdfbe58b": {
       "kind": "command",
       "src": "skills/run/SKILL.md:270"
     },
+    "5056a00331302318b2fcd9f10525546fc98edb10cf0f50bad07e5155a10e79d6": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:295"
+    },
     "5065cfcd358e85ffb209aeb48bfc48993fb6c036bec70b16e932d1960f3a7f89": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1042",
+      "src": "skills/run/SKILL.md:1047",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\npython -I \"$PLUGIN_ROOT/bin/codex_state.py\" read --state \".experiments/state/${RUN_ID}/codex-state\""
     },
     "508aadeacbf2254ba3e54e4cc1b94fda1a128875aeb489cd31be205d030cfbd9": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:225"
+      "src": "skills/plan/SKILL.md:226"
     },
     "50abfd8b6070904dd6f54603fc46a0ac92a9c3a83e4c1c3c840e861f463aad8e": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "50eeb4db6f8fe5752cdadec6aa6f5500dc89361a23d69b40b265b463b83e5570": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:601"
+      "src": "skills/run/SKILL.md:605"
     },
     "5129dd9af0621534f4b58a181fc43ff20b27818b9284104e67aaeb90d0c0e200": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:226",
+      "src": "skills/run/modes/colab-setup.md:227",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab down: research run-id sentinel missing\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \".experiments/state/$RUN_ID/state.json\" down"
     },
     "51521451161b0c1cea2922c2217a887f50e23aee6ae75f381907b0b207323bf7": {
@@ -1076,19 +1072,15 @@
     },
     "53212935b729d051ba54d611e1924a975ada83817d4d91c9a0ac09bafe0f2bcf": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "535c6b183fe594c983a20a501aa12a9545c3d2abdb90a18080af553694d380d5": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:793"
+      "src": "skills/run/SKILL.md:797"
     },
     "53919ac6f5b5fddd30630b326164782d98d70a63c90585d2eb1055293094fbce": {
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:27"
-    },
-    "53be8a549baa21646c67637eea1666b09562335db56dc62a4db7276563e005a4": {
-      "kind": "command",
-      "src": "skills/run/SKILL.md:619"
     },
     "53dd08187a698068f94bed0fe1e7bc7b1cc6f243ac95bd7ef5e6b162c823748a": {
       "kind": "block",
@@ -1105,7 +1097,7 @@
     },
     "548e493d6c5144c866a329f6fde8645c76fad464bc7cbc226b08c90002c890e1": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:137"
+      "src": "skills/run/modes/colab-setup.md:138"
     },
     "54e4468cd1699688b6e566b16898a344b06b6bef12123fee4198663a27686d82": {
       "kind": "command",
@@ -1130,14 +1122,6 @@
     "559dc8844bdf39face1bdf67218eca598945af9b647eced8490057e99d05b9c5": {
       "kind": "command",
       "src": "skills/topic/SKILL.md:114"
-    },
-    "55beb55f5bf3ee6abe21cbe0eb5501794a8aafba4022e0867c3e961739d1a018": {
-      "kind": "block",
-      "src": "skills/run/SKILL.md:270"
-    },
-    "56069af4b3127e098385b860a870dd03bb6647aa91a4d7b5c73797cbdd674982": {
-      "kind": "block",
-      "src": "skills/run/SKILL.md:619"
     },
     "5620cb27ade9578076795392be6c96674c88bb8e7cd7e684b20dc25900ec6b72": {
       "kind": "command",
@@ -1172,14 +1156,9 @@
       "src": "skills/topic/SKILL.md:295",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\n_TEAM_MODE=\"$PLUGIN_ROOT/skills/topic/modes/team.md\"\n[ -f \"$_TEAM_MODE\" ] || { echo \"! MISSING \u2014 modes/team.md not found at $_TEAM_MODE. Plugin may not be fully installed. Continuing in single-agent mode (Steps 2-3).\"; exit 1; }\n[ -f \"$HOME/.claude/TEAM_PROTOCOL.md\" ] || { echo \"! MISSING \u2014 ~/.claude/TEAM_PROTOCOL.md not found. Run /foundry:setup (requires foundry plugin) to install. Continuing in single-agent mode (Steps 2-3).\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_TEAM_MODE\""
     },
-    "590616217689cd28aab02cc7bedd5b54d56a91ae56605f11df6d4de77e3b2806": {
-      "kind": "block",
-      "src": "skills/judge/SKILL.md:47",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n_SWEEP_TOKEN='<active-sweep-token>'\ncase \"$_SWEEP_TOKEN\" in '<'*) _SWEEP_TOKEN=\"\";; esac\nIFS= read -r _ACTIVE_SWEEP < \"${TMPDIR:-/tmp}/sweep-active-token-${CSID}\" 2>/dev/null || _ACTIVE_SWEEP=\"\"\n_INL=\"\"; [ -n \"$_SWEEP_TOKEN\" ] && [ \"$_SWEEP_TOKEN\" = \"$_ACTIVE_SWEEP\" ] && _INL=--inlined\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags skip-validation --keep-state judge $_INL -- \"$ARGUMENTS\" >/dev/null\nIFS= read -r SKIP_VALIDATION < \"${TMPDIR:-/tmp}/judge-skip-validation-${CSID}\" 2>/dev/null || SKIP_VALIDATION=false\nIFS= read -r ARGUMENTS < \"${TMPDIR:-/tmp}/judge-clean-args-${CSID}\" 2>/dev/null || ARGUMENTS=\"\"\necho \"SKIP_VALIDATION=${SKIP_VALIDATION:-false}\""
-    },
     "5919757fefd3126259a07572d80c2051af5638ebd09312e5bbe7fe5fa65ce3dc": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:103"
+      "src": "skills/run/modes/colab-setup.md:104"
     },
     "594958ba8b1cd8101dd5be2d822d722d91dabb2dcd6a522607efb5ec922db945": {
       "kind": "block",
@@ -1194,9 +1173,14 @@
       "kind": "command",
       "src": "skills/fortify/SKILL.md:119"
     },
-    "59a430e066a657cf305fc6278bd568efa0e691784a3d907e8f931d2139ef171a": {
+    "59948e223524449bc7d966e23b0a95444dcdbf5e18d640f86abdcce1e7bbbb47": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:66"
+      "src": "skills/run/SKILL.md:426"
+    },
+    "59bd07a61c86b76c52e87bd76553ef1bf3b4c32493cdec996fbc80bedf024382": {
+      "kind": "block",
+      "src": "skills/plan/SKILL.md:53",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags team --keep-state research-plan --inlined -- \"$ARGUMENTS\" >/dev/null;\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/research-plan-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\n\n_STRIPPED=$(printf '%s\\n' \"$CLEAN_ARGS\" | sed -E 's/^\"(.*)\"$/\\1/; s/^'\\''(.*)'\\''$/\\1/')\nNONFLAG_TOKEN_COUNT=$(printf '%s\\n' \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | wc -l | tr -d ' ')\nFILE_ARG=$(printf '%s\\n' \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | head -1)\nSECOND_ARG=$(printf '%s\\n' \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | sed -n '2p')\nprintf '%s\\n' \"$FILE_ARG\" > \"${TMPDIR:-/tmp}/research-plan-file-arg-${CSID}\"\nOUT_ARG=\"\"; [ \"$NONFLAG_TOKEN_COUNT\" = \"2\" ] && case \"$FILE_ARG\" in *.py) [ -f \"$FILE_ARG\" ] && case \"$SECOND_ARG\" in *.md) OUT_ARG=\"$SECOND_ARG\";; esac ;; esac\nprintf '%s\\n' \"$OUT_ARG\" > \"${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}\";\nFILE_EXISTS=false; { [ \"$NONFLAG_TOKEN_COUNT\" = \"1\" ] || [ \"$NONFLAG_TOKEN_COUNT\" = \"2\" ]; } && case \"$FILE_ARG\" in *.py) [ -f \"$FILE_ARG\" ] && FILE_EXISTS=true ;; esac\necho \"NONFLAG_TOKEN_COUNT=$NONFLAG_TOKEN_COUNT FILE_ARG=$FILE_ARG FILE_EXISTS=$FILE_EXISTS OUT_ARG=$OUT_ARG\""
     },
     "59da79b0f829f06f19dba77de0bcbaffcb0f8ff5076ea5fd8af0122056ac9a2d": {
       "kind": "command",
@@ -1204,12 +1188,12 @@
     },
     "59f8420affe62c693a57e8a381c12316467c953474a8e9a3e61035d11bbc930b": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:305",
+      "src": "skills/run/modes/colab-setup.md:306",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab pending: research run-id sentinel missing\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \".experiments/state/$RUN_ID/state.json\" state pending clear"
     },
     "5a0a2f9670d17afc45cd593ba50e7f7a27489ae3752b30eafc8cdb6f7c73afa3": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:973"
+      "src": "skills/run/SKILL.md:978"
     },
     "5aa914ef6172ceb613bf56338c6ae8121e4badc113308de485b6fda049c64492": {
       "kind": "command",
@@ -1234,7 +1218,7 @@
     },
     "5b8f81695656a65319dc89648ba8c3ba84036c4b83e2192685bb5a63ea59ee48": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:782",
+      "src": "skills/run/SKILL.md:786",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r CLAUDE_SKILL_DIR < \"${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}\" 2>/dev/null || CLAUDE_SKILL_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$CLAUDE_SKILL_DIR/modes/phase5-metric.md\""
     },
     "5bf91bfaefb631a0681efa9a669462b13ccfd984825e34eee5c2b2123e7e211f": {
@@ -1245,17 +1229,13 @@
       "kind": "command",
       "src": "skills/fortify/SKILL.md:364"
     },
-    "5c8f9fb956409023737e2fe267bb80db8cc482087f60bd70497a79d14f9c38b4": {
-      "kind": "command",
-      "src": "skills/plan/SKILL.md:53"
-    },
     "5c951eecd7d55952380b919efd1533e2c47de9bb204c96ab9e5f60bab1b1dffc": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:278"
     },
     "5ce462e2030a0b028eaa3810b6587b8f2510205e1e4e1f0a0d7c1255292ad7ae": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:105"
+      "src": "skills/retro/SKILL.md:106"
     },
     "5ce55285a6a44567e66b02e380ab330f543092480a5a9c24b9bac1eb69c2847d": {
       "kind": "command",
@@ -1275,12 +1255,17 @@
     },
     "5e69b56d9de9c38e76d5f1d310dea5053638b989e968d4d70dc210a5dfc0c091": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:175",
+      "src": "skills/run/modes/colab-setup.md:176",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab metric job: research run-id sentinel missing\"; exit 1; }\nSTATE=\".experiments/state/$RUN_ID/state.json\"\nMETRIC_CMD=$(jq -b -r '.config.metric_cmd // empty' \"$STATE\") || exit 1\n[ -n \"$METRIC_CMD\" ] || { echo \"! BLOCKED \u2014 Colab metric job: config.metric_cmd missing from state.json\"; exit 1; }\nJOB_OUT=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" job --kind metric --command \"$METRIC_CMD\"); JOB_RC=$?\nprintf '%s\\n' \"$JOB_OUT\"\n[ \"$JOB_RC\" -eq 0 ] || exit \"$JOB_RC\"\nRESULT=$(printf '%s\\n' \"$JOB_OUT\" | sed -n 's/^RESULT=//p')\nLOGS=$(printf '%s\\n' \"$JOB_OUT\" | sed -n 's/^LOGS=//p')\njq -b -c '.runs' \"$RESULT\"\nRUN_K=1\nwhile [ -f \"$LOGS/run$RUN_K.out\" ]; do\n    echo \"--- run $RUN_K stdout, last 20 lines (untrusted)\"; tail -n 20 \"$LOGS/run$RUN_K.out\"\n    echo \"--- run $RUN_K stderr, last 20 lines (untrusted)\"; tail -n 20 \"$LOGS/run$RUN_K.err\" 2>/dev/null\n    RUN_K=$((RUN_K + 1))\ndone\nFINGERPRINT_ACTION=check\nBASELINE=$(jq -b -r '.baseline_commit // .best_commit // empty' \"$STATE\") || exit 1\nif [ -z \"$BASELINE\" ]; then\n    STORED=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" state fingerprint get) || exit 1\n    [ \"$STORED\" != \"FINGERPRINT=none\" ] || FINGERPRINT_ACTION=set\nfi\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" state fingerprint \"$FINGERPRINT_ACTION\" --from-result \"$RESULT\""
     },
     "5e74839d537ff68b15470bd711882b901d4d0f287396bea438ae410708fa15e5": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:278"
+    },
+    "5f6aab5ddacb80e4d76d173322d1ddc9e58f3bb2ded35da1d6ea33eb462640a5": {
+      "kind": "block",
+      "src": "skills/verify/SKILL.md:87",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nBRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main');\nDATE=$(date -u +%Y-%m-%d)\nRUN_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" \"verify\" \".experiments\" 2>/dev/null);\nmkdir -p .reports/research\nOUT=$(python -I \"$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py\" .reports/research \"verify-$BRANCH-$DATE\")\n\n_VTAG=\"${BRANCH}-${DATE}-$(date +%s)\"\necho \"$RUN_DIR\" > \"${TMPDIR:-/tmp}/verify-${_VTAG}-run-dir-${CSID}\"\necho \"$OUT\"     > \"${TMPDIR:-/tmp}/verify-${_VTAG}-out-${CSID}\"\necho \"$_VTAG\"   > \"${TMPDIR:-/tmp}/verify-latest-tag-${CSID}\";\necho \"RUN_DIR=$RUN_DIR OUT=$OUT\"\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags strict --value-flags dim --keep-state verify --inlined -- \"$ARGUMENTS\" >/dev/null;\nIFS= read -r DIM < \"${TMPDIR:-/tmp}/verify-dim-${CSID}\" 2>/dev/null; DIM=\"${DIM:-F,H,E,N,C}\"\nV2_STATUS=\"ok\"\nfor _DIM_VAL in $(echo \"$DIM\" | tr ',' ' '); do\n  case \"$_DIM_VAL\" in\n    F|H|E|N|C) ;;\n    *) echo \"verify: unknown dimension: '$_DIM_VAL' \u2014 valid: F,H,E,N,C\" >&2; V2_STATUS=\"failed\" ;;\n  esac\ndone\necho \"$V2_STATUS\" > \"${TMPDIR:-/tmp}/verify-${_VTAG}-v2-status-${CSID}\"\n[ \"$V2_STATUS\" != \"failed\" ] || exit 2"
     },
     "5fdcf3ae6c018932dcdaba47840407cf1cd265702346de41ea36afbe0df6122e": {
       "kind": "command",
@@ -1318,13 +1303,25 @@
       "kind": "command",
       "src": "skills/topic/SKILL.md:114"
     },
+    "6224d060035af1d54df46279f7e82b1a5ca9a2c376cfbddab9d8ea4d1ec540f4": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:119"
+    },
     "62b0f76cfeac2aa3eda0351a8e4db3ebb3d02c782b8fb8f8380bc3937e4b9c9d": {
       "kind": "command",
       "src": "skills/judge/SKILL.md:161"
     },
     "62cbf7fbdf8a8ab09772664b9dd3eff5e83058a310f12d04827a0b03902568b6": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:973"
+      "src": "skills/run/SKILL.md:978"
+    },
+    "63315fc196237db2f175a8257cb3189c33a069257a68124083c350b4f1c485b2": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:623"
+    },
+    "6349988f0901dae70ddffaf04d878d5359bc20a58cc25ccf90c23bbb20e8cb77": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:119"
     },
     "635bf37810fd92e925cf8c0e52fd7c88f1c2f2030f9a24dd9049c7a6fcb52a63": {
       "kind": "command",
@@ -1336,11 +1333,16 @@
     },
     "638507046942429dd8bcbb4a26bd43bf672e979ada02580e2ba96577d92c73d6": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:103"
+      "src": "skills/run/modes/colab-setup.md:104"
     },
     "63be65eece43b008bd1597a8adf86f18aff9682d7961d632d46aa9176dfab18b": {
       "kind": "block",
       "src": "skills/kaggle/SKILL.md:153"
+    },
+    "63e6dd356ab6c9ae4841fa445e8c0d608a50b96c69deaf7045174795528c35f4": {
+      "kind": "block",
+      "src": "skills/sweep/SKILL.md:190",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nCOMPUTE_FLAG='<S1 flag or empty>'\nPROGRAM_COMPUTE='<proposed compute, empty when omitted>'\nACCELERATOR='<proposed accelerator, none when unset>'\nPREFERRED_HW='<proposed colab_hw or empty>'\nCOLAB_AUTO_KEY='<false when colab_auto is false, otherwise true>'\ncase \"$COMPUTE_FLAG|$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY\" in *'<'*'>'*) echo \"! BLOCKED \u2014 compute placeholders not substituted\"; exit 1;; esac\ncase \"$COMPUTE_FLAG\" in ''|--colab|--colab=*|--compute=local|--compute=docker|--compute=colab) ;; *) echo \"! BLOCKED \u2014 unsupported compute flag\"; exit 1;; esac\ncase \"$PROGRAM_COMPUTE\" in ''|local|docker|colab) ;; *) echo \"! BLOCKED \u2014 compute must be local, docker or colab\"; exit 1;; esac\ncase \"$ACCELERATOR\" in ''|*[!A-Za-z0-9]*) echo \"! BLOCKED \u2014 accelerator must be none, gpu, tpu or a hardware name\"; exit 1;; esac\ncase \"$PREFERRED_HW\" in *[!A-Za-z0-9]*) echo \"! BLOCKED \u2014 colab_hw must be a hardware name\"; exit 1;; esac\nset --; [ -n \"$COMPUTE_FLAG\" ] && set -- \"$COMPUTE_FLAG\"\n[ -n \"$PROGRAM_COMPUTE\" ] && set -- \"$@\" --program-compute \"$PROGRAM_COMPUTE\"\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" resolve-compute \"$@\" --accelerator \"$ACCELERATOR\" --colab-hw \"$PREFERRED_HW\" --colab-auto \"$COLAB_AUTO_KEY\""
     },
     "645daf50d722c304244cba3690fdc8ca44979e893e98e1f66157919b17b52a01": {
       "kind": "command",
@@ -1348,7 +1350,7 @@
     },
     "64b9b5669bd2ea13226417efa6f3aed2e564c97bf0acd9608f7e0fca722a2822": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:268"
+      "src": "skills/run/modes/colab-setup.md:269"
     },
     "655cca784c29a4e394164a0b1d7cc31dc987ae0d8ff343bd073576171c72e8d4": {
       "kind": "block",
@@ -1364,12 +1366,12 @@
     },
     "66e94a07148d410eb417fa9812324496be17d65e0930434442e7e6abd63759cb": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:154",
+      "src": "skills/run/modes/colab-setup.md:155",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab sync: research run-id sentinel missing\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \".experiments/state/$RUN_ID/state.json\" sync"
     },
     "6787182f0a345957195980643339f40beedc8fed102dc0696e13da086371ee0a": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:162"
+      "src": "skills/run/modes/colab-setup.md:163"
     },
     "67984f68c2bfc3511f50dad870ff6a91f9a80e2155b0625ee6a06d424966945c": {
       "kind": "command",
@@ -1385,11 +1387,15 @@
     },
     "69511c912c77a74827cdf9b92b1c7d6dab7fef05e990ea0e282d5a3252b1bd50": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:833"
+      "src": "skills/run/SKILL.md:838"
     },
     "6a0b84ea9834f35923ce4c6f8f320da389d5980dcb04dda3f7090318bece11c8": {
       "kind": "command",
       "src": "skills/verify/SKILL.md:58"
+    },
+    "6a31078d109a2f8eeead80f8fdfb9d04c2dc32dfc1b8a11d7576bb68a665a5f4": {
+      "kind": "command",
+      "src": "skills/sweep/SKILL.md:190"
     },
     "6ae1738749e6d473fd6f92c93b1fa2d4d7c22fb0db58f949b6cfbd8df6d3d85f": {
       "kind": "command",
@@ -1397,7 +1403,7 @@
     },
     "6b07b85231030900f79fec2fe9850082c71ec6d30e737db0cd82858917341b2d": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:105"
+      "src": "skills/retro/SKILL.md:106"
     },
     "6b0feac1e35cc1343c67db1c074ee40efb57e1ba5150755a8392aa758b9eca30": {
       "kind": "command",
@@ -1418,15 +1424,7 @@
     },
     "6b4f5520ed108c7ecd77a379038f97b3662c30161d2de83ebf32f9e495425aaf": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:103"
-    },
-    "6bd167a2d62a6f33bd869c7119f8569132bb4af2600b1f7239305b29c9cdee08": {
-      "kind": "command",
-      "src": "skills/run/SKILL.md:601"
-    },
-    "6ce3159eb9a8e80c6a8f5fc4efe1fc2613434934603ee12b113088706ab15430": {
-      "kind": "command",
-      "src": "skills/plan/SKILL.md:53"
+      "src": "skills/run/modes/colab-setup.md:104"
     },
     "6d149331ce987afd57c57d5b620d0c1e075825c30700a7f0a767454c492c73bb": {
       "kind": "command",
@@ -1434,7 +1432,7 @@
     },
     "6d98793e8474ede106b28abc26d3820105c68953c75d3d584a6aee73899a196d": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "6dd1704ed5d4e7304a841bf318636316c9c750272a58ee69930adad8b8104b8f": {
       "kind": "command",
@@ -1443,6 +1441,10 @@
     "6dde054eb3834afe1ed4999488e964bab760204f7424fb82fad9fee21b47571b": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:93"
+    },
+    "6dfe10aaf64028a15b5aed446bbb2137b6085f5e531707608cfe120140188dcd": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:623"
     },
     "6e0c2d70bff755934ff9856c3b3382068f36961867e469d5b9ce18031b88f74e": {
       "kind": "command",
@@ -1454,15 +1456,11 @@
     },
     "6e6ea79e2abf0434ce0f93d73ceca3dd416709de4e4f73b0c088ffb7093c95e6": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:268"
+      "src": "skills/run/modes/colab-setup.md:269"
     },
     "6ed59351f02b1d4766b03a6ee75044dd81b5ecd345a39f58cae3b9e52167d889": {
       "kind": "command",
       "src": "skills/run/SKILL.md:386"
-    },
-    "6ed5a42ad4172f1a920c8c1da541e83c4ecd84831709068476da156a536407d1": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:295"
     },
     "6ed832a0698cfbe17c0e04a346e735da666535bac307d519c4a87c233154ea26": {
       "kind": "command",
@@ -1470,15 +1468,15 @@
     },
     "6f0a44dae878085fb6ec89df5442b5e0a7ed197acfeaeb726f48775d38a71c65": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:861"
+      "src": "skills/run/SKILL.md:866"
     },
     "6f221e30c0a9f4e06c163aa32698c1741fde920a79c0fd45c42a3c7a236cfe50": {
       "kind": "command",
       "src": "skills/run/SKILL.md:386"
     },
-    "6f489aff1bb7cbab95e47a0e5ffaf3540f58bc8de1af09ff5363ab96aabb2350": {
+    "6f27969a75113ced10334c3d30fc8e9be038343fd34ca8778aa9ca229af99317": {
       "kind": "command",
-      "src": "skills/fortify/SKILL.md:119"
+      "src": "skills/fortify/SKILL.md:295"
     },
     "6fa3c3dc511d27daee59e0b1187bb8da42b016dac9ab3983bd50e43a0703d52f": {
       "kind": "command",
@@ -1487,6 +1485,10 @@
     "70869bb41b6397dce90e61dd1c119dbbef7f3f17890574d2b1408ad492d2af66": {
       "kind": "command",
       "src": "skills/setup/SKILL.md:107"
+    },
+    "70b7d99290c9bea4c8d05ab1cf95362d3ede8aa51d5aad7388986d754c2866b4": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:53"
     },
     "70ebc0cc633fae0b27abfff67524cbcf291e3dc59260c1610e85b59a3da4aa67": {
       "kind": "command",
@@ -1511,7 +1513,7 @@
     },
     "72bcbc87d16bb5728b153581c271ab3a1845fcae347e252bc90e2a0570ea5b2c": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:833"
+      "src": "skills/run/SKILL.md:838"
     },
     "72c70b6c7c9b07468af9b227d568d573cead59941d4601ccd7801db64e27706e": {
       "kind": "command",
@@ -1523,7 +1525,7 @@
     },
     "72dcabbc2f4bf6d8374a8ce84275087b934a5f399ab7e33c4785b2652c466a76": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:137"
+      "src": "skills/run/modes/colab-setup.md:138"
     },
     "73090d46606f5e33219fcf1434295c80371d85b7f74c9ceee2d8bf2646d8307f": {
       "kind": "command",
@@ -1563,7 +1565,7 @@
     },
     "7670c517531f1efc975e46f49bdd05089d59ba5b1de068e385d926b2e711e9ae": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:737"
+      "src": "skills/run/SKILL.md:741"
     },
     "76c32640cf5ba4239e61030d9ae303996a25142b35736ad76b59c627491512e1": {
       "kind": "command",
@@ -1577,9 +1579,9 @@
       "kind": "command",
       "src": "skills/run/SKILL.md:118"
     },
-    "77c74189d80079caf2a667acfbb5ba9002354b9a45dbbddfab055e07ccab15e6": {
-      "kind": "block",
-      "src": "skills/fortify/SKILL.md:295"
+    "7750e2a4da6f5073c29b84375f5cece00fe1333b713ecc2bfa2c8ccd55dd8ad8": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:426"
     },
     "7822639f401879999af0b9b14839edb28e3d3887368d61ffe0a599301557a12e": {
       "kind": "command",
@@ -1587,7 +1589,7 @@
     },
     "7875a014a85f1b9b80cca93e44df9fda1b9360d37e0744ed93f1f1b188efd066": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:466"
+      "src": "skills/run/SKILL.md:469"
     },
     "78a58ccc3735d3f994f4c3e3fe21c0771a29105cfaee19fd4e161b2d01928834": {
       "kind": "command",
@@ -1595,7 +1597,11 @@
     },
     "79278e84946784c4801c4d88e5dc37879fe08b0087931b8fb94bbde13f2e41a1": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:206"
+      "src": "skills/run/modes/colab-setup.md:207"
+    },
+    "794bc9180cf7c2ccdc924ef48587ad5b0cf1a3a668bac2fd4e5b15a47249acd7": {
+      "kind": "command",
+      "src": "agents/scientist.md:89"
     },
     "7957e822fec5aa26dfc1aa09de3620c948ab3913ee6eeffa8122b240fb785275": {
       "kind": "command",
@@ -1603,7 +1609,7 @@
     },
     "79898715070096a6c6bae5375d2604e02f4eede97cbba090af8e81bd390bee36": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:206",
+      "src": "skills/run/modes/colab-setup.md:207",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab guard job: research run-id sentinel missing\"; exit 1; }\nSTATE=\".experiments/state/$RUN_ID/state.json\"\nGUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' \"$STATE\") || exit 1\n[ -n \"$GUARD_CMD\" ] || { echo \"! BLOCKED \u2014 Colab guard job: config.guard_cmd missing from state.json\"; exit 1; }\nJOB_OUT=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" job --kind guard --command \"$GUARD_CMD\"); JOB_RC=$?\nprintf '%s\\n' \"$JOB_OUT\"\n[ \"$JOB_RC\" -eq 0 ] || exit \"$JOB_RC\"\nRESULT=$(printf '%s\\n' \"$JOB_OUT\" | sed -n 's/^RESULT=//p')\nLOGS=$(printf '%s\\n' \"$JOB_OUT\" | sed -n 's/^LOGS=//p')\necho \"--- guard stdout, last 20 lines (untrusted)\"; tail -n 20 \"$LOGS/run1.out\" 2>/dev/null\necho \"--- guard stderr, last 20 lines (untrusted)\"; tail -n 20 \"$LOGS/run1.err\" 2>/dev/null\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" state fingerprint check --from-result \"$RESULT\""
     },
     "7a58d40414be9a383ac4df28e11833a101bed6ef7e4c972b2a35c9b06db19d04": {
@@ -1617,6 +1623,11 @@
     "7b20bca515802715985f2e97ca10305e77f17c1c145f1d540a6e02b2949b97df": {
       "kind": "command",
       "src": "skills/retro/SKILL.md:66"
+    },
+    "7b23a6f9149a89411236ab2a0a70949ae4b1ab7b85c4284cd9c377cddf881ecf": {
+      "kind": "block",
+      "src": "skills/judge/SKILL.md:161",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nRUN_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" \"judge\" \".experiments\" 2>/dev/null)\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 make_run_dir.py returned empty; check research plugin install\"; exit 1; }\necho \"$RUN_DIR\" > \"${TMPDIR:-/tmp}/judge-run-dir-${CSID}\";\nIFS= read -r PROGRAM_FILE < \"${TMPDIR:-/tmp}/judge-program-file-${CSID}\" 2>/dev/null || PROGRAM_FILE=\"\";\n[ -n \"$PROGRAM_FILE\" ] || { echo \"! BLOCKED \u2014 judge-program-file sentinel missing; run the J1 persist-program-path block first\"; exit 1; }\nPROGRAM_PATH=$(realpath \"$PROGRAM_FILE\" 2>/dev/null || echo \"$PROGRAM_FILE\")\necho \"$PROGRAM_PATH\" > \"${TMPDIR:-/tmp}/judge-program-path-${CSID}\";\npython -I \"$PLUGIN_ROOT/bin/find_judge_verdict.py\" --hash-program \"$PROGRAM_PATH\" > \"$RUN_DIR/program.sha256\" || exit 1;\necho \"PROGRAM_PATH=$PROGRAM_PATH RUN_DIR=$RUN_DIR\"\nIFS= read -r SKIP_VALIDATION < \"${TMPDIR:-/tmp}/judge-skip-validation-${CSID}\" 2>/dev/null || SKIP_VALIDATION=\"false\"\nif [ \"${SKIP_VALIDATION:-false}\" = \"true\" ]; then\n    SKIP_VALIDATION_NOTE=\"Local validation skipped via --skip-validation \u2014 do NOT assess executability of metric_cmd/guard_cmd; note this limitation in your review.\"\nelse\n    SKIP_VALIDATION_NOTE=\"Local validation will run after this review (J4).\"\nfi\necho \"SKIP_VALIDATION_NOTE: $SKIP_VALIDATION_NOTE\"\nSPAWN_ARCHITECT=$(python -I \"$PLUGIN_ROOT/bin/detect-complexity.py\" \"$PROGRAM_PATH\")\ncase \"$SPAWN_ARCHITECT\" in true|false) ;; *) SPAWN_ARCHITECT=true;; esac\necho \"SPAWN_ARCHITECT=$SPAWN_ARCHITECT\"\nIFS= read -r _RESEARCH_SHARED < \"${TMPDIR:-/tmp}/research-shared-${CSID}\" 2>/dev/null || _RESEARCH_SHARED=\"\";\ncat \"$_RESEARCH_SHARED/judge-j3-prompts.md\""
     },
     "7b294835ed501e9d94f9262014add54399debfa99fc43f89087406f5c37ba2a9": {
       "kind": "block",
@@ -1637,7 +1648,7 @@
     },
     "7e06eff6bbf697c8dd323a92f8155f3e2e046e74a824a522095d8fbdad2cdab3": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:146"
+      "src": "skills/retro/SKILL.md:147"
     },
     "7e5f8122f26da10f21c1abd3d8535b1a31b016336cf7f97f94a9af2ec7606753": {
       "kind": "command",
@@ -1653,7 +1664,7 @@
     },
     "7ead0f2c3c805061338df5ceff907a9e7973460b449968ee839946ef762c50f2": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:82"
+      "src": "skills/run/modes/colab-setup.md:83"
     },
     "7ec9d2cc53ab14be19797ff6e2c34a75844ffc590d4805c670eb1bc8c631e190": {
       "kind": "command",
@@ -1677,7 +1688,7 @@
     },
     "7fca53e1972cac971539384fe5a70aef106fe62cdb2a6b3fa13a00f0105f2b7e": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1051"
+      "src": "skills/run/SKILL.md:1056"
     },
     "801650540b57a7003540e4539048cb8c4aa6a219b9a38cc5393667f560466f0c": {
       "kind": "command",
@@ -1693,7 +1704,7 @@
     },
     "810e370d6055410ef1c3b0b14e80ee314939e452dca36a3cada8e09f360adffe": {
       "kind": "block",
-      "src": "skills/run/modes/phase5-metric.md:62",
+      "src": "skills/run/modes/phase5-metric.md:63",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=\"\"\npython -I \"$PLUGIN_ROOT/bin/revert_iteration_commit.py\" --iteration \"$I\" --phase 5"
     },
     "81eaf9910192fe894813d033b2055f45753e35ba9a41210d7538f604a2e4c518": {
@@ -1702,7 +1713,7 @@
     },
     "82c49f16f156a15e43e94f3e570cc0a9e3f6d50894f1a7d721c067c1f40cac94": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:295",
+      "src": "skills/run/modes/colab-setup.md:296",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab pending: research run-id sentinel missing\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \".experiments/state/$RUN_ID/state.json\" state pending rework"
     },
     "83001aea879e6b057ddb74252fa07a8706fb4e288941e473fbe17afc2e000a78": {
@@ -1728,17 +1739,9 @@
       "kind": "command",
       "src": "skills/run/SKILL.md:426"
     },
-    "844baf21dc474e2962749a55563ed6465b125a5236f6c81f4ee9e86b3ed6dd46": {
-      "kind": "command",
-      "src": "skills/judge/SKILL.md:161"
-    },
     "848a3f9cdea35d9a0538fc27a6e46f5c394d323f8eecd6d839c0ac261228014a": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:206"
-    },
-    "8491153b79f13d5c1699414434f92c6342aee2fd56a2e5bb96943347d0ce1134": {
-      "kind": "command",
-      "src": "skills/run/SKILL.md:270"
+      "src": "skills/run/modes/colab-setup.md:207"
     },
     "84ab629bc06963b68a7e56e41ab916190431dce55390cc78d756356af4770117": {
       "kind": "command",
@@ -1749,13 +1752,13 @@
       "src": "skills/fortify/SKILL.md:325",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r FORTIFY_DIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || FORTIFY_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/fortify_next_variant.py\" -- \"$FORTIFY_DIR\""
     },
+    "84d18dafe28ad586ab3110154bf2d6c352d9c0e7e9baaa4376b91acdd1e78774": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:389"
+    },
     "8592c313faa82831f6056aeb783b9ec423016bf350356abc92ffd4383ba5a092": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:241"
-    },
-    "85e5be30b499b1c0379f54e208139a861b690b04b1bd0b50528279b3d0b1dbab": {
-      "kind": "block",
-      "src": "agents/scientist.md:89"
+      "src": "skills/run/modes/colab-setup.md:242"
     },
     "85e67bf599122d705bf8595a1b5cd17c6e1cf019e4d3d0da452a95fd433cd0e0": {
       "kind": "block",
@@ -1763,7 +1766,7 @@
     },
     "8641047b8b6331fb5475ac8e337e8732548c774298e9900cbd193ae34ab8d936": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "86e3f858f11521622880c061b33988772916b3c6cc57e0ca24870e6ffa6c318a": {
       "kind": "command",
@@ -1789,6 +1792,10 @@
       "kind": "command",
       "src": "skills/fortify/SKILL.md:532"
     },
+    "887e19fff029ca263284faa974c61a4b3f63a628c7a58729ef6a02d3a30218b8": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:270"
+    },
     "8906c2b45e6b36b8684b0d37e36e26289dff7774c4bf98b368dc324452223ddd": {
       "kind": "block",
       "src": "skills/fortify/SKILL.md:258",
@@ -1796,20 +1803,24 @@
     },
     "8976761ece75cd56c304434c93b3c094f68207828d4bb3f628a76ec78ed6035a": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1000",
+      "src": "skills/run/SKILL.md:1005",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nmkdir -p .reports/research\nBRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')\nOUT=$(python -I \"$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py\" .reports/research \"run-$BRANCH-$(date +%Y-%m-%d)\")\necho \"OUT=$OUT\""
     },
     "897f709f3805be74e03d65ffc11f6ab5411350a0b23e74b81d06b5bd86d00890": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:761"
+      "src": "skills/run/SKILL.md:765"
     },
     "898f5fcd5851950d14576aaae7b7321421eff8a8c6e9807455cb5d285747fa08": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:636"
+      "src": "skills/run/SKILL.md:640"
     },
     "89c6accf4c2c902a7a66b4a0251baf40d52e468106a083d72b12a2be3f9c2a36": {
       "kind": "command",
       "src": "skills/_shared/codemap-context.md:7"
+    },
+    "89f33fe8c03399da0d5e8e4deac511d8b38c2b1ea524cadf6e86c32593088fbd": {
+      "kind": "command",
+      "src": "skills/judge/SKILL.md:161"
     },
     "8a1384d6f4dbdbcdf50701dcb9cd3dd029816c6ecc6536541c57979b3ff523e1": {
       "kind": "command",
@@ -1838,7 +1849,7 @@
     },
     "8b01e6848cca2464be91ec857d079f27adc4cffd34620958102b01145d67092e": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:105"
+      "src": "skills/retro/SKILL.md:106"
     },
     "8b08efce45f424581b83551f23d7053809fbb6ee2f6991663e30f9192538b3e4": {
       "kind": "command",
@@ -1856,10 +1867,6 @@
       "kind": "command",
       "src": "skills/verify/SKILL.md:87"
     },
-    "8bc9df2f758bea03b1896fea736272dda6404c82baa3d2eac911d45a6e078445": {
-      "kind": "command",
-      "src": "skills/judge/SKILL.md:161"
-    },
     "8c26cab74d57b028404990080233b6fefe11cd43b0f0af7b0505c1514d16caa7": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:169"
@@ -1870,7 +1877,11 @@
     },
     "8d029e17ec8b6bc2225c68aa8c40e8ef7ee89b77df7a68e736bb9e8b1d8b1487": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:82"
+      "src": "skills/run/modes/colab-setup.md:83"
+    },
+    "8d639488b414dcf2bd8308aab5fd13b5c767a271055e8dee09818f3a6d236b73": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:119"
     },
     "8d7711bf5584356a80d37a21f4a9c7f42c89735de1d8c0da202b3d0d39d5a0ef": {
       "kind": "command",
@@ -1899,33 +1910,29 @@
     },
     "90579b316ddf1e430fc932e965033eccffca4265454eb87cc480d5ba72565049": {
       "kind": "block",
-      "src": "skills/plan/SKILL.md:225",
+      "src": "skills/plan/SKILL.md:226",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nPLAN_RUN_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" \"plan\" \".experiments\" 2>/dev/null)\n[ -z \"$PLAN_RUN_DIR\" ] && { echo \"! make_run_dir.py returned empty \u2014 research plugin path resolution failed\"; exit 1; }\necho \"PLAN_RUN_DIR=$PLAN_RUN_DIR\""
     },
-    "911e7a2b2f2c81d06464d5df0051007e82a01ad1167c6219d14f172e515a489d": {
+    "90c369ffc47b56645837d516527027367450b3773aceaeb25ed029b6968decbd": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:107"
+      "src": "skills/judge/SKILL.md:161"
     },
     "91553a232c76b9fdd93ae40558baad6a642f1098605914ccfa8f7f28a7965e7f": {
       "kind": "command",
       "src": "skills/run/SKILL.md:426"
+    },
+    "9186a2a217ef5579b5f3e613b452e6b079c5a4987e076d096da863d71252e9a4": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:295"
     },
     "921ba63df6b36d350b50aa8eb8aa92e5b3d74c19b33018f1f6b0d9d3d920d7b9": {
       "kind": "block",
       "src": "skills/judge/SKILL.md:312",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nCOMMAND='<command>'\nSANDBOX_NETWORK='<resolved sandbox_network>'\nSECONDS_CAP='<VERIFY_TIMEOUT_SEC>'\ncase \"$COMMAND|$SANDBOX_NETWORK|$SECONDS_CAP\" in *'<'*'>'*|'') echo \"! BLOCKED \u2014 Docker placeholders not substituted\"; exit 1;; esac\nSANDBOX_NETWORK=\"$SANDBOX_NETWORK\" SANDBOX_TIMEOUT_SEC=\"$SECONDS_CAP\" python -I \"$PLUGIN_ROOT/bin/docker_sandbox_run.py\" --mode verify \"$COMMAND\""
     },
-    "9270551c24a4c23cb36ba8aad0580e3e1aed8a3b1cde371299195a0bf2c449eb": {
-      "kind": "command",
-      "src": "skills/judge/SKILL.md:161"
-    },
     "92e3dffccf5c2612084ec33ca38d87244fd74774e4cbd74eba65859d9ee709ff": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:389"
-    },
-    "93050d2d7bfc8fd3891344b69145a81b6bb436be7503e6c293dd14415aaac173": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:119"
     },
     "9359952975588e73754bb3c19da0531c3c04a894f6419de9e2a6e3b229d2aafd": {
       "kind": "command",
@@ -1935,18 +1942,13 @@
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:278"
     },
-    "93ee21806d73ef4b983519446d1741f4a875e9b3c3f02935b00b1582797f7cb1": {
-      "kind": "block",
-      "src": "skills/run/SKILL.md:466",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\ncommand -v jq >/dev/null 2>&1 || { echo \"! MISSING \u2014 jq not on PATH; install jq and retry\"; exit 1; }\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 R2 guard: run-id sentinel missing\"; exit 1; }\nGUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' \".experiments/state/$RUN_ID/state.json\") || { echo \"! BLOCKED \u2014 R2 guard: state.json unreadable\"; exit 1; }\n[ -n \"$GUARD_CMD\" ] || { echo \"! BLOCKED \u2014 R2 guard: config.guard_cmd missing from state.json\"; exit 1; }\nIFS= read -r _CFG_NET < \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" 2>/dev/null || _CFG_NET=\"\"\nSANDBOX_NETWORK=\"${SANDBOX_NETWORK:-${_CFG_NET:-none}}\" python -I \"$PLUGIN_ROOT/bin/docker_sandbox_run.py\" --mode verify \"$GUARD_CMD\""
-    },
     "943bc8f9ba32c8d2597aca08cab57adaa6ea29a7ef9e9a4b3cd0304d80b37fd1": {
       "kind": "command",
       "src": "skills/run/SKILL.md:270"
     },
     "94a89573c7efaa3f68b4d9e57764602a2d07bbc8c6854fd3b799db3414e4ea50": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:761"
+      "src": "skills/run/SKILL.md:765"
     },
     "94de48e1ffbdb3a2f0fb004f7961c625418d786cd92f0b8061da873a569964f9": {
       "kind": "command",
@@ -1958,7 +1960,7 @@
     },
     "954e1f7617d8ed57d2f61534a6fa0d09e3521ba830264be30ddfcb441a27e904": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:162",
+      "src": "skills/run/modes/colab-setup.md:163",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab setup: research run-id sentinel missing\"; exit 1; }\nSTATE=\".experiments/state/$RUN_ID/state.json\"\nSETUP_CMD=$(jq -b -r '.config.colab_setup // empty' \"$STATE\") || exit 1\n[ -n \"$SETUP_CMD\" ] || { echo \"SETUP=none\"; exit 0; }\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" setup --command \"$SETUP_CMD\""
     },
     "963f6122ffb05efd6edec240bc2b41874a4de94450460aee488adf72036b35a5": {
@@ -1978,29 +1980,42 @@
       "kind": "command",
       "src": "skills/retro/SKILL.md:66"
     },
+    "966cd259243e37a53fb900d9f1461678a32f8f4c9598aecff29599ccfad54e0b": {
+      "kind": "block",
+      "src": "skills/run/SKILL.md:270"
+    },
+    "96bea07aeae5e3813aad93e615fba360c55e3dda57143bf483b09fe82eed9b73": {
+      "kind": "block",
+      "src": "skills/judge/SKILL.md:47",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n_SWEEP_TOKEN='<active-sweep-token>'\ncase \"$_SWEEP_TOKEN\" in '<'*) _SWEEP_TOKEN=\"\";; esac\nIFS= read -r _ACTIVE_SWEEP < \"${TMPDIR:-/tmp}/sweep-active-token-${CSID}\" 2>/dev/null || _ACTIVE_SWEEP=\"\"\n_INL=\"\"; [ -n \"$_SWEEP_TOKEN\" ] && [ \"$_SWEEP_TOKEN\" = \"$_ACTIVE_SWEEP\" ] && _INL=--inlined\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags skip-validation --keep-state judge $_INL -- \"$ARGUMENTS\" >/dev/null;\nIFS= read -r SKIP_VALIDATION < \"${TMPDIR:-/tmp}/judge-skip-validation-${CSID}\" 2>/dev/null || SKIP_VALIDATION=false\nIFS= read -r ARGUMENTS < \"${TMPDIR:-/tmp}/judge-clean-args-${CSID}\" 2>/dev/null || ARGUMENTS=\"\"\necho \"SKIP_VALIDATION=${SKIP_VALIDATION:-false}\""
+    },
     "96d4fbece33bc5078b16bc4944335ed3eea2f955c04433ed2e2f76b472ed8468": {
       "kind": "command",
       "src": "skills/topic/SKILL.md:114"
     },
     "972ddccf90547bbc463afa00bbc476077b18ed8c6a4c5df9b7a3644769ae88b2": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:793"
+      "src": "skills/run/SKILL.md:797"
     },
     "9802bd9f924da04458fc8ce25a8f77bbd21d85a3c30bcff451e0e280c2c58685": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:137"
+      "src": "skills/run/modes/colab-setup.md:138"
     },
     "98a25c36194996e67ac11f4e8745cba2e2bcffc573eaef71db4837f6f29a81ae": {
       "kind": "command",
       "src": "skills/judge/SKILL.md:85"
     },
+    "98ac29d463a7c441fc7a934359a57f74f020d9ffedb5ac27951f9bdea37754fe": {
+      "kind": "command",
+      "src": "skills/retro/SKILL.md:66"
+    },
     "98ba2ad182a2b6aa210e7b3e60933ce8204c944378fa91830b3a61669249e3f3": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:848"
+      "src": "skills/run/SKILL.md:853"
     },
     "98e7f118c6084b0d154601e33a3c70fba14b35921bf2905608773eb93c907545": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:973"
+      "src": "skills/run/SKILL.md:978"
     },
     "9984d621624afcaa3ce93f126bbcfbde0db7a0700c8cb121edf41f723041a00a": {
       "kind": "command",
@@ -2008,7 +2023,7 @@
     },
     "99c6116c181905cce2e63f9d7d3c946ebe4e3912c8ae6c9827df8698fba8dda2": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "99e0461be49cfe728b363002f9106fd2dc2577faa06641867ed186028694543d": {
       "kind": "command",
@@ -2018,26 +2033,17 @@
       "kind": "command",
       "src": "skills/fortify/SKILL.md:336"
     },
-    "9ac6d6842fd64b59bd256b81447f6fe59effdcf6b97f8d286d0d2747937b4f74": {
-      "kind": "command",
-      "src": "skills/run/SKILL.md:270"
-    },
     "9ac9c393cbcd666a4058b2d8800566c8c564259dc68a34879d00cef57379c7c5": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:119"
     },
     "9ad31e868e99f2d59669ebf405524bf63e1c5c10e45a39302f2c34f0cbf953c8": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:162"
+      "src": "skills/run/modes/colab-setup.md:163"
     },
     "9ad4be22c5dcba4d9dcfb9f44320467b0064084911f651f521a372c7b6d2454c": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:146"
-    },
-    "9b6df78a352eb81726eb8523f277b56106ecedb2775667e26f0600394947d368": {
-      "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:27",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab request: research run-id sentinel missing\"; exit 1; }\nSTATE=\".experiments/state/$RUN_ID/state.json\"\nSCOPE_LIST=\"${TMPDIR:-/tmp}/research-run-colab-scope-${CSID}\"\nREFUSAL_FILE=\"${TMPDIR:-/tmp}/research-run-colab-refusal-${CSID}\"\n: > \"$REFUSAL_FILE\"\njq -b -r '.config.scope_files[]?' \"$STATE\" > \"$SCOPE_LIST\" || { echo \"! BLOCKED \u2014 Colab request: state.json unreadable\"; exit 1; }\nMETRIC_CMD=$(jq -b -r '.config.metric_cmd // empty' \"$STATE\")\nGUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' \"$STATE\")\nSETUP_CMD=$(jq -b -r '.config.colab_setup // empty' \"$STATE\")\nENV_FILE=$(jq -b -r '.config.colab_env_file // empty' \"$STATE\")\nMAX_UNITS=$(jq -b -r '.config.colab_max_units // empty' \"$STATE\")\nKEEP=$(jq -b -r '.config.colab_keep_runtime == true' \"$STATE\")\nAUTO=$(jq -b -r '.flags.colab_auto == true' \"$STATE\")\nMETRIC_TIMEOUT=$(jq -b -r '.config.metric_timeout_sec // empty' \"$STATE\")\nMETRIC_TIMEOUT=\"${VERIFY_TIMEOUT_SEC:-${METRIC_TIMEOUT:-300}}\"\nHW=$(jq -b -er '.colab_hw | select(type == \"string\" and length > 0)' \"$STATE\") || { echo \"! BLOCKED \u2014 Colab request: resolved hardware missing\"; exit 1; }\nset -- --hw \"$HW\" --metric-repeats \"$(jq -b -r '.config.metric_repeats // 1' \"$STATE\")\"\nset -- \"$@\" --metric-timeout \"$METRIC_TIMEOUT\" --guard-timeout \"${VERIFY_TIMEOUT_SEC:-300}\"\nset -- \"$@\" --setup-timeout \"$(jq -b -r '.config.colab_setup_timeout_sec // 480' \"$STATE\")\"\nset -- \"$@\" --max-runtime-minutes \"$(jq -b -r '.config.colab_max_runtime_minutes // 120' \"$STATE\")\" --wait-minutes \"$(jq -b -r '.config.colab_wait_minutes // 10' \"$STATE\")\"\n[ -z \"$ENV_FILE\" ] || set -- \"$@\" --env-file \"$ENV_FILE\"\n[ -z \"$MAX_UNITS\" ] || set -- \"$@\" --max-units \"$MAX_UNITS\"\n[ \"$KEEP\" != true ] || set -- \"$@\" --keep-runtime\nPREFLIGHT=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" preflight \"$@\"); PREFLIGHT_RC=$?\nprintf '%s\\n' \"$PREFLIGHT\"\n\n[ \"$PREFLIGHT_RC\" -eq 0 ] || {\n    printf '%s\\n' \"$PREFLIGHT\" | grep -m1 -E '^(REFUSED|COLAB_FAIL|USAGE|APPROVAL)=' > \"$REFUSAL_FILE\" || echo 'preflight failed' > \"$REFUSAL_FILE\"\n    exit \"$PREFLIGHT_RC\"\n}\nset -- \"$@\" --metric-cmd \"$METRIC_CMD\" --guard-cmd \"$GUARD_CMD\"\n[ -z \"$SETUP_CMD\" ] || set -- \"$@\" --setup-cmd \"$SETUP_CMD\"\n[ \"$AUTO\" != true ] || set -- \"$@\" --auto\nwhile IFS= read -r SCOPE_FILE; do [ -z \"$SCOPE_FILE\" ] || set -- \"$@\" --scope-file \"$SCOPE_FILE\"; done < \"$SCOPE_LIST\"\nREQUEST=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" request \"$@\"); REQUEST_RC=$?\nprintf '%s\\n' \"$REQUEST\"\n[ \"$REQUEST_RC\" -eq 0 ] || {\n    printf '%s\\n' \"$REQUEST\" | grep -m1 -E '^(REFUSED|COLAB_FAIL|USAGE|APPROVAL)=' > \"$REFUSAL_FILE\" || echo 'request failed' > \"$REFUSAL_FILE\"\n    exit \"$REQUEST_RC\"\n}"
+      "src": "skills/retro/SKILL.md:147"
     },
     "9b8e02c61bd9f8767b5ccfb27731ca52dcf2cdf0e8df9ac35a56a036b984f335": {
       "kind": "command",
@@ -2051,10 +2057,9 @@
       "kind": "command",
       "src": "skills/judge/SKILL.md:251"
     },
-    "9c6e2440e58e0104f2857e7dadb37518a863024e212b047bef2b6fd09eb11f6f": {
-      "kind": "block",
-      "src": "skills/plan/SKILL.md:53",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags team --keep-state research-plan --inlined -- \"$ARGUMENTS\" >/dev/null\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/research-plan-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\n\n_STRIPPED=$(echo \"$CLEAN_ARGS\" | sed -E 's/^\"(.*)\"$/\\1/; s/^'\\''(.*)'\\''$/\\1/')\nNONFLAG_TOKEN_COUNT=$(echo \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | wc -l | tr -d ' ')\nFILE_ARG=$(echo \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | head -1)\nSECOND_ARG=$(echo \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | sed -n '2p')\necho \"$FILE_ARG\" > \"${TMPDIR:-/tmp}/research-plan-file-arg-${CSID}\"\nOUT_ARG=\"\"; [ \"$NONFLAG_TOKEN_COUNT\" = \"2\" ] && case \"$FILE_ARG\" in *.py) [ -f \"$FILE_ARG\" ] && case \"$SECOND_ARG\" in *.md) OUT_ARG=\"$SECOND_ARG\";; esac ;; esac\necho \"$OUT_ARG\" > \"${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}\"\nFILE_EXISTS=false; { [ \"$NONFLAG_TOKEN_COUNT\" = \"1\" ] || [ \"$NONFLAG_TOKEN_COUNT\" = \"2\" ]; } && case \"$FILE_ARG\" in *.py) [ -f \"$FILE_ARG\" ] && FILE_EXISTS=true ;; esac\necho \"NONFLAG_TOKEN_COUNT=$NONFLAG_TOKEN_COUNT FILE_ARG=$FILE_ARG FILE_EXISTS=$FILE_EXISTS OUT_ARG=$OUT_ARG\""
+    "9c942a8b7123a9e37d7ce1110eef0c2dedda0075a4e72487d6069bf4d9220b66": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:623"
     },
     "9c9ac1ae31133666e9f0f961e1001ce07fcd895fc61136f1ba2dd0d06e7331a9": {
       "kind": "command",
@@ -2066,7 +2071,7 @@
     },
     "9cf6a8d6a25ed74339d7c5d73957b0fdd9b2b57e35c6b63b36a770403d118ef8": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:241",
+      "src": "skills/run/modes/colab-setup.md:242",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab sync-best: research run-id sentinel missing\"; exit 1; }\nSTATE=\".experiments/state/$RUN_ID/state.json\"\nBEST_COMMIT=$(jq -b -r '.best_commit // empty' \"$STATE\") || exit 1\n[ -n \"$BEST_COMMIT\" ] || { echo \"! BLOCKED \u2014 Colab setup failed and no best_commit exists to tell code from setup\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" sync --commit \"$BEST_COMMIT\""
     },
     "9cffa8e8ceaf946b1578d3107da68d47be9435d580ce30aa428a7a3eb4bbc89b": {
@@ -2076,6 +2081,10 @@
     "9d73adfb1984ef0263b55f8b8616236b3923e7e3532b84cccdafd01f6a47d2b0": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:410"
+    },
+    "9daf138a392a0752036336c59894e06b52bdd07bca5b96516f04d6a39779ed1f": {
+      "kind": "block",
+      "src": "skills/run/SKILL.md:623"
     },
     "9dd8c6c5da182d00d154beccc8901a778669c5c56b938d1fd98ede84b2e4ced9": {
       "kind": "command",
@@ -2091,12 +2100,12 @@
     },
     "9df634efafc713c31ed5e6e335ba55c1142516bdbfa005491e4bc705f35c231e": {
       "kind": "block",
-      "src": "skills/plan/SKILL.md:210",
+      "src": "skills/plan/SKILL.md:211",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" local-accel"
     },
     "9e87d593649303dc3d20d8d4998fbbec417d1b851c88040979fd5d46a4a95c57": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:146"
+      "src": "skills/retro/SKILL.md:147"
     },
     "9f70eba1a793b265654fff3da656c9e68b1e8ead8e4402f86b24d55ce43e3610": {
       "kind": "command",
@@ -2112,7 +2121,7 @@
     },
     "a0508147921cb7eea5c09ed93897da78b56e9b73938e5d74b6c921967d5024f5": {
       "kind": "block",
-      "src": "skills/retro/SKILL.md:105",
+      "src": "skills/retro/SKILL.md:106",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/retro-run-id-resolved-${CSID}\" 2>/dev/null || RUN_ID=\"\"\nIFS= read -r ALPHA < \"${TMPDIR:-/tmp}/retro-alpha-${CSID}\" 2>/dev/null || ALPHA=\"0.05\"\nMETRIC_DIRECTION=$(python -I \"$PLUGIN_ROOT/bin/read_state_field.py\" \".experiments/state/$RUN_ID/state.json\" \"config.metric.direction\" --default \"\" 2>/dev/null || echo \"\")\n\n[ -n \"$METRIC_DIRECTION\" ] || { echo \"\u26a0 state.json records no config.metric.direction (run predates config persistence) \u2014 assuming higher; wrong for a lower-is-better metric\"; METRIC_DIRECTION=higher; }\nIFS= read -r _RETRO_RUN_DIR < \"${TMPDIR:-/tmp}/retro-run-dir-${CSID}\" 2>/dev/null || _RETRO_RUN_DIR=\"\"\nIFS= read -r RETRO_JSONL < \"${TMPDIR:-/tmp}/retro-jsonl-path-${CSID}\" 2>/dev/null || RETRO_JSONL=\"$_RETRO_RUN_DIR/experiments-clean.jsonl\"\n\n[ -f \"$RETRO_JSONL\" ] || { echo \"! BLOCKED \u2014 retro T2: sanitized copy '$RETRO_JSONL' missing \u2014 run the T1 setup block first\"; exit 1; }\nRETRO_RESULT=$(python -I \"$PLUGIN_ROOT/bin/retro_analyze.py\" --jsonl \"$RETRO_JSONL\" --baseline \"baseline\" --alpha \"$ALPHA\" --direction \"$METRIC_DIRECTION\")\nRETRO_EXIT=$?\necho \"$RETRO_RESULT\" > \"${TMPDIR:-/tmp}/retro-result-${CSID}\"\n[ \"$RETRO_EXIT\" -eq 2 ] && { echo \"retro: Input error (exit 2) \u2014 run-id '$RUN_ID' missing, malformed, no baseline record, or invalid --alpha value (input: $RETRO_JSONL); no baseline record \u2192 that run never finished R4 baseline\"; exit 1; }\n\nEFFECT_R=$(echo \"$RETRO_RESULT\" | python -I \"$PLUGIN_ROOT/bin/compute_effect_size.py\")\necho \"retro_result: $RETRO_RESULT\"\necho \"effect_r: $EFFECT_R\""
     },
     "a0befd5910573cb46f7feea699bcf638e0a9317837a7e241a615a9e2ec680da3": {
@@ -2121,7 +2130,7 @@
     },
     "a12c085a52ff773ca07dc01ebec29e63b59acbbd0027dc1b7296bd1749546a80": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:105"
+      "src": "skills/retro/SKILL.md:106"
     },
     "a13fa7b377637d179dc9c36169855a789e3d3c19fb8b0cb8c9f0e4ebf9b1ebf3": {
       "kind": "command",
@@ -2129,15 +2138,23 @@
     },
     "a152d8f687339027266d5f2682fc0b3c44306c2fc6ad62459e0f9f6573ab48ac": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:761"
+      "src": "skills/run/SKILL.md:765"
     },
     "a18655b529e3e02f370b36244a404f28546adaf2e03b29af54b168bdc35b622b": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:105"
+      "src": "skills/retro/SKILL.md:106"
     },
     "a1b422ead730c7a45f2a6d9fea52f386ea5e9dba4335614ab17259359f7566c5": {
       "kind": "command",
       "src": "skills/_shared/agent-resolution.md:41"
+    },
+    "a1be76c396415f314e5791f47f13b8c7f13ef0cb6f9a2622644739181262a046": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:53"
+    },
+    "a1ca9d37666f34083ce9c1ef295b15d5a178d304698e2bba329dd59942f52dee": {
+      "kind": "block",
+      "src": "skills/fortify/SKILL.md:389"
     },
     "a1cd7967b3914a3c7ba40dc8f7c36f08dc386a96970d3ec4515392e8f88e52ab": {
       "kind": "block",
@@ -2159,7 +2176,7 @@
     },
     "a307aff9b984b6046c6322da90d6128ac57ce58fabebfee8ccfb3d4ce2265f3c": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:295"
+      "src": "skills/run/modes/colab-setup.md:296"
     },
     "a31982020eb1ce98b58c3f24b08aea3e4e8fe83ab634f9e28335500be4b88faf": {
       "kind": "command",
@@ -2168,11 +2185,6 @@
     "a3558a22b7b0e3c29c9f3b6293c1bda04412d8b6be5b8b470a66f7b8ce6e0944": {
       "kind": "command",
       "src": "skills/run/SKILL.md:386"
-    },
-    "a3781f8965ce32dfe9bd787d7adb86687796fd22df611ef814bda0efc8519eb1": {
-      "kind": "block",
-      "src": "skills/topic/SKILL.md:74",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _RESEARCH_SHARED < \"${TMPDIR:-/tmp}/research-shared-${CSID}\" 2>/dev/null || _RESEARCH_SHARED=\"\"\ncat \"$_RESEARCH_SHARED/unsupported-flag-protocol.md\"\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags team --keep-state topic -- \"$ARGUMENTS\" >/dev/null\n_ARGS_LC=$(echo \"$ARGUMENTS\" | tr '[:upper:]' '[:lower:]')\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags team --keep-state topic-lc --inlined -- \"$_ARGS_LC\" >/dev/null\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/topic-lc-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\nIFS= read -r TEAM_MODE < \"${TMPDIR:-/tmp}/topic-lc-team-${CSID}\" 2>/dev/null || TEAM_MODE=false\n\nUNKNOWN_FLAGS=$(echo \"$CLEAN_ARGS\" | tr '[:upper:]' '[:lower:]' | grep -oE -- '--[a-z][a-z0-9-]+' || true)\nFIRST_WORD=$(echo \"$CLEAN_ARGS\" | tr '[:upper:]' '[:lower:]' | awk '{print $1}')\necho \"UNKNOWN_FLAGS=$UNKNOWN_FLAGS\"\necho \"TEAM_MODE=$TEAM_MODE FIRST_WORD=$FIRST_WORD\"\n[ \"$FIRST_WORD\" = plan ] && [ \"$TEAM_MODE\" = true ] && echo \"\u26a0 --team has no effect in plan mode \u2014 ignored\""
     },
     "a3a9155da5e112551e8898c5ca87b8d48b251063bd2ef8d86e46d4b2744091b0": {
       "kind": "command",
@@ -2186,6 +2198,10 @@
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:278"
     },
+    "a41736f7f8b13d3b65cfa757e1e15c4b1307ce9c7ad5596cfd6f0126caf02631": {
+      "kind": "command",
+      "src": "skills/retro/SKILL.md:66"
+    },
     "a41f7216f5e22366c952605a2c206c4e28d4f28ebc4955bb89c34915687b438d": {
       "kind": "block",
       "src": "skills/verify/SKILL.md:508",
@@ -2197,13 +2213,18 @@
     },
     "a461082826391bd241266b4e870c2c2e7d9f5b87b86d24f9d2c9561f33c65cef": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1080",
+      "src": "skills/run/SKILL.md:1085",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/codex_state.py\" arm -- \"$ARGUMENTS\"\npython -I \"$PLUGIN_ROOT/bin/extract-keep-flag.py\" research-run \"$ARGUMENTS\"\npython -I \"$PLUGIN_ROOT/bin/codemap-flag.py\" research-run \"$ARGUMENTS\" || {\n    python -I \"$PLUGIN_ROOT/bin/colab_call.py\" orphans || echo \"! Colab orphan check failed; release not verified\"\n    exit 1\n}"
     },
     "a49db043a07219ec275a4b5d020a61dcea38e0395e325e7e3ed94eb5e21ad086": {
       "kind": "block",
       "src": "skills/setup/SKILL.md:121",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/merge_settings_permissions.py\" --allow \"$PLUGIN_ROOT/.claude-plugin/permissions-allow.json\" --drop-allow-file \"$PLUGIN_ROOT/.claude-plugin/permissions-allow-retired.json\" --deny \"$PLUGIN_ROOT/.claude-plugin/permissions-deny.json\" || { printf \"! permissions merge failed \u2014 settings.json unchanged\\n\"; exit 1; }\nif ! python -m json.tool ~/.claude/settings.json > /dev/null; then\n    IFS= read -r SETUP_BAK_TS < \"${TMPDIR:-/tmp}/research-setup-bak-ts-${CSID}\" 2>/dev/null || SETUP_BAK_TS=$(ls -t \"$HOME/.claude/settings.json.bak-\"* 2>/dev/null | head -1 | sed 's/.*\\.bak-//')\n    cp \"$HOME/.claude/settings.json.bak-${SETUP_BAK_TS}\" ~/.claude/settings.json\n    printf \"! settings.json failed validation after the merge \u2014 restored from %s\\n\" \"$HOME/.claude/settings.json.bak-${SETUP_BAK_TS}\"\n    exit 1\nfi"
+    },
+    "a4e5bbc1aa640ddc225d3eac46794b872fa0f709096ed0c0f5b23d91d14101c0": {
+      "kind": "block",
+      "src": "skills/run/modes/phase5-metric.md:18",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\ncommand -v jq >/dev/null 2>&1 || { echo \"! MISSING \u2014 jq not on PATH; install jq and retry\"; exit 1; }\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Phase 5: run-id sentinel missing\"; exit 1; }\nMETRIC_CMD=$(jq -b -r '.config.metric_cmd // empty' \".experiments/state/$RUN_ID/state.json\") || { echo \"! BLOCKED \u2014 Phase 5: state.json unreadable\"; exit 1; }\n[ -n \"$METRIC_CMD\" ] || { echo \"! BLOCKED \u2014 Phase 5: config.metric_cmd missing from state.json\"; exit 1; }\nIFS= read -r VERIFY_TIMEOUT_MS < \"${TMPDIR:-/tmp}/research-run-verify-timeout-ms-${CSID}\" 2>/dev/null || VERIFY_TIMEOUT_MS=\"\"\n[ -n \"$VERIFY_TIMEOUT_MS\" ] || { echo \"! BLOCKED \u2014 R2 verify-timeout sentinel missing\"; exit 1; }\nIFS= read -r _CFG_NET < \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" 2>/dev/null || _CFG_NET=\"\"\n_CFG_NET=\"${_CFG_NET:-none}\"\nSANDBOX_NETWORK=\"${SANDBOX_NETWORK:-$_CFG_NET}\" SANDBOX_TIMEOUT_SEC=\"$((VERIFY_TIMEOUT_MS / 1000))\" python -I \"$PLUGIN_ROOT/bin/docker_sandbox_run.py\" --mode verify \"$METRIC_CMD\""
     },
     "a50a1635b35f3030081a34996df9f8d3cd2a8c478a22d98439691bddcef67bc7": {
       "kind": "command",
@@ -2213,6 +2234,10 @@
       "kind": "block",
       "src": "skills/judge/SKILL.md:301",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/judge-run-dir-${CSID}\" 2>/dev/null || RUN_DIR=\"\"\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 judge-run-dir sentinel missing; J3 run dir not persisted\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/judge_tree_snapshot.py\" \"$RUN_DIR\" before || exit 1"
+    },
+    "a595fde297935d4b241db69f18fb1342cffab817c012a1aa28644eeef41e6631": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:623"
     },
     "a5fac0664345c69e99061f5de83dd6a7bb6dd6688733d35984caa7b98d705b9d": {
       "kind": "command",
@@ -2226,13 +2251,9 @@
       "kind": "command",
       "src": "skills/fortify/SKILL.md:336"
     },
-    "a685df4070014111a8874a94fcf62672e8358e03d625be09dbc05b6fc81ca1e3": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:191"
-    },
     "a697d893331ba74a6835d80e50286b5de5e636532a85f3eadfd4746ffa6c7460": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:861"
+      "src": "skills/run/SKILL.md:866"
     },
     "a71298280a740b90660abc4c9ec73e8e41ee0ba5dbfba0e97fce4fd73c108aaa": {
       "kind": "command",
@@ -2250,6 +2271,11 @@
       "kind": "command",
       "src": "skills/fortify/SKILL.md:389"
     },
+    "a8fe7b5606aa802aa17eb8630cfe17d39ae93b9a36a3a9bb341e433090b2b419": {
+      "kind": "block",
+      "src": "skills/fortify/SKILL.md:191",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nFORTIFY_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" \"fortify\" \".experiments\" 2>/dev/null)\n[ -z \"$FORTIFY_DIR\" ] && { echo \"! make_run_dir.py failed \u2014 ensure research plugin installed\"; exit 1; }\nmkdir -p \"$FORTIFY_DIR\"\necho \"$FORTIFY_DIR\" > \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\";\nWORKTREE_BASE=\"$FORTIFY_DIR/worktrees\"\nmkdir -p \"$WORKTREE_BASE\"\necho \"FORTIFY_DIR=$FORTIFY_DIR\""
+    },
     "a962bb4b22b59f10cc2013e1c00579feb3549105f3885ce2c275c789d78c3d2c": {
       "kind": "command",
       "src": "skills/run/modes/phase5-metric.md:18"
@@ -2262,14 +2288,23 @@
       "kind": "command",
       "src": "skills/verify/SKILL.md:372"
     },
+    "aa5a2fd4d2cdffd64e6e64ecd8c74761562b297fbda054f0fe54c22c61ae8be3": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:426"
+    },
     "aa688c9a988d2f7fa03c26b40c6a9bf1db6987de9a96cc74aff05ff633322722": {
       "kind": "command",
       "src": "skills/plan/SKILL.md:189"
     },
     "aa6deb267ae428af2661586feaee377709faa1c4f5532d172eca498177131536": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:283",
+      "src": "skills/run/modes/colab-setup.md:284",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=\"\"\n[ -n \"$RUN_ID\" ] && [ -n \"$I\" ] || { echo \"! BLOCKED \u2014 Colab pending: run-id or iteration sentinel missing (run the Phase 0 block first)\"; exit 1; }\nBASE_SHA=$(git rev-parse HEAD) || exit 1\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \".experiments/state/$RUN_ID/state.json\" state pending set --iteration \"$I\" --base \"$BASE_SHA\""
+    },
+    "aa9cfe344d4a9c2410b51fd50e0777053a2149d949a2dc542f045e92e57100a5": {
+      "kind": "block",
+      "src": "skills/judge/SKILL.md:107",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nINPUT=\"${TMPDIR:-/tmp}/judge-compute-${CSID}.json\"\nCHECK=\"${INPUT%.json}.check\"\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" check-config \"$INPUT\" > \"$CHECK\";\nCHECK_RC=$?\ncat \"$CHECK\"\nexit \"$CHECK_RC\""
     },
     "aae267b3e963961279440f684b06ec3293f0c63aaf2b98c12a1705d768320dcb": {
       "kind": "command",
@@ -2293,7 +2328,7 @@
     },
     "ac1e3458d0e5692a17d358eb19b9a32d3694ec4587ad05dcd728bf191fa40fbc": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:267"
+      "src": "skills/plan/SKILL.md:268"
     },
     "ac3337885dfc9590566a7eac2c441b886b86c44c857823fc0062d338363add09": {
       "kind": "command",
@@ -2311,6 +2346,10 @@
       "kind": "command",
       "src": "agents/scientist.md:89"
     },
+    "aca8b20edf3ae72f29a20dc1bdf0c444aa1f0bb061996e5891b0aac241c3f683": {
+      "kind": "command",
+      "src": "skills/sweep/SKILL.md:157"
+    },
     "acccb2d77efec2381238192d7a15b08361bba8239535efaeb3ad082e25ef4e79": {
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:27"
@@ -2321,7 +2360,7 @@
     },
     "ad6b3932a065566ccfdab772af9bc58d0564ddcf151b7456eea99bc21ce77f68": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:283"
+      "src": "skills/run/modes/colab-setup.md:284"
     },
     "ad7bfe9259977cf573f536a19ba8b7cbc61fb771344ca2c09b866f200e310e63": {
       "kind": "command",
@@ -2330,7 +2369,15 @@
     },
     "adc953d962198ff9b1b224fe74431ec0acea3d7c90b127da912dbd7f2c1c5cf3": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:162"
+      "src": "skills/run/modes/colab-setup.md:163"
+    },
+    "ae89471cdde5b58045bb239256d6cc1ea18a49377185a5fcd0df8a256d7bc4fe": {
+      "kind": "command",
+      "src": "skills/run/modes/colab-setup.md:27"
+    },
+    "aea37ef9f9dda275ac682231551f2524cfbf3e81571e1168109bcf605a0767d3": {
+      "kind": "command",
+      "src": "skills/sweep/SKILL.md:190"
     },
     "aec14837ba15c0b65f124cb4f35d8119fc0921f66b60d2f24186a0d52971e845": {
       "kind": "block",
@@ -2347,7 +2394,7 @@
     },
     "aff511a1d54105ddadce953f1ab93ca0a34e207d10f7cf11796f5e0fe7738585": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:103"
+      "src": "skills/run/modes/colab-setup.md:104"
     },
     "b00a36d15228559f537856337009a11fde76ad8e4aa34d9ea6964e4028ac089c": {
       "kind": "command",
@@ -2355,15 +2402,11 @@
     },
     "b0183d25b3e66f6e7c8db9a5ecb828abd763399b8fb1c5798c55c2961e5cd819": {
       "kind": "block",
-      "src": "skills/sweep/SKILL.md:248"
+      "src": "skills/sweep/SKILL.md:250"
     },
     "b03404873006f0c5540bee3ae3143e1ccda343514b528e36dc9a5162910e6b64": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:146"
-    },
-    "b04540618cce113361c7dc27dbf1cfaf3bd2035e7ecab4236f228553d0778f22": {
-      "kind": "command",
-      "src": "skills/run/SKILL.md:619"
+      "src": "skills/retro/SKILL.md:147"
     },
     "b0aac07576221b07cb9854d07c26161cf394cc8be3dbb791caafea1fe074024f": {
       "kind": "block",
@@ -2388,11 +2431,11 @@
     },
     "b2091379d2aa2d88b6420cafd5011a80d3b2415cc6d383265911e2ca174f4547": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:861"
+      "src": "skills/run/SKILL.md:866"
     },
     "b2e90d289ed2c05d6f3f11f8cd0097be4e4d9d7e63250f450fb49567d9dd135a": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:90"
+      "src": "skills/run/modes/colab-setup.md:91"
     },
     "b2ec1a6bfcf6372b22fa56bd93c322835926d4f98a477a4c3b32c7682d01039a": {
       "kind": "command",
@@ -2407,9 +2450,13 @@
       "kind": "command",
       "src": "skills/fortify/SKILL.md:119"
     },
+    "b4655522f51e14b2391465aa91c1784e0f81a90915270a5eaf33d964c07fbc7f": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:191"
+    },
     "b479fe89ee6477c4f598742f5ced8093a41d5cadc651cc2cfd8f3abbb25441dc": {
       "kind": "block",
-      "src": "skills/retro/SKILL.md:195",
+      "src": "skills/retro/SKILL.md:196",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/retro-run-dir-${CSID}\" 2>/dev/null || RUN_DIR=\"\"\nIFS= read -r RUN_ID_ARG < \"${TMPDIR:-/tmp}/retro-run-id-${CSID}\" 2>/dev/null || RUN_ID_ARG=\"\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/retro-run-id-resolved-${CSID}\" 2>/dev/null || RUN_ID=\"\"\nIFS= read -r RETRO_JSONL < \"${TMPDIR:-/tmp}/retro-jsonl-path-${CSID}\" 2>/dev/null || RETRO_JSONL=\"$RUN_DIR/experiments-clean.jsonl\"\n\npython -I \"$PLUGIN_ROOT/bin/require-vars.py\" \"$RUN_DIR\" \"retro T3: RUN_DIR missing \u2014 T1 must run first\" \"$RUN_ID\" \"retro T3: RUN_ID missing \u2014 T1 must run first\" || exit 1\nIFS= read -r THRESHOLD < \"${TMPDIR:-/tmp}/retro-threshold-${CSID}\" 2>/dev/null || THRESHOLD=\"\"\nMETRIC_DIRECTION=$(python -I \"$PLUGIN_ROOT/bin/read_state_field.py\" \".experiments/state/$RUN_ID/state.json\" \"config.metric.direction\" --default \"higher\") || exit 1\n[ -f \"$RETRO_JSONL\" ] || { echo \"! BLOCKED \u2014 retro T3: sanitized copy missing \u2014 run T1 first\"; exit 1; }\nif [ -n \"$THRESHOLD\" ]; then\n  python -I \"$PLUGIN_ROOT/bin/retro_scan.py\" --jsonl \"$RETRO_JSONL\" --out-dir \"$RUN_DIR\" --direction \"$METRIC_DIRECTION\" --threshold \"$THRESHOLD\" || exit 1\nelse\n  python -I \"$PLUGIN_ROOT/bin/retro_scan.py\" --jsonl \"$RETRO_JSONL\" --out-dir \"$RUN_DIR\" --direction \"$METRIC_DIRECTION\" || exit 1\nfi"
     },
     "b47bf542ac726a21a188e786ee8f2cb6f4c39be27fdeab6b3483d4c391cba694": {
@@ -2435,6 +2482,10 @@
       "src": "skills/_shared/codemap-gates.md:5",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\ncommand -v codemap-py >/dev/null 2>&1 && _CODEMAP_SHARED=$(python -I \"$PLUGIN_ROOT/bin/resolve_shared_path.py\" codemap-py claude-skills/_shared 2>/dev/null) && cat \"$_CODEMAP_SHARED/codemap-gates.md\" 2>/dev/null || echo \"codemap gates contract absent \u2014 use fallback below\""
     },
+    "b5bf8f7297c7c29e74b591e7f94bd2d0920bf3a65f7d2953c7e3f65b945fa058": {
+      "kind": "command",
+      "src": "skills/run/modes/colab-setup.md:27"
+    },
     "b6293e94d09833e2d1c934f0465246fce59431b53aa9a17162669abb3ba5885a": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:532"
@@ -2449,7 +2500,7 @@
     },
     "b757f35a0cee2917c0ad8fbac17f5f7022ca0ea0fb13e1a39b2496f89e43a497": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:601"
+      "src": "skills/run/SKILL.md:605"
     },
     "b789caf5e45d397d405501613f4935ebb23bc0005007793f3192df9b5083c948": {
       "kind": "command",
@@ -2462,6 +2513,10 @@
     "b8c1c9ebcb84aaac7bebe6926f25ba70721b8a9c14862d75753d0b57ceac4443": {
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:27"
+    },
+    "b9d3d77fe25946ece17dda199a42d9510038ac8e94496fa24c80163ef7f08c0b": {
+      "kind": "command",
+      "src": "agents/scientist.md:89"
     },
     "ba47015af0f05b402be09bf4ec9122eb1eb5bd15ef1996ab21d2d3680adc087b": {
       "kind": "block",
@@ -2477,7 +2532,7 @@
     },
     "badd567df785a90498977366c17693cc18fcc060bf840b4691e5705f7cf6d5b4": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:601"
+      "src": "skills/run/SKILL.md:605"
     },
     "bb2d695c7440fb3b55fa122c3c3bb1655e3795285d3d8cafea435aad2d8e7d15": {
       "kind": "command",
@@ -2486,6 +2541,10 @@
     "bb3f29bc87b2617832608e0da6d23f846f1ffeabf7589df171ca893ed607f887": {
       "kind": "command",
       "src": "skills/verify/SKILL.md:87"
+    },
+    "bb72275d59922db636119311d426ff6af3755992cbb5ef92332e8ebad5177371": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:426"
     },
     "bb8bdfe1d1f81a424c0aeeeeb1d063ca182e43f196cb8011c20e8c6bb76facdd": {
       "kind": "command",
@@ -2511,6 +2570,10 @@
     "bc4fa4c2c078761ed491f3bb4216166a2e19024d0ed4b9d04027370f95d070c7": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:117"
+    },
+    "bc6ee30391032ad7fc4313d853f0199a2d6c69226122aeed51659b1e35f58dd3": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:189"
     },
     "bcf9ff769423eb069adf8c2d905e4eeca6a85a3e30414ef4eb255dc7ea73e2e0": {
       "kind": "command",
@@ -2540,22 +2603,18 @@
       "kind": "command",
       "src": "skills/run/modes/resume.md:16"
     },
-    "bdd2bc1a981a04b7eed528f2fa19770be7ae3f057af1fe9b1414c3f3ff2caf5d": {
-      "kind": "block",
-      "src": "skills/sweep/SKILL.md:157"
-    },
     "bdd6820e1bfce1251968d42127ee743cafb252dc2768e120ea68458e38dfcc0a": {
       "kind": "block",
       "src": "skills/run/SKILL.md:386",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 R2 route: research run-id sentinel missing\"; exit 1; }\nSTATE=\".experiments/state/$RUN_ID/state.json\"\nCHECK=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" check-config \"$STATE\"); CHECK_RC=$?\nif [ \"$CHECK\" != 'CONFIG=ok' ]; then printf '%s\\n' \"$CHECK\"; fi\n[ \"$CHECK_RC\" -eq 0 ] || exit \"$CHECK_RC\"\nREQUESTED=$(jq -b -r '.flags.compute_requested // empty' \"$STATE\") || { echo \"! BLOCKED \u2014 R2 route: state.json unreadable\"; exit 1; }\nCOLAB_FLAG=$(jq -b -r 'if .flags.colab == \"\" then \"--colab\" elif .flags.colab then \"--colab=\" + .flags.colab else empty end' \"$STATE\") || exit 1\nPROGRAM_COMPUTE=$(jq -b -r '.config.compute // \"local\"' \"$STATE\")\nPREFERRED_HW=$(jq -b -r '.config.colab_hw // empty' \"$STATE\")\nACCELERATOR=$(jq -b -r '.config.accelerator // \"none\"' \"$STATE\")\n\nCOLAB_AUTO_KEY=$(jq -b -r 'if .config.colab_auto == false then \"false\" else \"true\" end' \"$STATE\")\nif printf '%s\\n' \"$CHECK\" | grep -q '^CONFIG_WARNING='; then COLAB_AUTO_KEY=false; fi\nset -- --program-compute \"$PROGRAM_COMPUTE\" --accelerator \"$ACCELERATOR\" --colab-hw \"$PREFERRED_HW\" --colab-auto \"$COLAB_AUTO_KEY\"\nif [ -n \"$COLAB_FLAG\" ]; then\n    set -- \"$@\" \"$COLAB_FLAG\"\nelif [ -n \"$REQUESTED\" ]; then\n    set -- \"$@\" \"--compute=$REQUESTED\"\nfi\nROUTE=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" resolve-compute \"$@\"); ROUTE_RC=$?\nprintf '%s\\n' \"$ROUTE\"\n[ \"$ROUTE_RC\" -eq 0 ] || exit \"$ROUTE_RC\"\nCOMPUTE=$(printf '%s\\n' \"$ROUTE\" | sed -n 's/^COMPUTE=//p')\nHW=$(printf '%s\\n' \"$ROUTE\" | sed -n 's/^HW=//p')\nAUTO=$(printf '%s\\n' \"$ROUTE\" | sed -n 's/^AUTO=//p')\n\njq -b --arg compute \"$COMPUTE\" --arg hw \"$HW\" --arg auto \"$AUTO\" '.flags.compute = $compute | .config.compute = $compute | .flags.colab_auto = ($auto == \"1\") | .colab_hw = (if $compute == \"colab\" then $hw else null end)' \"$STATE\" > \"$STATE.route\" || exit 1\npython -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \"$STATE.route\" \"$STATE\" || exit 1\n[ -n \"$(jq -b -r '.baseline_commit // .best_commit // empty' \"$STATE\")\" ] || exit 0\nSTORED=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" state fingerprint get) || exit 1\n[ \"$COMPUTE\" = colab ] || [ \"$STORED\" != \"FINGERPRINT=none\" ] || exit 0\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" state fingerprint check --compute \"$COMPUTE\" --accelerator \"$HW\""
     },
-    "bef3a4f6224bc99b5ed03306b867cfe40990381a25112a5007768c8d21000deb": {
-      "kind": "command",
-      "src": "skills/run/SKILL.md:426"
+    "be0ee08a99522655eede7dd3fbdfe555e459a31d766ff2337bd414685d6da2bd": {
+      "kind": "block",
+      "src": "skills/run/SKILL.md:831"
     },
     "bf06d56809b9cf7dc05ecaa6787ae299c241a6a25cf11c9e38aff62cfaefb7ab": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:103"
+      "src": "skills/run/modes/colab-setup.md:104"
     },
     "bf278d9f5bea0a4ee5b06056af3ddb2aabd5db4f19a3c712f9402bafc3837699": {
       "kind": "command",
@@ -2571,7 +2630,7 @@
     },
     "bff14f4dc4f31bfdc556d7971db041660229e2497c2b46ab26c0f2e37da403ea": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:90",
+      "src": "skills/run/modes/colab-setup.md:91",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab contract: research run-id sentinel missing\"; exit 1; }\nSTATE=\".experiments/state/$RUN_ID/state.json\"\nITER=$(jq -b -r '.iteration // 0' \"$STATE\") || exit 1\nPROGRAM=$(jq -b -r '.program_file // \"\"' \"$STATE\") || exit 1\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel research-run-keep-items \"research:run\" \"colab-approval (after iter ${ITER})\" \".experiments/${RUN_ID}\" \"state-json=${STATE}, program=${PROGRAM}, iter=${ITER}, cat-once-files=modes/colab-setup.md (re-cat after compaction only)\" \"Colab batch in flight (none when the run stopped or fell back to local compute): re-cat modes/colab-setup.md; first \\`state pending get\\` (modes/resume.md Colab state block) \u2014 PENDING set \u2192 finish that iteration in resume.md step 5 order on the standing approval; otherwise harvest a running job with its same job block, else the down block; then by state.json status: initializing \u2192 finish R2 (an answered approval stands: Batch from up), running \u2192 R5 from iter $(( ITER + 1 )) or R6 when the loop is done\" -- calls_ahead=30 \"drop=helper output of earlier batches\""
     },
     "c0092557fbd805450e2a1bef450875dd2cd0cf1f4df6705387681dbb2daca3ff": {
@@ -2594,22 +2653,14 @@
       "kind": "command",
       "src": "skills/verify/SKILL.md:207"
     },
-    "c22ab17672a2f461d594f4abbd7773d6b0ddb6aa76c5a4edf0b7743ff9a1845b": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:119"
-    },
     "c253fd19510229c81abe30d82cde3aa2eb9c21ca81ebfc4858fcf5a801661032": {
       "kind": "block",
       "src": "skills/run/modes/codex-copilot.md:96",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\npython -I \"$PLUGIN_ROOT/bin/codex_state.py\" bump --state \".experiments/state/${RUN_ID}/codex-state\" --outcome noop"
     },
-    "c2769235b7ef28576d90fb11de0b8e74ae6de443695487422964a4cd6bfa31b9": {
-      "kind": "block",
-      "src": "skills/fortify/SKILL.md:389"
-    },
     "c2e74bb561adc9d48111db8c70b0885ae6314a9ba600ba8c53f92a20619055bd": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "c3610776a7a9229d276a68759da72c8fbf13e5aaa7baea0b24766eacfcf752e0": {
       "kind": "command",
@@ -2617,11 +2668,11 @@
     },
     "c482143d694d1cbb3e9186e06c4fd40fc944be2bf9c53fa06a6ee12f4bbf92b4": {
       "kind": "command",
-      "src": "agents/scientist.md:89"
+      "src": "skills/_shared/codemap-context.md:7"
     },
     "c48491e65b7c42e70236b093d3e81fcd5a48a2194cf3127558849d1f4fc0d8c9": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:105"
+      "src": "skills/retro/SKILL.md:106"
     },
     "c491f768c9f2a5ff8c40e1ff75ac03bd3dff4369b32225a1ae9b038fb10f0b1e": {
       "kind": "command",
@@ -2633,7 +2684,11 @@
     },
     "c508dfb48e4d6b4c716f82c7ee601118d85573e046488c1e7a9063a33c83196d": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:861"
+      "src": "skills/run/SKILL.md:866"
+    },
+    "c51ca8dd729ba7c51da120084264711ed9b44a27cc27e2cbf2ae5277dbfea7aa": {
+      "kind": "block",
+      "src": "agents/scientist.md:89"
     },
     "c56225e4cf55b6bfc01a5bda46abc06238143d0452986698f1bbd6dbb540550e": {
       "kind": "command",
@@ -2662,7 +2717,7 @@
     },
     "c64eefb605796902ce54ea201221792cf795032af2f5973ac354161f5d104b67": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:861"
+      "src": "skills/run/SKILL.md:866"
     },
     "c73f7e988b8c187b58e43451a17bc474cc44fc81471626815a72a781f5af60e4": {
       "kind": "command",
@@ -2672,9 +2727,9 @@
       "kind": "command",
       "src": "skills/run/SKILL.md:426"
     },
-    "c7d1c8fe7b856619cdd3dcd71700292fba11ad1af17255abc610063d9585a21e": {
+    "c816c38488745eab7ed7fa9adfc9e4eae16b64ce8509a4250cda259a584fea28": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:619"
+      "src": "skills/topic/SKILL.md:74"
     },
     "c820f414ac1b9231b74a38cc0822d2bf1aeac7591c96851c0da88daa778c01aa": {
       "kind": "command",
@@ -2682,7 +2737,7 @@
     },
     "c8709c3b9e6dd76fd845e79ab6aedf6d06852fec75fbc89d048941c1135a27bd": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:206"
+      "src": "skills/run/modes/colab-setup.md:207"
     },
     "c8ec739c10ef6d56000ba8adde4cec25a72f10ecc9ee5803d8a618eeecb89a20": {
       "kind": "command",
@@ -2706,7 +2761,16 @@
     },
     "ca9dadd719a007b40da753a8c3986ac63daf78e480b52674d17cf2a081b1cd61": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:90"
+      "src": "skills/run/modes/colab-setup.md:91"
+    },
+    "caa27c703d1cea68f47d6fa55e32f16fa832c0045f56cc9bd6251c0b0590691a": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:53"
+    },
+    "cae993a6caa3f90f401a7a09da0ac7a1166bf2e38524f6b0e7b1885bb2fa79b8": {
+      "kind": "block",
+      "src": "skills/fortify/SKILL.md:626",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _FDIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || _FDIR=\"\"\nif [ -n \"$_FDIR\" ]; then\n    _SWEEP=(); _SWEEP[1]=worktrees; _SWEEP[2]=--root; _SWEEP[3]=\"$_FDIR/worktrees\"; _SWEEP[4]=--managed-prefix; _SWEEP[5]='variant-'; _SWEEP[6]=--include-orphans; _SWEEP[7]=--min-age-days; _SWEEP[8]=1\n    _STATUS=0\n    _IDS=$(python -I \"$PLUGIN_ROOT/bin/heal_git_artifacts.py\" \"${_SWEEP[@]}\" --fortify-identities) || _STATUS=$?\n    if [ \"$_STATUS\" -eq 1 ] && [ -n \"$_IDS\" ]; then\n        _ONLY=(); _N=1\n        while IFS= read -r _ID; do\n            _ONLY[_N]=\"--only=$_ID\"; _N=$((_N+1))\n        done <<< \"$_IDS\"\n        python -I \"$PLUGIN_ROOT/bin/heal_git_artifacts.py\" \"${_SWEEP[@]}\" --apply \"${_ONLY[@]}\"\n    fi\nfi\n\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/fortify-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\nIFS= read -r _FORTIFY_DIR < \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\" 2>/dev/null || _FORTIFY_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel fortify-keep-items \"research:fortify\" \"post-ablation (after F4 worktrees complete)\" \"${_FORTIFY_DIR}\" \"run-id=${_RUN_ID}, fortify-dir=${_FORTIFY_DIR}, results=${_FORTIFY_DIR}/results.jsonl, metric-runs=${_FORTIFY_DIR}/metric-runs.jsonl, deltas=${_FORTIFY_DIR}/results-deltas.jsonl (post-loop)\" \"F5 rank importance \u2192 F6 reviewer Q&A \u2192 F7 report\" -- calls_ahead=12 \"drop=per-variant worktree, metric and guard output\"\npython -I \"$PLUGIN_ROOT/bin/compaction_boundary.py\""
     },
     "cb1724c41c727665cf8a0040a637357cd4e57a61858b3aa3c9d7dcccd13930b3": {
       "kind": "command",
@@ -2752,9 +2816,9 @@
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:27"
     },
-    "cf3f7ddea6660cc0f48c7e2f43fc6feff40d8363cdd0987dccfe797c1f162dc1": {
+    "cfe5252cee37f025b1b6727f1c39e1c7519c8aca8cde553916e377c1c6a652d5": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:53"
+      "src": "skills/setup/SKILL.md:107"
     },
     "d043d6aa43f0b59e0834f329f128ebe23006251e44e7586a4856ce687dab2140": {
       "kind": "command",
@@ -2762,7 +2826,7 @@
     },
     "d045f6fee0d682a1d87265026a834bfbdad7e921fd7d91b6cbca2233cab02f8f": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "d0866eb3c5c6245ae329ddda79405eff1651f8459805ca5459a069c1a7358a35": {
       "kind": "block",
@@ -2793,6 +2857,10 @@
       "kind": "command",
       "src": "skills/topic/SKILL.md:114"
     },
+    "d2573f45d1dde029cb120ae03f9648f2075ad9de660ab1c80507c8ba678cfc6f": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:389"
+    },
     "d2ecf85de7b59b5aff293a31ff15104c2c3ee282586e72f1e196273e49d1ca3d": {
       "kind": "block",
       "src": "skills/fortify/SKILL.md:468",
@@ -2807,17 +2875,31 @@
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:153"
     },
+    "d33611d227fc94c13124e34e03ba534efbeb278f3e166ad726d0c57c28225415": {
+      "kind": "block",
+      "src": "skills/fortify/SKILL.md:119",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nSTATE_DIR_BASE=\"${STATE_DIR_BASE:-.experiments/state}\"\nFORTIFY_DIR_BASE=\"${FORTIFY_DIR_BASE:-.experiments}\"\n\ncommand -v jq >/dev/null 2>&1 || { echo \"! MISSING \u2014 jq not on PATH; fortify reads state.json with jq. Install jq, then re-run /research:fortify.\"; exit 1; }\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags skip-run --value-flags venue,max-ablations,runs --keep-state fortify-args --inlined -- \"$ARGUMENTS\" >/dev/null;\nIFS= read -r VALUE_RUNS < \"${TMPDIR:-/tmp}/fortify-args-runs-${CSID}\" 2>/dev/null || VALUE_RUNS=\"\"\nIFS= read -r VALUE_MAX_ABLATIONS < \"${TMPDIR:-/tmp}/fortify-args-max-ablations-${CSID}\" 2>/dev/null || VALUE_MAX_ABLATIONS=\"\"\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/fortify-args-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\nFORTIFY_RUNS=\"${VALUE_RUNS:-3}\"\ncase \"$FORTIFY_RUNS\" in ''|*[!0-9]*) echo \"! BLOCKED \u2014 --runs '$FORTIFY_RUNS' is not an integer 1-10\"; exit 1;; esac\n[ \"$FORTIFY_RUNS\" -ge 1 ] && [ \"$FORTIFY_RUNS\" -le 10 ] || { echo \"! BLOCKED \u2014 --runs $FORTIFY_RUNS outside 1-10\"; exit 1; }\necho \"$FORTIFY_RUNS\" > \"${TMPDIR:-/tmp}/fortify-runs-${CSID}\";\n\nif [ -n \"$VALUE_MAX_ABLATIONS\" ]; then\n  case \"$VALUE_MAX_ABLATIONS\" in\n    *[!0-9]*) echo \"\u26a0 --max-ablations $VALUE_MAX_ABLATIONS leaves no components to ablate beyond the full baseline \u2014 importance-ranking table (F7) will be empty. Did you mean a higher value?\" ;;\n    *) [ \"$VALUE_MAX_ABLATIONS\" -le 1 ] && echo \"\u26a0 --max-ablations $VALUE_MAX_ABLATIONS leaves no components to ablate beyond the full baseline \u2014 importance-ranking table (F7) will be empty. Did you mean a higher value?\" ;;\n  esac\nfi\n_ARG1=$(echo \"$CLEAN_ARGS\" | awk '{print $1}')\nif [ -n \"$_ARG1\" ] && [ \"${_ARG1#-}\" = \"$_ARG1\" ] && [ ! -f \"$_ARG1\" ] && [ -d \"$STATE_DIR_BASE/$_ARG1\" ]; then\n  RUN_ID=\"$_ARG1\"\nelif [ -n \"$_ARG1\" ] && [ -f \"$_ARG1\" ]; then\n\n  RUN_ID=$(python -I \"$PLUGIN_ROOT/bin/find_run_id.py\" \"$STATE_DIR_BASE\" --match-program \"$_ARG1\" 2>/dev/null)\nelse\n  RUN_ID=$(python -I \"$PLUGIN_ROOT/bin/find_run_id.py\" \"$STATE_DIR_BASE\" 2>/dev/null)\nfi\n[ -z \"$RUN_ID\" ] && { echo \"fortify: No completed run found. Run /research:run first.\"; exit 1; }\necho \"$RUN_ID\" > \"${TMPDIR:-/tmp}/fortify-run-id-${CSID}\";\nSTATE_JSON=\"$STATE_DIR_BASE/$RUN_ID/state.json\"\n_SOURCE_STATUS=$(jq -b -r '.status // empty' \"$STATE_JSON\" 2>/dev/null)\ncase \"$_SOURCE_STATUS\" in completed|goal-achieved) ;; *) echo \"fortify: run $RUN_ID status '${_SOURCE_STATUS:-missing}' \u2014 fortify needs a completed or goal-achieved campaign. Finish it with /research:run first.\"; exit 1;; esac\n_COMPUTE=$(jq -b -r '.config.compute // \"local\"' \"$STATE_JSON\" 2>/dev/null)\nIFS= read -r _SKIP_RUN < \"${TMPDIR:-/tmp}/fortify-args-skip-run-${CSID}\" 2>/dev/null || _SKIP_RUN=false\n[ \"$_COMPUTE\" = local ] || [ \"$_SKIP_RUN\" = true ] || { echo \"! UNSUPPORTED \u2014 fortify supports local compute only (the source campaign used compute=$_COMPUTE)\"; exit 1; }\n[ -n \"$METRIC_CMD\" ] || METRIC_CMD=$(jq -b -r '.config.metric_cmd // empty' \"$STATE_JSON\" 2>/dev/null)\n[ -n \"$GUARD_CMD\" ] || GUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' \"$STATE_JSON\" 2>/dev/null)\nif [ -z \"$METRIC_CMD\" ] || [ -z \"$GUARD_CMD\" ]; then\n  echo \"fortify: BLOCKED \u2014 $STATE_JSON .config missing metric_cmd/guard_cmd; ablation needs the campaign's real metric and guard commands.\"\n  echo \"Re-run /research:run to regenerate state.json, or set METRIC_CMD/GUARD_CMD in the environment.\"\n  exit 1\nfi\n\necho \"$METRIC_CMD\" > \"${TMPDIR:-/tmp}/fortify-metric-cmd-${CSID}\";\necho \"$GUARD_CMD\" > \"${TMPDIR:-/tmp}/fortify-guard-cmd-${CSID}\";\npython -I \"$PLUGIN_ROOT/bin/find_judge_verdict.py\" --state-dir-base \"${STATE_DIR_BASE:-.experiments/state}\" --run-id \"$RUN_ID\" || exit 1"
+    },
     "d3bcd5332cd3dc9185f41e6ac834820f07b2f14d7e6e41ba35d97947a0afe5d6": {
       "kind": "command",
       "src": "skills/topic/SKILL.md:114"
     },
     "d3c75022722e6c36ce495270444b3f8485d398e2ee7741910c452c594c9f947f": {
       "kind": "command",
-      "src": "skills/sweep/SKILL.md:230"
+      "src": "skills/sweep/SKILL.md:232"
     },
     "d3d7a19fc6632209f073f4dcb72b97ab7b32d241e4492e898ed7047ea1bc8e59": {
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:27"
+    },
+    "d44a0fca3008a5d02d3e259fb4b98093e699e06c5c89048f028f68c6bdf2f1ab": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:119"
+    },
+    "d467b684a89191d64c1206a10ef33d88695042054523f4b065c72752a2e7973f": {
+      "kind": "block",
+      "src": "skills/retro/SKILL.md:66",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags retro --value-flags compare,threshold,alpha --keep-state retro --inlined -- \"$ARGUMENTS\" >/dev/null;\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/retro-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\nIFS= read -r VALUE_ALPHA < \"${TMPDIR:-/tmp}/retro-alpha-${CSID}\" 2>/dev/null || VALUE_ALPHA=\"\"\nIFS= read -r VALUE_COMPARE < \"${TMPDIR:-/tmp}/retro-compare-${CSID}\" 2>/dev/null || VALUE_COMPARE=\"\"\nRUN_ID_ARG=$(echo \"$CLEAN_ARGS\" | awk '{for (i=1; i<=NF; i++) if ($i !~ /^--/) { print $i; exit }}')\nRUN_ID_ARG=\"${RUN_ID_ARG:-}\"\necho \"$RUN_ID_ARG\" > \"${TMPDIR:-/tmp}/retro-run-id-${CSID}\";\necho \"${VALUE_ALPHA:-0.05}\" > \"${TMPDIR:-/tmp}/retro-alpha-${CSID}\"\nRUN_ID=\"$RUN_ID_ARG\"\n[ -n \"$RUN_ID\" ] || RUN_ID=$(python -I \"$PLUGIN_ROOT/bin/find_run_id.py\" .experiments/state 2>/dev/null);\n\n[ -z \"$RUN_ID\" ] && { echo \"! Failed to resolve run ID \u2014 no completed run found or bin/find_run_id.py unavailable; check research plugin install.\"; exit 1; }\necho \"$RUN_ID\" > \"${TMPDIR:-/tmp}/retro-run-id-resolved-${CSID}\"\nRUN_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" \"retro\" \".experiments\" 2>/dev/null);\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 retro T1: make_run_dir.py returned empty; check research plugin install\"; exit 1; }\nmkdir -p \"$RUN_DIR/scripts\"\necho \"$RUN_DIR\" > \"${TMPDIR:-/tmp}/retro-run-dir-${CSID}\";\nRAW_JSONL=\".experiments/state/$RUN_ID/experiments.jsonl\"\n[ -f \"$RAW_JSONL\" ] || { echo \"! BLOCKED \u2014 retro T1: $RAW_JSONL not found; run-id '$RUN_ID' has no iteration history\"; exit 1; }\n\nif tail -n 1 \"$RAW_JSONL\" | python -m json.tool >/dev/null 2>&1; then cp \"$RAW_JSONL\" \"$RUN_DIR/experiments-clean.jsonl\"; else echo \"\u26a0 experiments.jsonl last line truncated \u2014 dropped from sanitized copy\"; sed '$d' \"$RAW_JSONL\" > \"$RUN_DIR/experiments-clean.jsonl\"; fi\necho \"$RUN_DIR/experiments-clean.jsonl\" > \"${TMPDIR:-/tmp}/retro-jsonl-path-${CSID}\"\necho \"$VALUE_COMPARE\" > \"${TMPDIR:-/tmp}/retro-compare-id-${CSID}\";\nif [ -n \"$VALUE_COMPARE\" ]; then\n  RAW2=\".experiments/state/$VALUE_COMPARE/experiments.jsonl\"\n  [ -f \"$RAW2\" ] || { echo \"Compare target not found: .experiments/state/$VALUE_COMPARE/. Check run ID and retry.\"; exit 1; }\n  if tail -n 1 \"$RAW2\" | python -m json.tool >/dev/null 2>&1; then cp \"$RAW2\" \"$RUN_DIR/experiments-clean-2.jsonl\"; else echo \"\u26a0 compare run: experiments.jsonl last line truncated \u2014 dropped from sanitized copy\"; sed '$d' \"$RAW2\" > \"$RUN_DIR/experiments-clean-2.jsonl\"; fi\n  echo \"$RUN_DIR/experiments-clean-2.jsonl\" > \"${TMPDIR:-/tmp}/retro-jsonl2-path-${CSID}\"\nfi\necho \"RUN_ID=$RUN_ID RUN_DIR=$RUN_DIR\""
     },
     "d485fa1b7e92b3054860685260f2f8d73d50a4993415553ee94c329d275a2126": {
       "kind": "command",
@@ -2825,7 +2907,7 @@
     },
     "d49773bb9be464e4d1eef0a6a8e3fa6804464584d13cd56b7f2fdbbbe63ef969": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:268"
+      "src": "skills/run/modes/colab-setup.md:269"
     },
     "d4e94ca61bf3b84c9290f0f1f1237a9c14ed118377c754239b8e79b051b1aacc": {
       "kind": "command",
@@ -2856,13 +2938,13 @@
       "src": "skills/run/modes/resume.md:46",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 resume: run-id sentinel missing\"; exit 1; }\nSTATE=\".experiments/state/$RUN_ID/state.json\"\nRECOVER_FILE=\"${TMPDIR:-/tmp}/research-run-resume-iter-${CSID}\"\n: > \"$RECOVER_FILE\" || exit 1\nSTOP=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" state stop get); STOP_RC=$?\nprintf '%s\\n' \"$STOP\"\n[ \"$STOP_RC\" -eq 0 ] || exit \"$STOP_RC\"\nPENDING=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" state pending get); PENDING_RC=$?\nprintf '%s\\n' \"$PENDING\"\n[ \"$PENDING_RC\" -eq 0 ] || exit \"$PENDING_RC\"\n\nRECOVER_ITERATION=$(jq -b -er --arg pending \"${PENDING#PENDING=}\" --arg stop \"${STOP#STOP=}\" '\n    .team_mode.active_iteration\n    // (if $pending == \"none\" then null else ($pending | fromjson | .iteration) end)\n    // (if $stop == \"none\" then null else ($stop | fromjson | .iteration) end)\n    // ((.iteration // 0) + 1)\n    | select(type == \"number\" and . > 0 and floor == .)\n' \"$STATE\") || { echo \"! BLOCKED \u2014 resume: cannot identify interrupted iteration\"; exit 1; }\nprintf '%s\\n' \"$RECOVER_ITERATION\" > \"$RECOVER_FILE\" || exit 1\nprintf 'RECOVER_ITERATION=%s\\n' \"$RECOVER_ITERATION\""
     },
+    "d624210bd3dc00fc3f834f67ef5a694c3bdbc739bcf762f9170064209d6dc4db": {
+      "kind": "command",
+      "src": "skills/judge/SKILL.md:161"
+    },
     "d626d488d8eacb49dc262c23a42c8f99b2531c28312804ba0c47f18e24d0487e": {
       "kind": "command",
-      "src": "skills/sweep/SKILL.md:309"
-    },
-    "d635e4a08e688d91b3d0ca1a66e7177d58487ba156d00bc07c1aaddec8b2c6ab": {
-      "kind": "block",
-      "src": "skills/run/SKILL.md:601"
+      "src": "skills/sweep/SKILL.md:311"
     },
     "d677fca068e5104be3a3076afd65c67a021bb98b008a5c1147707ac68898f29e": {
       "kind": "command",
@@ -2904,11 +2986,11 @@
     },
     "d92c0a8c6eabf834adf1a59c41984a370d185bbcedae74ac2e1547e170d20995": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:283"
+      "src": "skills/run/modes/colab-setup.md:284"
     },
     "d93743e808dbd8219de984f4a257f87a0cded85f9c2a163bdfe9513bf21192d2": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:146"
+      "src": "skills/retro/SKILL.md:147"
     },
     "d9ac4ab17305ec47b65acb8e3a7d47b5fec7fe067cc3a0dca89e33b609598ef9": {
       "kind": "command",
@@ -2917,6 +2999,10 @@
     "d9ca57a19124d49b2dad341f87ae18ecf90e3b22e4fa1ab6bbc2361d18e2d1f1": {
       "kind": "command",
       "src": "skills/plan/SKILL.md:53"
+    },
+    "d9fce1d85573492f0ed5db711d8f1ee6308a759acd13b332d1db7721b0767ce3": {
+      "kind": "block",
+      "src": "skills/setup/SKILL.md:107"
     },
     "da3f8fdb68c225bbce3f31c0fb7a840cf338c1613906aac3e2a369b93ee43d33": {
       "kind": "block",
@@ -2929,7 +3015,7 @@
     },
     "da7a46175c5e7daa4c79e5560cdd345053b59ae5c989810218929a41190c79fa": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:195"
+      "src": "skills/retro/SKILL.md:196"
     },
     "daa21e66734054a4da2982c636780ec5a26c43a9cee6bc14b70bc147b4e89cd3": {
       "kind": "command",
@@ -2957,7 +3043,7 @@
     },
     "dcdc62287116f40aa22cb766679a4f85964f1d103fd4953d276e3b8c140cc9b4": {
       "kind": "block",
-      "src": "skills/retro/SKILL.md:146",
+      "src": "skills/retro/SKILL.md:147",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r CMP_ID < \"${TMPDIR:-/tmp}/retro-compare-id-${CSID}\" 2>/dev/null || CMP_ID=\"\"\n[ -n \"$CMP_ID\" ] || { echo \"retro: no --compare \u2014 second run skipped\"; exit 0; }\nIFS= read -r ALPHA < \"${TMPDIR:-/tmp}/retro-alpha-${CSID}\" 2>/dev/null || ALPHA=\"0.05\"\nIFS= read -r RETRO_JSONL2 < \"${TMPDIR:-/tmp}/retro-jsonl2-path-${CSID}\" 2>/dev/null || RETRO_JSONL2=\"\"\n[ -f \"$RETRO_JSONL2\" ] || { echo \"! BLOCKED \u2014 retro T2: sanitized compare copy '$RETRO_JSONL2' missing \u2014 run the T1 setup block first\"; exit 1; }\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/retro-run-id-resolved-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 retro T2: resolved run-id sentinel missing \u2014 run the T1 setup block first\"; exit 1; }\nMETRIC1=$(python -I \"$PLUGIN_ROOT/bin/read_state_field.py\" \".experiments/state/$RUN_ID/state.json\" \"config.metric_cmd\" --default \"\" 2>/dev/null)\nMETRIC2=$(python -I \"$PLUGIN_ROOT/bin/read_state_field.py\" \".experiments/state/$CMP_ID/state.json\" \"config.metric_cmd\" --default \"\" 2>/dev/null)\n[ \"$METRIC1\" = \"$METRIC2\" ] || { echo \"! BLOCKED \u2014 Cannot compare runs with different metrics: $METRIC1 vs $METRIC2\"; exit 1; }\n[ -n \"$METRIC1\" ] || echo \"\u26a0 neither run records config.metric_cmd \u2014 metric equality unverified\"\nDIRECTION2=$(python -I \"$PLUGIN_ROOT/bin/read_state_field.py\" \".experiments/state/$CMP_ID/state.json\" \"config.metric.direction\" --default \"\" 2>/dev/null || echo \"\")\n[ -n \"$DIRECTION2\" ] || { echo \"\u26a0 compare run records no config.metric.direction (predates config persistence) \u2014 assuming higher\"; DIRECTION2=higher; }\nRETRO_RESULT2=$(python -I \"$PLUGIN_ROOT/bin/retro_analyze.py\" --jsonl \"$RETRO_JSONL2\" --baseline \"baseline\" --alpha \"$ALPHA\" --direction \"$DIRECTION2\")\n[ \"$?\" -eq 2 ] && { echo \"retro: Input error (exit 2) \u2014 compare run '$CMP_ID' malformed or no baseline record (input: $RETRO_JSONL2)\"; exit 1; }\nEFFECT_R2=$(echo \"$RETRO_RESULT2\" | python -I \"$PLUGIN_ROOT/bin/compute_effect_size.py\")\necho \"retro_result_compare: $RETRO_RESULT2\"\necho \"effect_r_compare: $EFFECT_R2\""
     },
     "dd6103c583c3ce8de06d7e9e4282b0751e1b5f151e2b4e6482f325b3b0c63c40": {
@@ -2988,15 +3074,11 @@
     },
     "e04e0cfc4c6af2678a6ccabc8f4476501d397521aa1edc496c8440f956c96626": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:105"
+      "src": "skills/retro/SKILL.md:106"
     },
     "e096c19249ef6e9068473314a43cecabc1296d89ac9ea9acf172aa7e6162e562": {
       "kind": "command",
       "src": "skills/run/modes/resume.md:16"
-    },
-    "e0b40eeb30e44807e82472d9b89cd8575f3fd18e8968932599de83cbc2c23b9f": {
-      "kind": "command",
-      "src": "skills/run/SKILL.md:426"
     },
     "e15b7c4a630ad41087783ad875756953dcb3f2d52f7b0e04268dbb86f9fc5db3": {
       "kind": "command",
@@ -3012,15 +3094,11 @@
     },
     "e1f73054268eac314f07865938ae69392a8fca8ad1fae13d7081d5e3fe71e23f": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:146"
+      "src": "skills/retro/SKILL.md:147"
     },
     "e25caafe525e7279326c3d0219e9c8bc9c3374b553348a70975b2c22429f9a08": {
       "kind": "command",
       "src": "skills/judge/SKILL.md:161"
-    },
-    "e25f0f655d986cd1546ad290abae0b719d7afccd7be34650c30298fef2be3a74": {
-      "kind": "command",
-      "src": "skills/verify/SKILL.md:87"
     },
     "e31957b7ee084d206301cd2b99a2f952b6f139e1e39600a3c7e822db59f42be1": {
       "kind": "command",
@@ -3029,10 +3107,6 @@
     "e319956c1cf50862470a280f0c823b8fa576e230555b14f5869a232b7ca57be9": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:278"
-    },
-    "e36b1a65e7cdf0a251736e1ec21e5abf9359b05d7a328654a6cbfd97a1814774": {
-      "kind": "command",
-      "src": "skills/plan/SKILL.md:53"
     },
     "e3793a89cc25081afa2d6f9a983ec627857c4379c7ef9f9708909003c2248b06": {
       "kind": "command",
@@ -3061,11 +3135,11 @@
     },
     "e4b21346e9af07d1ee97f163d243b05706f4a3e2b65204538ccc5ca379b0abe7": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:105"
+      "src": "skills/retro/SKILL.md:106"
     },
     "e4e281af3451a61b86ebad1574c99fa7d0204a1c42ccdc734ee39567083a711c": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:137"
+      "src": "skills/run/modes/colab-setup.md:138"
     },
     "e5125099d6f1a17b05cbe1d454814f4c261a25522b78b8589514e620c3a06801": {
       "kind": "command",
@@ -3073,11 +3147,11 @@
     },
     "e5494a39bcba3dbbaf54a2e5f61651d3dae9870f65ae5a87331a5368c16589c1": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:195"
+      "src": "skills/retro/SKILL.md:196"
     },
     "e68f28eb295c82a68268d830924b08f8ab9ae11187f2ea2228263c71c7cb34db": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:195"
+      "src": "skills/retro/SKILL.md:196"
     },
     "e6c03be696163b1df0b2be8aab5ce3747941a77ec68452b96a8150b547d37380": {
       "kind": "block",
@@ -3094,7 +3168,7 @@
     },
     "e732fcf5ffac1b041e23ed0c33ebfe13ba40b1f603a8ce4867f9a37c40d95ea3": {
       "kind": "block",
-      "src": "skills/run/modes/colab-setup.md:103",
+      "src": "skills/run/modes/colab-setup.md:104",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab local fallback: research run-id sentinel missing\"; exit 1; }\nSTATE=\".experiments/state/$RUN_ID/state.json\"\n[ \"$(jq -b -r '.flags.compute // empty' \"$STATE\")\" != local ] || exit 0\nFRESH_AUTO=$(jq -b -r '.flags.colab_auto == true and (.baseline_commit // .best_commit) == null' \"$STATE\") || exit 1\n[ \"$FRESH_AUTO\" = true ] || { echo \"! BLOCKED \u2014 Colab local fallback: only a fresh automatic route falls back; stop instead\"; exit 1; }\nACCELERATOR=$(jq -b -r '.config.accelerator // \"none\"' \"$STATE\") || exit 1\nIFS= read -r REFUSAL < \"${TMPDIR:-/tmp}/research-run-colab-refusal-${CSID}\" 2>/dev/null || REFUSAL=\"\"\njq -b '.flags.compute = \"local\" | .config.compute = \"local\" | .flags.colab_auto = false | .colab_hw = null' \"$STATE\" > \"$STATE.route\" || exit 1\npython -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \"$STATE.route\" \"$STATE\" || exit 1\n[ -z \"$REFUSAL\" ] || { echo \"WARNING=accelerator wanted but Colab refused this run ($REFUSAL); running locally. Set accelerator: none or pass --compute=local to run locally without this warning.\"; exit 0; }\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" resolve-compute --accelerator \"$ACCELERATOR\" --declined"
     },
     "e7ccb38401a053d684f9d49c4ad569cf01df0eb0aa6179d219b0743dec9b59ed": {
@@ -3119,11 +3193,15 @@
     },
     "ea5fc7a2c0efbe955ecc59ec04f4f8a4619887f63d4033ce78e0051da20a77b0": {
       "kind": "command",
-      "src": "skills/run/modes/phase5-metric.md:42"
+      "src": "skills/run/modes/phase5-metric.md:43"
     },
     "ea657e89cdecf61ab582f8cc5e06a0f667fb103a21474e28a1903f37108bbeef": {
       "kind": "command",
       "src": "skills/judge/SKILL.md:288"
+    },
+    "ea79362d602f2b59e4b5560854997e59fe81ef401e306462f5fe856aebc1904d": {
+      "kind": "command",
+      "src": "skills/verify/SKILL.md:87"
     },
     "ea7abbf5f73cedbd0e775b4d53c0cc9b39c15c0eb04daf669b3bdb814e630d50": {
       "kind": "command",
@@ -3131,12 +3209,21 @@
     },
     "eac58ce343e309f02d2d20adf5bc4bd2ffa9d3e2c660660d8550f0effc0d0bf6": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:601"
+      "src": "skills/run/SKILL.md:605"
     },
     "eada5ba8003f7ba372a87306eeb47a6fe601841310eac28ff556f9be00dcec97": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:873",
+      "src": "skills/run/SKILL.md:878",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=\"\"\npython -I \"$PLUGIN_ROOT/bin/revert_iteration_commit.py\" --iteration \"$I\" --phase 7"
+    },
+    "eb9809d15c3a92e95cc9503c8c569cdf20576359ce26a4a6e1834a02ba66c7d9": {
+      "kind": "block",
+      "src": "skills/plan/SKILL.md:189",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nPROGRAM_COMPUTE='<proposed compute, empty when omitted>'\nACCELERATOR='<proposed accelerator, none when unset>'\nPREFERRED_HW='<proposed colab_hw or empty>'\nCOLAB_AUTO_KEY='<true or false>'\ncase \"$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY\" in *'<'*'>'*) echo \"! BLOCKED \u2014 compute placeholders not substituted\"; exit 1;; esac\ncase \"$PROGRAM_COMPUTE\" in ''|local|docker|colab) ;; *) echo \"! BLOCKED \u2014 compute must be local, docker or colab\"; exit 1;; esac\ncase \"$ACCELERATOR\" in ''|*[!A-Za-z0-9]*) echo \"! BLOCKED \u2014 accelerator must be none, gpu, tpu or a hardware name\"; exit 1;; esac\ncase \"$PREFERRED_HW\" in *[!A-Za-z0-9]*) echo \"! BLOCKED \u2014 colab_hw must be a hardware name\"; exit 1;; esac\nset --; [ -n \"$PROGRAM_COMPUTE\" ] && set -- --program-compute \"$PROGRAM_COMPUTE\"\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" resolve-compute \"$@\" --accelerator \"$ACCELERATOR\" --colab-hw \"$PREFERRED_HW\" --colab-auto \"$COLAB_AUTO_KEY\""
+    },
+    "eb98c47379712f755273d624000c5e6950aad4b02c5b1ec25529e95ee4084065": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:53"
     },
     "ebb5968d3397d61f7ca98659607c1ed7af392c8959dc84078b6cf04ffeeeec16": {
       "kind": "block",
@@ -3169,13 +3256,17 @@
       "src": "skills/verify/SKILL.md:159",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _VTAG < \"${TMPDIR:-/tmp}/verify-latest-tag-${CSID}\" 2>/dev/null || _VTAG=\"\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/verify-${_VTAG}-run-dir-${CSID}\" 2>/dev/null || RUN_DIR=\"\"\nIFS= read -r OUT < \"${TMPDIR:-/tmp}/verify-${_VTAG}-out-${CSID}\" 2>/dev/null || OUT=\"\"\n\npython -I \"$PLUGIN_ROOT/bin/require-vars.py\" \"$RUN_DIR\" \"verify: state files missing \u2014 V1 must run first\" \"$OUT\" \"verify: state files missing \u2014 V1 must run first\" || exit 1\necho \"RUN_DIR=$RUN_DIR\""
     },
+    "ee91191b993f879f91a36b0f51cc7879862a7ce0dfeb71d69ec299a08298b36c": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:96"
+    },
     "ee98bae651f6a2a3a6c5994e1be6914c38d91c79b701213f19c17cb1ea6c9111": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:295"
     },
     "ef54515cc11b734824a097fb548edeb1da772c0f7bf7e96e6b8ef9bcd06e8be9": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:225"
+      "src": "skills/plan/SKILL.md:226"
     },
     "efadc87105c0fd593ff34cccff1a67acae825d0918154f0b08bb7a9ef067a715": {
       "kind": "block",
@@ -3188,7 +3279,7 @@
     },
     "f05a86c4d2250c9c5a5b99ae91f3f7b94e6a8dcef4391217ed10efe9f626b25f": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "f05bf931666609981123983c7897aad7547ba9fd529b32792270c425584e79ff": {
       "kind": "command",
@@ -3209,25 +3300,21 @@
     },
     "f15ecdee551e27b4d1d94bbbe4e07d39e7f82e27c36ee3f465dd9a758196644f": {
       "kind": "command",
-      "src": "skills/sweep/SKILL.md:378"
+      "src": "skills/sweep/SKILL.md:380"
     },
     "f1d3aabde081f038a8a710745528691925add94c8325545682bb10408f6b99a5": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:737"
-    },
-    "f233d39c2d5b597c46f7bfd8585d1122f4fa848eb1d9a644ff447a640a060606": {
-      "kind": "command",
-      "src": "skills/run/SKILL.md:619"
+      "src": "skills/run/SKILL.md:741"
     },
     "f2517f5782725f857188f8e078b5ed098a2a56cf1d0ac8c9717a3f69e9852d21": {
       "kind": "block",
       "src": "skills/run/modes/resume.md:36",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 resume: run-id sentinel missing\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/codex_state.py\" unblock --state \".experiments/state/${RUN_ID}/codex-state\""
     },
-    "f2998fcf2ecf422729941984cf09e3c108ee87d7911fc29b429d4db92492d4ba": {
+    "f40c9db8ba198f1f9915a391abbba212eafb384c20c0f7b4d3c35c743a896995": {
       "kind": "block",
-      "src": "skills/judge/SKILL.md:161",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nRUN_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" \"judge\" \".experiments\" 2>/dev/null)\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 make_run_dir.py returned empty; check research plugin install\"; exit 1; }\necho \"$RUN_DIR\" > \"${TMPDIR:-/tmp}/judge-run-dir-${CSID}\"\nIFS= read -r PROGRAM_FILE < \"${TMPDIR:-/tmp}/judge-program-file-${CSID}\" 2>/dev/null || PROGRAM_FILE=\"\"\n[ -n \"$PROGRAM_FILE\" ] || { echo \"! BLOCKED \u2014 judge-program-file sentinel missing; run the J1 persist-program-path block first\"; exit 1; }\nPROGRAM_PATH=$(realpath \"$PROGRAM_FILE\" 2>/dev/null || echo \"$PROGRAM_FILE\")\necho \"$PROGRAM_PATH\" > \"${TMPDIR:-/tmp}/judge-program-path-${CSID}\"\npython -I \"$PLUGIN_ROOT/bin/find_judge_verdict.py\" --hash-program \"$PROGRAM_PATH\" > \"$RUN_DIR/program.sha256\" || exit 1\necho \"PROGRAM_PATH=$PROGRAM_PATH RUN_DIR=$RUN_DIR\"\nIFS= read -r SKIP_VALIDATION < \"${TMPDIR:-/tmp}/judge-skip-validation-${CSID}\" 2>/dev/null || SKIP_VALIDATION=\"false\"\nif [ \"${SKIP_VALIDATION:-false}\" = \"true\" ]; then\n    SKIP_VALIDATION_NOTE=\"Local validation skipped via --skip-validation \u2014 do NOT assess executability of metric_cmd/guard_cmd; note this limitation in your review.\"\nelse\n    SKIP_VALIDATION_NOTE=\"Local validation will run after this review (J4).\"\nfi\necho \"SKIP_VALIDATION_NOTE: $SKIP_VALIDATION_NOTE\"\nSPAWN_ARCHITECT=$(python -I \"$PLUGIN_ROOT/bin/detect-complexity.py\" \"$PROGRAM_PATH\")\ncase \"$SPAWN_ARCHITECT\" in true|false) ;; *) SPAWN_ARCHITECT=true;; esac\necho \"SPAWN_ARCHITECT=$SPAWN_ARCHITECT\"\nIFS= read -r _RESEARCH_SHARED < \"${TMPDIR:-/tmp}/research-shared-${CSID}\" 2>/dev/null || _RESEARCH_SHARED=\"\"\ncat \"$_RESEARCH_SHARED/judge-j3-prompts.md\""
+      "src": "skills/run/modes/compute-docker.md:15",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Phase 2a: research run-id sentinel missing\"; exit 1; }\nSCRIPT=\"<one filename from Phase 2's returned scripts list>\"\ncase \"$SCRIPT\" in\n    \"\"|*'<'*|*'>'*) echo \"! BLOCKED \u2014 Phase 2a: returned script filename missing or unresolved\"; exit 1 ;;\nesac\nSCRIPT=\".experiments/state/${RUN_ID}/scripts/${SCRIPT}\"\nIFS= read -r _CFG_NET < \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" 2>/dev/null || _CFG_NET=\"\"\nIFS= read -r VERIFY_TIMEOUT_MS < \"${TMPDIR:-/tmp}/research-run-verify-timeout-ms-${CSID}\" 2>/dev/null || VERIFY_TIMEOUT_MS=\"\"\n[ -n \"$VERIFY_TIMEOUT_MS\" ] || { echo \"! BLOCKED \u2014 Phase 2a: R2 verify-timeout sentinel missing\"; exit 1; }\necho \"VERIFY_TIMEOUT_MS=$VERIFY_TIMEOUT_MS\"\n_CFG_NET=\"${_CFG_NET:-none}\"\nSANDBOX_NETWORK=\"${SANDBOX_NETWORK:-$_CFG_NET}\" python -I \"$PLUGIN_ROOT/bin/docker_sandbox_run.py\" --mode explore \"$SCRIPT\""
     },
     "f42bb34ca4100b608701773248b8b33b05f13ec6f5c923f615f20bb51b0b5861": {
       "kind": "command",
@@ -3235,11 +3322,11 @@
     },
     "f4384ece4ea2e46c55bf6d020d3d4731e29e81f79e7b52fb01db01886f0051a0": {
       "kind": "block",
-      "src": "skills/sweep/SKILL.md:255"
+      "src": "skills/sweep/SKILL.md:257"
     },
     "f44d3b6ff7d41296145cdaad557164f7d6c9e8a0cef9ebe8faaa82cc81432974": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:521"
+      "src": "skills/run/SKILL.md:525"
     },
     "f4d23bcb3b1812fc5c83c41ebe9f90af3fcfbe5d1a0113042e335c2984013937": {
       "kind": "block",
@@ -3252,32 +3339,15 @@
     },
     "f70827c26f03c0093ef30617c8de5e4e835e0cbdd7e5d207713c1324c4fab644": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:241"
-    },
-    "f71f776410c1b80c90d5bb74c065baff53b0541f4223e52ad723752a5543411c": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:119"
+      "src": "skills/run/modes/colab-setup.md:242"
     },
     "f73124893d58419e671d2078d567bcb69b68e89c327c8b4642fdec3821283cdd": {
       "kind": "command",
       "src": "skills/verify/SKILL.md:483"
     },
-    "f7579146c320a3f6b4589a803c84932fd1aaeb38238afc6fa890483050a14895": {
-      "kind": "command",
-      "src": "skills/retro/SKILL.md:66"
-    },
-    "f7b23ac4f8b3320f97120ab8b8694fca5cbc835c02e6d6b6b65ecffbb891d3e0": {
-      "kind": "block",
-      "src": "skills/judge/SKILL.md:107",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nINPUT=\"${TMPDIR:-/tmp}/judge-compute-${CSID}.json\"\nCHECK=\"${INPUT%.json}.check\"\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" check-config \"$INPUT\" > \"$CHECK\"\nCHECK_RC=$?\ncat \"$CHECK\"\nexit \"$CHECK_RC\""
-    },
     "f7ca387cb8bdbe9d47c1e0ba67308e16ccd2c5f9525f56b5175d99e30823548f": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:278"
-    },
-    "f7fe9b32519ad4eb0c8de08abaafd2785cb0891ab63e775eee76708cb8d10897": {
-      "kind": "command",
-      "src": "skills/run/SKILL.md:826"
     },
     "f815400c3bb5f5ac64e7a5549acfa9d5be67a8c2a950f2cfd78ad70639929428": {
       "kind": "command",
@@ -3295,6 +3365,10 @@
       "kind": "command",
       "src": "skills/judge/SKILL.md:358"
     },
+    "f8fdd3bbcd09b821cdd89c71d4fa0ef4636cf28ab8acc271019948fc83f2bb60": {
+      "kind": "command",
+      "src": "skills/fortify/SKILL.md:295"
+    },
     "f905ea72758e79a7a3ffa87b5bb5522806ca47dfcb35c0baf2ff4846e01e70b5": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:378"
@@ -3309,7 +3383,7 @@
     },
     "f956fbe5a39dee8ae2e23f9e30df72b47e2ab69eeda34e3397894a90ae85a6cd": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:175"
+      "src": "skills/run/modes/colab-setup.md:176"
     },
     "f979c2877bf52e48651c71758a44ac1d0cc580f71ba44ba8d0fa47f66f4c40ac": {
       "kind": "command",
@@ -3319,18 +3393,13 @@
       "kind": "command",
       "src": "skills/run/SKILL.md:386"
     },
-    "f983c2a72a0ebf060264fc9e7abdea018cae73281158db09bef1a21da787803b": {
-      "kind": "block",
-      "src": "skills/fortify/SKILL.md:191",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nFORTIFY_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" \"fortify\" \".experiments\" 2>/dev/null)\n[ -z \"$FORTIFY_DIR\" ] && { echo \"! make_run_dir.py failed \u2014 ensure research plugin installed\"; exit 1; }\nmkdir -p \"$FORTIFY_DIR\"\necho \"$FORTIFY_DIR\" > \"${TMPDIR:-/tmp}/fortify-dir-${CSID}\"\nWORKTREE_BASE=\"$FORTIFY_DIR/worktrees\"\nmkdir -p \"$WORKTREE_BASE\"\necho \"FORTIFY_DIR=$FORTIFY_DIR\""
-    },
     "f9b93ab26c761e6df6e6c3d6325fb432b81a6e20f17c26b754a05a45f8241c50": {
       "kind": "command",
       "src": "skills/plan/SKILL.md:53"
     },
     "f9bb389f695450d954f04279574d668f7a24db819c4433fa1b641412b2eddc84": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:951"
+      "src": "skills/run/SKILL.md:956"
     },
     "f9eb6434e14a2bcbd75ba420fa946010746cf8698c7bfba5732c23f01652251e": {
       "kind": "command",
@@ -3340,20 +3409,11 @@
       "kind": "command",
       "src": "skills/judge/SKILL.md:227"
     },
-    "faf7e9fb5858f4b1b674f2cf6f4f3ca593fccd562334422b351a146bc6e0b216": {
-      "kind": "block",
-      "src": "skills/verify/SKILL.md:87",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nBRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')\nDATE=$(date -u +%Y-%m-%d)\nRUN_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" \"verify\" \".experiments\" 2>/dev/null)\nmkdir -p .reports/research\nOUT=$(python -I \"$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py\" .reports/research \"verify-$BRANCH-$DATE\")\n\n_VTAG=\"${BRANCH}-${DATE}-$(date +%s)\"\necho \"$RUN_DIR\" > \"${TMPDIR:-/tmp}/verify-${_VTAG}-run-dir-${CSID}\"\necho \"$OUT\"     > \"${TMPDIR:-/tmp}/verify-${_VTAG}-out-${CSID}\"\necho \"$_VTAG\"   > \"${TMPDIR:-/tmp}/verify-latest-tag-${CSID}\"\necho \"RUN_DIR=$RUN_DIR OUT=$OUT\"\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags strict --value-flags dim --keep-state verify --inlined -- \"$ARGUMENTS\" >/dev/null\nIFS= read -r DIM < \"${TMPDIR:-/tmp}/verify-dim-${CSID}\" 2>/dev/null; DIM=\"${DIM:-F,H,E,N,C}\"\nV2_STATUS=\"ok\"\nfor _DIM_VAL in $(echo \"$DIM\" | tr ',' ' '); do\n  case \"$_DIM_VAL\" in\n    F|H|E|N|C) ;;\n    *) echo \"verify: unknown dimension: '$_DIM_VAL' \u2014 valid: F,H,E,N,C\" >&2; V2_STATUS=\"failed\" ;;\n  esac\ndone\necho \"$V2_STATUS\" > \"${TMPDIR:-/tmp}/verify-${_VTAG}-v2-status-${CSID}\"\n[ \"$V2_STATUS\" != \"failed\" ] || exit 2"
-    },
     "fb31f49e2c1537f5b38bfc656c488255eb605a267e2885cfa2f85d03f77534a1": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:153"
     },
     "fb320f99cc768d51ca28cc5d808de964c74370f842e874ace17f1e5e3c87c4b4": {
-      "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:27"
-    },
-    "fb91ee5b00aa74034f40fe27e81bb39f0df17f1888814a1c7ab84f48bc826957": {
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:27"
     },
@@ -3397,15 +3457,11 @@
     },
     "fe1921fc047026af6d98b32a29d5610e4e2d8b4fcba9c1ff100423b0c8f8c53f": {
       "kind": "command",
-      "src": "skills/run/modes/colab-setup.md:90"
+      "src": "skills/run/modes/colab-setup.md:91"
     },
     "fe8a13a68a3be3760dc0b2603174d8638104b7d8629e22000da3c4895c8d7b81": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:773"
-    },
-    "feb28ebe9025ce5f63f8d3bc72e3009a712400250f0af9cc0b640229c5eabfe2": {
-      "kind": "command",
-      "src": "skills/fortify/SKILL.md:295"
     },
     "febcc28062574ee7d00fe162b4a85fe14cd6a0878d43fa53918ee2d0e342683c": {
       "kind": "command",
@@ -3429,7 +3485,7 @@
     },
     "feef04d2ecbefdb59498a1d96bc801a1ee7536764c6133a7e51e1265e34c2b88": {
       "kind": "command",
-      "src": "skills/retro/SKILL.md:146"
+      "src": "skills/retro/SKILL.md:147"
     },
     "ff3538c0b9befcb26872fc8cbcd62f93249280810f5a73e6c127ab213b50999e": {
       "kind": "command",
@@ -3437,7 +3493,7 @@
     },
     "ff441c0032a59046f710aae62e76df321e531395cf17791936d7ade7b658df27": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:713",
+      "src": "skills/run/SKILL.md:717",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r CLAUDE_SKILL_DIR < \"${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}\" 2>/dev/null || CLAUDE_SKILL_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$CLAUDE_SKILL_DIR/modes/compute-docker.md\""
     },
     "ff9c7e31eafd2c21bc9d9f64f236e3e158dc51b3798b069d2ac10d4b6e6efeff": {
@@ -3461,6 +3517,6 @@
       "src": "skills/verify/SKILL.md:87"
     }
   },
-  "plugin": "cc_research@0.39.0",
+  "plugin": "cc_research@0.39.1",
   "schema": 2
 }

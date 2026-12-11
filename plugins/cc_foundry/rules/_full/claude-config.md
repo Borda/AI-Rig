@@ -36,8 +36,9 @@ paths:
 # ✗ wrong — bare name, collides across concurrent sessions/projects
 echo "$RUN_DIR" > "${TMPDIR:-/tmp}/oss-review-run-dir"
 
-# ✗ wrong — `CLAUDE_SESSION_ID` does not exist; `$$` is a NEW shell PID every Bash tool call
-echo "$RUN_DIR" > "${TMPDIR:-/tmp}/oss-review-run-dir-${CLAUDE_SESSION_ID:-$$}"
+# ✗ wrong — CLAUDE_SESSION_ID does not exist; $$ is a NEW shell PID every Bash tool call
+_SHELL_PID=$$
+echo "$RUN_DIR" > "${TMPDIR:-/tmp}/oss-review-run-dir-${CLAUDE_SESSION_ID:-$_SHELL_PID}"
 ```
 
 **Verified token facts** (2026-07-21): env var is `CLAUDE_CODE_SESSION_ID` (not `CLAUDE_SESSION_ID`); `$$` changes per Bash tool call (fresh shell each call) — never use it; `$PPID` = Claude Code process PID, stable across all Bash calls in a session; spawned subagents inherit the SAME `CLAUDE_CODE_SESSION_ID` and `$PPID` as the lead — cross-agent sentinel sharing works.

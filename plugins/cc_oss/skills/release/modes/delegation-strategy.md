@@ -14,7 +14,8 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RELEASE_MODE < "${TMPDIR:-/tmp}/release-mode-${CSID}" 2>/dev/null || RELEASE_MODE=""
 IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
 IFS= read -r LAST_TAG < "${TMPDIR:-/tmp}/release-setup-${CSID}/LAST_TAG" 2>/dev/null || LAST_TAG=""
-case "$RELEASE_MODE" in notes|demo) [ "$(git rev-list --count --end-of-options "${RANGE:-${LAST_TAG:-HEAD~20}..HEAD}" 2>/dev/null)" -gt 50 ] 2>/dev/null || exit 0 ;; esac  # size guard: ≤50 commits runs inline, procedure never loaded
+_DEFAULT_RANGE="${LAST_TAG:-HEAD~20}..HEAD"
+case "$RELEASE_MODE" in notes|demo) [ "$(git rev-list --count --end-of-options "${RANGE:-$_DEFAULT_RANGE}" 2>/dev/null)" -gt 50 ] 2>/dev/null || exit 0 ;; esac  # size guard: ≤50 commits runs inline, procedure never loaded
 # reload SKILL_DIR (Check 41)
 IFS= read -r SKILL_DIR < "${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR" 2>/dev/null || SKILL_DIR=""
 python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$SKILL_DIR/modes/delegation.md"  # timeout: 5000
@@ -66,7 +67,7 @@ GATHER_DIR=$(mktemp -d ".temp/release-gather-$BRANCH-$DATE-XXXXXXXX") || exit 1 
 GATHER_FILE="$GATHER_DIR/gather.md"
 printf '%s\n' "$GATHER_FILE" > "${TMPDIR:-/tmp}/release-gather-file-${CSID}"
 printf 'GATHER_FILE=%s\n' "$GATHER_FILE"
-: > "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}"  # set by this gather's envelope validation only
+: > "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}";  # set by this gather's envelope validation only
 WAIVED_FILE=$(mktemp ".temp/release-waived-$BRANCH-$DATE-XXXXXXXX") || exit 1  # one atomic, distinct ledger per invocation; preserve earlier runs
-echo "$WAIVED_FILE" > "${TMPDIR:-/tmp}/release-waived-${CSID}"  # persist for Gather changes' cross-cycle detection + Truth check (Check 41)
+echo "$WAIVED_FILE" > "${TMPDIR:-/tmp}/release-waived-${CSID}";  # persist for Gather changes' cross-cycle detection + Truth check (Check 41)
 ```

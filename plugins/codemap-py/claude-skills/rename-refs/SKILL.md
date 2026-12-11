@@ -76,7 +76,7 @@ _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/nul
 # Python-only: zero .py/.pyi → stop before index checks; scan-codebase would only write an empty index. node_modules pruned — ships node-gyp .py
 find "$(git rev-parse --show-toplevel 2>/dev/null || echo .)" \( -name .git -o -name .venv -o -name venv -o -name node_modules \) -prune -o \( -name '*.py' -o -name '*.pyi' \) -print -quit | grep -q . || { echo "! UNSUPPORTED — no .py/.pyi files: /codemap-py:rename-refs is Python-only. Stop: do not rename by hand."; exit 1; }
 python -I "$PLUGIN_ROOT/bin/resolve_index_env.py" \
-    --output-prefix "codemap-${_CM_PROJ}" 2>/dev/null  # timeout: 5000
+    --output-prefix "codemap-${_CM_PROJ}" 2>/dev/null;  # timeout: 5000
 IFS= read -r PROJ < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-resolve-proj-${CSID}" 2>/dev/null || PROJ=""
 [ -n "$PROJ" ] || { printf "! resolve_index_env.py failed — check Python availability and CLAUDE_PLUGIN_ROOT\n"; exit 1; }
 printf 'false\n' > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-PROCEED_STALE-${CSID}"
@@ -609,7 +609,7 @@ IFS= read -r SUBCOMMAND < "${_T}-rename-SUBCOMMAND-${CSID}" || exit 1
 IFS= read -r OLD_REF < "${_T}-rename-OLD_REF-${CSID}" || exit 1
 [ -n "$OLD_REF" ] || { echo "! module residual verification unavailable — OLD_REF missing"; exit 1; }
 IFS= read -r NEW_REF < "${_T}-rename-NEW_REF-${CSID}" 2>/dev/null || NEW_REF=""
-grep -rnE --include='*.py' --include='*.pyi' --include='*.rst' --include='*.md' --include='*.toml' --include='*.cfg' --include='*.ini' --include='*.json' --include='*.yaml' --include='*.yml' --exclude-dir=.git --exclude-dir=.venv --exclude-dir=venv --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.temp --exclude-dir=.reports --exclude-dir=.plans --exclude-dir=.cache --exclude-dir=.tox --exclude-dir=build --exclude-dir=dist -- "(^|[^A-Za-z0-9_])${OLD_REF//./\\.}([^A-Za-z0-9_]|$)" "$_CM_ROOT" > "${_T}-module-residual-raw-${CSID}"
+grep -rnE --include='*.py' --include='*.pyi' --include='*.rst' --include='*.md' --include='*.toml' --include='*.cfg' --include='*.ini' --include='*.json' --include='*.yaml' --include='*.yml' --exclude-dir=.git --exclude-dir=.venv --exclude-dir=venv --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.temp --exclude-dir=.reports --exclude-dir=.plans --exclude-dir=.cache --exclude-dir=.tox --exclude-dir=build --exclude-dir=dist -- "(^|[^A-Za-z0-9_])${OLD_REF//./[.]}([^A-Za-z0-9_]|$)" "$_CM_ROOT" > "${_T}-module-residual-raw-${CSID}"
 _residual_rc=$?
 [ "$_residual_rc" -le 1 ] || { echo "! module residual verification unavailable — search failed"; exit 1; }
 python -I - "$_T" "$CSID" "$OLD_REF" "$NEW_REF" <<'PY'
@@ -661,10 +661,13 @@ IFS= read -r DEPRECATE < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-DEPRECATE-$
 _T="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}"
 _CM_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 _ALIAS=""; [ "$DEPRECATE" = "true" ] && _ALIAS="$SYM_PATH"
+set --
 if [ "$SYM_TYPE" = "method" ]; then
-    (cd "$_CM_ROOT" && python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" ${_ALIAS:+--alias-in "$_ALIAS"} --files-from-json "${_T}-rdeps-json-${CSID}" --files-from-json "${_T}-find-symbol-json-${CSID}" --files-from-json "${_T}-ref-batch-json-${CSID}") > "${_T}-residual-${CSID}" || exit 1
+    [ -n "$_ALIAS" ] && set -- --alias-in "$_ALIAS"
+    (cd "$_CM_ROOT" && python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" "$@" --files-from-json "${_T}-rdeps-json-${CSID}" --files-from-json "${_T}-find-symbol-json-${CSID}" --files-from-json "${_T}-ref-batch-json-${CSID}") > "${_T}-residual-${CSID}" || exit 1
 else
-    python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" ${_ALIAS:+--alias-in "$_CM_ROOT/$_ALIAS"} --scope "$_CM_ROOT" > "${_T}-residual-${CSID}" || exit 1
+    [ -n "$_ALIAS" ] && set -- --alias-in "$_CM_ROOT/$_ALIAS"
+    python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" "$@" --scope "$_CM_ROOT" > "${_T}-residual-${CSID}" || exit 1
 fi
 printf 'RESIDUAL_COUNT='; wc -l < "${_T}-residual-${CSID}" | tr -d ' '
 cat "${_T}-residual-${CSID}"

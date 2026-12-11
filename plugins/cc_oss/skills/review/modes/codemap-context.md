@@ -44,7 +44,7 @@ if [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py >/dev/null 2>&1; the
         _CONTEXT_ERR="${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.err"
         : > "$_CONTEXT_JSON"
         _PR_HEAD_SHA=$(jq -br '.headRefOid // empty' "$_SNAP_DIR/pr-meta.json" 2>/dev/null)
-        SCAN_NO_AUTOBUILD="$_INHERITED_FREEZE" codemap-py context --root "$(git rev-parse --show-toplevel)" --diff-file "$_SNAP_DIR/pr.diff" --expect-head "$_PR_HEAD_SHA" --index-dir "${TMPDIR:-/tmp}/codemap-context" --timeout 60 --out "$_CONTEXT_JSON" >/dev/null 2>"$_CONTEXT_ERR"  # timeout: 450000 — whole battery: context build+query ≤2×60 s + fn-rdeps/fn-blast loop + ≤12 tier fn-blast queries
+        SCAN_NO_AUTOBUILD="$_INHERITED_FREEZE" codemap-py context --root "$(git rev-parse --show-toplevel)" --diff-file "$_SNAP_DIR/pr.diff" --expect-head "$_PR_HEAD_SHA" --index-dir "${TMPDIR:-/tmp}/codemap-context" --timeout 60 --out "$_CONTEXT_JSON" >/dev/null 2>"$_CONTEXT_ERR";  # timeout: 450000 — whole battery: context build+query ≤2×60 s + fn-rdeps/fn-blast loop + ≤12 tier fn-blast queries
         _CONTEXT_RC=$?
         # review depth from code path, not diff size — overrides Step 1's fail-safe FULL default; stdout to sentinel, not stage. Unavailable record, error answer, stale/root-mismatch index → FULL with that cause named; text-search fallback is evidence only, never the tier
         if [ -s "$_CONTEXT_JSON" ]; then
@@ -194,7 +194,7 @@ printf '%s\n' "$_BATCH" | jq -bRcs --argjson requests "$_REQUEST" '
     if ! printf '%s\n' "$_ITEM" | jq -bce '.answer | select(.result != null)'; then
         printf '%s\n' "$_ITEM" | jq -bc .request | query_supplement_index 5 | jq -bce '.batch[0] | objects' || printf '{}\n'
     fi
-done | jq -bcs '{batch: .}' | python -I "$PLUGIN_ROOT/bin/codemap_batch.py" render qa "$_MODS" >> "$CODEMAP_CONTEXT_STAGE"  # timeout: 330000
+done | jq -bcs '{batch: .}' | python -I "$PLUGIN_ROOT/bin/codemap_batch.py" render qa "$_MODS" >> "$CODEMAP_CONTEXT_STAGE";  # timeout: 330000
 ```
 
 docs block (stale doc refs v4.5 + doc coverage v4.4):
@@ -247,7 +247,7 @@ printf '%s\n' "$_BATCH" | jq -bRcs --argjson requests "$_REQUEST" '
     if ! printf '%s\n' "$_ITEM" | jq -bce '.answer | select(.result != null)'; then
         printf '%s\n' "$_ITEM" | jq -bc .request | query_supplement_index 5 | jq -bce '.batch[0] | objects' || printf '{}\n'
     fi
-done | jq -bcs '{batch: .}' | python -I "$PLUGIN_ROOT/bin/codemap_batch.py" render docs "$_MODS" >> "$CODEMAP_CONTEXT_STAGE"  # timeout: 330000
+done | jq -bcs '{batch: .}' | python -I "$PLUGIN_ROOT/bin/codemap_batch.py" render docs "$_MODS" >> "$CODEMAP_CONTEXT_STAGE";  # timeout: 330000
 ```
 
 `codemap_available=true`: Step 2 copies `$CODEMAP_CONTEXT_STAGE` to `$RUN_DIR/codemap-context.md` after `$RUN_DIR` created. Every dimension-agent spawn prompt in Step 2 must then include a literal block (substituted from `$RUN_DIR/codemap-context.md`):

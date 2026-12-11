@@ -10,6 +10,7 @@ are pinned separately by their visible equivalent. Removing an output deletes it
 from __future__ import annotations
 
 import json
+import re
 from functools import cache
 from pathlib import Path
 
@@ -50,12 +51,16 @@ _IMPLEMENT_BLOCKER_EQUIVALENTS = {
 }
 
 _REVIEW_VISIBLE_EQUIVALENTS = {
+    'REVIEW_ARGS=$(echo "$REVIEW_ARGS" | sed -E \'s/ *--keep +"[^"]+"//\' | xargs 2>/dev/null || echo': (
+        'REVIEW_ARGS=$(printf \'%s\\n\' "$REVIEW_ARGS" | sed -E \'s/ *--keep +"[^"]+"//\' | xargs 2>/dev/null || '
+        "printf '%s\\n' \"$REVIEW_ARGS\")",
+    ),
     'echo "$codemap_available" > "${TMPDIR:-/tmp}/dev-review-codemap-available-${CSID}"': (
         'codemap_available: ($available == "true")',
         "--section scope --value-stdin || exit $?",
     ),
     'echo "$RUN_DIR" > "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}"': (
-        'printf \'%s\\n\' "$RUN_DIR" > "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}"',
+        'printf \'%s\\n\' "${RUN_DIR%$_CR}" > "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}"',
         "printf 'Review record: %s/run-record.json\\n' \"$RUN_DIR\"",
     ),
     '[ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; refusing to copy codemap context': (
@@ -442,6 +447,21 @@ _VISIBLE_EQUIVALENTS = {
 }
 
 
+def _without_separator(line: str) -> str:
+    """Drop the ``;`` that separates a command from its trailing comment; the command and its output are unchanged."""
+    return re.sub(r";?[ \t]+(?=#)", " ", line)
+
+
+#: An ``echo`` of a variable into a file or pipe and the ``printf '%s\n'`` of the same text print the same line in bash;
+#: zsh ``echo`` also interprets backslash escapes in the value, so the shipped blocks use ``printf``.
+_ECHO_OF_VARIABLE = re.compile(r'\becho ("[^"\\\n]*\$[^"\\\n]*")(?=\s*(?:>>?\s*\S|\|(?!\|)))')
+
+
+def _printf_form(line: str) -> str:
+    """Return ``line`` with each ``echo "...$X..."`` that feeds a file or pipe written as ``printf '%s\\n'``."""
+    return _ECHO_OF_VARIABLE.sub(lambda match: "printf '%s\\n' " + match.group(1), line)
+
+
 @pytest.mark.parametrize(("relative", "marker"), _ROWS)
 def test_head_visible_output_still_present(relative: str, marker: str) -> None:
     """Preserve each historical output verbatim or its explicitly authorized current equivalent.
@@ -451,8 +471,11 @@ def test_head_visible_output_still_present(relative: str, marker: str) -> None:
     """
     expected = marker.replace('python "$PLUGIN_ROOT/bin/', 'python -I "$PLUGIN_ROOT/bin/')
     equivalents = _VISIBLE_EQUIVALENTS.get(relative, {}).get(marker, (expected,))
-    text = _read(relative)
-    assert all(flat(equivalent) in text for equivalent in equivalents)
+    text = _without_separator(_read(relative))
+    assert all(
+        _without_separator(flat(equivalent)) in text or _without_separator(_printf_form(flat(equivalent))) in text
+        for equivalent in equivalents
+    )
 
 
 @pytest.mark.parametrize(

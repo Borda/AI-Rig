@@ -14,7 +14,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # Resolve analyse skill dir if caller did not (sentinel cold-resolved by analyse/SKILL.md, then source fallback)
 [ -n "$_OSS_ANALYSE" ] || IFS= read -r _OSS_ANALYSE < "${TMPDIR:-/tmp}/analyse-oss-analyse-${CSID}" 2>/dev/null || _OSS_ANALYSE=""
 [ -z "$_OSS_ANALYSE" ] && _OSS_ANALYSE="plugins/cc_oss/skills/analyse"
-python -I "$PLUGIN_ROOT/bin/detect_codemap.py" --prefix analyse 2>&1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/detect_codemap.py" --prefix analyse 2>&1;  # timeout: 5000
 IFS= read -r CM_ENABLED < "${TMPDIR:-/tmp}/analyse-codemap-enabled-${CSID}" 2>/dev/null || CM_ENABLED="false"
 IFS= read -r CM_CURRENCY < "${TMPDIR:-/tmp}/analyse-codemap-currency-${CSID}" 2>/dev/null || CM_CURRENCY="no_index"
 ```
@@ -39,8 +39,8 @@ IFS= read -r CM_ENABLED < "${TMPDIR:-/tmp}/analyse-codemap-enabled-${CSID}" 2>/d
 _CAND="${TMPDIR:-/tmp}/analyse-triage-candidates-${CSID}.txt"
 _BATCH="${TMPDIR:-/tmp}/analyse-triage-batch-${CSID}.json"
 if [ "$CM_ENABLED" = "true" ] && [ -s "$_CAND" ]; then
-    _BATCH_LEN=$(python -I "$PLUGIN_ROOT/bin/build_triage_batch.py" "$_CAND" "$_BATCH" 2>/dev/null || echo 0)  # timeout: 5000
-    [ "${_BATCH_LEN:-0}" -gt 0 ] && codemap-py query batch "$_BATCH" 2>/dev/null  # timeout: 15000
+    _BATCH_LEN=$(python -I "$PLUGIN_ROOT/bin/build_triage_batch.py" "$_CAND" "$_BATCH" 2>/dev/null || echo 0);  # timeout: 5000
+    [ "${_BATCH_LEN:-0}" -gt 0 ] && codemap-py query batch "$_BATCH" 2>/dev/null;  # timeout: 15000
 fi
 ```
 
@@ -92,7 +92,7 @@ One batched GraphQL request replaces one `gh pr view` per PR. A record with `cov
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CM_ENABLED < "${TMPDIR:-/tmp}/analyse-codemap-enabled-${CSID}" 2>/dev/null || CM_ENABLED="false"
 [ "$CM_ENABLED" = "true" ] || exit 0
-codemap-py query --format tsv coupled --top 1000000 --exclude-tests 2>"${TMPDIR:-/tmp}/analyse-cm-coupled-meta-${CSID}.json" | awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; print; next } { split($0, f, "\t") } f[col["internal_dep_count"]] >= 20' > "${TMPDIR:-/tmp}/analyse-cm-coupled-${CSID}.tsv"  # timeout: 10000
+codemap-py query --format tsv coupled --top 1000000 --exclude-tests 2>"${TMPDIR:-/tmp}/analyse-cm-coupled-meta-${CSID}.json" | awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; print; next } { split($0, f, "\t") } f[col["internal_dep_count"]] >= 20' > "${TMPDIR:-/tmp}/analyse-cm-coupled-${CSID}.tsv";  # timeout: 10000
 ```
 
 Read the TSV (header `name`, `dep_count`, `internal_dep_count`, `path`; only modules with `internal_dep_count` ≥ 20, the ranking field). Match a PR's files against `path`. Each touched module listed → one row for that PR: "PR #A touches high-coupling module `m1` (N internal imports) — review for wider impact." Several such modules → list them in that PR's row. Never pair PRs or modules from this ranking. `query_complete: false` in the `-meta-` JSON envelope beside it → append "(coupling scan partial)".
@@ -108,7 +108,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CM_ENABLED < "${TMPDIR:-/tmp}/analyse-codemap-enabled-${CSID}" 2>/dev/null || CM_ENABLED="false"
 [ "$CM_ENABLED" = "true" ] || { echo "cm_central=[] cm_collision=0 cm_degraded=0"; }
 if [ "$CM_ENABLED" = "true" ]; then
-    codemap-py query central --top 5 2>/dev/null > "${TMPDIR:-/tmp}/analyse-cm-central-${CSID}.json"  # timeout: 10000
+    codemap-py query central --top 5 2>/dev/null > "${TMPDIR:-/tmp}/analyse-cm-central-${CSID}.json";  # timeout: 10000
 fi
 ```
 

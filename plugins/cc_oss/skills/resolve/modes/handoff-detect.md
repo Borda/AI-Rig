@@ -10,7 +10,7 @@ When `$ARGUMENTS` empty:
 
 ```bash
 # oss lineage → .reports/review/pr-<N>/run-<NNN>/ (current) or .reports/review/<timestamp>/ (pre-rename, still readable); codex lineage → .reports/codex/review/
-unsetopt nomatch 2>/dev/null  # zsh: unmatched glob stays literal as in bash, ls drops it; NOMATCH would abort the whole lookup
+unsetopt nomatch 2>/dev/null;  # zsh: unmatched glob stays literal as in bash, ls drops it; NOMATCH would abort the whole lookup
 REVIEW_FILE=$(ls -t .reports/review/*/review-report.md .reports/review/*/*/review-report.md .reports/codex/review/*/review-notes.md 2>/dev/null | head -1)
 if [ -z "$REVIEW_FILE" ]; then
     echo "No review output found in .reports/review/ or .reports/codex/review/ — run /review <PR#> first, or provide a PR number"

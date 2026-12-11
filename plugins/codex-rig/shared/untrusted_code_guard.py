@@ -23,9 +23,11 @@
     never a safety claim: its verdict is ``needs-attention``, ``review`` or ``no-findings``, and obfuscated or
     dynamically built payloads pass it. The risk level is presentation for the user's decision, and this helper never
     lowers isolation because of it: every run uses the strongest tier, and a run below the sandbox needs a recorded
-    ``unsandboxed`` decision. That decision is the user's, with one exception a calling workflow owns: after a clean
-    scan ``oss:review`` binds ``unsandboxed`` together with ``exact-head`` without asking, so the run is limited to
-    the exact bytes the scan read (``oss:resolve`` skips its question after two clean scans but keeps the sandbox).
+    ``unsandboxed`` decision. That decision is the user's, with two exceptions the calling workflows own. After a
+    clean scan ``oss:review`` binds ``unsandboxed`` together with ``exact-head`` without asking, so the run is
+    limited to the exact bytes the scan read. ``oss:resolve`` binds ``unsandboxed`` without asking for its final
+    lint and QA step, after the findings are resolved, unless the run passed ``--sandbox``; before that step it
+    keeps the sandbox, also when two clean scans let it skip its question.
 
     Borderline code (low or medium findings) is not rejected: the recommendation is to run it in the sandbox. A high
     finding is put to the user with its evidence. An attack-shaped combination (private data read beside a way to

@@ -124,7 +124,7 @@ From `$ARGUMENTS`, determine:
   ```bash
   PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
   export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-  python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags fast,full,ab-test,apply,skip-gate,local --keep-state calibrate-state --out-file "${TMPDIR:-/tmp}/calibrate-state-${CSID}/keep-items" -- "$ARGUMENTS" >/dev/null  # timeout: 5000 — no eval; calibrate-state-<flag>-${CSID} sentinels, keep-items into the state dir it makes, clears stale contract
+  python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags fast,full,ab-test,apply,skip-gate,local --keep-state calibrate-state --out-file "${TMPDIR:-/tmp}/calibrate-state-${CSID}/keep-items" -- "$ARGUMENTS" >/dev/null;  # timeout: 5000 — no eval; calibrate-state-<flag>-${CSID} sentinels, keep-items into the state dir it makes, clears stale contract
   IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/calibrate-state-local-${CSID}" 2>/dev/null || LOCAL_MODE=false
   IFS= read -r ARGUMENTS < "${TMPDIR:-/tmp}/calibrate-state-clean-args-${CSID}" 2>/dev/null || ARGUMENTS=""
   mkdir -p "${TMPDIR:-/tmp}/calibrate-state-${CSID}"
@@ -414,10 +414,11 @@ if [ ! -s "$RESULT_FILES" ]; then
     echo "! no result.jsonl files found for this calibration run"
 fi
 RESULT_SOURCES=()
+n=1
 while IFS= read -r RESULT || [ -n "$RESULT" ]; do
     [ -f "$RESULT" ] || { echo "! Missing selected calibration result: $RESULT"; exit 1; }
     [ -r "$RESULT" ] || { echo "! Unreadable selected calibration result: $RESULT"; exit 1; }
-    RESULT_SOURCES+=("$RESULT")
+    RESULT_SOURCES[n]=$RESULT; n=$((n+1))
 done < "$RESULT_FILES"
 if [ "${#RESULT_SOURCES[@]}" -gt 0 ]; then
     python -I "$PLUGIN_ROOT/bin/append_ledger.py" .notes/logs/calibrations.jsonl --run-root ".reports/calibrate/$TIMESTAMP" --history-root .notes/logs --from "${RESULT_SOURCES[@]}" || exit 1  # timeout: 5000

@@ -52,7 +52,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 IFS= read -r _SCAN_DIR < "${TMPDIR:-/tmp}/distill-exec-scan-dir-${CSID}" 2>/dev/null || _SCAN_DIR=""
 [ -n "$RUN_DIR" ] && [ -n "$_SCAN_DIR" ] || { echo "! MISSING — E1 run-dir/scan-dir sentinel; re-run Step E1"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/extract_code_blocks.py" "$_SCAN_DIR" --min-tokens 5 > "$RUN_DIR/blocks.jsonl"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/extract_code_blocks.py" "$_SCAN_DIR" --min-tokens 5 > "$RUN_DIR/blocks.jsonl";  # timeout: 30000
 ```
 
 Use Glob to enumerate plugin directories when `$_SCAN_DIR` is `plugins/`; `.claude/` is one scan unit named `project-config`, not a container of plugins. Read `$RUN_DIR/blocks.jsonl` and Write one `$RUN_DIR/blocks-<plugin>.jsonl` per scan unit, copying only complete JSONL rows whose `file` path is inside that unit's directory (match path components, not a partial directory-name prefix). An empty slice is valid and still receives a scan report. Spawn **foundry:curator** per scan unit (one spawn per unit, all parallel — issue all in a single response). Substitute `$RUN_DIR`, `<plugin>` and the resolved foundry plugin root in every prompt with their actual paths before spawning; spawned agents receive text, never shell state or attached data. Each spawn prompt:
@@ -94,7 +94,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 IFS= read -r _SCAN_DIR < "${TMPDIR:-/tmp}/distill-exec-scan-dir-${CSID}" 2>/dev/null || _SCAN_DIR=""
 [ -n "$RUN_DIR" ] && [ -n "$_SCAN_DIR" ] || { echo "! MISSING — E1 run-dir/scan-dir sentinel; re-run Step E1"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/extract_code_blocks.py" "$_SCAN_DIR" --min-tokens 5 > "$RUN_DIR/blocks-before.jsonl"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/extract_code_blocks.py" "$_SCAN_DIR" --min-tokens 5 > "$RUN_DIR/blocks-before.jsonl";  # timeout: 30000
 ```
 
 Then call `AskUserQuestion` (SKILL.md §Report-first gate); its question text carries the extraction headline, counts by verdict, the one-line top recommendation and `→ $RUN_DIR/candidates.md`, no `preview` — do NOT write options as plain text first. One single-pick question, ≤4 options; map options directly into tool call arguments. Each option offered only when its cluster set is non-empty (`HIGH only` needs HIGH, `HIGH + MEDIUM` needs HIGH or MEDIUM, `HIGH + MEDIUM + LOW` needs any, `bin/ extraction` needs any HIGH/MEDIUM/LOW, `Prose only` needs PROSE); `Skip` always offered.
@@ -202,7 +202,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 IFS= read -r _SCAN_DIR < "${TMPDIR:-/tmp}/distill-exec-scan-dir-${CSID}" 2>/dev/null || _SCAN_DIR=""
 [ -n "$RUN_DIR" ] && [ -n "$_SCAN_DIR" ] || { echo "! MISSING — E1 run-dir/scan-dir sentinel; re-run Step E1"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/extract_code_blocks.py" "$_SCAN_DIR" --min-tokens 5 > "$RUN_DIR/blocks-after.jsonl"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/extract_code_blocks.py" "$_SCAN_DIR" --min-tokens 5 > "$RUN_DIR/blocks-after.jsonl";  # timeout: 30000
 ```
 
 For bin/ extraction, block count stays roughly flat by design — an extraction replaces a block's body, doesn't delete the block. Token estimate and count of blocks over 25 lines are the numbers that move. Prose compression may remove blocks entirely; report its measured block-count delta separately and count retained scripts when deletion was not approved.

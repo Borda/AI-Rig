@@ -174,7 +174,7 @@ class TestFlakyRetryRedesign:
         """
         retry_a_block = _retry_a_block(text)
         assert '"${R[@]}" pytest --tb=short -v "${RETRY[@]}"' in retry_a_block
-        assert 'RETRY+=("$_id")' in retry_a_block
+        assert '[ -n "$_id" ] && RETRY[n]=$_id && n=$((n+1))' in retry_a_block
         assert 'done < "${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}"' in retry_a_block
         assert "eval" not in retry_a_block
 
@@ -338,7 +338,7 @@ class TestDoctestFold:
         Scenario: doctests are folded into the wide run only after ``--collect-only`` proves they collect cleanly.
         """
         check_idx = text.index("--collect-only -q")
-        merge_flag_idx = text.index("_QS_DOCTEST_ARGS=(--doctest-modules")
+        merge_flag_idx = text.index("_QS_DOCTEST_ARGS[1]=--doctest-modules")
         assert check_idx < merge_flag_idx
 
     def test_failed_collection_degrades_to_not_merged_not_a_halt(self, text: str) -> None:

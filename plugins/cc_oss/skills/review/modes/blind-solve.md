@@ -35,11 +35,11 @@ PR_BODY_TXT=$(jq -r '.body // ""' "$SNAP_DIR/pr-meta.json")
 # issue bodies fetched raw here — the Step 2 issue agent runs in the same batch as Agent 0, its issue-<N>.md files do not exist yet
 ISSUE_REFS=$(printf '%s' "$PR_BODY_TXT" | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?) #[0-9]+' | grep -oE '[0-9]+' | sort -u | head -3)
 {
-  for n in $ISSUE_REFS; do echo "## Linked issue #$n"; gh issue view "$n" --json title,body --jq '"\(.title)\n\n\(.body)"' 2>/dev/null; echo; done
+  for n in $ISSUE_REFS; do printf '%s\n' "## Linked issue #$n"; gh issue view "$n" --json title,body --jq '"\(.title)\n\n\(.body)"' 2>/dev/null; echo; done
   echo "## PR"; jq -r '"\(.title)\n\n\(.body)"' "$SNAP_DIR/pr-meta.json"
   echo; echo "## Changed files (names only)"; cat "$SNAP_DIR/files.txt"
-  echo; echo "BASE_REF=$BASE_REF"
-  echo "BASE_SHA=$BASE_SHA"
+  echo; printf '%s\n' "BASE_REF=$BASE_REF"
+  printf '%s\n' "BASE_SHA=$BASE_SHA"
 } > "$RUN_DIR/blind-solve-input.md"
 echo "blind-solve input: $RUN_DIR/blind-solve-input.md base=$BASE_REF"
 ```
@@ -90,8 +90,9 @@ printf 'WATCH_ROW=review-blind\t%s\t1800\n' "$BLIND_ATTEMPT_OUT"
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
-RUN_DIR=${RUN_DIR%$'\r'}
+RUN_DIR=${RUN_DIR%$_CR}
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — review run directory missing"; exit 1; }
 [[ "${ROLE_CANONICAL%/*}" -ef "$RUN_DIR" ]] && [ "${ROLE_CANONICAL##*/}" = foundry--blind-solve.md ] ||
     { echo "! BLOCKED — blind-solve handoff path is outside the current run or has the wrong name"; exit 1; }

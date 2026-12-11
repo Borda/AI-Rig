@@ -283,6 +283,106 @@ def test_teammate_reads_documented_home_task_list(tmp_path: Path) -> None:
     assert "1: Finish review" in result.stderr
 
 
+def _team_tasks(home: Path, **tasks: dict) -> Path:
+    """Write one task file per keyword into the example team's task directory."""
+    folder = home / ".claude" / "tasks" / "example"
+    folder.mkdir(parents=True, exist_ok=True)
+    for stem, extra in tasks.items():
+        task = {"id": stem.lstrip("t"), "subject": f"Task {stem}", "status": "pending", **extra}
+        (folder / f"{stem}.json").write_text(json.dumps(task), encoding="utf-8")
+    return folder
+
+
+def _idle(home: Path, teammate: str) -> int:
+    """Return the hook's exit code for one idle event of the named teammate."""
+    payload = {"hook_event_name": "TeammateIdle", "team_name": "example", "teammate_name": teammate}
+    return _invoke("teammate-quality.js", home, payload, home).returncode
+
+
+def _idle_twice(home: Path) -> list[int]:
+    """Return the exit codes of two idle events in a row, with no task change between them."""
+    return [_idle(home, "reader"), _idle(home, "reader")]
+
+
+@_node
+def test_teammate_is_not_redirected_twice_over_unchanged_tasks(tmp_path: Path) -> None:
+    """A teammate that idles again over the same tasks goes idle; another teammate is still told."""
+    _team_tasks(tmp_path, t1={})
+    assert [*_idle_twice(tmp_path), _idle(tmp_path, "reader")] == [2, 0, 0]
+    assert _idle(tmp_path, "writer") == 2
+
+
+@_node
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"t3": {}}, id="task-added"),
+        pytest.param({"t1": {"status": "completed"}}, id="one-task-finished"),
+    ],
+)
+def test_teammate_is_redirected_again_after_tasks_change(tmp_path: Path, change: dict) -> None:
+    """Remaining or new work redirects the teammate once more."""
+    _team_tasks(tmp_path, t1={}, t2={})
+    assert _idle_twice(tmp_path) == [2, 0]
+
+    _team_tasks(tmp_path, **change)
+    assert _idle_twice(tmp_path) == [2, 0]
+
+
+@_node
+def test_teammate_is_redirected_to_released_task(tmp_path: Path) -> None:
+    """A task another member took and then gave back counts as new work."""
+    _team_tasks(tmp_path, t1={})
+    assert _idle_twice(tmp_path) == [2, 0]
+
+    _team_tasks(tmp_path, t1={"owner": "writer", "status": "in_progress"})
+    assert _idle(tmp_path, "reader") == 0
+
+    _team_tasks(tmp_path, t1={})
+    assert _idle_twice(tmp_path) == [2, 0]
+
+
+@_node
+@pytest.mark.parametrize("finish", ["completed", "deleted-file"])
+def test_teammate_is_redirected_to_task_only_after_blocker_finishes(tmp_path: Path, finish: str) -> None:
+    """A blocked task is not claimable until its blocker is done or gone."""
+    folder = _team_tasks(tmp_path, t1={"owner": "writer", "status": "in_progress"}, t2={"blockedBy": ["1"]})
+    assert _idle(tmp_path, "reader") == 0
+
+    if finish == "completed":
+        _team_tasks(tmp_path, t1={"owner": "writer", "status": "completed"})
+    else:
+        (folder / "t1.json").unlink()
+    assert _idle_twice(tmp_path) == [2, 0]
+
+
+@_node
+def test_teammate_replaces_damaged_redirect_record(tmp_path: Path) -> None:
+    """A half-written record causes one redirect and is then rewritten."""
+    folder = _team_tasks(tmp_path, t1={})
+    (folder / f".redirected-{hashlib.sha256(b'reader').hexdigest()[:16]}").write_text('["1', encoding="utf-8")
+    assert _idle_twice(tmp_path) == [2, 0]
+
+
+@_node
+@pytest.mark.parametrize(
+    ("owner", "expected"),
+    [pytest.param("lead", 0, id="owned-by-another"), pytest.param("reader", 2, id="owned-by-this-teammate")],
+)
+def test_teammate_is_redirected_only_to_claimable_tasks(tmp_path: Path, owner: str, expected: int) -> None:
+    """A pending task another member owns is not this teammate's work."""
+    _team_tasks(tmp_path, t1={"owner": owner})
+    assert _idle(tmp_path, "reader") == expected
+
+
+@_node
+def test_teammate_goes_idle_when_redirect_cannot_be_recorded(tmp_path: Path) -> None:
+    """Without a record the redirect would repeat forever, so the teammate idles instead."""
+    folder = _team_tasks(tmp_path, t1={})
+    (folder / f".redirected-{hashlib.sha256(b'reader').hexdigest()[:16]}").mkdir()
+    assert _idle(tmp_path, "reader") == 0
+
+
 @_node
 @pytest.mark.parametrize("name", [".", "..", "../escape", "..\\escape", ""])
 def test_teammate_rejects_unsafe_team_names(tmp_path: Path, name: str) -> None:

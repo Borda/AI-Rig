@@ -60,7 +60,7 @@ Before any later Bash call, use the Write tool to save the exact invocation argu
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}"  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
+echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}";  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
 python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
 # loads: compaction-contract.md
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
@@ -113,7 +113,7 @@ Execute --plan path extraction; sets `$PLAN_FILE`.
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 DEV_DIR=$(python -I "$PLUGIN_ROOT/bin/dev_run_dir.py" --persist refactor)  # timeout: 5000 — also writes the dev-refactor-dev-dir sentinel
-: > "${TMPDIR:-/tmp}/dev-start-time-${CSID}"  # fresh wall clock per run; Step 4 init keeps it across Step 5→4 returns
+: > "${TMPDIR:-/tmp}/dev-start-time-${CSID}";  # fresh wall clock per run; Step 4 init keeps it across Step 5→4 returns
 ```
 
 ## Flag parsing
@@ -337,14 +337,14 @@ IFS= read -r PYTEST_CMD < "${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}" 2>/dev/null |
 _CO_OUT=$(python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --co -q --cov=. 2>&1)
 [ $? -ne 64 ] || { echo "! BLOCKED — test runner refused to start (exit 64): $_CO_OUT"; exit 1; }  # 64 = no test command ran, never "No tests found"
 SKIP_COV=0
-if echo "$_CO_OUT" | grep -q "ModuleNotFoundError\|No module named.*cov\|unrecognized arguments.*--cov"; then
+if printf '%s\n' "$_CO_OUT" | grep -q "ModuleNotFoundError\|No module named.*cov\|unrecognized arguments.*--cov"; then
     echo "⚠ coverage tool not found — coverage gate skipped"
     SKIP_COV=1
     _CO_OUT=$(python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --co -q 2>&1)   # cov-less re-collect — the probe run errored before listing tests
     [ $? -ne 64 ] || { echo "! BLOCKED — test runner refused to start (exit 64): $_CO_OUT"; exit 1; }
 fi
-echo "$_CO_OUT" | head -5
-echo "$_CO_OUT" | grep -i "<module_name>" || echo "No tests found for <module_name>"
+printf '%s\n' "$_CO_OUT" | head -5
+printf '%s\n' "$_CO_OUT" | grep -i "<module_name>" || echo "No tests found for <module_name>"
 
 [ "${SKIP_COV}" -eq 0 ] && { python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --cov=<target_module> -q --cov-report=term-missing || true; }
 ```
@@ -429,7 +429,7 @@ IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/nul
 PIN_EXIT=0
 if [ "$GATE_EXIT" -le 5 ]; then python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" pin "$DEV_DIR"; PIN_EXIT=$?; fi
 [ "$GATE_EXIT" -eq 0 ] && GATE_EXIT=$PIN_EXIT
-echo "$GATE_EXIT" > ${TMPDIR:-/tmp}/dev-refactor-gate-exit-${CSID}
+printf '%s\n' "$GATE_EXIT" > ${TMPDIR:-/tmp}/dev-refactor-gate-exit-${CSID}
 # Gate: all characterization tests must pass before proceeding — verdict in the same call as the run
 if [ "$GATE_EXIT" -eq 64 ]; then
     echo "! GATE ERROR: test runner refused to start (exit 64) — no test ran; re-run Project Detection, do not fix the test"
@@ -460,7 +460,7 @@ IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/nul
 python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" accept-unpinned "$DEV_DIR"  # timeout: 600000
 ```
 
-On accepted (b) after a red or exit-5 characterization run, use the Write tool to save its exact repository-relative test path as one line in `$DEV_DIR/accepted-red-characterization.txt`. This file records only that explicitly accepted failing or empty characterization file; exclude it from the Pre-edit baseline and Gate T2, and retain the missing safety net in the Final Report. A runner error is not a red characterization run; recover the runner first.
+On accepted (b) after a red or exit-5 characterization run, use the Write tool to save its exact repository-relative test path as one line ending in a newline in `$DEV_DIR/accepted-red-characterization.txt`. This file records only that explicitly accepted failing or empty characterization file; exclude it from the Pre-edit baseline and Gate T2, and retain the missing safety net in the Final Report. A runner error is not a red characterization run; recover the runner first.
 
 ## Step 4: Refactor with safety net
 
@@ -472,6 +472,7 @@ On accepted (b) after a red or exit-5 characterization run, use the Write tool t
 # timeout: 600000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
 [ -n "$DEV_DIR" ] || { echo "! BLOCKED — refactor run directory missing; re-run Checkpoint init"; exit 1; }
 set -- '<scoped_python_files>'
@@ -480,8 +481,8 @@ case "$*" in *'<'*'>'*|"") echo "! BLOCKED — scoped file list contains an unre
 python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" verify "$DEV_DIR" || exit 1  # timeout: 5000
 IFS= read -r CODEMAP_CURRENCY < "${TMPDIR:-/tmp}/dev-codemap-currency-${CSID}" 2>/dev/null || CODEMAP_CURRENCY="no_index"
 if [ "$CODEMAP_CURRENCY" = "stale" ]; then export SCAN_NO_AUTOBUILD=1; fi
-IFS= read -r ACCEPTED_RED_CHAR 2>/dev/null < "$DEV_DIR/accepted-red-characterization.txt" || ACCEPTED_RED_CHAR=""
-ACCEPTED_RED_CHAR=${ACCEPTED_RED_CHAR%$'\r'}
+ACCEPTED_RED_CHAR=""; IFS= read -r ACCEPTED_RED_CHAR 2>/dev/null < "$DEV_DIR/accepted-red-characterization.txt" || [ -n "$ACCEPTED_RED_CHAR" ] || ACCEPTED_RED_CHAR=""
+ACCEPTED_RED_CHAR=${ACCEPTED_RED_CHAR%$_CR}
 if [ -n "$ACCEPTED_RED_CHAR" ] || [ -s "$DEV_DIR/accepted-unpinned.json" ]; then
     [ -n "$ACCEPTED_RED_CHAR" ] && echo "BASELINE: accepted-red characterization test excluded: $ACCEPTED_RED_CHAR; remaining source tests must pass"
     python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --files "$@" > "$DEV_DIR/baseline-selection.json" || { echo "! BLOCKED — baseline selection failed; recover the runner before editing"; exit 1; }
@@ -514,9 +515,9 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 if python -I "$PLUGIN_ROOT/bin/dev_batch_gate.py" refactor; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" batch-mode.md; fi  # timeout: 5000 — batch mode on: writes dev-batch-skill, which batch-mode.md's own fences read back (never a literal <skill> placeholder); off: prints the verdict, loads nothing — gate exits 1, `if` keeps the call at 0 so the opt-out never renders as an error
 echo "0"             > ${TMPDIR:-/tmp}/dev-inner-cycle-${CSID}
-[ -s "${TMPDIR:-/tmp}/dev-start-time-${CSID}" ] || echo "$(date +%s)"   > ${TMPDIR:-/tmp}/dev-start-time-${CSID}  # once per run (Flag parsing truncates); cycle count resets per Step 4 pass
+[ -s "${TMPDIR:-/tmp}/dev-start-time-${CSID}" ] || printf '%s\n' "$(date +%s)"   > ${TMPDIR:-/tmp}/dev-start-time-${CSID};  # once per run (Flag parsing truncates); cycle count resets per Step 4 pass
 echo 5    > ${TMPDIR:-/tmp}/dev-max-inner-cycles-${CSID}
-echo 1800 > ${TMPDIR:-/tmp}/dev-max-wall-seconds-${CSID}  # 30 min wall cap per run
+echo 1800 > ${TMPDIR:-/tmp}/dev-max-wall-seconds-${CSID};  # 30 min wall cap per run
 ```
 
 Gate prints `batch mode: on` (default) and loads batch-mode.md → follow the loaded §Batch mode procedure (refactor context) for this loop instead of running steps 1-4 below once per change — group non-overlapping focused changes into a batch, one test run per batch, bisect on failure. Scope stays this loop only; Step 5's review loop keeps its own unbatched per-cycle re-run. Gate prints `batch mode: off` (`--no-batch`; the call still exits 0) → continue below unchanged.
@@ -551,7 +552,7 @@ IFS= read -r START_TIME < "${TMPDIR:-/tmp}/dev-start-time-${CSID}" 2>/dev/null |
 # clear fence is skipped by a cap/abort exit, leaving a stale value to double-count the next cycle.
 IFS= read -r BATCH_SIZE < "${TMPDIR:-/tmp}/dev-refactor-batch-size-${CSID}" 2>/dev/null || BATCH_SIZE=""
 INNER_CYCLE=$((INNER_CYCLE + ${BATCH_SIZE:-1}))
-echo "$INNER_CYCLE" > ${TMPDIR:-/tmp}/dev-inner-cycle-${CSID}
+printf '%s\n' "$INNER_CYCLE" > ${TMPDIR:-/tmp}/dev-inner-cycle-${CSID}
 echo "1" > "${TMPDIR:-/tmp}/dev-refactor-batch-size-${CSID}"
 IFS= read -r MAX_INNER_CYCLES < "${TMPDIR:-/tmp}/dev-max-inner-cycles-${CSID}" 2>/dev/null || MAX_INNER_CYCLES=5
 IFS= read -r MAX_WALL_SECONDS < "${TMPDIR:-/tmp}/dev-max-wall-seconds-${CSID}" 2>/dev/null || MAX_WALL_SECONDS=1800

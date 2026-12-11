@@ -318,3 +318,51 @@ def test_performance_redirect_names_an_agent() -> None:
     assert all(
         "`foundry:perf-optimizer`" in line and "agent" in line and "requires foundry plugin" in line for line in routes
     )
+
+
+@_requires_bash
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param("python -m pytest", id="plain-command"),
+        pytest.param("uv run --with pkg[extra] pytest", id="glob-characters-in-command"),
+    ],
+)
+def test_reused_selection_drops_recorded_test_command(tmp_path: Path, command: str) -> None:
+    """Only the test selection is passed on, also when the command holds characters the shell reads as a pattern."""
+    (tmp_path / f"dev-pytest-cmd-{_SESSION}").write_text(command + "\n", encoding="utf-8", newline="\n")
+    recorded = f"{command} tests/test_leaf.py\n"
+    (tmp_path / f"dev-fix-reused-pytest-cmd-{_SESSION}").write_text(recorded, encoding="utf-8", newline="\n")
+    result = _run(_block("_PYTEST_PREFIX="), tmp_path, 'xargs() { read -r _line; echo "REUSED=$_line"; }\n')
+    assert "REUSED=tests/test_leaf.py" in result.stdout, (result.stdout, result.stderr)
+
+
+@_requires_bash
+def test_handoff_reuse_accepts_diagnosis_saved_with_crlf(tmp_path: Path) -> None:
+    """Windows line endings do not make an unchanged index look moved."""
+    diagnosis, setup = _diagnosis(tmp_path, "leaf")
+    diagnosis.write_bytes(diagnosis.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    setup += 'git() { case "$1" in rev-parse) pwd;; diff) echo leaf.py;; ls-files) :;; esac; }\n'
+    result = _run(_block('REUSED_PYTEST_CMD=""'), tmp_path, setup)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / f"dev-fix-reused-pytest-cmd-{_SESSION}").read_text().strip() == "pytest tests/test_leaf.py"
+
+
+@_requires_bash
+@pytest.mark.parametrize(
+    "timestamp",
+    [
+        pytest.param(b"index_scanned_at: un\rchanged", id="embedded-carriage-return"),
+        pytest.param(b"index_scanned_at: unchanged\r\r", id="two-trailing-carriage-returns"),
+    ],
+)
+def test_handoff_reuse_refuses_timestamp_with_extra_carriage_return(tmp_path: Path, timestamp: bytes) -> None:
+    """Only one line-ending carriage return is dropped, so a damaged timestamp never matches the live index."""
+    diagnosis, setup = _diagnosis(tmp_path, "leaf")
+    damaged = diagnosis.read_bytes().replace(b"index_scanned_at: unchanged", timestamp)
+    assert damaged != diagnosis.read_bytes()
+    diagnosis.write_bytes(damaged)
+    setup += 'git() { case "$1" in rev-parse) pwd;; diff) echo leaf.py;; ls-files) :;; esac; }\n'
+    result = _run(_block('REUSED_PYTEST_CMD=""'), tmp_path, setup)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / f"dev-fix-reused-pytest-cmd-{_SESSION}").read_text().strip() == ""

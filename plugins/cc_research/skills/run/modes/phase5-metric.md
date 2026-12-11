@@ -26,7 +26,8 @@ METRIC_CMD=$(jq -b -r '.config.metric_cmd // empty' ".experiments/state/$RUN_ID/
 IFS= read -r VERIFY_TIMEOUT_MS < "${TMPDIR:-/tmp}/research-run-verify-timeout-ms-${CSID}" 2>/dev/null || VERIFY_TIMEOUT_MS=""
 [ -n "$VERIFY_TIMEOUT_MS" ] || { echo "! BLOCKED — R2 verify-timeout sentinel missing"; exit 1; }
 IFS= read -r _CFG_NET < "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" 2>/dev/null || _CFG_NET=""
-SANDBOX_NETWORK="${SANDBOX_NETWORK:-${_CFG_NET:-none}}" SANDBOX_TIMEOUT_SEC="$((VERIFY_TIMEOUT_MS / 1000))" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify "$METRIC_CMD"
+_CFG_NET="${_CFG_NET:-none}"
+SANDBOX_NETWORK="${SANDBOX_NETWORK:-$_CFG_NET}" SANDBOX_TIMEOUT_SEC="$((VERIFY_TIMEOUT_MS / 1000))" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify "$METRIC_CMD"
 ```
 
 Wrapper mounts project read-only, `.experiments` read-write, runs under `python:3.11-slim` with read-only rootfs, dropped Linux caps, `no-new-privileges` (network via `SANDBOX_NETWORK`, default `none`). In-container quotas `--cpus 2 --memory 2g --pids-limit 512` (override via `SANDBOX_CPUS` / `SANDBOX_MEMORY` / `SANDBOX_PIDS_LIMIT`; loosen or tighten, never disable); host-side kill uses the persisted metric timeout through `SANDBOX_TIMEOUT_SEC`. Each call starts a fresh container. Use Bash tool `timeout` parameter (not shell `timeout`): `timeout: $VERIFY_TIMEOUT_MS`, plus 30 seconds for Docker cleanup; the metric's execution cap stays unchanged.

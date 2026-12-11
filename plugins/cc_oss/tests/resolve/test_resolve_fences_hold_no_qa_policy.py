@@ -32,6 +32,12 @@ _LINT_GIT_LINES = {
     'BASE_REF_MERGE=$(git merge-base HEAD "origin/$BASE_REF" 2>/dev/null)',
     "{ ! { IFS= read -r -d '' _TRACKED; } < <(git --literal-pathspecs ls-files -z -- \"$_FILE\") "
     '|| [ "$_TRACKED" != "${_FILE#./}" ]; }; }; then',
+    # Step 9 binds its PR-code approval to the commit it is about to test
+    'git rev-parse HEAD > "$IMPL_DIR/pr-code-rebind-head.txt" || { echo "! BLOCKED — could not read HEAD"; exit 1; }  '
+    "# an answer block binds this commit",
+    # a stale refusal is counted per commit, so Step 9 stops after the second
+    'git rev-parse HEAD >> "$IMPL_DIR/final-gate-stale-heads.txt" '
+    '|| { echo "! BLOCKED — could not record the stale refusal"; exit 1; }',
 }
 _RECORD_CALL = '"$PLUGIN_ROOT/bin/run_record.py" '
 

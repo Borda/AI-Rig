@@ -207,4 +207,6 @@ def test_final_report_rules_cover_every_state_the_helper_prints() -> None:
 def test_each_run_starts_without_the_previous_run_dir() -> None:
     """Step 1 empties the run-dir sentinel, so a run that skips Step 9 cannot write over the last run's report."""
     preflight = (_RESOLVE / "modes/preflight.md").read_text(encoding="utf-8").splitlines()
-    assert ': > "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}"' in [line.split("  #", 1)[0] for line in preflight]
+    assert ': > "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}"' in [
+        line.split("  #", 1)[0].rstrip(";") for line in preflight
+    ]

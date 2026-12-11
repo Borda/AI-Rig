@@ -95,7 +95,7 @@ esac
 
 Route on the printed line, never on the number alone. `GATE OK` → safety net green; proceed to T2. `! GATE ERROR` or `! BLOCKED` (runner refused or faulted, special-case run without a verdict, invalid findings or map) → recover and re-run T1; do not repair assertions for a run that never gave a verdict; offer no (b). `GATE FAIL` (red, 5 — no tests collected, 3 — special case not pinned) → no valid safety net; do NOT refactor. Invoke `AskUserQuestion` — question text names every unpinned label from the pin's `GATE FAIL: special case not pinned` line (pin runs even after a red T1) — (a) re-spawn qa-specialist with corrected assertions/path/map (recommended) · (b) proceed without safety net (record acceptance in `checkpoint.md` — staged `checkpoint.md.rec` record, appended by `append_ledger.py`) · (c) abort. On any accepted (b) also run `skills/refactor/SKILL.md` §Step 3's accepted-risk block (`accept-unpinned`): it copies exactly the unpinned labels and failing nodes of the verdict T1 just printed (no test re-run), bound to the current findings and map, so the Pre-edit baseline and Gate T2 leave exactly those nodes out and still run every other pin; the no-edit rule still binds them; `! GATE ERROR` / `! BLOCKED` from it → nothing accepted, recover first. Explicit (b) permits T2 without a green T1; retain the missing pre-refactor proof in the Final Report even if T2 later passes.
 
-On accepted (b) after a red or exit-5 T1, also follow `skills/refactor/SKILL.md` §Step 3's accepted-red recording rule: use the Write tool to save the exact characterization path in `$DEV_DIR/accepted-red-characterization.txt` before running the baseline. The baseline and T2 exclude that file; neither exclusion supplies characterization proof.
+On accepted (b) after a red or exit-5 T1, also follow `skills/refactor/SKILL.md` §Step 3's accepted-red recording rule: use the Write tool to save the exact characterization path, one line ending in a newline, in `$DEV_DIR/accepted-red-characterization.txt` before running the baseline. The baseline and T2 exclude that file; neither exclusion supplies characterization proof.
 
 Before T2, the parent executes `skills/refactor/SKILL.md` §Step 4's **Pre-edit baseline** block against the scoped source and characterization files, excluding any recorded accepted-red characterization file and accepted-unpinned test nodes; its Step 4 entry check needs T1's current verdict (PIN OK or fully accepted). A red or missing baseline of the remaining tests blocks the implementation spawn even when the user accepted missing characterization coverage at T1; route only completed pre-existing source-test failures to `/develop:fix`.
 
@@ -109,12 +109,13 @@ You are a foundry:sw-engineer teammate refactoring: [target]. Read ~/.claude/TEA
 # Gate T2  # timeout: 600000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_CR=$'\r'
 IFS= read -r CHAR_TEST_FILE < "${TMPDIR:-/tmp}/dev-refactor-char-test-${CSID}" 2>/dev/null || CHAR_TEST_FILE=""
 case "$CHAR_TEST_FILE" in *'<'*'>'*|*/../*|*/..) echo "! BLOCKED — unresolved or invalid characterization path"; exit 1 ;; tests/*) ;; *) echo "! BLOCKED — characterization path must be under tests/"; exit 1 ;; esac
 IFS= read -r DEV_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" || DEV_DIR=""
 ACCEPTED_RED_CHAR=""
-if [ -n "$DEV_DIR" ]; then IFS= read -r ACCEPTED_RED_CHAR 2>/dev/null < "$DEV_DIR/accepted-red-characterization.txt" || ACCEPTED_RED_CHAR=""; fi
-ACCEPTED_RED_CHAR=${ACCEPTED_RED_CHAR%$'\r'}
+if [ -n "$DEV_DIR" ]; then IFS= read -r ACCEPTED_RED_CHAR 2>/dev/null < "$DEV_DIR/accepted-red-characterization.txt" || [ -n "$ACCEPTED_RED_CHAR" ] || ACCEPTED_RED_CHAR=""; fi
+ACCEPTED_RED_CHAR=${ACCEPTED_RED_CHAR%$_CR}
 if [ "$CHAR_TEST_FILE" = "$ACCEPTED_RED_CHAR" ]; then
     echo "GATE T2: accepted-red characterization test excluded: $CHAR_TEST_FILE; no characterization proof"
 else

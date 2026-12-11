@@ -157,7 +157,7 @@ Load prints nothing → resolution failed or plan step headings renamed; stop wi
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OUT < "${TMPDIR:-/tmp}/sweep-out-path-${CSID}" 2>/dev/null || _OUT=""
-echo "$_OUT" > "${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}"  # empty = P-P2b default program.md, same as P-P0
+printf '%s\n' "$_OUT" > "${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}";  # empty = P-P2b default program.md, same as P-P0
 ```
 
 **Gates overridden in sweep** — the inlined plan steps ask these questions; sweep accepts planning defaults and S1 owns the single overwrite decision. J4 execution approval is not overridden:
@@ -199,7 +199,9 @@ case "$COMPUTE_FLAG" in ''|--colab|--colab=*|--compute=local|--compute=docker|--
 case "$PROGRAM_COMPUTE" in ''|local|docker|colab) ;; *) echo "! BLOCKED — compute must be local, docker or colab"; exit 1;; esac
 case "$ACCELERATOR" in ''|*[!A-Za-z0-9]*) echo "! BLOCKED — accelerator must be none, gpu, tpu or a hardware name"; exit 1;; esac
 case "$PREFERRED_HW" in *[!A-Za-z0-9]*) echo "! BLOCKED — colab_hw must be a hardware name"; exit 1;; esac
-python -I "$PLUGIN_ROOT/bin/colab_call.py" resolve-compute ${COMPUTE_FLAG:+"$COMPUTE_FLAG"} ${PROGRAM_COMPUTE:+--program-compute "$PROGRAM_COMPUTE"} --accelerator "$ACCELERATOR" --colab-hw "$PREFERRED_HW" --colab-auto "$COLAB_AUTO_KEY"  # timeout: 180000 — availability probe runs one `colab usage` call, 60 s limit
+set --; [ -n "$COMPUTE_FLAG" ] && set -- "$COMPUTE_FLAG"
+[ -n "$PROGRAM_COMPUTE" ] && set -- "$@" --program-compute "$PROGRAM_COMPUTE"
+python -I "$PLUGIN_ROOT/bin/colab_call.py" resolve-compute "$@" --accelerator "$ACCELERATOR" --colab-hw "$PREFERRED_HW" --colab-auto "$COLAB_AUTO_KEY"  # timeout: 180000 — availability probe runs one `colab usage` call, 60 s limit
 ```
 
 **Mandatory P-P1 codebase scan** — sweep MUST execute P-P1 to derive `metric_cmd` and `guard_cmd` from codebase. Skipping P-P1 produces program.md with placeholder commands failing at run-time. P-P1 cannot complete (no detectable test runner, no benchmark scripts, no metric command candidates): mark program **INCOMPLETE**, do NOT proceed to S3 — print `! sweep: P-P1 codebase scan could not derive metric_cmd/guard_cmd from <project-root>. Program marked INCOMPLETE — manual configuration required. Run /research:plan "<goal>" interactively to configure.` and stop.

@@ -402,6 +402,8 @@ class TestAllowlistGate:
             pytest.param("kaggle competitions list -p 1", id="kaggle-list"),
             pytest.param('{\n  echo a\n  echo b\n} > "$OUT"', id="group-redirection"),
             pytest.param("jq -r '.a' f \\\n  | sort -u", id="continuation-line"),
+            pytest.param('A=()\nn=1\nA[n]=$V; n=$((n+1))\necho "${A[@]}"', id="array-element-by-counter"),
+            pytest.param('[ -z "$T" ] || { A[1]=--version; A[2]="$T"; }', id="array-element-by-index"),
         ],
     )
     def test_listed_commands_are_admitted(self, text: str) -> None:
@@ -548,6 +550,9 @@ class TestAllowlistGate:
             pytest.param("cat <<EOF\nnow: $(mv a b)\nEOF", "mv", id="live-heredoc-substitution"),
             pytest.param("cat <<EOF\nnever closed", "unterminated heredoc", id="unterminated-heredoc"),
             pytest.param("2>/dev/null mv a b", "mv", id="redirection-before-command"),
+            pytest.param("A[1]=x mv a b", "mv", id="command-after-array-element"),
+            pytest.param("A[1]=$(mv a b)", "mv", id="substitution-in-array-element"),
+            pytest.param("A[$(mv a b)]=1", "A[$()]=1", id="substitution-in-subscript"),
             pytest.param('bash "$DIR/run.sh"', "shell script $DIR/run.sh", id="shell-script-operand"),
             pytest.param("trap 'mv a b' EXIT", "mv", id="trap-handler"),
             pytest.param("uv add --dev pkg", "uv add", id="uv-add"),

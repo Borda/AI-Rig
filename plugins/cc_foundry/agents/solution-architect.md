@@ -62,10 +62,10 @@ _ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$P
 PROJ=$(basename "$_ROOT")
 _IDX="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}"
 if command -v codemap-py >/dev/null 2>&1 && [ -f "${_IDX}/${PROJ}.json" ]; then
-    codemap-py query central --top 5 2>/dev/null  # blast-radius baseline; always run
+    codemap-py query central --top 5 2>/dev/null;  # blast-radius baseline; always run
     if [ -n "$TARGET_MODULE" ]; then
-        codemap-py query rdeps "$TARGET_MODULE" 2>/dev/null   # fan-in
-        codemap-py query deps "$TARGET_MODULE" 2>/dev/null    # fan-out
+        codemap-py query rdeps "$TARGET_MODULE" 2>/dev/null;  # fan-in
+        codemap-py query deps "$TARGET_MODULE" 2>/dev/null;  # fan-out
         [ -n "$TARGET_FN" ] && codemap-py query xrefs "${TARGET_MODULE}::${TARGET_FN}" 2>/dev/null
     else
         # module names from index `name` field, never sed: `pkg/__init__.py` → `pkg`, not `pkg.__init__`. Unindexed files resolve to nothing, never a guessed name.

@@ -51,9 +51,11 @@ printf 'SCAN_STATE_FILE=%s\n' "$SCAN_STATE_FILE"
 # -O owned-by-uid, ! -L not-symlink — defense-in-depth on mktemp; last check before reading, fails closed on shared-TMPDIR collision
 [ -O "$SCAN_STATE_FILE" ] && [ ! -L "$SCAN_STATE_FILE" ] || { printf "! codemap state file failed ownership/symlink check — aborting\n" >&2; exit 1; }
 unset PROJ_SLUG SCAN_BIN SCAN_ARGS_RAW PROJ_NAME
+# quote + backslash via vars in [..] classes: host parser refuses \ inside ${}; [\\] = one \ in bash and zsh
+_SQ="'"; _BS='\\'
 while IFS='=' read -r _SK _SV; do
   case "$_SV" in \'*\') ;; *) printf "! codemap state incomplete — re-run /codemap-py:scan-codebase\n" >&2; exit 1;; esac
-  _SV=${_SV#\'}; _SV=${_SV%\'}; _SV=${_SV//\'\\\'\'/\'}
+  _SV=${_SV#$_SQ}; _SV=${_SV%$_SQ}; _SV=${_SV//[$_SQ][$_BS][$_SQ][$_SQ]/$_SQ}
   case "$_SK" in
     PROJ_SLUG) PROJ_SLUG=$_SV;;
     SCAN_BIN) SCAN_BIN=$_SV;;
@@ -66,9 +68,9 @@ done < "$SCAN_STATE_FILE"
 _ARGS_FILE="${_SCAN_TMP}/codemap-scan-args-nul-$$-${CSID}"
 # unchecked failure left SCAN_ARGS empty → silent default git-root full scan reported as success
 python -I "$PLUGIN_ROOT/bin/parse_scan_args.py" "$SCAN_ARGS_RAW" --nul-output "$_ARGS_FILE" && [ -f "$_ARGS_FILE" ] || { printf "! parse_scan_args.py failed — scan not started\n" >&2; exit 1; }
-SCAN_ARGS=()
+SCAN_ARGS=(); _N=1
 while IFS= read -r -d '' _arg; do
-  SCAN_ARGS+=("$_arg")
+  SCAN_ARGS[_N]=$_arg; _N=$((_N+1))
 done < "$_ARGS_FILE"
 rm -f "$_ARGS_FILE"
 # dispatcher, not deprecated scan-index alias (removed ≥1.0.0): alias leases in-engine too (graph.main wraps build+publish in rwgate.write_index) but skips interpreter probe (exit 127, no eligible CPython)
@@ -116,9 +118,11 @@ IFS= read -r _SCAN_OK < "${_SCAN_TMP}/codemap-scan-ok-${_CM_PROJ_SLUG}-${CSID}" 
 [ -n "$SCAN_STATE_FILE" ] && [ -f "$SCAN_STATE_FILE" ] || { printf "! codemap state missing — re-run /codemap-py:scan-codebase\n"; exit 1; }
 [ -O "$SCAN_STATE_FILE" ] && [ ! -L "$SCAN_STATE_FILE" ] || { printf "! codemap state file failed ownership/symlink check — aborting\n" >&2; exit 1; }
 unset PROJ_SLUG SCAN_BIN SCAN_ARGS_RAW PROJ_NAME
+# quote + backslash via vars in [..] classes: host parser refuses \ inside ${}; [\\] = one \ in bash and zsh
+_SQ="'"; _BS='\\'
 while IFS='=' read -r _SK _SV; do
   case "$_SV" in \'*\') ;; *) printf "! codemap state incomplete — re-run /codemap-py:scan-codebase\n" >&2; exit 1;; esac
-  _SV=${_SV#\'}; _SV=${_SV%\'}; _SV=${_SV//\'\\\'\'/\'}
+  _SV=${_SV#$_SQ}; _SV=${_SV%$_SQ}; _SV=${_SV//[$_SQ][$_BS][$_SQ][$_SQ]/$_SQ}
   case "$_SK" in
     PROJ_SLUG) PROJ_SLUG=$_SV;;
     SCAN_BIN) SCAN_BIN=$_SV;;
@@ -127,13 +131,13 @@ while IFS='=' read -r _SK _SV; do
   esac
 done < "$SCAN_STATE_FILE"
 [ "${PROJ_SLUG+x}${SCAN_BIN+x}${SCAN_ARGS_RAW+x}${PROJ_NAME+x}" = "xxxx" ] || { printf "! codemap state incomplete — re-run /codemap-py:scan-codebase\n" >&2; exit 1; }
-PROJ_NAME="${PROJ_NAME:-$(basename "$_GIT_ROOT")}"
+[ -n "$PROJ_NAME" ] || PROJ_NAME=$(basename "$_GIT_ROOT")
 # scanner writes <scan-root>/.cache/codemap (graph._resolve_out_path); no --root (or ".") = git root
 # sentinel, not $(…) capture — `>` truncates first, so a failed call never leaves an earlier root
 _ROOT_FILE="${_SCAN_TMP}/codemap-scan-root-${_CM_PROJ_SLUG}-${CSID}"
 python -I "$PLUGIN_ROOT/bin/parse_scan_args.py" "$SCAN_ARGS_RAW" --print-root > "$_ROOT_FILE" 2>/dev/null && IFS= read -r _SCAN_ROOT < "$_ROOT_FILE" || _SCAN_ROOT="."
 [ "$_SCAN_ROOT" = "." ] && _SCAN_ROOT="$_GIT_ROOT"
-_IDX="${CODEMAP_INDEX_DIR:-${_SCAN_ROOT}/.cache/codemap}"
+_IDX="${CODEMAP_INDEX_DIR:-$_SCAN_ROOT/.cache/codemap}"
 if [ -f "${_IDX}/${PROJ_NAME}.json" ]; then
     # scan-stats.py reads SCAN_ARGS env (e.g. --root src/mypackage) for project root
     SCAN_ARGS="$SCAN_ARGS_RAW" python -I "$PLUGIN_ROOT/bin/scan-stats.py"

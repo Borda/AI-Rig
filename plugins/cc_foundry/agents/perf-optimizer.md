@@ -165,7 +165,7 @@ _ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$P
 PROJ=$(basename "$_ROOT")
 _IDX="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}"
 if command -v codemap-py >/dev/null 2>&1 && [ -f "${_IDX}/${PROJ}.json" ]; then
-    codemap-py query central --top 5 2>/dev/null  # always run; highest fan-in = highest optimization ROI
+    codemap-py query central --top 5 2>/dev/null;  # always run; highest fan-in = highest optimization ROI
     if [ -n "$TARGET_MODULE" ]; then
         codemap-py query subprocess-deps "$TARGET_MODULE" 2>/dev/null
         [ -n "$TARGET_FN" ] && codemap-py query fn-blast "${TARGET_MODULE}::${TARGET_FN}" 2>/dev/null
@@ -214,7 +214,7 @@ Grep: pattern="torch\.cuda\.amp\."                    glob="**/*.py"   # depreca
 
 ### 1b. Baseline measurement
 
-If runnable, select a concrete existing script and set `WORKLOAD_SCRIPT` to its path before running this block. For function-level workloads without a driver, create a session-temp harness `${TMPDIR:-/tmp}/perf-workload-${CSID}.py` outside the repository, using `CSID=${CLAUDE_CODE_SESSION_ID:-$PPID}`, and set `WORKLOAD_SCRIPT` to that path; the harness imports the project function and runs representative inputs. Set `WORKLOAD_ARGS` to a Bash array in the same shell invocation as this block (e.g., `WORKLOAD_ARGS=(--config "configs/train run.yaml")`, or `WORKLOAD_ARGS=()` for no arguments); use the same representative inputs for timing and GPU measurement. Time the workload and measure GPU utilization:
+If runnable, select a concrete existing script and set `WORKLOAD_SCRIPT` to its path before running this block. For function-level workloads without a driver, create a session-temp harness `${TMPDIR:-/tmp}/perf-workload-${CSID}.py` outside the repository, using `CSID=${CLAUDE_CODE_SESSION_ID:-$PPID}`, and set `WORKLOAD_SCRIPT` to that path; the harness imports the project function and runs representative inputs. Set `WORKLOAD_ARGS` to a Bash array in the same shell invocation as this block (e.g., `WORKLOAD_ARGS=(); WORKLOAD_ARGS[1]=--config; WORKLOAD_ARGS[2]="configs/train run.yaml"`, or `WORKLOAD_ARGS=()` for no arguments); use the same representative inputs for timing and GPU measurement. Time the workload and measure GPU utilization:
 
 ```bash
 : "${WORKLOAD_SCRIPT:?Set WORKLOAD_SCRIPT to the verified representative script path}"
@@ -224,7 +224,7 @@ time python "$WORKLOAD_SCRIPT" "${WORKLOAD_ARGS[@]}"
 # nvidia-smi: CUDA only — skip on Apple MPS, ROCm, Intel Arc, CPU-only hosts
 # session-scoped sentinels (-CSID): bare /tmp names collide across concurrent sessions; `read` not $(cat) — allow-rules match
 command -v nvidia-smi &>/dev/null && {
-  TMPDIR="${TMPDIR:-$(python -c "import tempfile; print(tempfile.gettempdir())")}"
+  [ -n "${TMPDIR:-}" ] || TMPDIR=$(python -c "import tempfile; print(tempfile.gettempdir())")
   export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
   GPU_PID_FILE="$TMPDIR/gpu_util-pid-${CSID}"
   GPU_LOG_FILE="$TMPDIR/gpu_util-log-${CSID}"
@@ -286,7 +286,7 @@ Every finding MUST use `<output-format>` template; the `Additional options (not 
 
 **Scope**: targeted micro-optimizations (vectorize loop, switch dtype, pin memory). If change requires extracting/renaming/restructuring code paths → hand off to `foundry:sw-engineer` (refactoring boundary).
 
-Record the exact paths owned by this iteration before changing anything. Set `PERF_PATHS` to a Bash array of those exact paths in the same shell invocation as the checkpoint block. Verify every target is tracked with `git ls-files --error-unmatch -- <exact paths>`; for untracked or ignored targets, do not edit or create them — return blocked for that change and ask the caller to provide a tracked target. Renames are out of scope. A filename inventory cannot restore their pre-existing contents. Record the candidate contents after your edit; before rollback, compare the current contents with that candidate and stop if concurrent edits changed any owned path. Never restore unrelated paths.
+Record the exact paths owned by this iteration before changing anything. Set `PERF_PATHS` to a Bash array of those exact paths, one index assignment per path (`PERF_PATHS=(); PERF_PATHS[1]="src/a.py"`), in the same shell invocation as the checkpoint block. Verify every target is tracked with `git ls-files --error-unmatch -- <exact paths>`; for untracked or ignored targets, do not edit or create them — return blocked for that change and ask the caller to provide a tracked target. Renames are out of scope. A filename inventory cannot restore their pre-existing contents. Record the candidate contents after your edit; before rollback, compare the current contents with that candidate and stop if concurrent edits changed any owned path. Never restore unrelated paths.
 
 Checkpoint before each change, restore only on regression. The baseline is measured with the user's uncommitted edits in place, so the checkpoint must leave the working tree untouched: `git stash` removes those edits, strands them in the stash on accept, and pops onto the still-applied change on regression. `git stash create` records the tracked pre-change state as a dangling commit without touching the tree or `refs/stash` (nothing shared across worktrees); it prints nothing on a clean tree, where HEAD is the pre-change state. Untracked files are not recorded; snapshot their list only to identify newly generated artifacts:
 
@@ -306,7 +306,8 @@ After editing, record candidate hashes from the saved path list before measuring
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 PERF_PATHS=()
-while IFS= read -r -d '' _PATH; do PERF_PATHS+=("$_PATH"); done < "${TMPDIR:-/tmp}/perf-paths-${CSID}"
+n=1
+while IFS= read -r -d '' _PATH; do PERF_PATHS[n]=$_PATH; n=$((n+1)); done < "${TMPDIR:-/tmp}/perf-paths-${CSID}"
 [ "${#PERF_PATHS[@]}" -gt 0 ] || { echo "! BLOCKED — no iteration paths"; exit 1; }
 git hash-object -- "${PERF_PATHS[@]}" > "${TMPDIR:-/tmp}/perf-candidate-${CSID}" || { echo "! BLOCKED — cannot record candidate"; exit 1; }
 ```
@@ -318,7 +319,8 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _REF < "${TMPDIR:-/tmp}/perf-checkpoint-ref-${CSID}" 2>/dev/null || _REF=""
 [ -n "$_REF" ] || { echo "! BLOCKED — no checkpoint ref; revert the change by hand"; exit 1; }
 PERF_PATHS=()
-while IFS= read -r -d '' _PATH; do PERF_PATHS+=("$_PATH"); done < "${TMPDIR:-/tmp}/perf-paths-${CSID}"
+n=1
+while IFS= read -r -d '' _PATH; do PERF_PATHS[n]=$_PATH; n=$((n+1)); done < "${TMPDIR:-/tmp}/perf-paths-${CSID}"
 [ "${#PERF_PATHS[@]}" -gt 0 ] || { echo "! BLOCKED — no iteration paths"; exit 1; }
 _CANDIDATE="${TMPDIR:-/tmp}/perf-candidate-${CSID}"
 [ -s "$_CANDIDATE" ] || { echo "! BLOCKED — no candidate hashes"; exit 1; }
