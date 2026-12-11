@@ -244,6 +244,7 @@ CALIBRATION_OUTPUT="$(env -i \
   TMPDIR="$(to_child_path "$TMP_PARENT")" \
   PATH="$TMP_BIN:$PATH" \
   CI="true" \
+  CODEX_RIG_CALIBRATION_BASE="${CODEX_RIG_CALIBRATION_BASE:-}" \
   CODEX_OFFLINE_HARNESS="1" \
   "$PYTHON" "$(to_child_path "$ROOT/plugins/codex-rig/runtime/calibration/run.py")" \
   --layout plugin --root "$(to_child_path "$ROOT")" 2>&1)"

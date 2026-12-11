@@ -220,6 +220,10 @@ describe("rig_evidence", () => {
     expect(started.metadata.run_id).toBeTruthy()
     project.write("src/fresh.ts", "export const fresh = 1\n")
     await harness.call("rig_evidence", { action: "refresh", message: "the declared new file now exists" })
+    await harness.call("rig_evidence", {
+      action: "record",
+      decision: "Manual check passed: inspected the owned paths.",
+    })
     const done = await harness.call("rig_evidence", { action: "finalize" })
     expect(done.metadata.ok, done.content).toBe(true)
   })
@@ -242,6 +246,10 @@ describe("rig_evidence", () => {
       `${Array.from({ length: 48 }, (_, index) => `export const a${index} = ${index}\n`).join("")}`,
     )
     await harness.call("rig_evidence", { action: "refresh", message: "three more lines on the same file" })
+    await harness.call("rig_evidence", {
+      action: "record",
+      decision: "Manual check passed: inspected the owned paths.",
+    })
     const done = await harness.call("rig_evidence", { action: "finalize" })
     expect(done.metadata.ok, done.content).toBe(true)
   })
@@ -257,6 +265,10 @@ describe("rig_evidence", () => {
     })
     const run = JSON.parse((await harness.call("rig_evidence", { action: "inspect" })).content)
     expect(run.scope.paths).toEqual(["src/a.ts"])
+    await harness.call("rig_evidence", {
+      action: "record",
+      decision: "Manual check passed: inspected the owned paths.",
+    })
     const done = await harness.call("rig_evidence", { action: "finalize" })
     expect(done.metadata.ok, done.content).toBe(true)
   })
@@ -295,6 +307,10 @@ describe("rig_evidence", () => {
       "trivial-baseline.json",
     )
     writeFileSync(baseline, "{ not json", "utf8")
+    await harness.call("rig_evidence", {
+      action: "record",
+      decision: "Manual check passed: inspected the owned paths.",
+    })
     const result = await harness.call("rig_evidence", { action: "finalize" })
     expect(result.metadata.ok, result.content).toBe(true)
     const run = JSON.parse(
@@ -312,6 +328,10 @@ describe("rig_evidence", () => {
       skill: "rig-implement",
       trivial_plan: trivialPlan(["notes.md"]),
       gate_exemption: "No configured gate; the focused check is recorded manually.",
+    })
+    await harness.call("rig_evidence", {
+      action: "record",
+      decision: "Manual check passed: inspected the owned paths.",
     })
     const result = await harness.call("rig_evidence", { action: "finalize" })
     expect(result.metadata.ok, result.content).toBe(true)
@@ -405,6 +425,10 @@ describe("rig_evidence", () => {
       trivial_plan: trivialPlan(["src/a.ts"]),
       gate_exemption: "No configured gate; the focused check is recorded manually.",
     })
+    await harness.call("rig_evidence", {
+      action: "record",
+      decision: "Manual check passed: inspected the owned paths.",
+    })
     const result = await harness.call("rig_evidence", { action: "finalize" })
     expect(result.metadata.ok, result.content).toBe(true)
   })
@@ -491,6 +515,10 @@ describe("rig_evidence", () => {
       `${Array.from({ length: 80 }, (_, index) => `export const a${index} = ${index}\n`).join("")}`,
     )
     await harness.call("rig_evidence", { action: "refresh", message: "the declared file grew" })
+    await harness.call("rig_evidence", {
+      action: "record",
+      decision: "Manual check passed: inspected the owned paths.",
+    })
     const done = await harness.call("rig_evidence", { action: "finalize" })
     expect(done.metadata.ok, done.content).toBe(true)
     const run = JSON.parse(
@@ -525,6 +553,10 @@ describe("rig_evidence", () => {
     })
     project.write("src/a.ts", "one\ntwo\nthree\nfour\n")
     await harness.call("rig_evidence", { action: "refresh", message: "added one line" })
+    await harness.call("rig_evidence", {
+      action: "record",
+      decision: "Manual check passed: inspected the owned paths.",
+    })
     const done = await harness.call("rig_evidence", { action: "finalize" })
     expect(done.metadata.ok, done.content).toBe(true)
     expect(done.content).toMatch(/Measured change: 1 line\(s\) across 1 file\(s\)/)

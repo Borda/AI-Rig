@@ -511,6 +511,10 @@ def _base_result(
     state_fingerprint: str | None = None,
 ) -> dict[str, object]:
     """Build the single sanitized result shape shared by every terminal path."""
+    if approval_digest and operations:
+        # The signed payload prefix is common to unrelated actions. Only the complete token authorizes execution.
+        reference = hashlib.sha256(approval_digest.encode("ascii")).hexdigest()[:24]
+        limits = [f"Approval reference {reference} (display only, never pass to --approve).", *(limits or [])]
     return {
         "status": status,
         "current_host": current_host,
@@ -957,10 +961,11 @@ def _verification_level(state: dict[str, object]) -> str:
     return "host-authenticated" if state["authenticated"] is True else "static"
 
 
-def _remaining(operations: list[dict[str, object]], state: dict[str, object], live: str = "prompt") -> list[str]:
-    """List only lifecycle levels that remain after static host evidence."""
+def _remaining(state: dict[str, object], live: str, *, configured: bool = False) -> list[str]:
+    """Use inventory or a verified post-install probe, independently of the current action's writes."""
     result: list[str] = []
-    if operations:
+    inventory = state["inventory"]
+    if not configured and not (inventory["installed"] and inventory["enabled"]):
         result.append("configuration")
     if state["authenticated"] is not True:
         result.append("authentication")
@@ -1387,21 +1392,43 @@ def main(argv: list[str] | None = None) -> int:
     operations = _planned_operations(
         requested["action"], target, scope, state["inventory"], workspace, requested["live"]
     )
-    if requested["live"] == "skip" and not operations:
+    remaining = _remaining(state, requested["live"])
+    skip = requested["live"] == "skip"
+    if not operations and (approved is None or skip):
+        # A check has no writes even when a host needs repair. Do not issue an inert approval.
+        if "configuration" in remaining:
+            classification = "configuration-needed"
+            next_action = (
+                "Enable Bridge manually in Codex and inspect again."
+                if target == "codex" and state["inventory"]["installed"]
+                else "Plan configuration or repair, then inspect again."
+            )
+        elif "authentication" in remaining:
+            classification = "authentication-needed"
+            next_action = "Launch authentication separately, then inspect again."
+        else:
+            classification = "static-ready"
+            next_action = "Verify the session and workspace with bridge status and request separate live approval."
+        if skip:
+            classification = "inference-unverified"
+            if remaining == ["session-workspace-verification"]:
+                next_action = "Verify the session and workspace with bridge status."
+            if action == "verify-live":
+                next_action += " Remove live=skip before requesting live verification."
         return _emit(
             _Terminal(
                 resolved.result(
                     status="blocked" if action == "verify-live" else "partial",
-                    classification="inference-unverified",
-                    authentication="inference-unverified",
+                    classification=classification,
+                    authentication="inference-unverified" if skip else _authentication_label(state),
                     verification_level=_verification_level(state),
-                    remaining=["session-workspace-verification"],
-                    manual_next_action=(
-                        "Live verification is disabled by live=skip; remove that option before requesting it."
-                        if action == "verify-live"
-                        else "Live verification was skipped; use bridge status to verify this session and workspace."
-                    ),
-                    limits=["No provider call was requested because live=skip."],
+                    remaining=remaining,
+                    manual_next_action=next_action,
+                    limits=[
+                        "No provider call was requested because live=skip."
+                        if skip
+                        else "Static inspection cannot prove session, workspace or live inference readiness."
+                    ],
                     state_fingerprint=_stable_fingerprint(state),
                 ),
                 2 if action == "verify-live" else 0,
@@ -1624,8 +1651,14 @@ def main(argv: list[str] | None = None) -> int:
                     authentication=_authentication_label(state),
                     verification_level=_verification_level(state),
                     state_changed=True,
-                    remaining=_remaining([], state, requested["live"]),
-                    manual_next_action="Start provider-owned authentication with a separately approved setup run.",
+                    remaining=_remaining(
+                        state, requested["live"], configured=mutation.verification_outcome == "configuration-verified"
+                    ),
+                    manual_next_action=(
+                        "Start a fresh session and inspect configuration again."
+                        if mutation.verification_outcome == "fresh-session-required"
+                        else "Check remaining authentication and verification steps in a fresh inspection."
+                    ),
                     limits=[
                         "A fresh host session may be required before inventory becomes visible.",
                         "Credential-free setup journal is deliberately stored in platform-native per-user state.",
@@ -1688,31 +1721,22 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     if action == "verify-live":
-        status, classification, remaining, next_action = (
+        status, classification, next_action = (
             "manual",
             "live-verification-requires-separate-approval",
-            ["live-verification"],
             "Approve the exact listed live-verification operation after configuration and authentication are verified.",
         )
     elif action == "authenticate":
-        status, classification, remaining, next_action = (
+        status, classification, next_action = (
             "partial",
             "authentication-pending",
-            ["authentication", "session-workspace-verification", "live-verification"],
             "Approve this exact native login operation; it does not configure the target host.",
         )
     else:
-        status, classification, remaining, next_action = (
+        status, classification, next_action = (
             "partial",
-            "configuration-pending" if operations else "static-ready",
-            _remaining(operations, state, requested["live"]),
-            "Approve this exact digest to apply the listed native operation."
-            if operations
-            else (
-                "Run separately approved --action verify-live, then verify the session and workspace with bridge status."
-                if state["authenticated"] is True and requested["live"] != "skip"
-                else "Launch authentication separately."
-            ),
+            "configuration-pending",
+            "Approve this exact digest to apply the listed native operation.",
         )
     return _emit(
         _Terminal(

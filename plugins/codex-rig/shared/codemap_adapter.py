@@ -71,6 +71,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field, fields
 from itertools import pairwise
 from pathlib import Path
@@ -1507,7 +1508,20 @@ def _gather_verified_review(arguments: argparse.Namespace) -> StructuralContext 
         return None
     run, root, diff = arguments.out.resolve().parent, arguments.root.resolve(), arguments.diff_file.resolve()
     source = _review_source(run, root)
-    if source is None or run.is_relative_to(root):
+    remediation = os.path.lexists(run / "pr/local-checkout.json")
+    if remediation and source is None:
+        detail = "PR checkout receipt does not match the requested root and reviewed head"
+        return StructuralContext(
+            protocol_version=PROTOCOL_VERSION,
+            artifact_schema_version=ARTIFACT_SCHEMA_VERSION,
+            category="review",
+            query_kind="standard",
+            target=arguments.target,
+            status=STATUS_INCOMPATIBLE,
+            probe=ProbeResult(STATUS_INCOMPATIBLE, detail, None, None),
+            diff_file=str(diff),
+        )
+    if source is None or (run.is_relative_to(root) and not remediation):
         return None
     resolution = _resolve_codemap_executable(arguments.provider_root)
     if resolution.launcher is None:
@@ -1525,17 +1539,33 @@ def _gather_verified_review(arguments: argparse.Namespace) -> StructuralContext 
     ]
     timeout = _CONTEXT_TIMEOUT if arguments.timeout is None else arguments.timeout
     sidecar = run / _CONTEXT_FILENAME
-    if source.mirror is None:
+    in_place = run.is_relative_to(root)
+    if in_place:
+        # In-place remediation puts the run inside the source. Keep provider writes outside it and
+        # retain only the validated result beside the other review evidence.
+        with tempfile.TemporaryDirectory(prefix="codemap-review-") as work:
+            scratch = Path(work).resolve()
+            if index_base.is_relative_to(root):
+                argv[-1] = str(scratch / "index")
+            record = _read_provider_context([*argv, "--expect-head", source.head], timeout, scratch)
+        snapshot = None
+    elif source.mirror is None:
         record = _read_provider_context([*argv, "--expect-head", source.head, "--out", str(sidecar)], timeout, run)
         snapshot = None
     else:
         record, snapshot = _read_mirror_context(argv, timeout, run, source.mirror, source.head, diff)
     if record is None:
-        return None
+        if not remediation:
+            return None
+        record = {
+            "status": "unavailable",
+            "cause": "query-failed",
+            "detail": "Provider cannot verify the collected PR head",
+        }
     try:
         summary, queries = _project_provider_context(record, root, diff, source, snapshot)
         status, reasons = structural_context_status(summary, queries)
-        if snapshot is not None and record.get("schema") == _CONTEXT_SCHEMA:
+        if (in_place or snapshot is not None) and record.get("schema") == _CONTEXT_SCHEMA:
             sidecar.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     except (OSError, TypeError, ValueError) as error:
         failure = {"status": "unavailable", "cause": "query-failed", "detail": str(error)}
@@ -1575,7 +1605,7 @@ def gather_structural_context(
     degraded outcome instead of running when it is missing.
 
     Examples:
-        >>> ctx = gather_structural_context("implementation", target="pkg.mod")
+        >>> ctx = gather_structural_context("implementation", query_kind="skip")
         >>> ctx.protocol_version
         'codemap-py.integration.v1'
     """

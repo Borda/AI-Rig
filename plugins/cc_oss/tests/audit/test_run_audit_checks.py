@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import sysconfig
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -77,7 +78,7 @@ def _write_numbered_files(root: Path, prefix: str, template: str, count: int) ->
 
 def _which_without(missing: str) -> Callable[[str], str | None]:
     """Build a ``which`` stub that finds every tool except ``missing``."""
-    return lambda cmd: None if cmd == missing else f"/fake/{cmd}"
+    return lambda cmd: None if Path(cmd).name.removesuffix(".exe") == missing else f"/fake/{cmd}"
 
 
 @pytest.fixture
@@ -1035,3 +1036,59 @@ class TestDependencyCveScan:
         audit.run.side_effect = _cve_dispatch([], audit_rc=2, audit_out="")
         rac._check_code_signals("git", "v1.0.0..HEAD")
         assert "JSON parsing failed (exit 2: pip-audit failed)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("available", "module", "selected"),
+    [
+        pytest.param(("path", "local"), False, "path", id="path-first"),
+        pytest.param(("scripts",), False, "scripts", id="interpreter-scripts"),
+        pytest.param(("user",), False, "user", id="user-scripts"),
+        pytest.param(("local",), False, "local", id="uv-default"),
+        pytest.param(("configured",), False, "configured", id="configured-uv"),
+        pytest.param(("pipx",), False, "pipx", id="configured-pipx"),
+        pytest.param((), True, "module", id="isolated-package"),
+    ],
+)
+def test_release_finds_installed_auditor(
+    repo_dir: Path,
+    audit: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    available: tuple[str, ...],
+    module: bool,
+    selected: str,
+) -> None:
+    """Run the resolved scanner against release requirements and report failure without offering installation."""
+    home = repo_dir.parent / "scanner home"
+    launcher = "pip-audit.exe" if os.name == "nt" else "pip-audit"
+    candidates = {
+        "path": "pip-audit",
+        "scripts": str(home / "scripts" / launcher),
+        "user": str(home / "user" / launcher),
+        "local": str(home / ".local/bin" / launcher),
+        "configured": str(home / "configured" / launcher),
+        "pipx": str(home / "pipx" / launcher),
+    }
+    installed = {candidates[key]: candidates[key] for key in available}
+    audit.which.side_effect = installed.get
+    monkeypatch.setenv("UV_TOOL_BIN_DIR", str(home / "configured"))
+    monkeypatch.setenv("PIPX_BIN_DIR", str(home / "pipx"))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(sysconfig, "get_path", lambda name, scheme=None: str(home / ("user" if scheme else "scripts")))
+    monkeypatch.setattr(rac, "sys", SimpleNamespace(flags=SimpleNamespace(isolated=1), executable=sys.executable))
+    audit.run.side_effect = [
+        subprocess.CompletedProcess([], 0, stdout=b'{"requirements":["requests==2.19.0"]}', stderr=b""),
+        subprocess.CompletedProcess([], 2, stdout=b"", stderr=b"scanner failed"),
+    ]
+    with mock.patch("importlib.util.find_spec", autospec=True, return_value=object() if module else None):
+        rac._check_dependency_cves("git", "v1..HEAD", float("inf"))
+
+    assert audit.run.call_count == 2
+    command = audit.run.call_args.args[0]
+    expected = [sys.executable, "-I", "-m", "pip_audit"] if module else [candidates[selected]]
+    assert command == [*expected, "-r", mock.ANY, "--format=json"]
+    assert Path(command[-2]).name == "requirements.txt"
+    output = capsys.readouterr().out
+    assert "JSON parsing failed (exit 2: scanner failed)" in output
+    assert rac.PIP_AUDIT_MISSING_SIGNAL not in output

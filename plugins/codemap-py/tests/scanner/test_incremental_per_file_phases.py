@@ -51,6 +51,20 @@ def _parsed_files(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
 class TestIncrementalPerFilePhases:
     """Carried per-file results never diverge from a full scan."""
 
+    @pytest.mark.integration
+    @pytest.mark.parametrize("path", ["test_root.py", "root_test.py", "conftest.py"])
+    def test_carried_root_classification_rebuilds_test_evidence(self, tmp_path: Path, path: str) -> None:
+        """An unchanged root test from an older classifier regains test-only evidence on incremental refresh."""
+        write_tree(tmp_path, {path: "def test_value(tmp_path): assert tmp_path\n"})
+        prior = scan(tmp_path)
+        module = _by_path(prior)[path]
+        module.update(is_test=False, entity_type="pkg")
+        module.pop("fixture_uses")
+        module.pop("mock_patches")
+        refreshed = incremental_scan(tmp_path, prior)
+        assert _by_path(refreshed)[path]["is_test"] is True
+        assert _by_path(refreshed) == _by_path(scan(tmp_path))
+
     @IGNORE_RUNNER_THREAD_FORK_WARNING
     def test_edit_matches_full_scan_and_skips_untouched_files(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

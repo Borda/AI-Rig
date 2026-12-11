@@ -15,7 +15,7 @@ Follow the protocol above: parent validates all candidates before consolidation 
 
 **Codex quota stop — challenger verifiers.** A `foundry:challenger` verifier runs its own Codex cross-check, which cannot succeed once Codex is out of credits in this run. Before composing verifier prompts, run this block once, unedited. It prints `REVIEW_CODEX=quota-blocked` when:
 
-- the Step 2 co-review reply persisted at `$RUN_DIR/codex-review-reply.json` links a harness incident whose `fault` is `quota-exhausted`; that reply decides alone, and its verdict or blockers text never does;
+- the Step 2 co-review reply persisted at `$RUN_DIR/codex-review-reply.json` links a harness incident with the same nonempty `run_id`, compatible `direction` and `verb`, and `fault` of `quota-exhausted`; that reply decides alone, and its verdict or blockers text never does;
 - or no reply was persisted and `$RUN_DIR/foundry--codex.md` opens with the launch's own `⊘ codex-blocked:quota` line (the gate stop, kept on disk across a compaction).
 
 `REVIEW_CODEX=quota-blocked`, or `GATE_CODEX=quota-blocked` held from the Step 1 gate → every `foundry:challenger` verifier prompt ends with the line `--no-codex`. Other verifier types, and runs printing `REVIEW_CODEX=none` without the gate flag, are unchanged.
@@ -28,18 +28,24 @@ IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null 
 _FAULT=none
 if [ -s "$RUN_DIR/codex-review-reply.json" ]; then
     # persisted reply decides alone: harness incident fault, never verdict text
-    _FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$RUN_DIR/codex-review-reply.json" 2>/dev/null) || _FAULT=none  # timeout: 15000
+    _FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$RUN_DIR/codex-review-reply.json" 2>/dev/null) || _FAULT=unresolved  # timeout: 15000
 else
     # no reply: only the launch's one-line gate stop record counts
     _CODEX_LINE=""; [ -f "$RUN_DIR/foundry--codex.md" ] && IFS= read -r _CODEX_LINE < "$RUN_DIR/foundry--codex.md"
     case "$_CODEX_LINE" in "⊘ codex-blocked:quota"*) _FAULT=quota-exhausted ;; esac
 fi
-if [ "$_FAULT" = quota-exhausted ]; then echo "REVIEW_CODEX=quota-blocked — Codex out of credits this run; every foundry:challenger verifier prompt ends with --no-codex"; else echo "REVIEW_CODEX=none"; fi
+if [ "$_FAULT" = unresolved ]; then echo "REVIEW_CODEX=unresolved — recheck the original reply and incident before any paid retry"; elif [ "$_FAULT" = quota-exhausted ]; then echo "REVIEW_CODEX=quota-blocked — Codex out of credits this run; every foundry:challenger verifier prompt ends with --no-codex"; else echo "REVIEW_CODEX=none"; fi
 ```
+
+`REVIEW_CODEX=unresolved` leaves quota undecided. Recheck the original Step 2 reply and its incident from the launch directory before any paid retry. If still unresolved, report a cross-check gap, keep the affected paid call pending and continue the independent local verification with `--no-codex`. Never set the run-wide quota flag from a mismatch.
 
 **Deadlines, no polling**: in the verifier spawn response, write `$RUN_DIR/agent-watch-verify.tsv` with the Write tool — one row per expected candidate rationale file, `<verifier name><TAB><absolute rationale path><TAB>1800` — and run the Step 2 wake-up check (it reads every `agent-watch-*.tsv` in `$RUN_DIR`) at each notification. Never `ScheduleWakeup`, `ListAgents` or a `Monitor` loop.
 
-**Spawn cap: max 3 verifier agents.** Critical/blocking findings > 3 → group into batches of ≤2 findings per verifier; note grouped IDs in rationale.
+**Spawn cap: max 3 verifier agents total per review**, including failed spawns and late claims. Start with one slot per required ID in candidate order. Above three IDs, pair each first unassigned ID with the next unassigned ID of the same origin type, if any. Dispatch the first three groups only, at most two findings per verifier. Note grouped IDs in each rationale. Never mix reviewer types or start an overflow wave.
+
+- Record exactly one independent outcome per required ID in `$RUN_DIR/cross-validation.md`. Reconcile assigned IDs against returned IDs and rationale files. Keep valid siblings. An overflow ID, a failed verifier or a missing, duplicate or unmatched result leaves each affected ID pending.
+- For each pending ID record `disposition: null`, `feasible_checks_complete: false` and exactly one `open_concerns` entry with owner, next check and closure evidence. Set affected and aggregate `readiness: incomplete`, withhold unconditional approval and exclude pending IDs from `findings.jsonl`. Preserve the parent assessment separately. A returned `UNVERIFIED` still requires the protocol’s unavailable prerequisite.
+- Six findings of one type fit three pairs. A seventh stays pending. Four different origin types need four agents even for four findings, so the fourth stays pending. If a pair returns no usable result, both IDs stay pending.
 
 Spawn verifier agent per critical/blocking finding (or per batch when capped). Compose all verifier labels in one pass, set `name`/`description`/prompt line 1 per `templates/agent-prompts.md` §Spawn slots — the assigned finding IDs lead prompt line 1; PR/repo stays in prompt line 1 only, after the IDs, never leading it. Agent receives the atomic claim/revision/contract/trigger and inspects referenced code/counterevidence without reading prior conclusions. Its prompt also says that any command that loads or executes PR code (a test, a reproduction probe, an overlay run, a type checker or linter that loads project plugins, a build or a dependency export) follows `<RUN_DIR>/code-clause.txt` verbatim, the parent substituting the absolute run-directory path, and that a missing file, a refusal or a forbidding clause means no run: record an execution gap and verify by reading only. For each assigned candidate, the verifier must write its full rationale to `$RUN_DIR/verify-<finding-id>.md` using Write tool, then return ONLY a JSON array with one object per assigned candidate, including singleton batches: `[{"finding_id":"<id>","verdict":"CONFIRMED|REFUTED|ALREADY_FIXED|UNVERIFIED","rationale":"<one sentence>","file":"$RUN_DIR/verify-<finding-id>.md"}]`. Match entries against the assigned IDs and rationale files. A missing, duplicated or unmatched entry cannot verify a candidate. Retain any independently verified siblings and record the missing verification as open. REFUTED requires affirmative falsification; remove that claim. ALREADY_FIXED retains fix evidence. UNVERIFIED remains a separate open concern with owner/next check, never a downgraded actionable finding.
 

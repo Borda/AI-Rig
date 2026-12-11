@@ -148,6 +148,7 @@ def _diagnosis(tmp_path: Path, qname: str, *, stale: bool | None = False) -> tup
     diagnosis.write_text(
         "## Test Impact (codemap-py)\n- index_scanned_at: unchanged\n```json\n" + json.dumps(payload) + "\n```\n",
         encoding="utf-8",
+        newline="\n",
     )
     index = tmp_path / "index"
     index.mkdir()
@@ -341,7 +342,7 @@ def test_reused_selection_drops_recorded_test_command(tmp_path: Path, command: s
 def test_handoff_reuse_accepts_diagnosis_saved_with_crlf(tmp_path: Path) -> None:
     """Windows line endings do not make an unchanged index look moved."""
     diagnosis, setup = _diagnosis(tmp_path, "leaf")
-    diagnosis.write_bytes(diagnosis.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    diagnosis.write_bytes(diagnosis.read_bytes().replace(b"\n", b"\r\n"))
     setup += 'git() { case "$1" in rev-parse) pwd;; diff) echo leaf.py;; ls-files) :;; esac; }\n'
     result = _run(_block('REUSED_PYTEST_CMD=""'), tmp_path, setup)
     assert result.returncode == 0, result.stderr
@@ -352,6 +353,7 @@ def test_handoff_reuse_accepts_diagnosis_saved_with_crlf(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     "timestamp",
     [
+        pytest.param(b"index_scanned_at: \runchanged", id="leading-carriage-return"),
         pytest.param(b"index_scanned_at: un\rchanged", id="embedded-carriage-return"),
         pytest.param(b"index_scanned_at: unchanged\r\r", id="two-trailing-carriage-returns"),
     ],

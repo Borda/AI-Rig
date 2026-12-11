@@ -161,7 +161,9 @@ class TestCurrency:
         resolver.subprocess,
         "run",
         autospec=True,
-        return_value=subprocess.CompletedProcess(["cic"], 1, stdout=json.dumps({"status": "stale", "reason": "r"})),
+        return_value=subprocess.CompletedProcess(
+            ["cic"], 1, stdout=json.dumps({"status": "stale", "reason": "r"}).encode()
+        ),
     )
     def test_probe_makes_one_bounded_call(self, mock_run, tmp_path):
         """A single timed subprocess yields both fields; the old ``--field`` form spawned two, untimed."""
@@ -173,8 +175,8 @@ class TestCurrency:
 
     @mock.patch.object(resolver.subprocess, "run", autospec=True, side_effect=subprocess.TimeoutExpired("cic", 1))
     def test_probe_fails_open_when_check_hangs(self, mock_run, tmp_path):
-        """A timed-out verdict reads as ``current`` so a hung check never blocks the gate."""
-        assert resolver._currency("cic", tmp_path / "index.json") == ("current", "")
+        """A timed-out probe has no freshness evidence, even when the CLI is usable."""
+        assert resolver._currency("cic", tmp_path / "index.json") == ("unknown", "checker timed out")
 
     def test_stale_index_is_recorded_and_warned(self, sentinel_session, monkeypatch, capsys):
         """End to end, a stale verdict reaches the sentinel the gates read back and a warning on stderr.

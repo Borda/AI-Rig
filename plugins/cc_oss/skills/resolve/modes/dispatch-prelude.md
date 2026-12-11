@@ -231,7 +231,7 @@ Lock released in Phase 3's cleanup block or the stop-path release above.
 | `perf` | `foundry:perf-optimizer` |
 | `architecture` | `foundry:solution-architect` |
 
-`CODEX_AVAILABLE=false`: C1 (Codex shortcut, below) is skipped entirely — C1 candidates fall through to Phase 1+2 like any other item, routed by this same table. The same fallback applies when `--agent` selects a specialist, regardless of Codex availability. `xhigh`-effort, multi-file items still skip (`⚠ bridge@borda-ai-rig is absent or disabled — skipping item #<id> (xhigh effort)`) — too much surface for a single specialist without the bridge's broader Codex context; never blanket-skip anything below `xhigh`.
+`CODEX_AVAILABLE=false`: C1 (Codex shortcut, below) is skipped entirely — C1 candidates fall through to Phase 1+2 like any other item, routed by this same table. The same fallback applies when `--agent` selects a specialist, regardless of Codex availability. `xhigh`-effort, multi-file items still skip (`⚠ bridge@borda-ai-rig is absent, stale or disabled — skipping item #<id> (xhigh effort)`) — too much surface for a single specialist without the bridge's broader Codex context; never blanket-skip anything below `xhigh`.
 
 `--agent <name>` overrides this routing table for real Agent types. `--agent bridge:implement` retains the bridge marker: C1 handles eligible items, while every Phase 2 fallback uses the table. Never pass a Skill name to `Agent(subagent_type=)`.
 
@@ -531,6 +531,7 @@ _C1_REPLY="$IMPL_DIR/c1-reply-${_QUOTA_TAG}.json"
 [ -s "$_C1_REPLY" ] || { echo "! BLOCKED — $_C1_REPLY missing/empty; persist the bridge reply via the Write tool first"; exit 1; }
 # harness incident fault only; a peer-authored blocked reply carries incident null
 _FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$_C1_REPLY") || _FAULT=none  # timeout: 15000
+[ "$_FAULT" != unresolved ] || { echo "C1_QUOTA=unresolved — recheck the original reply and incident from the launch directory before any paid retry"; exit 0; }
 [ "$_FAULT" = quota-exhausted ] || { echo "C1_QUOTA=none (item $_QUOTA_TAG) — parse the reply as usual"; exit 0; }
 # marker before the Git checks: a stop below must still keep every later C1 call off
 printf 'codex-blocked:quota item=%s\n' "$_QUOTA_TAG" > "$IMPL_DIR/c1-quota-blocked.txt"

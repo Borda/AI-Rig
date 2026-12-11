@@ -27,7 +27,7 @@ _AUDIT_ARGS=(); _AUDIT_N=1
 AUDIT_OUT=$(python -I "$PLUGIN_ROOT/bin/run_audit_checks.py" "${_AUDIT_ARGS[@]}") || AUDIT_RC=$?  # timeout: 300000
 echo "$AUDIT_OUT"
 echo "audit-rc: $AUDIT_RC"
-printf '%s\n' "$AUDIT_OUT" | grep -q '^pip-audit-status: not-installed' && echo "PIP_AUDIT_MISSING=1" || echo "PIP_AUDIT_MISSING=0"
+printf '%s\n' "$AUDIT_OUT" | awk '/^## dependency CVE scan:$/ { section = NR; missing = 0 } section && NR == section + 1 && $0 == "pip-audit-status: not-installed" { missing = 1 } END { print "PIP_AUDIT_MISSING=" (missing ? 1 : 0) }'
 ```
 
 `audit-rc: 2` → verdict `BLOCKED`; skip the interpretive steps below. Name the cause from the printed line: `gh not authenticated` (stdout) is a login failure; `run_audit_checks: invalid tag` or `run_audit_checks: invalid --range` (stderr) is a rejected tag or range, never an auth failure. Inside the audit fan-out this is an early stop (`modes/audit.md` §Execution order): stop the Codex runner, spawn no Phases 5–6 agents, and print the verdict only after the join.
@@ -62,7 +62,7 @@ All version declarations in `version-consistency` section must match. `$TARGET` 
 
 ### Check 6 interpretation: pip-audit gap (after data is in `$AUDIT_OUT`)
 
-`run_audit_checks.py` stays non-interactive — if `pip-audit` missing, prints machine-readable line (`pip-audit-status: not-installed`) instead of prompting. The data-gathering block greps it in the same fence and prints `PIP_AUDIT_MISSING=0|1` — a separate fence would see an empty `$AUDIT_OUT` and never fire the gate.
+`run_audit_checks.py` runs an installed scanner automatically. The data-gathering block checks the first line of the final dependency CVE section in the same fence as `$AUDIT_OUT`. Only the exact `pip-audit-status: not-installed` signal there indicates a missing tool. With `PIP_AUDIT_MISSING=0`, do not ask about installation or skipping. Report the scan result or failure below. A missing result is incomplete evidence.
 
 `PIP_AUDIT_MISSING=1` → invoke `AskUserQuestion`: "pip-audit not installed — CVE dependency scan will be skipped. Install now (`pip install pip-audit`) and rerun the scan?" Options: (a) Skip CVE check for this run (b) Install and rerun — Recommended.
 

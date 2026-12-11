@@ -65,10 +65,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bridge_call import (
     _GAP_LINE,
-    CONFIDENCE_FIELDS,
-    FINAL_STATUSES,
     ConfidenceNullReason,
     exact_number,
+    read_stored_envelope,
     require_within,
     unscored_scope_gap,
     validate_confidence_fields,
@@ -114,7 +113,6 @@ KEPT_FIELDS = (
     "incident",
     "duration_seconds",
     "effort",
-    "run_id",
     "confidence",
     "confidence_gaps",
     "confidence_null_reason",
@@ -617,7 +615,7 @@ def _write_scratch(path: Path, task: str) -> None:
         stream.write(task.encode("utf-8"))
 
 
-def _stop_group(process: subprocess.Popen[str]) -> None:
+def _stop_group(process: subprocess.Popen[bytes]) -> None:
     """Stop a timed-out child and everything it started in its own group, then reap it.
 
     The child runs in a session of its own, so one signal reaches its helpers without touching this script. A peer
@@ -646,14 +644,14 @@ def _supervise(command: list[str], budget: float) -> tuple[int, str]:
         else {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
     )
     process = subprocess.Popen(  # noqa: S603 - argv list, no shell
-        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kwargs
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs
     )
     try:
         stdout, _ = process.communicate(timeout=budget)
     except subprocess.TimeoutExpired:
         _stop_group(process)
         raise
-    return process.returncode, stdout
+    return process.returncode, stdout.decode("utf-8")
 
 
 def _run_scope(index: int, task: str, options: argparse.Namespace) -> dict[str, object]:
@@ -684,16 +682,15 @@ def _run_scope(index: int, task: str, options: argparse.Namespace) -> dict[str, 
         if options.untrusted_task:
             command.append("--untrusted-task")
         returncode, stdout = _supervise(command, budget)
-        envelope = _scope_envelope(stdout)
+        envelope = _scope_envelope(stdout, returncode, run_id)
         if envelope is None:
             row.update(status="error", blockers=[f"scope {index} printed no usable envelope (exit {returncode})"])
             _unscored(row, SCOPE_NO_ENVELOPE)
+        elif envelope["status"] == "error":
+            row.update(status="error", blockers=[envelope["error"]])
+            _unscored(row, SCOPE_REFUSED_INVOCATION)
         else:
-            row.update({key: envelope[key] for key in KEPT_FIELDS if key in envelope})
-            row.setdefault("status", "error")
-            if envelope.get("error"):
-                row["blockers"] = [str(envelope["error"])]
-                _unscored(row, SCOPE_REFUSED_INVOCATION)
+            row.update({key: envelope[key] for key in KEPT_FIELDS})
     except subprocess.TimeoutExpired:
         row.update(status="timeout", blockers=[f"scope {index} passed its {budget:g} second backstop and was stopped"])
         _unscored(row, SCOPE_BACKSTOP)
@@ -705,24 +702,25 @@ def _run_scope(index: int, task: str, options: argparse.Namespace) -> dict[str, 
     return row
 
 
-def _scope_envelope(stdout: str) -> dict | None:
-    """Read the child's final stdout line and validate its confidence before admitting the scope."""
+def _scope_envelope(stdout: str, returncode: int, run_id: str) -> dict | None:
+    """Admit only a matching review result or the CLI's explicit refusal before any envelope existed."""
     try:
         envelope = json.loads(stdout.strip().rsplit("\n", 1)[-1])
-        if not isinstance(envelope, dict) or not envelope:
+        if returncode != 0:
+            if (
+                returncode == 2
+                and isinstance(envelope, dict)
+                and set(envelope) == {"status", "error"}
+                and envelope["status"] == "error"
+                and isinstance(envelope["error"], str)
+                and envelope["error"].strip()
+            ):
+                return envelope
             return None
-        if envelope.get("error"):
-            return envelope
-        status = envelope.get("status")
-        if not isinstance(status, str) or status not in FINAL_STATUSES:
-            return None
-        present = envelope.keys() & set(CONFIDENCE_FIELDS)
-        if not present:
-            _unscored(envelope, ConfidenceNullReason.NOT_RECORDED.value)
-        elif present != set(CONFIDENCE_FIELDS):
-            return None
-        validate_confidence_fields(envelope)
+        envelope = read_stored_envelope(envelope)
     except (ValueError, RecursionError):
+        return None
+    if (envelope["run_id"], envelope["direction"], envelope["verb"]) != (run_id, "claude_to_codex", "review"):
         return None
     return envelope
 
@@ -812,12 +810,12 @@ def _split_incident(rows: list[dict[str, object]], workspace: Path | None) -> st
     if workspace is not None:
         store = (workspace / INCIDENT_STORE).resolve()
         for raw in paths:
-            record = (workspace / raw).resolve()
-            if not record.is_relative_to(store) or record.is_symlink():
-                continue
             try:
+                record = (workspace / raw).resolve()
+                if not record.is_relative_to(store) or record.is_symlink():
+                    continue
                 fault = json.loads(record.read_text(encoding="utf-8")).get("fault")
-            except (OSError, ValueError, AttributeError):
+            except (OSError, ValueError, AttributeError, RuntimeError):
                 continue
             if fault == "quota-exhausted":
                 return raw
@@ -839,7 +837,10 @@ def merge(rows: list[dict[str, object]], workspace: Path | None = None) -> dict[
     blockers: list[str] = []
     remaining: list[object] = []
     for row in rows:
-        remaining.extend({"split": row["index"], "remaining": item} for item in row.get("remaining") or [])
+        unfinished = row.get("remaining") or []
+        if not unfinished and row.get("status") != "complete":
+            unfinished = [f"Parent must verify coverage of this scope ({row.get('status')})."]
+        remaining.extend({"split": row["index"], "remaining": item} for item in unfinished)
         for finding in row.get("findings") or []:
             findings.append({"split": row["index"], "finding": finding})
         blockers.extend(f"split {row['index']}: {text}" for text in row.get("blockers") or [])

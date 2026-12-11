@@ -10,6 +10,7 @@ import { spawn, type ChildProcess } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, writeSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { sha256File, type ScopeEntry } from "./digest.ts"
 import type { GateReceipt } from "./run.ts"
 import { ensureDir } from "./util/fsx.ts"
 
@@ -69,6 +70,27 @@ function packageScripts(text: string): Set<string> {
   } catch {
     return new Set()
   }
+}
+
+/** Capture the project definitions behind stable command names, even outside the selected source paths. */
+export function gateDefinitions(root: string): ScopeEntry[] {
+  return [
+    "GNUmakefile",
+    "makefile",
+    "Makefile",
+    "package.json",
+    ".pre-commit-config.yaml",
+    "pyproject.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "pytest.toml",
+    ".pytest.toml",
+    "setup.cfg",
+    "tox.ini",
+  ].flatMap((path) => {
+    const file = join(root, path)
+    return existsSync(file) ? [{ path, status: "", sha256: sha256File(resolveInsideProject(root, path)) }] : []
+  })
 }
 
 /**
@@ -169,7 +191,19 @@ function preCommitArgs(spec: GateSpec, cwd: string, files: readonly string[]): s
     if (!file) throw new GateError(`invalid gate file: ${file}`)
     resolveInsideProject(cwd, file)
   }
-  return ["run", "--files", ...files.map((file) => (file.startsWith("-") ? `./${file}` : file))]
+  return preCommitArguments(files)
+}
+
+/** Reuse the exact literal file operands for execution, consent, sandbox matching and finalization. */
+export function preCommitArguments(files: readonly string[]): string[] {
+  return ["run", "--files", ...files.map((file) => (file.startsWith("-") ? "./" + file : file))]
+}
+
+/** Render exactly the approved command, including the complete literal pre-commit argument list. */
+export function gateCommand(spec: GateSpec, files: readonly string[]): string {
+  if (!spec.needsFiles) return spec.command
+  const args = preCommitArguments(files)
+  return `pre-commit ${args.map((arg) => (/^[a-zA-Z0-9_./:-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'"'"'`)}'`)).join(" ")}`
 }
 
 /**
@@ -187,9 +221,7 @@ export function runGate(
     throw new GateError("timeout must be an integer between 1000 and 3600000 milliseconds")
   }
   const args = spec.needsFiles ? preCommitArgs(spec, cwd, files) : []
-  const command = spec.needsFiles
-    ? `pre-commit ${args.map((arg) => (/^[a-zA-Z0-9_./:-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'"'"'`)}'`)).join(" ")}`
-    : spec.command
+  const command = gateCommand(spec, files)
   const logPath = join(ensureDir(logDirectory), `${slug(spec.id)}-${randomUUID()}.log`)
   return executeGate(spec, cwd, args, command, timeoutMs, logPath)
 }

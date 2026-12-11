@@ -359,6 +359,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--out", required=True, type=Path, help="Required artifact directory.")
     parser.add_argument(
+        "--rerun-reason",
+        choices=("source", "dependencies", "environment", "transient", "workflow"),
+        help="Record why a full gate must be repeated alongside its previous receipt.",
+    )
+    parser.add_argument(
         "--sandbox",
         action="store_true",
         help="Require a supported worktree sandbox for every executable gate. An unsupported workload fails before launch.",
@@ -3473,6 +3478,37 @@ def _run_pytest_shards(
     return aggregate
 
 
+def _record_rerun(archive: Path, stage: Path, current: dict[str, Any], reason: str | None) -> None:
+    """Explain repeat work without treating identical commands as proof of identical source or dependencies."""
+    prior = json.loads(_read_gate_file(archive / "gates.json", "prior-manifest"))
+    changes = [f"requested:{reason}"] if reason else []
+    for field in ("source", "execution_cwd", "tool_cache", "timeout"):
+        if prior.get(field) != current.get(field):
+            changes.append(f"{field}-changed")
+    previous = {check["id"]: check for check in prior["checks"]}
+    for check in current["checks"]:
+        gate = check["id"]
+        old = previous[gate]
+        if old["status"] not in {"pass", "not-applicable"}:
+            changes.append(f"previous-{old['status']}:{gate}")
+        if (old["status"] == "not-applicable") != (check["status"] == "not-applicable"):
+            changes.append(f"applicability-changed:{gate}")
+        elif old.get("command_path") and check.get("command_path"):
+            # Only compare the two validated receipt paths under the runner's private stage.
+            resolve_log = importlib.import_module("validate-artifacts")._resolve_gate_log
+            previous_path = resolve_log(archive, Path(old["command_path"]), original_run=stage.parent)
+            if previous_path is None or not previous_path.resolve().is_relative_to(archive.resolve()):
+                raise ValueError("legacy-gate-log-outside-output")
+            before = _read_gate_file(previous_path, "prior-command")
+            after = _read_gate_file(stage / check["command_path"], "current-command")
+            if before != after:
+                changes.append(f"command-changed:{gate}")
+    if not changes:
+        changes.append("unverified-inputs: no bound change established, full verification requested")
+    with (archive / "rerun.txt").open("x", encoding="utf-8", newline="\n") as stream:
+        stream.write("\n".join(changes) + "\n")
+
+
 def _run_attempt(arguments: argparse.Namespace, output: Path) -> int:
     """Capture and verify a candidate while the preceding complete receipt remains independently readable."""
     skip_reasons = {gate_id: getattr(arguments, f"skip_{gate_id}") or "" for gate_id in GATE_IDS}
@@ -3701,6 +3737,7 @@ def _run_attempt(arguments: argparse.Namespace, output: Path) -> int:
             raise ValueError("tracked-source-inventory-changed")
     number = None
     if archive_identity is not None:
+        _record_rerun(archive, stage, verified, arguments.rerun_reason)
         history.mkdir(exist_ok=True)
         index = 1
         while os.path.lexists(history / f"{index:03d}"):

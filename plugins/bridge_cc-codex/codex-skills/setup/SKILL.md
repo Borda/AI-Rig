@@ -30,9 +30,9 @@ Credential-free planner returns setup result JSON defined by `schemas/setup-resu
 
 ## Check and approved changes
 
-For `check`, also run the read-only Provider consent check below, report both results and stop. For `all`, `configure`, or `repair`:
+For `check`, also run the read-only Provider consent check below, report both results and stop. For `all`, `configure`, or `repair`, also perform the Provider consent stage below even when configuration has no writes. For an empty `operations` list, skip configuration approval. If `remaining` includes `configuration`, report `manual_next_action` and resolve that prerequisite before advancing. Otherwise report the configuration result. For a nonempty plan:
 
-1. Show every planned `operations` entry and the approval digest before mutation.
+1. Show every planned `operations` entry, its full approval digest and the `Approval reference` from `limits` before mutation. Use this compact reference to identify the plan in questions for each stage. The operator must use the exact full digest with `--approve`.
 2. Obtain explicit approval for exactly that digest. State:
    - action and purpose;
    - exact native argv and resolved target/scope;
@@ -54,7 +54,7 @@ Read and apply [Claude provider consent](../../rules/provider-consent.md). Check
 
 ## Authentication and session evidence
 
-When authentication remains:
+When `action=all` or `action=authenticate` and `remaining` lists `authentication`:
 
 1. Re-plan the provider-owned interactive login with identical host, workspace, target, scope, and live values but `--action authenticate`.
 2. Obtain separate approval for that action's digest and state exact `authentication_argv` may open a browser and use network and account state.
@@ -66,11 +66,11 @@ Use `bridge_status` from loaded MCP inventory before claiming current session or
 
 ## Live verification
 
-When `live=prompt` or `live=required` reaches `inference-unverified`:
+When `action=all` or `action=verify-live`, `live=prompt` or `live=required`, and `remaining` still lists `live-verification`:
 
 1. Precondition: a fresh plan with identical host, workspace, target, scope, and live values but `--action all` must show an empty `operations` list and `remaining` listing neither `configuration` nor `authentication`. Otherwise the approved call would be refused (`configuration-needed` or `authentication-needed`, exit 2) after the user already paid attention to it: report the missing stage and stop. A configuration result classified `fresh-session-required` needs a fresh session first.
 2. Re-plan with identical host, workspace, target, and scope but `--action verify-live`. Exit 2 with `status=manual` and `classification=live-verification-requires-separate-approval` is this plan's normal result, not a failure; its `approval_digest` is the live digest.
-3. Obtain a third approval for that action's digest and one paid provider call.
+3. Obtain separate approval for that action's digest and one paid provider call.
 4. State network, installed-CLI-managed credential, quota/cost, workspace, and point-in-time semantics.
 5. Give the operator that same verify-live command plus `--approve "<live_digest>"` to run in their own terminal.
 

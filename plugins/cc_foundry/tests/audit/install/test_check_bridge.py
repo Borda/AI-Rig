@@ -16,15 +16,30 @@ def _write_registry(home: Path, payload: dict) -> None:
     manifest.write_text(json.dumps(payload), encoding="utf-8")
 
 
+def _install_payload(root: Path) -> None:
+    """Supply the Bridge manifest, skill entry points and launcher the consumer requires."""
+    for name in (".claude-plugin/plugin.json", *check_bridge.REQUIRED_DISPATCH_FILES):
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text('{"name": "bridge"}', encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def _default_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep local settings outside fixture registries."""
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+
+
 def _write_manifest(home: Path) -> None:
     """Write a registry manifest containing an installed entry for the target selector."""
     entry = {"scope": "user", "installPath": str(home / "cache" / "bridge" / "0.2.0"), "version": "0.2.0"}
+    _install_payload(Path(entry["installPath"]))
     _write_registry(home, {"plugins": {check_bridge.TARGET_SELECTOR: [entry]}})
 
 
 def _make_cache_dir(home: Path) -> None:
     """Create the marketplace cache directory a bridge install leaves on disk."""
-    (home / ".claude" / "plugins" / "cache" / "borda-ai-rig" / check_bridge.TARGET_PLUGIN / "0.1.0").mkdir(parents=True)
+    _install_payload(home / ".claude" / "plugins" / "cache" / check_bridge.MARKETPLACE / "bridge" / "0.1.0")
 
 
 @pytest.fixture
@@ -58,6 +73,64 @@ class TestBridgeStatus:
         _write_registry(tmp_path, registry)
 
         assert check_bridge.bridge_status(tmp_path) == "absent"
+
+    @pytest.mark.parametrize(
+        "missing",
+        [pytest.param(name, id=name) for name in (".claude-plugin/plugin.json", *check_bridge.REQUIRED_DISPATCH_FILES)],
+    )
+    def test_incomplete_registration_ignores_cached_install(self, tmp_path: Path, missing: str) -> None:
+        """A missing entry point in a registered install cannot be repaired by unrelated cache contents."""
+        _write_manifest(tmp_path)
+        _make_cache_dir(tmp_path)
+        (tmp_path / "cache/bridge/0.2.0" / missing).unlink()
+
+        assert check_bridge.bridge_status(tmp_path) == "stale"
+        assert not check_bridge.bridge_available(tmp_path)
+
+    @pytest.mark.parametrize(
+        "missing",
+        [pytest.param(name, id=name) for name in (".claude-plugin/plugin.json", *check_bridge.REQUIRED_DISPATCH_FILES)],
+    )
+    def test_incomplete_cache_is_absent(self, tmp_path: Path, missing: str) -> None:
+        """An incomplete cache cannot prove availability without an install registry."""
+        _make_cache_dir(tmp_path)
+        assert check_bridge.bridge_status(tmp_path) == "available"
+        (tmp_path / ".claude/plugins/cache" / check_bridge.MARKETPLACE / "bridge/0.1.0" / missing).unlink()
+        assert check_bridge.bridge_status(tmp_path) == "absent"
+
+    def test_custom_home_overrides_registry_cache_and_global_settings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Relocation applies to all global lookups while project opt-outs still take priority."""
+        custom = tmp_path / "custom"
+        project = tmp_path / "project"
+        _write_manifest(tmp_path)
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(custom))
+
+        assert check_bridge.bridge_status(tmp_path, project) == "absent"
+        _install_payload(custom / "plugins/cache" / check_bridge.MARKETPLACE / "bridge/1")
+        assert check_bridge.bridge_status(tmp_path, project) == "available"
+        disabled = json.dumps({"enabledPlugins": {check_bridge.TARGET_SELECTOR: False}})
+        settings = custom / "settings.json"
+        settings.write_text(disabled, encoding="utf-8")
+        assert check_bridge.bridge_status(tmp_path, project) == "disabled"
+        settings.write_text("{}", encoding="utf-8")
+        (project / ".claude").mkdir(parents=True)
+        (project / ".claude/settings.json").write_text(disabled, encoding="utf-8")
+        assert check_bridge.bridge_status(tmp_path, project) == "disabled"
+
+    def test_newest_registration_wins_over_older_intact_payload(self, tmp_path: Path) -> None:
+        """The old install cannot mask a stale active path."""
+        active = tmp_path / "gone"
+        previous = tmp_path / "old"
+        _install_payload(previous)
+        entries = [
+            {"installPath": str(previous), "installedAt": "2025-01-02T00:00:00Z"},
+            {"installPath": str(active), "installedAt": "2025-01-03T00:00:00Z"},
+        ]
+        _write_registry(tmp_path, {"plugins": {check_bridge.TARGET_SELECTOR: entries}})
+
+        assert check_bridge.bridge_status(tmp_path) == "stale"
 
     def test_registry_selector_is_available(self, tmp_path: Path) -> None:
         """An installed registry entry for the exact bridge selector makes the target available."""

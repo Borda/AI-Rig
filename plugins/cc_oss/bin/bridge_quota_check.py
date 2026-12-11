@@ -3,7 +3,8 @@
 
 The bridge harness links an incident record through a reply's ``incident`` field (a path relative to the bridge
 workspace, inside ``.temp/bridge/incidents/``); the record's ``fault`` names the cause it classified. A reply counts as
-a quota stop only when ``incident`` is non-null and that record's ``fault`` is ``quota-exhausted``. Verdict and blockers
+a quota stop only when the linked record has the same nonempty run ID, compatible operation and direction,
+and a ``quota-exhausted`` fault. Conflicting or unbound evidence is ``unresolved``. Verdict and blockers
 text is prose a peer model can write itself, with ``incident: null``, so it is never read here. A missing or unreadable
 incident, a path outside the incident store, or any other fault (``rate-limited``, ``capacity``, ``blocked`` from an
 older bridge) is not classified, and the caller keeps its normal handling.
@@ -40,8 +41,8 @@ Usage:
     bridge_quota_check.py REPLY_JSON
     bridge_quota_check.py --challenger DIR PATTERN [PATTERN ...]
 
-Prints ``quota-exhausted`` or ``none`` and exits 0. Exits 2 when the reply file is missing or not a JSON object, or when
-the call names both modes or neither.
+Prints ``quota-exhausted``, ``unresolved`` or ``none`` and exits 0. Exits 2 when the reply file is missing or not a JSON
+object, or when the call names both modes or neither.
 
 Consumers: ``skills/resolve/modes/dispatch-prelude.md`` (C1 quota check), ``skills/resolve/modes/comment-dispatch.md``
 (Step 12a/12b), ``skills/resolve/modes/dispatch-phase1.md`` (challenger quota check),
@@ -170,21 +171,11 @@ def _contained_record(root: Path, relative: PurePosixPath) -> Path | None:
     return resolved if resolved.parent == base / INCIDENT_DIR else None
 
 
-def incident_fault(relative: PurePosixPath, roots: list[Path]) -> str | None:
-    """Return the ``fault`` of the first readable incident record found under one of ``roots``.
-
-    Args:
-        relative: Workspace-relative incident path.
-        roots: Candidate workspace directories, in lookup order.
-
-    Returns:
-        The record's ``fault`` string, or None when no root holds a contained, readable JSON object with a string
-        ``fault``.
-
-    Examples:
-        >>> incident_fault(PurePosixPath(".temp/bridge/incidents/absent.json"), [Path("/nonexistent")]) is None
-        True
-    """
+def _incident_result(reply: dict, relative: PurePosixPath, roots: list[Path]) -> str:
+    """Match the run before classifying a fault, even when two workspace roots contain the same filename."""
+    run_id = reply.get("run_id")
+    faults: set[str] = set()
+    mismatch = False
     for root in roots:
         record_file = _contained_record(root, relative)
         if record_file is None:
@@ -193,19 +184,33 @@ def incident_fault(relative: PurePosixPath, roots: list[Path]) -> str | None:
             record = json.loads(record_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        fault = record.get("fault") if isinstance(record, dict) else None
-        return fault if isinstance(fault, str) else None
-    return None
+        if not isinstance(record, dict) or not isinstance(record.get("fault"), str):
+            continue
+        verbs = [item["verb"] for item in (record, reply) if "verb" in item]
+        if (
+            not isinstance(run_id, str)
+            or not run_id.strip()
+            or record.get("run_id") != run_id
+            or any(item.get("direction", "claude_to_codex") != "claude_to_codex" for item in (record, reply))
+            or any(verb not in ("review", "implement", "advise") for verb in verbs)
+            or len(set(verbs)) > 1
+        ):
+            mismatch = True
+            continue
+        faults.add(record["fault"])
+    if len(faults) > 1 or (not faults and mismatch):
+        return "unresolved"
+    return QUOTA_FAULT if QUOTA_FAULT in faults else NOT_CLASSIFIED
 
 
 def classify(reply_file: Path) -> str:
-    """Return ``quota-exhausted`` for a harness-classified quota stop, otherwise ``none``.
+    """Classify a Bridge reply against its own incident evidence.
 
     Args:
         reply_file: Persisted bridge public object.
 
     Returns:
-        ``QUOTA_FAULT`` or ``NOT_CLASSIFIED``.
+        ``QUOTA_FAULT``, ``NOT_CLASSIFIED`` or ``unresolved`` for an identity conflict.
 
     Raises:
         OSError: The reply file cannot be read.
@@ -225,7 +230,7 @@ def classify(reply_file: Path) -> str:
     relative = incident_path(reply)
     if relative is None:
         return NOT_CLASSIFIED
-    return QUOTA_FAULT if incident_fault(relative, workspace_roots()) == QUOTA_FAULT else NOT_CLASSIFIED
+    return _incident_result(reply, relative, workspace_roots())
 
 
 def _envelope_stopped(envelope: object) -> bool:

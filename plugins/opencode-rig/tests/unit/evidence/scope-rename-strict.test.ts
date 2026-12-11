@@ -27,7 +27,7 @@ describe("explicit scope rename boundaries", () => {
     const project = Project.withCommit({ "src/a.ts": "selected\n", "other.ts": "other\n" })
     project.git("mv", "other.ts", "renamed.ts")
     expect(collectScope(project.root, ["src/a.ts"]).entries).toEqual([
-      { path: "src/a.ts", status: "M", sha256: sha256("selected\n") },
+      { path: "src/a.ts", status: "", sha256: sha256("selected\n") },
     ])
   })
 
@@ -36,7 +36,7 @@ describe("explicit scope rename boundaries", () => {
     project.git("mv", "src/a.ts", "src/renamed.ts")
     expect(collectScope(project.root, ["src"]).entries).toEqual([
       { path: "src/a.ts", status: "D", sha256: sha256("") },
-      { path: "src/renamed.ts", status: "M", sha256: sha256("export const a = 1\n") },
+      { path: "src/renamed.ts", status: "R ", sha256: sha256("export const a = 1\n") },
     ])
   })
 
@@ -45,7 +45,7 @@ describe("explicit scope rename boundaries", () => {
     project.git("mv", "src/a.ts", "src/renamed.ts")
     project.write("src/a.ts", "replacement\n")
     expect(collectScope(project.root, ["src/a.ts"]).entries).toEqual([
-      { path: "src/a.ts", status: "M", sha256: sha256("replacement\n") },
+      { path: "src/a.ts", status: "??", sha256: sha256("replacement\n") },
     ])
   })
 })

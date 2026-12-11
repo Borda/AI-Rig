@@ -25,7 +25,7 @@ if str(_BIN) not in sys.path:
 from .coverage import _cmd_coverage  # noqa: E402
 from .errors import _EXIT_BAD_INPUT, _EXIT_GENERIC, _die_json  # noqa: E402
 from .index_io import _GIT_TIMEOUT_S  # noqa: E402
-from .output import _print, _pytest_command  # noqa: E402
+from .output import _collectible_test, _print, _pytest_command  # noqa: E402
 
 # Reverse-dependency count thresholds mapping a module to a blast-radius risk tier.
 # Matches the develop plugin's convention so a diff-impact tier reads the same as the
@@ -94,7 +94,7 @@ def _unquote_git_path(token: str) -> str:
     return decoded.decode("utf-8", errors="replace")
 
 
-def _git_diff_paths(base: str) -> list[str] | dict:
+def _git_diff_paths(base: str, project_root: Path | None = None) -> list[str] | dict:
     """Return changed ``.py`` paths for *base*, or an error dict when git fails.
 
     ``base == "HEAD"`` (the default) diffs the working tree against HEAD — staged and
@@ -107,13 +107,14 @@ def _git_diff_paths(base: str) -> list[str] | dict:
 
     Args:
         base: git ref or range to diff against; ``"HEAD"`` for the working tree.
+        project_root: selected project, including when invoked from another repository.
     """
     if base.startswith("-"):
         return {"error": "invalid base", "base": base, "detail": "base must not start with '-'"}
-    cmd = ["git", "diff", "--name-only", "-z", base, "--", "*.py"]
+    cmd = ["git", "diff", "--relative", "--name-only", "-z", base, "--", "*.py"]
     try:
         out = subprocess.check_output(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            cmd, stderr=subprocess.DEVNULL, timeout=_GIT_TIMEOUT_S
+            cmd, cwd=project_root, stderr=subprocess.DEVNULL, timeout=_GIT_TIMEOUT_S
         )
     except subprocess.CalledProcessError as exc:
         return {"error": "git diff failed", "base": base, "detail": f"exit {exc.returncode}"}
@@ -122,7 +123,7 @@ def _git_diff_paths(base: str) -> list[str] | dict:
     return [path for path in out.decode("utf-8", errors="replace").split("\0") if path]
 
 
-def _git_diff_line_ranges(base: str, path: str) -> list[tuple[int, int]]:
+def _git_diff_line_ranges(base: str, path: str, project_root: Path | None = None) -> list[tuple[int, int]]:
     """Return the changed line ranges in *path* for *base* as ``(start, end)`` tuples.
 
     Parses the ``@@ -a,b +c,d @@`` hunk headers of a zero-context diff. The ``+`` side
@@ -134,13 +135,16 @@ def _git_diff_line_ranges(base: str, path: str) -> list[tuple[int, int]]:
 
     Args:
         base: git ref or range to diff against.
-        path: repo-relative file path to inspect.
+        path: project-relative file path to inspect.
+        project_root: selected project for the hunk query.
     """
     if base.startswith("-"):
         return []
     cmd = ["git", "diff", "--unified=0", base, "--", path]
     try:
-        out = subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, timeout=_GIT_TIMEOUT_S)  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
+        out = subprocess.check_output(  # noqa: S603 - explicit Git argv
+            cmd, cwd=project_root, stderr=subprocess.DEVNULL, timeout=_GIT_TIMEOUT_S
+        ).decode("utf-8", errors="replace")
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return []
     ranges: list[tuple[int, int]] = []
@@ -186,7 +190,8 @@ def _map_changed_files(
     index: dict,
     base: str,
     paths: list[str],
-    ranges_by_path: dict[str, list[tuple[int, int]]] | None = None,
+    ranges_by_path: dict[str, list[tuple[int, int]]] | None,
+    project_root: Path,
 ) -> tuple[list[dict], list[str]]:
     """Resolve changed *paths* to their index modules and changed symbols.
 
@@ -197,13 +202,15 @@ def _map_changed_files(
         ranges_by_path: pre-computed changed line ranges per path (from
             :func:`_parse_unified_diff` in ``--diff-file`` mode). When ``None``,
             ranges come from ``git diff`` per file.
+        project_root: source root selected by the query.
 
     Returns:
         ``(modules, unmapped)`` where ``modules`` is a list of
-        ``{"module", "path", "changed_symbols"}`` for files present in the index, and
+        module, path, changed symbols and internal dependency count for files present in the index, and
         ``unmapped`` is the paths that changed but are not indexed (new/untracked file,
         or a file the index excludes) — reported so the caller never hides them.
     """
+    internal = {m["name"] for m in index.get("modules", []) if m.get("status") == "ok"}
     by_path = {m.get("path", ""): m for m in index.get("modules", []) if m.get("path")}
     modules: list[dict] = []
     unmapped: list[str] = []
@@ -212,12 +219,19 @@ def _map_changed_files(
         if entry is None:
             unmapped.append(path)
             continue
-        ranges = ranges_by_path.get(path, []) if ranges_by_path is not None else _git_diff_line_ranges(base, path)
+        ranges = (
+            ranges_by_path.get(path, [])
+            if ranges_by_path is not None
+            else _git_diff_line_ranges(base, path, project_root)
+        )
         modules.append(
             {
                 "module": entry["name"],
                 "path": path,
                 "changed_symbols": _symbols_in_ranges(entry, ranges),
+                "coupled_internal_deps": None
+                if entry.get("status") == "degraded"
+                else sum(dep in internal for dep in entry.get("direct_imports", [])),
             }
         )
     return modules, unmapped
@@ -409,7 +423,7 @@ def _diff_impact_for_module(
 ) -> tuple[dict, list[str]]:
     """Compute the blast radius for one changed module via reused sub-queries.
 
-    Runs ``rdeps`` and ``coupled`` for the module and ``fn-rdeps`` for each of its
+    Runs ``rdeps`` for the module and ``fn-rdeps`` for each of its
     changed symbols through :func:`_run_subquery` — the same in-process path ``batch``
     uses — then derives a risk tier from the reverse-dependency count. A sub-query that
     errors is folded into a per-module ``errors`` list (never fatal): one unresolvable
@@ -438,14 +452,6 @@ def _diff_impact_for_module(
     importers = rdeps_payload.get("imported_by", []) if "error" not in rdeps_payload else []
     rdep_count = len(importers)
 
-    coupled_internal: int | None = None
-    coupled_payload, _ = _run_subquery(index, parser, project_root, ["coupled", "--top", "0"])
-    if "error" not in coupled_payload:
-        for row in coupled_payload.get("coupled", []):
-            if row.get("name") == module:
-                coupled_internal = row.get("internal_dep_count", 0)
-                break
-
     fn_rdeps: list[dict] = []
     not_covered: list[str] = []
     for qname in changed["changed_symbols"]:
@@ -467,7 +473,7 @@ def _diff_impact_for_module(
         "changed_symbols": changed["changed_symbols"],
         "rdep_count": rdep_count,
         "importers": importers,
-        "coupled_internal_deps": coupled_internal,
+        "coupled_internal_deps": changed["coupled_internal_deps"],
         "fn_rdeps": fn_rdeps,
         "risk": _risk_tier(rdep_count),
     }
@@ -515,8 +521,9 @@ def _diff_impact_tests(
     parser: argparse.ArgumentParser,
     project_root: Path,
     targets: list[str],
-) -> dict:
-    """Union the ``test-impact`` sets across every changed module and symbol.
+    changed_paths: list[str],
+) -> tuple[dict, bool]:
+    """Union test targets across changed modules and symbols and report unresolved fixture impact.
 
     Each target (a module or ``module::symbol``) is run through ``test-impact`` and the
     resulting test files are unioned, so the caller gets one deduplicated pytest target
@@ -528,11 +535,15 @@ def _diff_impact_tests(
         index: parsed codemap index dict.
         parser: top-level argparse parser, reused to run sub-queries.
         project_root: resolved project root for file-path lookups.
+        changed_paths: mapped changed files, including standalone test modules.
         targets: module and ``module::symbol`` strings to union test impact over.
     """
-    test_files: set[str] = set()
+    test_files = {path for path in changed_paths if _collectible_test(path)}
+    unresolved_fixtures = False
     for target in targets:
-        payload, _ = _run_subquery(index, parser, project_root, ["test-impact", target])
+        payload, coverage = _run_subquery(index, parser, project_root, ["test-impact", target])
+        if any(item["reason"] == "unresolved_fixtures" for item in (coverage or {}).get("remedies", [])):
+            unresolved_fixtures = True
         if "error" in payload:
             continue
         test_files.update(payload.get("test_files", []))
@@ -541,7 +552,7 @@ def _diff_impact_tests(
         "test_files": files,
         "total": len(files),
         "pytest_cmd": _pytest_command(files),
-    }
+    }, unresolved_fixtures
 
 
 def cmd_diff_impact(index: dict, args: argparse.Namespace, parser: argparse.ArgumentParser, project_root: Path) -> None:
@@ -550,7 +561,7 @@ def cmd_diff_impact(index: dict, args: argparse.Namespace, parser: argparse.Argu
     Diffs the working tree (or a ``--base REF`` range) to find changed ``.py`` files,
     maps each to its indexed module and the symbols whose line ranges the change
     touched, then reuses the in-process sub-query path (the same machinery ``batch``
-    uses) to run ``rdeps`` + ``coupled`` per changed module, ``fn-rdeps`` per changed
+    uses) to run ``rdeps`` per changed module, ``fn-rdeps`` per changed
     symbol, and a unioned ``test-impact`` across the whole set. Each module is tagged
     with a risk tier from its reverse-dependency count (``HIGH`` ≥5, ``MODERATE`` 1–4,
     ``LOW`` 0). One coverage block is emitted for the whole result; a per-module
@@ -571,7 +582,9 @@ def cmd_diff_impact(index: dict, args: argparse.Namespace, parser: argparse.Argu
     diff_file = getattr(args, "diff_file", None)
     if diff_file:
         try:
-            diff_text = sys.stdin.read() if diff_file == "-" else Path(diff_file).read_text(errors="replace")
+            diff_text = (
+                sys.stdin.read() if diff_file == "-" else Path(diff_file).read_text(encoding="utf-8", errors="replace")
+            )
         except OSError as exc:
             _die_json({"error": "diff file unreadable", "path": diff_file, "detail": str(exc)}, _EXIT_BAD_INPUT)
         ranges_by_path = _parse_unified_diff(diff_text)
@@ -579,11 +592,11 @@ def cmd_diff_impact(index: dict, args: argparse.Namespace, parser: argparse.Argu
         base_label = f"diff-file:{diff_file}"
     else:
         ranges_by_path = None
-        paths = _git_diff_paths(args.base)
+        paths = _git_diff_paths(args.base, project_root)
         base_label = args.base
     if isinstance(paths, dict):  # git failed — surface as a hard, actionable error
         _die_json(paths, _EXIT_GENERIC)
-    changed_modules, unmapped = _map_changed_files(index, args.base, paths, ranges_by_path)
+    changed_modules, unmapped = _map_changed_files(index, args.base, paths, ranges_by_path, project_root)
 
     impacts: list[dict] = []
     not_covered: list[str] = []
@@ -592,7 +605,9 @@ def cmd_diff_impact(index: dict, args: argparse.Namespace, parser: argparse.Argu
         impacts.append(impact)
         not_covered.extend(slug for slug in module_not_covered if slug not in not_covered)
     targets = [cm["module"] for cm in changed_modules] + [q for cm in changed_modules for q in cm["changed_symbols"]]
-    tests = _diff_impact_tests(index, parser, project_root, targets)
+    tests, unresolved_fixtures = _diff_impact_tests(
+        index, parser, project_root, targets, [cm["path"] for cm in changed_modules]
+    )
     highest = max((i["risk"] for i in impacts), key=("LOW", "MODERATE", "HIGH").index, default="LOW")
     hint = _unresolved_callers_hint(impacts)
 
@@ -610,7 +625,12 @@ def cmd_diff_impact(index: dict, args: argparse.Namespace, parser: argparse.Argu
     # answer without one keeps the coverage block it always had.
     coverage_extra: dict = {"not_covered": not_covered} if not_covered else {}
     payload["index"] = _cmd_coverage(
-        index, method="static-ast", scope="diff-impact", answer_hint=hint is not None, **coverage_extra
+        index,
+        method="static-ast",
+        scope="diff-impact",
+        answer_hint=hint is not None,
+        unresolved_fixtures=unresolved_fixtures,
+        **coverage_extra,
     )
     _print(json.dumps(payload))
 

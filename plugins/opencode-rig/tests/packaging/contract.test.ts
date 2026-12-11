@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { execFileSync, spawnSync } from "node:child_process"
+import { existsSync, readFileSync, readdirSync, cpSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
 import { classifyCommand, decide } from "../../src/guardrails.ts"
 import { SKILLS } from "../../src/skill-manifest.ts"
@@ -9,6 +10,9 @@ import { PACKAGE_ROOT, Project, RESOURCES_DIR } from "../helpers/harness.ts"
 function readJson(relative: string): any {
   return JSON.parse(readFileSync(join(PACKAGE_ROOT, relative), "utf8"))
 }
+
+// The pre-commit Node environment supplies dependencies via NODE_PATH in a clean checkout.
+const hookEnv = { ...process.env, NODE_PATH: join(PACKAGE_ROOT, "node_modules") }
 
 describe("version sources", () => {
   it("agree across package.json, rig.json, version.ts, and the README marker", () => {
@@ -29,12 +33,43 @@ describe("version sources", () => {
     expect(versionTs).toContain(`export const MIN_OPENCODE_VERSION = "${rig.opencode.minimum}"`)
   })
 
-  it("passes the sync_version check", () => {
-    const output = execFileSync(process.execPath, ["scripts/sync_version.mjs"], {
-      cwd: PACKAGE_ROOT,
+  it.each(
+    ["package.json", "rig.json", "src/version.ts", "README.md"].flatMap((path) =>
+      ["missing", "duplicate"].map((kind) => ({ path, kind })),
+    ),
+  )("leaves all mirrors intact for a $kind $path marker", ({ path, kind }) => {
+    const project = versionFixture()
+    const lines = project.read(path).split("\n")
+    const index = lines.findIndex(
+      (line) =>
+        line.includes('"version":') ||
+        line.startsWith("export const PLUGIN_VERSION") ||
+        line.startsWith("Current version:"),
+    )
+    expect(index).toBeGreaterThanOrEqual(0)
+    if (kind === "duplicate") lines.splice(index, 0, lines[index]!)
+    else lines.splice(index, 1)
+    project.write(path, lines.join("\n"))
+    const snapshot = () => ["package.json", "rig.json", "src/version.ts", "README.md"].map((file) => project.read(file))
+    const before = snapshot()
+    const outcome = spawnSync(process.execPath, ["scripts/sync_version.mjs", "--write"], {
+      cwd: project.root,
+      env: hookEnv,
       encoding: "utf8",
     })
-    expect(output).toMatch(/version sources agree/)
+    expect(outcome.status).toBe(1)
+    expect(outcome.stderr).toContain(path)
+    expect(snapshot()).toEqual(before)
+  })
+
+  it("repairs all mirrors together and repeats without changing bytes", () => {
+    const project = versionFixture()
+    const sync = () => project.exec(process.execPath, ["scripts/sync_version.mjs", "--write"], hookEnv)
+    sync()
+    const first = ["rig.json", "src/version.ts", "README.md"].map((file) => project.read(file))
+    expect(first.every((text) => text.includes("7.8.9"))).toBe(true)
+    sync()
+    expect(["rig.json", "src/version.ts", "README.md"].map((file) => project.read(file))).toEqual(first)
   })
 })
 
@@ -734,13 +769,68 @@ describe("documentation", () => {
   })
 })
 
+/** Copy only version inputs to a private fixture with an intentionally newer source version. */
+function versionFixture() {
+  const project = new Project()
+  for (const path of ["rig.json", "src/version.ts", "README.md", "scripts/sync_version.mjs"])
+    project.write(path, readFileSync(join(PACKAGE_ROOT, path), "utf8"))
+  project.write("package.json", JSON.stringify({ ...readJson("package.json"), version: "7.8.9" }, null, 2))
+  return project
+}
+
 describe("published tarball", () => {
-  it("contains the required files and no tests or local artifacts", () => {
-    const output = execFileSync(process.execPath, ["scripts/pack_check.mjs"], {
-      cwd: PACKAGE_ROOT,
+  it("rejects a missing transitive module, referenced asset and forbidden artifact", () => {
+    const project = new Project()
+    for (const path of [
+      "package.json",
+      "scripts",
+      "bin",
+      "src",
+      "rig.json",
+      "README.md",
+      "CHANGELOG.md",
+      "LICENSE",
+      "NOTICE",
+    ])
+      cpSync(join(PACKAGE_ROOT, path), project.path(path), { recursive: true })
+    project.write(
+      "package.json",
+      JSON.stringify({
+        ...readJson("package.json"),
+        files: [
+          ...readJson("package.json").files,
+          "!src/options.ts",
+          "!src/util/fsx.ts",
+          "!src/resources/references/decisions.md",
+        ],
+      }),
+    )
+    project.write("src/tests/leak.ts", "private fixture")
+    const outcome = spawnSync(process.execPath, ["scripts/pack_check.mjs"], {
+      cwd: project.root,
+      env: hookEnv,
       encoding: "utf8",
-      timeout: 120_000,
+      timeout: 30_000,
     })
-    expect(output).toMatch(/package check passed: \d+ files, 11 skills, 8 role cards/)
+    expect(outcome.status).toBe(1)
+    expect(outcome.stderr).toContain("missing from tarball: src/util/fsx.ts")
+    expect(outcome.stderr).toContain("missing from tarball: src/options.ts")
+    expect(outcome.stderr).toContain("missing from tarball: src/resources/references/decisions.md")
+    expect(outcome.stderr).toContain("forbidden in tarball: src/tests/leak.ts")
+  })
+
+  it("loads the unpacked TypeScript entrypoint with supported dependencies", async () => {
+    const project = new Project()
+    const packed = spawnSync(
+      "npm",
+      ["pack", "--offline", "--ignore-scripts", "--json", "--pack-destination", project.root],
+      { cwd: PACKAGE_ROOT, encoding: "utf8", shell: process.platform === "win32", timeout: 30_000 },
+    )
+    expect(packed.status, packed.stderr).toBe(0)
+    project.exec("tar", ["-xzf", JSON.parse(packed.stdout)[0].filename])
+    symlinkSync(join(PACKAGE_ROOT, "node_modules"), project.path("node_modules"), "junction")
+    const entry = project.path("package/" + readJson("package.json").exports["."])
+    const plugin = await import(/* @vite-ignore */ pathToFileURL(entry).href)
+    expect(plugin.default.setup).toBeTypeOf("function")
   })
 })

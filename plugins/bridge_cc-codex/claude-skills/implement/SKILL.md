@@ -57,6 +57,8 @@ For consent, caller means the user, never an orchestrating skill or agent:
 - Skill or agent invocation alone is not user approval.
 - Never dispatch on inferred, broadened, or unauthored intent.
 
+Before a foreground write, compare Bash `timeout` in milliseconds to `1000 × (1.2 × soft seconds + 9 + 20)` for termination, drain and caller margin. If the caller allows less, report the shortfall and do not dispatch in the foreground. Apply the synchronous and background rules below without reducing a supplied budget. Submission alone never confirms completion.
+
 Run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/bridge_call.py" implement --task "<task>"`; pass each option separately. Never interpolate task shell syntax.
 
 - A `--task-file` supplied in `$ARGUMENTS` is passed through unchanged and never deleted; create and delete a scratch file only for text you move out of `--task` yourself.
@@ -89,6 +91,8 @@ Budget, sandbox and network:
 
 Return compact public envelope. `verdict`, `findings`, `files_touched`, `remaining`, and `blockers` must expose incomplete work and blockers; verbose evidence stays only in workspace-relative transcript referenced by `transcript_path`.
 
+Report every `Project instructions truncated` warning and its byte counts to the caller even on `status=complete`. Check the omitted rules against the result and any edits before acceptance. A combined-size notice alone does not establish truncation. Never replay a write to recover a warning.
+
 <!-- policy-sibling: plugins/bridge_cc-codex/claude-skills/review/SKILL.md, plugins/bridge_cc-codex/claude-skills/advise/SKILL.md, plugins/bridge_cc-codex/claude-skills/result/SKILL.md, plugins/bridge_cc-codex/codex-skills/review/SKILL.md, plugins/bridge_cc-codex/codex-skills/advise/SKILL.md, plugins/bridge_cc-codex/codex-skills/implement/SKILL.md (confidence reporting) -->
 
 Report confidence from the envelope: `confidence` is a number only when `status=complete`, derived by the bridge as 1.00 minus the deductions in `confidence_gaps`; otherwise it is `null` and `confidence_null_reason` names the exact cause from the closed set in `rules/envelope.md` §Confidence. Report that code beside the status, carry each `confidence_gaps` line as a named gap, and never substitute a number.
@@ -118,6 +122,8 @@ If the call returns no JSON object (interpreter missing, non-zero exit, malforme
 - `status=refused`: report its `fault`; a request at inherited depth one or greater is refused (`recursion-depth`); never retry or re-dispatch.
   - A failed `github-read` preflight is also refused: fetch the data yourself and send a fresh call with `--network none`.
 - `status=error` (exit 2): a refused invocation, such as both `--task` and `--task-file`; report its `error` and fix the invocation, never retry unchanged.
+
+On a write timeout, keep ownership with the parent. Confirm peer termination before any reassignment. Inspect the incident, actual diff, untracked files and affected checks, even for an empty or unavailable delta. Before the evidence rotates, return a handoff for the parent to save in the existing task report outside `.temp/bridge` with run ID, reviewed changes or unknown state, outstanding checks, unverified scope and next owner. The parent must save it before assigning only the verified remainder once. Never replay the original write.
 
 Request verified remaining work as a fresh bounded task with file ownership and bounded tool output.
 

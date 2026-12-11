@@ -9,6 +9,7 @@
 import { appendFileSync, chmodSync, existsSync, lstatSync, realpathSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, sep } from "node:path"
 import { sha256, type ScopeEntry } from "./digest.ts"
+import { gateDefinitions } from "./gates.ts"
 import { PLUGIN_VERSION, SCHEMA_VERSION } from "./version.ts"
 import { ensureDir, readJson, writeJsonAtomic } from "./util/fsx.ts"
 import { createRunId, type RigPaths } from "./paths.ts"
@@ -186,6 +187,7 @@ function validReview(value: unknown, runId: unknown): boolean {
     object(value) &&
     strings(value, ["run_id", "reviewer", "source_digest"]) &&
     value.run_id === runId &&
+    Boolean((value.reviewer as string).trim()) &&
     (value.plan_digest === undefined || typeof value.plan_digest === "string")
   )
 }
@@ -329,16 +331,26 @@ export function appendJournal(paths: RigPaths, run: RunRecord, record: Record<st
   chmodSync(path, 0o600)
 }
 
-/** Release gates certify the candidate commit as well as the scoped working-tree bytes. */
-export function gateSourceDigest(run: RunRecord): string {
-  return run.skill === "rig-release" ? sha256(JSON.stringify([run.scope.base, run.scope.digest])) : run.scope.digest
+/** Bind gate evidence to the execution inputs without changing review scope or old history. */
+export function gateSourceDigest(run: RunRecord, root?: string): string {
+  const source = run.skill === "rig-release" ? run.scope.base : run.scope.commit
+  const definitions = root ? gateDefinitions(root) : []
+  if (definitions.length) return sha256(JSON.stringify([source, run.scope.digest, definitions]))
+  return source ? sha256(JSON.stringify([source, run.scope.digest])) : run.scope.digest
 }
 
-/** Select the latest receipt per gate that still applies to the run's source. */
-export function currentGateReceipts(run: RunRecord): GateReceipt[] {
+export interface GateBinding {
+  readonly digest: string
+  readonly ids: readonly string[]
+}
+
+/** Select the latest samples for checks still applicable to the current source. */
+export function currentGateReceipts(run: RunRecord, binding?: GateBinding): GateReceipt[] {
   const latest = new Map(run.gates.map((receipt) => [receipt.id, receipt]))
-  const digest = gateSourceDigest(run)
-  return [...latest.values()].filter((receipt) => receipt.source_digest === digest)
+  const digest = binding?.digest ?? gateSourceDigest(run)
+  return [...latest.values()].filter(
+    (receipt) => receipt.source_digest === digest && (!binding || binding.ids.includes(receipt.id)),
+  )
 }
 
 export interface SkillRequirements {
@@ -390,12 +402,16 @@ export function requirementsForRun(run: RunRecord): SkillRequirements {
 }
 
 export interface FinalizeInput {
+  readonly binding?: GateBinding
   readonly drift: boolean
   readonly plan_digest?: string
   readonly source_findings_digest?: string
   readonly findings?: readonly Finding[]
   /** Signatures the implementation's challenge ledger actually assessed. */
   readonly loop_signatures?: readonly string[]
+  readonly severe_ids?: readonly string[]
+  readonly manual_passed?: boolean
+  readonly package_verified?: boolean
 }
 
 export interface FinalizeResult {
@@ -435,11 +451,16 @@ function planProblems(run: RunRecord, input: FinalizeInput): string[] {
  */
 function implementationProblems(run: RunRecord, input: FinalizeInput): string[] {
   if (run.skill !== "rig-implement" || isTrivialImplement(run)) return []
-  const unresolvedSevere = (input.findings ?? []).filter(
-    (finding) => SEVERE_SEVERITIES.has(finding.severity) && finding.status !== "rejected",
+  const unresolvedSevere = (input.findings ?? []).filter((finding) => SEVERE_SEVERITIES.has(finding.severity))
+  const rejected = new Set(
+    input.findings
+      ?.filter((f) => f.status === "rejected" && f.evidence.trim() && f.disposition?.trim())
+      .map((f) => f.id),
   )
-  if (unresolvedSevere.length === 0) return []
-  const ids = unresolvedSevere.map((finding) => finding.id)
+  const ids = [...new Set([...(input.severe_ids ?? []), ...unresolvedSevere.map((finding) => finding.id)])].filter(
+    (id) => !rejected.has(id),
+  )
+  if (ids.length === 0) return []
   if (!run.loop)
     return [
       `challenge reported a security, critical or high finding (${ids.join(", ")}); record the fix-and-re-challenge loop with rig_loop`,
@@ -488,20 +509,30 @@ export function finalizeRun(run: RunRecord, input: FinalizeInput): FinalizeResul
   problems.push(...planProblems(run, input), ...remediationProblems(run, input), ...implementationProblems(run, input))
 
   if (requirements.gates) {
-    const current = currentGateReceipts(run)
+    if (run.gate_exemption && (!run.gate_exemption.trim() || !input.manual_passed))
+      problems.push(
+        "gate_exemption requires an eligible scope and a passing manual check recorded against current source",
+      )
+    if (run.skill === "rig-release") {
+      if (run.scope.dirty) problems.push("release readiness requires a clean working tree")
+      if (!input.package_verified) problems.push("record the verified package-files.txt in the run directory")
+    }
+    const current = currentGateReceipts(run, input.binding)
     const currentIds = new Set(current.map((gate) => gate.id))
-    const staleIds = [...new Set(run.gates.map((gate) => gate.id))].filter((id) => !currentIds.has(id))
+    const staleIds = [...new Set(run.gates.map((gate) => gate.id))].filter(
+      (id) => (!input.binding || input.binding.ids.includes(id)) && !currentIds.has(id),
+    )
     if (staleIds.length > 0) problems.push(`gate receipts do not match the current scope: ${staleIds.join(", ")}`)
     const failed = current.filter((gate) => gate.status === "failed")
     const passed = current.filter((gate) => gate.status === "passed")
     if (failed.length > 0) problems.push(`failed gates: ${failed.map((gate) => gate.id).join(", ")}`)
-    if (passed.length === 0 && !run.gate_exemption) {
+    if (passed.length === 0 && !run.gate_exemption?.trim()) {
       problems.push("no passing gate receipt; run rig_gate or record gate_exemption")
     }
   }
 
   if (requirements.review) {
-    if (!run.review)
+    if (!run.review?.reviewer.trim())
       problems.push(
         run.skill === "rig-implement"
           ? "implementation requires an independent final challenge; record the challenger with reviewer"
@@ -556,8 +587,8 @@ export interface RunMeasurement {
   readonly unmeasured: readonly string[]
 }
 
-export function renderReport(run: RunRecord, measurement?: RunMeasurement): string {
-  const current = new Set(currentGateReceipts(run))
+export function renderReport(run: RunRecord, measurement?: RunMeasurement, binding?: GateBinding): string {
+  const current = new Set(currentGateReceipts(run, binding))
   const latest = new Map(run.gates.map((gate) => [gate.id, gate]))
   const gates = run.gates.length
     ? run.gates
@@ -633,9 +664,14 @@ ${limits}
 ${run.stop_reason ? `\n## Stop reason\n\n\`${run.stop_reason}\`\n` : ""}`
 }
 
-export function writeReport(paths: RigPaths, run: RunRecord, measurement?: RunMeasurement): string {
+export function writeReport(
+  paths: RigPaths,
+  run: RunRecord,
+  measurement?: RunMeasurement,
+  binding?: GateBinding,
+): string {
   const path = join(runDirectory(paths, run.skill, run.run_id), "report.md")
-  writeFileSync(path, `${renderReport(run, measurement)}\n`, "utf8")
+  writeFileSync(path, `${renderReport(run, measurement, binding)}\n`, "utf8")
   return path
 }
 

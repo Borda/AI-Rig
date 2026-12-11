@@ -987,8 +987,8 @@ def test_real_dirty_scan_is_current_until_consumed_inputs_change(tmp_path: Path,
 
 
 @pytest.mark.integration
-def test_checkout_index_in_copy_without_repository(tmp_path: Path, scan_index: Path) -> None:
-    """An index scanned in a checkout is current in a copy without ``.git`` until a source file changes."""
+def test_currency_distinguishes_foreign_root_from_missing_git(tmp_path: Path, scan_index: Path) -> None:
+    """An unborn Git checkout retains currency only at the original location after metadata loss."""
     root = tmp_path / "checkout" / "project"
     root.mkdir(parents=True)
     _git(root, "init", "-q")
@@ -996,13 +996,17 @@ def test_checkout_index_in_copy_without_repository(tmp_path: Path, scan_index: P
     subprocess.run([sys.executable, str(scan_index), "--root", str(root)], check=True, capture_output=True)
     copy = tmp_path / "export" / "project"
     shutil.copytree(root, copy, ignore=shutil.ignore_patterns(".git"))
-    index_path = copy / ".cache" / "codemap" / "project.json"
-    index = json.loads(index_path.read_text(encoding="utf-8"))
-    index_path.write_text(json.dumps({**index, "scan_root": str(copy.resolve())}), encoding="utf-8")
+    relative = Path(".cache/codemap/project.json")
+    foreign, _code = cic.check_currency(copy / relative, copy)
+    assert foreign["status"] == "stale"
+    assert "root" in foreign["reason"]
 
-    unchanged, _code = cic.check_currency(index_path, copy)
-    (copy / "mod.py").write_bytes(b"VALUE = 2\n")
-    edited, _code = cic.check_currency(index_path, copy)
-
+    (root / ".git").rename(tmp_path / "history")
+    unchanged, _code = cic.check_currency(root / relative, root)
+    (root / "mod.py").write_bytes(b"VALUE = 2\n")
+    edited, _code = cic.check_currency(root / relative, root)
+    (root / "mod.py").unlink()
+    removed, _code = cic.check_currency(root / relative, root)
+    assert (removed["status"], removed["changed_count"]) == ("stale", 1)
     assert unchanged["status"] == "current"
     assert (edited["status"], edited["changed_count"]) == ("stale", 1)

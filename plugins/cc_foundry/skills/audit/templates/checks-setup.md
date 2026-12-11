@@ -91,6 +91,8 @@ python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-s
 IFS= read -r CODEX_STATUS < "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" || CODEX_STATUS="absent"
 if [ "$CODEX_STATUS" = "absent" ]; then
     printf "⚠ SKIPPED: Check 7 — bridge@borda-ai-rig not installed\n"
+elif [ "$CODEX_STATUS" = "stale" ]; then
+    printf "⚠ WARN: Check 7 — registered Bridge install incomplete. Repair the active install and reload plugins.\n"
 elif [ "$CODEX_STATUS" = "disabled" ]; then
     printf "⚠ WARN: Check 7 — bridge@borda-ai-rig installed but DISABLED\n"
     printf "  Fix: run \`claude plugin enable bridge@borda-ai-rig\` then \`/reload-plugins\`\n"

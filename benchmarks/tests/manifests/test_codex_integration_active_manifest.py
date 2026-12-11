@@ -238,7 +238,7 @@ class TestManifestIdentity:
         """The live marketplace must not be overwritten by a frozen snapshot manifest.
 
         Snapshot freezing swaps source roots for a disposable copy; the repository's own marketplace file has to keep
-        pointing at the three local plugins users install from.
+        pointing at the local plugins users install from.
         """
         marketplace = load_manifest(ROOT / ".agents" / "plugins" / "marketplace.json")
         sources = {entry["name"]: entry["source"] for entry in marketplace["plugins"]}
@@ -248,6 +248,7 @@ class TestManifestIdentity:
             "bridge": {"path": "./plugins/bridge_cc-codex", "source": "local"},
             "codemap-py": {"path": "./plugins/codemap-py", "source": "local"},
             "codex-rig": {"path": "./plugins/codex-rig", "source": "local"},
+            "colab-session": {"path": "./plugins/colab-session", "source": "local"},
         }
 
 

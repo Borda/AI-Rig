@@ -87,7 +87,8 @@ describe("rig_delegation integration", () => {
   it("parses a trailing-block envelope when an earlier filled example is present", async () => {
     const project = changedProject()
     const harness = await createHarness(project)
-    harness.childReply = "```envelope\nstatus: pass\n```\nmore prose\n\nstatus: fail\nacceptance: real"
+    harness.childReply =
+      "```envelope\nstatus: pass\n```\nmore prose\n\nstatus: fail\nacceptance: real\nevidence: check failed"
     const result = await harness.call("rig_delegation", {
       action: "delegate",
       role: "rig-auditor",
@@ -270,4 +271,36 @@ describe("rig_delegation integration", () => {
       }),
     ).rejects.toThrow(/task_class/)
   })
+})
+
+it("retains a partial answer and calibrates it as blocked until corrected", async () => {
+  const project = changedProject()
+  const harness = await createHarness(project)
+  harness.childReply = "Inspected the supplied code.\n\nstatus: pass"
+  const delegated = await harness.call("rig_delegation", {
+    action: "delegate",
+    role: "rig-auditor",
+    task: "Inspect",
+    task_class: "mechanical",
+    acceptance_check: "tests green",
+    paths: ["src"],
+  })
+  expect(readFileSync(delegated.metadata.report_path, "utf8")).toContain(harness.childReply)
+  expect(readDelegationRecords(project.path(".opencode-rig")).entries[0]?.delegation.outcome).toBe("blocked")
+  const calibrate = async () =>
+    JSON.parse(
+      readFileSync(
+        (await harness.call("rig_delegation", { action: "calibrate", min_samples: 1 })).metadata.json_path,
+        "utf8",
+      ),
+    )
+  expect((await calibrate()).models[0]).toMatchObject({ pass: 0, blocked: 1 })
+  await harness.call("rig_delegation", {
+    action: "outcome",
+    delegation_id: delegated.metadata.delegation_id,
+    outcome: "pass",
+    gates: [{ id: "test", status: "passed" }],
+    findings: { open: 0, blocking: 0 },
+  })
+  expect((await calibrate()).models[0]).toMatchObject({ pass: 1, blocked: 0 })
 })

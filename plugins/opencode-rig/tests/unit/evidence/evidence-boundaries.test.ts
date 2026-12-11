@@ -83,7 +83,7 @@ describe("working-tree evidence boundaries", () => {
     project.write("src/a.ts", "changed\n")
     const scope = collectScope(project.root, [project.path("src")])
     expect(scope.paths).toEqual(["src"])
-    expect(scope.entries).toEqual([{ path: "src/a.ts", status: "M", sha256: sha256("changed\n") }])
+    expect(scope.entries).toEqual([{ path: "src/a.ts", status: " M", sha256: sha256("changed\n") }])
     expect(collectCommitScope(project.root, "HEAD", [project.path("src")]).paths).toEqual(["src"])
   })
 

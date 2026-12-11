@@ -369,7 +369,7 @@
     },
     "1176c468ab2626dda1e8ef331ebe1df25725895a278cf94ed7f596ca40043b44": {
       "kind": "block",
-      "src": "skills/audit/templates/checks-setup.md:109",
+      "src": "skills/audit/templates/checks-setup.md:111",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/check_plugin_layout.py\" --plugin-dir plugins/cc_foundry --expect-name foundry"
     },
     "11e281b9f443579b6ce37a81b0711ef957f7c0953266c56782f0cd8fdc71fd7c": {
@@ -496,7 +496,7 @@
     },
     "15d433e51196931a593a4896ab72d36a925546845ff347b63405dd9e0e34a32f": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:207"
+      "src": "skills/audit/templates/checks-setup.md:209"
     },
     "164966c16e65db11e82badf5e075dce1c8fe77520f233d27944dd5155544fd7c": {
       "kind": "block",
@@ -844,7 +844,7 @@
     },
     "267f1e4af26252edcbed114cfe9c5a65b03e62abfa44fe83679739a24dc9e4a2": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:207"
+      "src": "skills/audit/templates/checks-setup.md:209"
     },
     "269a0546cdf6bc486ea64345ca51a67cdcb6366660be20077fb6ea42e53281af": {
       "kind": "command",
@@ -1057,7 +1057,7 @@
     },
     "31c0fbe11606da86ee471eb1f5cacaca1593800611d9acac6e4803490d09b9b5": {
       "kind": "block",
-      "src": "skills/audit/templates/checks-setup.md:160",
+      "src": "skills/audit/templates/checks-setup.md:162",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nMEMORY_FILE=\"$(python -I \"$PLUGIN_ROOT/bin/resolve_memory_dir.py\" 2>/dev/null)/MEMORY.md\"\nif [ -f \"$MEMORY_FILE\" ]; then\n    grep -nE '(v[0-9]+\\.[0-9]+\\.[0-9]+|as of [A-Z][a-z]+ 20[0-9]{2})' \"$MEMORY_FILE\" || echo \"no stale pins found\"\nelse\n    printf \"\u26a0 SKIPPED: Check 11b \u2014 MEMORY.md not found at derived path: %s\\n\" \"$MEMORY_FILE\"\nfi"
     },
     "31e1e64a210136b3b6181b143f6125f0ce4ed82c7b71e7949f2573a69ed44ca7": {
@@ -1230,7 +1230,7 @@
     },
     "3c25c88f4b09afadc17cb58c9d89a723cad799407f185020b013d88d75595f7a": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:207"
+      "src": "skills/audit/templates/checks-setup.md:209"
     },
     "3c59f3cc4c5b2caf63ef05dd176d30888d5d647ee3edffd38487e0e7626d8956": {
       "kind": "command",
@@ -1287,7 +1287,7 @@
     },
     "3e30822b681ba612da540a10b9f0dac1fe53117c7edb12e2d033568da8321d17": {
       "kind": "block",
-      "src": "skills/audit/templates/checks-setup.md:172",
+      "src": "skills/audit/templates/checks-setup.md:174",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nMEMORY_DIR=\"$(python -I \"$PLUGIN_ROOT/bin/resolve_memory_dir.py\" 2>/dev/null)\";\nif [ -d \"$MEMORY_DIR\" ]; then\n    find \"$MEMORY_DIR\" -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -print 2>/dev/null;\nelse\n    printf \"\u26a0 SKIPPED: Check 11c \u2014 memory dir not found: %s\\n\" \"$MEMORY_DIR\"\nfi"
     },
     "3e3a809a0ce60e9c7d5aa76da9d7eeecba36b4bde7683009145a95fe29c2cb9b": {
@@ -1481,6 +1481,11 @@
       "kind": "command",
       "src": "agents/perf-optimizer.md:219"
     },
+    "47bcee50c17f470301b9ac398b9bbd4ce818ba49ee0647414efe6ad948f29a87": {
+      "kind": "block",
+      "src": "skills/audit/templates/checks-setup.md:87",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/check_bridge.py\" --status > \"${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status\" 2>/dev/null || echo \"absent\" > \"${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status\";\nIFS= read -r CODEX_STATUS < \"${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status\" || CODEX_STATUS=\"absent\"\nif [ \"$CODEX_STATUS\" = \"absent\" ]; then\n    printf \"\u26a0 SKIPPED: Check 7 \u2014 bridge@borda-ai-rig not installed\\n\"\nelif [ \"$CODEX_STATUS\" = \"stale\" ]; then\n    printf \"\u26a0 WARN: Check 7 \u2014 registered Bridge install incomplete. Repair the active install and reload plugins.\\n\"\nelif [ \"$CODEX_STATUS\" = \"disabled\" ]; then\n    printf \"\u26a0 WARN: Check 7 \u2014 bridge@borda-ai-rig installed but DISABLED\\n\"\n    printf \"  Fix: run \\`claude plugin enable bridge@borda-ai-rig\\` then \\`/reload-plugins\\`\\n\"\nelse\n    printf \"\u2713 OK: Check 7 \u2014 bridge@borda-ai-rig present and enabled\\n\"\nfi"
+    },
     "47d6d1b4893990410eca10257aec6ae08ec3d735608b09a88822b5080c4d4e99": {
       "kind": "command",
       "src": "skills/setup/SKILL.md:393"
@@ -1610,7 +1615,7 @@
     },
     "4d5cafc4e70672d6a65aa29f7d14e497fb9478e5ef38fda722dfd5232ee80a49": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:118"
+      "src": "skills/audit/templates/checks-setup.md:120"
     },
     "4d6ff18c2bad0301aa4bcd14ba5753230cbf8f4c06257701a5b9d44e01d95d28": {
       "kind": "command",
@@ -1955,7 +1960,7 @@
     },
     "5d49b8848e08733ab4586bd11dcca90cfaeaa79e9be0c93edfd6ea601bf7952f": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:207"
+      "src": "skills/audit/templates/checks-setup.md:209"
     },
     "5d7a50a791ae5dc21ba569b9432fd52aabee7b4c0b11591b562b3f10a1808572": {
       "kind": "command",
@@ -2051,10 +2056,6 @@
     "602300068137f157bcb57780a76583b21f6adebde8d73840a0169518e73531e4": {
       "kind": "command",
       "src": "skills/_shared/quality-stack.md:71"
-    },
-    "605075a3f6f6f6990441978939a8ac07aefd3df3ac831ae066859d78056902ce": {
-      "kind": "command",
-      "src": "skills/_shared/codex-prepass.md:3"
     },
     "60649b5339e6f1adaf188792191a5b67480cc07714a59cec99133ced5a69cd09": {
       "kind": "block",
@@ -2160,11 +2161,6 @@
       "src": "agents/doc-scribe.md:177",
       "template": "_ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n \"$_ROOT\" ] || _ROOT=\"$PWD\"\nPROJ=$(basename \"$_ROOT\")\n_IDX=\"${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}\"\nif command -v codemap-py >/dev/null 2>&1 && [ -f \"${_IDX}/${PROJ}.json\" ]; then\n    if [ -n \"$TARGET_MODULE\" ]; then\n        codemap-py query undocumented \"$TARGET_MODULE\" 2>/dev/null\n        codemap-py query xrefs --broken \"$TARGET_MODULE\" 2>/dev/null\n    else\n\n        for _MOD in $(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/codemap_changed_modules.py\"); do\n            codemap-py query undocumented \"$_MOD\" 2>/dev/null\n            codemap-py query xrefs --broken \"$_MOD\" 2>/dev/null\n        done\n    fi\nfi"
     },
-    "667bdcb5b362e99cf15a147689b6986a5491939ff2c5e94dd02fdb30e0bbd50f": {
-      "kind": "block",
-      "src": "skills/audit/templates/checks-setup.md:87",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/check_bridge.py\" --status > \"${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status\" 2>/dev/null || echo \"absent\" > \"${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status\";\nIFS= read -r CODEX_STATUS < \"${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status\" || CODEX_STATUS=\"absent\"\nif [ \"$CODEX_STATUS\" = \"absent\" ]; then\n    printf \"\u26a0 SKIPPED: Check 7 \u2014 bridge@borda-ai-rig not installed\\n\"\nelif [ \"$CODEX_STATUS\" = \"disabled\" ]; then\n    printf \"\u26a0 WARN: Check 7 \u2014 bridge@borda-ai-rig installed but DISABLED\\n\"\n    printf \"  Fix: run \\`claude plugin enable bridge@borda-ai-rig\\` then \\`/reload-plugins\\`\\n\"\nelse\n    printf \"\u2713 OK: Check 7 \u2014 bridge@borda-ai-rig present and enabled\\n\"\nfi"
-    },
     "66b6035067e4e8a10c2044433e359078a6820f53c947eb1c388361791ec841a4": {
       "kind": "command",
       "src": "skills/_shared/quality-stack.md:28"
@@ -2188,7 +2184,7 @@
     },
     "6778b350434a8135f4d04441382d6e3c4c6ba6abde3f1eb8cb8f886d8f0e2677": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:207"
+      "src": "skills/audit/templates/checks-setup.md:209"
     },
     "679ccae1b6aaace84d78d12e35dbbf7885283aaa6353a946db3375c3080f30bd": {
       "kind": "command",
@@ -2374,6 +2370,10 @@
       "kind": "command",
       "src": "agents/perf-optimizer.md:306"
     },
+    "704576bc392995893320e02f9babe378e3bc8990d7753931aacee0f17fd9a542": {
+      "kind": "command",
+      "src": "skills/audit/templates/checks-setup.md:87"
+    },
     "704d764eebe13e73e6fbe31bbb1850678890d08911694125de65374abebd61b4": {
       "kind": "command",
       "src": "skills/setup/SKILL.md:492"
@@ -2437,7 +2437,7 @@
     },
     "7301ec46642bd7a82d24ab52ae135d362f73cebe30cd502caa13154ce312f6fc": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:118"
+      "src": "skills/audit/templates/checks-setup.md:120"
     },
     "730bb184e5651bca087718da9c7d36a502295d4c05ceae7729b1e842805e069a": {
       "kind": "block",
@@ -2547,7 +2547,7 @@
     },
     "7a1be43417f2c6504ababca30bd9be8c8fdc4dcbb382be77862ec128b47861f8": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:172"
+      "src": "skills/audit/templates/checks-setup.md:174"
     },
     "7a2e1d998ccc661ac855b0cf64c18dade7c727bef3c33647202a16764dea460a": {
       "kind": "command",
@@ -2710,7 +2710,7 @@
     },
     "84b173847ea461ee632be56dd1e375596de9fee292d0776d4c4ec674d97b1f28": {
       "kind": "block",
-      "src": "skills/audit/templates/checks-setup.md:190",
+      "src": "skills/audit/templates/checks-setup.md:192",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/measure_config_size.py\" --mode overhead"
     },
     "84c368496eed509aa3217768e5b39d247c9b15e48fbcd65e948c236d92e47dd2": {
@@ -3177,7 +3177,7 @@
     },
     "97fde51f384a730c864fa18c71fd895b7ae68c224fb2d740f1e0b38677fe0737": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:118"
+      "src": "skills/audit/templates/checks-setup.md:120"
     },
     "981410be615e7d8860ce9efb3bdd3be3396aa3cdd12f3af84888ec2524abf9b8": {
       "kind": "block",
@@ -3452,7 +3452,7 @@
     },
     "a6a840f958a367d7a13e3f66a838da6f6b78bf4247716990f884f7354f633a9a": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:118"
+      "src": "skills/audit/templates/checks-setup.md:120"
     },
     "a6d4d56b7e668f5b7374232280440cf756ec680859a4ded70d59edf46c636f87": {
       "kind": "command",
@@ -3594,7 +3594,7 @@
     },
     "af609217adddd0b7c163b286bd567dbb72ea64ff108baa31d35a2dd100983e5b": {
       "kind": "block",
-      "src": "skills/audit/templates/checks-setup.md:145",
+      "src": "skills/audit/templates/checks-setup.md:147",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/check_rtk_alignment.py\""
     },
     "af8dd71e25499a2463ae4d66ec036aae699add3ba103749527408f70d6709433": {
@@ -3627,7 +3627,7 @@
     },
     "b0bd8190affad383fac0903bc7d92110670054645e0ca63997adfd27f2772bac": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:118"
+      "src": "skills/audit/templates/checks-setup.md:120"
     },
     "b0d4560ae5acffcfd5758e5c90a01c2c1d7c305a2252fad6d346fde1f976d0f6": {
       "kind": "block",
@@ -3823,7 +3823,7 @@
     },
     "bc13a20612c51510291d787cc4be524248f4ba448e5302f6386c76aade75b650": {
       "kind": "block",
-      "src": "skills/audit/templates/checks-setup.md:207"
+      "src": "skills/audit/templates/checks-setup.md:209"
     },
     "bc5105a8be4eda4ca4e5e575432e6e81e0341b42186120bcea8840dc0e69380a": {
       "kind": "command",
@@ -3943,7 +3943,7 @@
     },
     "c215d0b6cc4c84f5c45c606ad2d078114e79c9f317e9f163c7aa190533726093": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:207"
+      "src": "skills/audit/templates/checks-setup.md:209"
     },
     "c233e2742086d3d11e6b42f9abf915dc4e2ac7d82677ca0bd798415b67270f87": {
       "kind": "command",
@@ -4308,7 +4308,7 @@
     },
     "d4aae57350a2418e46efed10f4585ddf40e22b8998c58bf884bc4bfe0955d308": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:160"
+      "src": "skills/audit/templates/checks-setup.md:162"
     },
     "d4f8251af227f8a2fba2c97cfd84f8f91f83a54865534cea0ca15e403b6d933f": {
       "kind": "command",
@@ -4324,7 +4324,7 @@
     },
     "d56095786587093198dfcbaabbb61c03086c15f8101467842aef30a1252bc712": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:207"
+      "src": "skills/audit/templates/checks-setup.md:209"
     },
     "d58cacaa053816b7390bdaed0fe5816c1089cb80f164a06e52ef28acfe68c52f": {
       "kind": "command",
@@ -4522,11 +4522,11 @@
     },
     "e0fd40e67846d3456a9d5bc3220c2628ba528687785f2aa6d8ccbe8fb2531e82": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:207"
+      "src": "skills/audit/templates/checks-setup.md:209"
     },
     "e132485d150183fa8581313bffc58a0eafc301ea01f2c4285d56cc92c5f8bea8": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:172"
+      "src": "skills/audit/templates/checks-setup.md:174"
     },
     "e156f0fe603ed4b7b225c412190c4462732b9b5b880167b484bb8a4aad4f4615": {
       "kind": "block",
@@ -4610,7 +4610,7 @@
     },
     "e621844e8ceec0a49bd81f2b4b1bbf6bdfd436dedf7a522b2cd00a754d3d3bf4": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:207"
+      "src": "skills/audit/templates/checks-setup.md:209"
     },
     "e62a7940eaac8b43ff657c63f081f50a19bbe671d7e9216e3644b222c3b0d469": {
       "kind": "block",
@@ -4902,7 +4902,7 @@
     },
     "f3a544e5b6a85c79b023bb8bfda67ebd976138eff78da056d7d9077ee18c7180": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:207"
+      "src": "skills/audit/templates/checks-setup.md:209"
     },
     "f3b651d97865cfca7b39f9ec5457bb93eafb9dc81704ec3faf33cdfa5f501147": {
       "kind": "block",
@@ -5042,7 +5042,7 @@
     },
     "f98a03183cb2c20cf652220fed94f013f3427dde3b91558989be55060f45bc07": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-setup.md:160"
+      "src": "skills/audit/templates/checks-setup.md:162"
     },
     "f9a129a35051950b85a90d17aecddab43a7e6dc56ab1bb4f71cd0458fb3a312c": {
       "kind": "command",
@@ -5050,7 +5050,7 @@
     },
     "f9a44e53a2f05f31ab036f16e7d6acbf99cb859f2009dd5d0a7c328a056eb1a5": {
       "kind": "block",
-      "src": "skills/audit/templates/checks-setup.md:118"
+      "src": "skills/audit/templates/checks-setup.md:120"
     },
     "f9d0b77814bf91b4d48e6e26ac3021f1446520df800c70dc5e2d0177c62a0608": {
       "kind": "command",
@@ -5161,6 +5161,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/list_audit_files.py\" $( [ \"$LOCAL_MODE\" = \"true\" ] && echo \"--local\" )"
     }
   },
-  "plugin": "cc_foundry@0.91.0",
+  "plugin": "cc_foundry@0.91.1",
   "schema": 2
 }

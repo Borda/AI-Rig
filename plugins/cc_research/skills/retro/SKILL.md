@@ -47,7 +47,9 @@ python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared --emit 
    No completed run found. Run /research:run first, or provide: /research:retro <run-id>
    ```
 
-**Newer-in-progress check** (only when path 2 used — no explicit run-id given): after selecting completed run, scan `.experiments/state/` for any dir with `status: running` and mtime newer than selected dir. If found, surface warning but don't stop — user may intentionally retro prior completed run:
+Automatic selection ranks completed and goal-achieved runs by timezone-aware `completed_at`, falling back to the `state.json` modification time when the stamp is missing or invalid. The greatest run ID in lexical order wins ties. Adding notes to a run directory never changes its rank.
+
+**Newer-in-progress check** (only when path 2 used — no explicit run-id given): after selecting completed run, scan `.experiments/state/` for any dir with `status: running` and `started_at` newer than the selected completion time (use each `state.json` mtime when its timestamp is absent or invalid). If found, surface warning but don't stop — user may intentionally retro prior completed run:
 
 ```text
 ⚠ Newer in-progress run found: <newer-run-id> (status: running, started <ISO timestamp>). Retro will analyse <selected-run-id> instead. Use /research:retro <run-id> to override.

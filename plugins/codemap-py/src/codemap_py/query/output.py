@@ -24,6 +24,12 @@ if str(_BIN) not in sys.path:
 from .errors import _builtin_print, _die_json  # noqa: E402
 
 
+def _collectible_test(path: str) -> bool:
+    """Distinguish pytest's default test files from support code under a tests directory."""
+    name = path.rsplit("/", 1)[-1]
+    return (name.startswith("test_") and name.endswith(".py")) or name.endswith("_test.py")
+
+
 def _pytest_command(files: list[str]) -> str:
     """Render pytest targets for POSIX shells or native Windows PowerShell.
 

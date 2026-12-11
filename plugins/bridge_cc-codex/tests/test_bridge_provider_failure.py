@@ -759,3 +759,149 @@ class TestWriteDelta:
         line = bridge_call._reported_change(reported.format(ws=tmp_path.resolve().as_posix()), tmp_path)
 
         assert line == expected
+
+
+@pytest.mark.parametrize(
+    ("recovery", "status", "verdict"),
+    [
+        pytest.param([], "blocked", "capacity", id="terminal-failure"),
+        pytest.param([{"type": "turn.started"}, COMPLETED], "blocked", "invalid model result", id="empty-recovery"),
+        pytest.param(
+            [{"type": "turn.started"}, _answer(_core(verdict="fresh")), COMPLETED],
+            "complete",
+            "fresh",
+            id="new-answer",
+        ),
+    ],
+)
+def test_delivery_uses_only_recovered_turn_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recovery: list[dict], status: str, verdict: str
+) -> None:
+    """A failed candidate cannot supply the answer of a later empty turn."""
+    records = [_answer(_core(verdict="stale")), *_failed(CAPACITY), *recovery]
+    _install_children(monkeypatch, _child(records, returncode=0))
+    result = bridge_call.run_request(_request(tmp_path))
+    assert result["status"] == status
+    assert verdict in result["verdict"].lower()
+    assert "stale" not in result["verdict"]
+
+
+@pytest.mark.parametrize(
+    ("notice", "warning"),
+    [
+        pytest.param(
+            "Loaded only 123 of 456 bytes from `private/AGENTS.md` under the project instruction budget.",
+            True,
+            id="cutoff",
+        ),
+        pytest.param("Combined user instructions use 456 bytes.", False, id="size-only"),
+    ],
+)
+def test_write_exposes_sanitized_instruction_cutoff_after_reconnect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, notice: str, warning: bool
+) -> None:
+    """A later network notice cannot conceal confirmed truncation or turn information into a false warning."""
+    records = [
+        {"type": "item.completed", "item": {"type": "error", "message": notice}},
+        {"type": "error", "message": "Reconnecting..."},
+        _answer(_core(findings=["work"])),
+        COMPLETED,
+    ]
+    calls = _install_children(monkeypatch, _child(records, returncode=0))
+    result = bridge_call.run_request(_request(tmp_path, verb="implement"))
+    assert result["status"] == "complete"
+    assert result["tokens"] == COMPLETED["usage"]
+    assert "work" in result["findings"]
+    assert ("Loaded only 123 of 456 bytes" in str(result["findings"])) is warning
+    assert "private" not in str(result["findings"])
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("after", "summary"),
+    [
+        pytest.param([" M lib.py"], "1 observed", id="edited"),
+        pytest.param([], "0 observed", id="no-edit-observed"),
+        pytest.param(None, "unavailable", id="git-unavailable"),
+    ],
+)
+def test_write_timeout_returns_parent_handoff_without_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, after: list[str] | None, summary: str
+) -> None:
+    """A timed-out write always leaves a bounded handoff even if Git observation failed."""
+    snapshots = iter([[], after])
+    monkeypatch.setattr(bridge_call, "_workspace_state", lambda workspace: next(snapshots))
+    calls = _install_children(monkeypatch, _child([], timed_out=True))
+    result = bridge_call.run_request(_request(tmp_path, verb="implement"))
+    assert result["status"] == "timeout"
+    assert _incident(tmp_path, result)["workspace_delta"] == after
+    assert summary in result["remaining"][0]
+    assert "Parent" in result["remaining"][0]
+    assert "termination" in result["remaining"][0]
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("prefix", "status"),
+    [
+        pytest.param([], "complete", id="standalone-legacy-message"),
+        pytest.param([{"type": "thread.started"}], "blocked", id="unfinished-thread"),
+        pytest.param([{"type": "turn.started"}], "blocked", id="unfinished-turn"),
+        pytest.param([_answer(_core(verdict="stale")), COMPLETED], "blocked", id="unfinished-implicit-next-turn"),
+        pytest.param([COMPLETED], "blocked", id="message-after-empty-completion"),
+    ],
+)
+def test_framed_answer_requires_following_completion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: list[dict], status: str
+) -> None:
+    """Zero exit cannot publish an unfinished Codex turn or revive the previous answer."""
+    records = [*prefix, _answer(_core(verdict="candidate"))]
+    stream = "\n".join(json.dumps(record) for record in records)
+    _install_children(monkeypatch, bridge_call.ChildOutcome(stream, "", 0, False, None))
+    result = bridge_call.run_request(_request(tmp_path))
+    assert result["status"] == status
+    assert ("candidate" in result["verdict"]) == (status == "complete")
+    assert "stale" not in result["verdict"]
+
+
+def test_empty_turn_cannot_repeat_previous_completed_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A later empty completion without a start event cannot inherit an earlier successful result."""
+    records = [_answer(_core(verdict="first")), COMPLETED, {"type": "turn.completed", "usage": {"output_tokens": 7}}]
+    _install_children(monkeypatch, _child(records, returncode=0))
+    result = bridge_call.run_request(_request(tmp_path))
+    assert result["status"] == "blocked"
+    assert result["tokens"]["output_tokens"] == 7
+
+
+@pytest.mark.parametrize("event", ["turn.started", "item.started", "item.completed"])
+def test_unfinished_followup_cannot_publish_previous_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    """The next turn may start with a tool event even when its start marker is absent."""
+    records = [_answer(_core(verdict="stale")), COMPLETED, {"type": event, "item": {"type": "command_execution"}}]
+    _install_children(monkeypatch, _child(records, returncode=0))
+    result = bridge_call.run_request(_request(tmp_path))
+    assert result["status"] == "blocked"
+    assert result["tokens"] == COMPLETED["usage"]
+    assert "stale" not in result["verdict"]
+
+
+def test_read_retry_preserves_prior_instruction_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Distinct cutoffs survive one stream and a retry, with repeated notices deduplicated and paths hidden."""
+    notice = {"type": "error", "message": "Loaded only 3 of 10 bytes from `private/AGENTS.md`"}
+    second = {"type": "error", "message": "Loaded only 1 of 20 bytes from `private/nested/AGENTS.md`"}
+    third = {"type": "error", "message": "Loaded only 3 of 10 bytes from `private/other/AGENTS.md`"}
+    calls = _install_children(
+        monkeypatch,
+        _child([notice, {"type": "item.completed", "item": second}], timed_out=True),
+        _child([second, third, _answer(_core(findings=["work"])), COMPLETED], returncode=0),
+    )
+    result = bridge_call.run_request(_request(tmp_path, verb="review"))
+    assert result["status"] == "complete"
+    first, nested, other, work = result["findings"]
+    assert "Loaded only 3 of 10 bytes" in first
+    assert "Loaded only 1 of 20 bytes" in nested
+    assert "Loaded only 3 of 10 bytes" in other
+    assert work == "work"
+    assert "private" not in str(result["findings"])
+    assert len(calls) == 2

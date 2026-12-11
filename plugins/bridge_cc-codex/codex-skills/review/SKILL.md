@@ -42,6 +42,8 @@ Call `bridge_review` with required `task` and current `binding_id`; preserve cal
 
 Input limits, each refused before launch: `task` at most 16 KiB (16384 UTF-8 bytes); `timeout_seconds` at most 350.
 
+On a partial review preserve findings and list unreviewed obligations separately even when blockers are empty. The parent owns any continuation, assigns each missing obligation once and verifies closure before reporting an all-clear.
+
 Return only compact envelope; retain workspace-relative transcript and `incident` references for detail, never inline peer `details`.
 
 <!-- policy-sibling: plugins/bridge_cc-codex/claude-skills/review/SKILL.md, plugins/bridge_cc-codex/claude-skills/advise/SKILL.md, plugins/bridge_cc-codex/claude-skills/implement/SKILL.md, plugins/bridge_cc-codex/claude-skills/result/SKILL.md, plugins/bridge_cc-codex/codex-skills/advise/SKILL.md, plugins/bridge_cc-codex/codex-skills/implement/SKILL.md (confidence reporting) -->

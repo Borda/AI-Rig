@@ -420,6 +420,7 @@ def _current_row(run_id: str, **changes: object) -> dict:
     """Build a row shaped like the current writer, with every expected round-trip field present."""
     attempt = {
         "attempt": 1,
+        "effort": "high",
         "started_at": 100.0,
         "ended_at": 104.0,
         "duration_seconds": 4.0,
@@ -463,8 +464,33 @@ class TestCallExport:
         [call] = bridge_usage.summarize([store.parents[1]], include_calls=True)["calls"]
         assert call["missing"] == []
         assert call["unknown"] == ["cost"]
+        assert call["first_attempt_effort"] == call["attempts"][0]["effort"] == "high"
         assert (call["started_at"], call["ended_at"], call["observed_models"]) == (99.5, 105.0, ["peer"])
         assert (call["task_bytes"], call["response_bytes"], call["plugin_version"]) == (12, 300, "0.13.0")
+
+    @pytest.mark.parametrize(
+        "telemetry",
+        [
+            pytest.param(None, id="final-row-only"),
+            pytest.param({"attempts": [{"attempt": 1}, {"attempt": 2, "effort": "low"}]}, id="missing-first-effort"),
+            pytest.param({"attempts": [{"attempt": 2, "effort": "low"}]}, id="missing-first-attempt"),
+            pytest.param({"attempts": [{"attempt": 1, "effort": ""}]}, id="empty-effort"),
+            pytest.param({"attempts": [{"attempt": 1, "effort": "unknown"}]}, id="unknown-effort"),
+            pytest.param({"attempts": [{"attempt": True, "effort": "high"}]}, id="boolean-attempt"),
+        ],
+    )
+    def test_legacy_final_effort_never_labels_first_attempt(self, store: Path, telemetry: dict | None) -> None:
+        """A missing first-attempt observation stays unknown even when a final effort is present."""
+        _health(store, [_current_row("old", effort="low", telemetry=telemetry)])
+        [call] = bridge_usage.summarize([store.parents[1]], include_calls=True)["calls"]
+        assert call["first_attempt_effort"] is None
+        assert "first_attempt_effort" in call["unknown"]
+
+    def test_legacy_call_effort_is_absent_from_attempts(self, store: Path) -> None:
+        """A retained terminal row alone cannot populate an observed attempt effort."""
+        _health(store, [_current_row("old", effort="low", telemetry=None)])
+        [call] = bridge_usage.summarize([store.parents[1]], include_calls=True)["calls"]
+        assert "effort" not in call["attempts"][0]
 
     def test_legacy_row_lists_what_it_lacks(self, store: Path) -> None:
         """A retained legacy row stays unattributed and names each absent field."""
@@ -507,3 +533,37 @@ class TestCallExport:
         result = bridge_usage.summarize([store.parents[1]], include_calls=True)
         assert len(result["calls"]) == 1
         assert "conflicting_duplicate_run" in {item["code"] for item in result["diagnostics"]}
+
+
+@pytest.mark.parametrize("field", ["verb", "status", "run_id", "direction"])
+def test_mismatched_report_cannot_replace_ledger_metrics(store: Path, field: str) -> None:
+    """A conflicting report remains visible even beyond the retention horizon."""
+    row = _current_row("run", report_path=".temp/bridge/result.json")
+    report = {**row, field: "other", "telemetry": {"attempts": []}}
+    if field in {"run_id", "direction"}:
+        del row[field]
+    (store / "result.json").write_text(json.dumps(report), encoding="utf-8")
+    _health(store, [row])
+    result = bridge_usage.summarize([store.parents[1]])
+    assert result["groups"][0]["attempts"] == 1
+    assert result["diagnostics"][0]["reports_unavailable"] == 1
+    assert result["diagnostics"][1]["code"] == "linked_identity_mismatch"
+
+
+def test_missing_old_report_is_likely_expired_even_below_count_limit(store: Path) -> None:
+    """An old missing report is estimated separately from recent missing files without discarding usage."""
+    _health(store, [_current_row("run", ts=1.0, report_path=".temp/bridge/result.json")])
+    result = bridge_usage.summarize([store.parents[1]])
+    assert result["groups"][0]["attempts"] == 1
+    assert result["diagnostics"][0]["reports_likely_expired"] == 1
+    assert result["diagnostics"][1]["code"] == "report_likely_expired"
+
+
+@pytest.mark.parametrize("field", ["run_id", "direction"])
+def test_unbound_incident_is_rejected(store: Path, field: str) -> None:
+    """An incident cannot supply its own proof of ownership when the ledger lacks its identity."""
+    (store / "foreign.json").write_text(json.dumps({field: "foreign", "cost": 7}), encoding="utf-8")
+    _health(store, [{"incident": ".temp/bridge/foreign.json"}])
+    result = bridge_usage.summarize([store.parents[1]])
+    assert result["diagnostics"][1]["code"] == "linked_identity_mismatch"
+    assert result["groups"][0]["known_cost"] == 0

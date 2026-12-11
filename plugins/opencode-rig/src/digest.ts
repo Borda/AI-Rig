@@ -46,13 +46,18 @@ export interface ScopeEntry {
   readonly sha256: string
 }
 
+/** Compare exact UTF-16 code units, including distinct Unicode normalization forms. */
+export function comparePaths(left: ScopeEntry, right: ScopeEntry): number {
+  return left.path < right.path ? -1 : left.path > right.path ? 1 : 0
+}
+
 /**
  * Digest a scope inventory. Entries are sorted by path so filesystem order
  * never changes the result.
  */
 export function scopeDigest(entries: readonly ScopeEntry[]): string {
   const normalized = [...entries]
-    .sort((left, right) => left.path.localeCompare(right.path))
+    .sort(comparePaths)
     .map((entry) => `${entry.status}\t${entry.path}\t${entry.sha256}`)
     .join("\n")
   return sha256(normalized)

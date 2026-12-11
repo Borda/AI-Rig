@@ -64,11 +64,21 @@ status = (
 findings = [f"finding for {task}"] if status in {"complete", "partial"} else []
 blockers = ["hard cutoff reached"] if status == "timeout" else []
 envelope = {"status": status, "findings": findings, "blockers": blockers, "run_id": args[args.index("--run-id") + 1]}
-if status == "complete":
+envelope.update(
+    verb="review", direction="claude_to_codex", verdict="Review finished.", files_touched=[], remaining=[],
+    incident=None, duration_seconds=1.0, effort="medium", model="test-model", effort_substituted=None, tokens={},
+    cost=None, depth=0, session_id=None, transcript_path=".temp/bridge/raw.txt",
+)
+if status == "complete" and "LEGACY" not in task:
     envelope.update(confidence=0.9, confidence_gaps=["(-0.10) tests not run"], confidence_null_reason=None)
 if status == "partial":
     envelope["remaining"] = ["unfinished part"]
+if task.startswith("INVALID "):
+    envelope.update(json.loads(task.removeprefix("INVALID ")))
+if "INCOMPLETE" in task:
+    del envelope["blockers"]
 print(json.dumps(envelope))
+sys.exit(1 if "CONTRADICTION" in task else 0)
 """
 
 
@@ -81,7 +91,7 @@ def split(tmp_path: Path) -> Path:
         shutil.copy(_BIN / name, bin_dir / name)
     shutil.copy(_BIN / "bridge_call.py", bin_dir / "bridge_call_runtime.py")
     imports = (
-        "CONFIDENCE_FIELDS, FINAL_STATUSES, ConfidenceNullReason, _GAP_LINE, "
+        "ConfidenceNullReason, _GAP_LINE, read_stored_envelope, "
         "exact_number, require_within, unscored_scope_gap, validate_confidence_fields"
     )
     child = f"if __name__ != '__main__':\n    from bridge_call_runtime import {imports}\nelse:\n"
@@ -473,7 +483,10 @@ class TestPartialScope:
         assert code == 0
         assert output["status"] == "partial"
         assert [item["split"] for item in output["findings"]] == [1]
-        assert output["remaining"] == [{"split": 1, "remaining": "unfinished part"}]
+        assert output["remaining"] == [
+            {"split": 1, "remaining": "unfinished part"},
+            {"split": 2, "remaining": "Parent must verify coverage of this scope (timeout)."},
+        ]
 
     def test_every_scope_partial_is_partial_not_blocked(self, split: Path, tmp_path: Path) -> None:
         """Two partial scopes never read as a shared failure."""
@@ -1154,3 +1167,50 @@ class TestPartition:
         )
         assert done.returncode == 2
         assert "not allowed with" in done.stderr
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        'INVALID {"run_id":"other"}',
+        'INVALID {"direction":"codex_to_claude"}',
+        'INVALID {"verb":"implement"}',
+        'INVALID {"findings":2}',
+        'INVALID {"blockers":[null]}',
+        'INVALID {"remaining":"text"}',
+        "INCOMPLETE",
+        "CONTRADICTION",
+    ],
+)
+def test_invalid_scope_cannot_overwrite_valid_peer_or_claim_coverage(split: Path, tmp_path: Path, task: str) -> None:
+    """A child with a conflicting exit or malformed output leaves a gap beside a valid unscored peer."""
+    code, output, _ = _run(split, tmp_path, ["LEGACY", task], "--run-id", "parent")
+    assert code == 0
+    assert output["status"] == "partial"
+    assert output["confidence"] is None
+    assert output["splits"][0]["confidence_null_reason"] == "not-recorded"
+    assert output["splits"][1]["status"] == "error"
+    assert output["splits"][1]["run_id"] == "parent-s2"
+    assert output["findings"] == [{"split": 1, "finding": "finding for LEGACY"}]
+    assert output["remaining"] == [{"split": 2, "remaining": "Parent must verify coverage of this scope (error)."}]
+
+
+@pytest.mark.integration
+def test_partition_keeps_partial_findings_and_names_unanswered_scope_without_blockers(
+    split: Path, tmp_path: Path
+) -> None:
+    """A mixed partition carries findings and precisely one handoff per incomplete scope, even without blockers."""
+    (tmp_path / "A.py").write_text("answer\n", encoding="utf-8")
+    (tmp_path / "BLOCKED.py").write_text("blocked\n", encoding="utf-8")
+    (tmp_path / "PARTIAL.py").write_text("partial\n", encoding="utf-8")
+    spec = {"task": "Review changes.", "paths": ["A.py", "BLOCKED.py", "PARTIAL.py"]}
+    code, output = _partition(split, tmp_path, spec, "--max-files", "1")
+    assert code == 0
+    assert output["status"] == "partial"
+    assert output["blockers"] == []
+    assert [row["split"] for row in output["findings"]] == [1, 3]
+    assert output["remaining"] == [
+        {"split": 2, "remaining": "Parent must verify coverage of this scope (blocked)."},
+        {"split": 3, "remaining": "unfinished part"},
+    ]
+    assert len(_calls(tmp_path)) == 3

@@ -652,6 +652,41 @@ def _head_path_exists(repository: Path, path: str) -> bool:
     return True
 
 
+def _check_fixture_history(repository: Path, case_path: str, base: str) -> None:
+    """Check each submitted fixture change against its parent, including jumps hidden by later edits."""
+    if not re.fullmatch(r"[a-f0-9]{40,64}", base):
+        raise ValueError("invalid calibration base revision")
+
+    def git(*args: str) -> str:
+        """Require complete history when the CI harness requests a range."""
+        result = run_command(["git", *args], cwd=repository)
+        if result.returncode:
+            raise ValueError(f"fixture history unavailable: {args[0]}")
+        return result.stdout.strip()
+
+    def version(revision: str) -> int:
+        """Treat an absent or pre-versioning family as zero."""
+        if not git("ls-tree", "--name-only", revision, "--", case_path):
+            return 0
+        data = json.loads(git("show", f"{revision}:{case_path}"))
+        value = data.get("schema_version", 0) if isinstance(data, dict) else None
+        if type(value) is not int or value < 0:
+            raise ValueError(f"invalid schema version at {revision}")
+        return value
+
+    # A new branch push has no prior tip. Check the introduced history, including its initial fixture.
+    span = "HEAD" if not base.strip("0") else f"{base}..HEAD"
+    for revision in git(
+        "show", "--do-walk", "--no-patch", "--full-history", "--format=%H", span, "--", case_path
+    ).splitlines():
+        parents = git("show", "-s", "--format=%P", revision).split()
+        previous = [version(parent) for parent in parents] or [0]
+        current = version(revision)
+        # Clean merge commits inherit an already checked version from a parent.
+        if current not in previous and current != max(previous) + 1:
+            raise ValueError(f"committed schema jump at {revision}: parents={previous}, current={current}")
+
+
 def check_behavioral_cases_version(run: CalibrationRun) -> None:
     """Check the shipped case schema against its own committed HEAD version."""
     cases = run.paths.behavioral_cases
@@ -720,6 +755,9 @@ def check_behavioral_cases_version(run: CalibrationRun) -> None:
             return
         head_content = head_cases.stdout
     try:
+        base = os.environ.get("CODEX_RIG_CALIBRATION_BASE")
+        if base:
+            _check_fixture_history(repository, case_path, base)
         current_payload = json.loads(cases.read_text(encoding="utf-8"))
         if not isinstance(current_payload, dict):
             raise ValueError("current behavioral cases must be a JSON object")
@@ -1566,11 +1604,6 @@ def check_agents(run: CalibrationRun) -> None:
                 r"^approval_policy:",
                 r"^sandbox_mode:",
                 r"^fallback_modes:",
-                "Trigger and skip boundaries",
-                "Evidence ownership",
-                "Execution constraints",
-                "Handover contract",
-                "Confidence contract",
             )
             if run.paths.layout == "plugin"
             else (
@@ -1608,6 +1641,25 @@ def check_agents(run: CalibrationRun) -> None:
         if run.paths.layout == "source":
             check_contains(run, agent_file, r"\.codex/AGENTS\.md confidence contract", "confidence-policy")
         else:
+            headings = set()
+            fence = ""
+            for line in read_text(agent_file).splitlines():
+                if fence:
+                    if line.strip().rstrip(fence[0]) == "" and len(line.strip()) >= len(fence):
+                        fence = ""
+                elif opening := re.match(r"^ {0,3}(`{3,}|~{3,})", line):
+                    fence = opening[1]
+                elif line.startswith("## "):
+                    headings.add(line[3:].strip())
+            required = {
+                "Trigger and skip boundaries",
+                "Evidence ownership",
+                "Execution constraints",
+                "Handover contract",
+                "Confidence contract",
+            }
+            for missing in sorted(required - headings):
+                run.leak_only("native-agent-contract", f"missing-heading:{missing}:{agent_file}")
             confidence_contract = read_text(agent_file).partition("## Confidence contract\n")[2].split("\n## ", 1)[0]
             accounting_terms = (
                 "every reported gap or limitation",

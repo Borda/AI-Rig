@@ -88,3 +88,13 @@ def test_spawn_batch_named(batch: str) -> None:
     An unnamed batch has no deadline file, which is what lets an agent wait degrade into a poll loop.
     """
     assert f"`{batch}`" in _skill()
+
+
+def test_release_question_requires_missing_scanner() -> None:
+    """Audit and prepare must never treat an installed tool's failed scan as an installation request."""
+    mode = read_skill_source(_RELEASE / "modes/audit.md")
+    order = next(line for line in mode.splitlines() if "**While agents run**" in line)
+    assert "only when `PIP_AUDIT_MISSING=1`" in order
+    template = read_skill_source(_RELEASE / "templates/audit-checks.md")
+    assert "`PIP_AUDIT_MISSING=0`" in template
+    assert "do not ask" in template

@@ -472,6 +472,8 @@ def validate_envelope(value: Any) -> dict[str, Any]:
         raise ValueError("public envelope has missing or unknown fields")
     if not isinstance(value["status"], str) or value["status"] not in FINAL_STATUSES:
         raise ValueError("public envelope has an unsupported status")
+    if not isinstance(value["verb"], str) or not isinstance(value["direction"], str):
+        raise ValueError("public envelope has unsupported routing metadata")
     if value["verb"] not in DEFAULT_TIMEOUTS or value["direction"] not in {
         "claude_to_codex",
         "codex_to_claude",
@@ -520,10 +522,7 @@ def validate_envelope(value: Any) -> dict[str, Any]:
     ):
         raise ValueError("effort_substituted must be null or a complete substitution record")
     core = {field: value[field] for field in CORE_FIELDS}
-    if value["status"] in CORE_STATUSES:
-        _validate_result_summary(core)
-    elif not isinstance(value["verdict"], str) or not value["verdict"]:
-        raise ValueError("harness terminal result needs a verdict")
+    _validate_result_summary(core)
     validate_confidence_fields(value)
     return value
 
@@ -936,6 +935,7 @@ def run_request(
     started = time.monotonic()
     started_at = time.time()
     observations: list[dict[str, Any]] = []
+    warnings: dict[str, str] = {}
     guarded = _is_write_verb(request.verb) and _attempt == 0
     protected_before = _protected_state(request.workspace) if guarded else {}
     envelope = _run_request_attempt(
@@ -946,7 +946,9 @@ def run_request(
         _prior_incident=_prior_incident,
         _job_path=_job_path,
         _observations=observations,
+        _warnings=warnings,
     )
+    envelope["findings"][:0] = warnings.values()
     if observations:
         observations[-1]["status"] = envelope["status"]
     changed = _protected_changes(protected_before, request.workspace) if guarded else []
@@ -989,6 +991,7 @@ def _run_request_attempt(
     _prior_incident: str | None = None,
     _job_path: Path | None = None,
     _observations: list[dict[str, Any]] | None = None,
+    _warnings: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Run one attempt of :func:`run_request`, including its bounded lower-effort retry."""
     if not math.isfinite(request.timeout_seconds) or request.timeout_seconds <= 0:
@@ -1086,11 +1089,14 @@ def _run_request_attempt(
     attempt_ended_at = time.time()
     transcript = _write_transcript(paths, outcome.stdout, outcome.stderr)
     event_info = _parse_output(outcome.stdout, host)
+    if _warnings is not None:
+        _warnings.update(event_info.instruction_warnings)
     if _observations is not None and outcome.started:
         # Keep provider observations per executed attempt; an interrupted attempt may report only partial usage.
         _observations.append(
             {
                 "attempt": _attempt + 1,
+                "effort": effective_request.effort,
                 "duration_seconds": duration,
                 "started_at": attempt_started_at,
                 "ended_at": attempt_ended_at,
@@ -1169,6 +1175,7 @@ def _run_request_attempt(
                 _prior_incident=incident,
                 _job_path=_job_path,
                 _observations=_observations,
+                _warnings=_warnings,
             )
         classified = (
             (failure_line(event_info.failure, failure_kind, effective_request.direction),)
@@ -1244,6 +1251,7 @@ def _run_request_attempt(
                 _prior_incident=incident,
                 _job_path=_job_path,
                 _observations=_observations,
+                _warnings=_warnings,
             )
         return _provider_stop_envelope(
             observed, event_info, failure_kind, reason, _delta(), _prior_incident, returncode
@@ -1466,6 +1474,7 @@ class ParsedOutput:
     observed_models: tuple[str, ...] = ()
     advisory: str | None = None
     touched: tuple[str, ...] = ()
+    instruction_warnings: dict[str, str] = dataclass_field(default_factory=dict, repr=False)
 
     @property
     def error(self) -> str | None:
@@ -1808,10 +1817,6 @@ def _wait_for_child(
         if job_path is not None and _job_cancel_requested(job_path, paths=paths):
             _terminate_process_group(process)
             return False, "cancelled by job owner", _finish_output_readers(readers), True
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            _terminate_process_group(process)
-            return True, None, _finish_output_readers(readers), True
         if process.poll() is not None:
             drained = _finish_output_readers(readers)
             if not drained:
@@ -1820,7 +1825,15 @@ def _wait_for_child(
                 _terminate_process_group(process)
                 _finish_output_readers(readers)
             return False, None, drained, not drained
-        time.sleep(min(0.05, remaining))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _terminate_process_group(process)
+            return True, None, _finish_output_readers(readers), True
+        # A child finishing inside the last interval must win over the cutoff.
+        try:
+            process.wait(timeout=min(0.05, remaining))
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def _run_child(command: list[str], workspace: Path, timeout: float, job_path: Path | None = None) -> ChildOutcome:
@@ -2113,19 +2126,34 @@ def _parse_output(stdout: str, host: str) -> ParsedOutput:
             _observed_models(records),
         )
     core: Any = None
+    candidate: Any = None
+    framed = False
     tokens: dict[str, float] = {}
     cost: float | None = None
     session_id: str | None = None
     failure: ProviderFailure | None = None
     advisory: str | None = None
     touched: list[str] = []
+    instruction_warnings: dict[str, str] = {}
     for record in records:
         if not isinstance(record, dict):
             continue
         record_type = str(record.get("type", ""))
+        # Only the current turn may supply an answer. Keep diagnostics and usage across recovery.
+        if record_type in {"thread.started", "turn.started", "turn.failed"}:
+            framed = True
+            candidate = core = None
+        if framed and record_type.startswith("item."):
+            # Activity can start another turn without a start marker. Notices alone are diagnostic.
+            item = record.get("item")
+            if not isinstance(item, dict) or item.get("type") != "error":
+                core = None
         if record_type == "thread.started":
             session_id = _first_string(record, ("thread_id", "threadId", "id")) or session_id
         if record_type == "turn.completed":
+            # Consume a candidate once, including when a stream omits the next turn.started marker.
+            framed = True
+            core, candidate = candidate, None
             usage = record.get("usage", {})
             tokens.update(_number_fields(usage))
             cost = _cost_from(usage) if _cost_from(usage) is not None else cost
@@ -2134,15 +2162,42 @@ def _parse_output(stdout: str, host: str) -> ParsedOutput:
         if record_type == "turn.failed":
             # A failed turn is terminal even when it carries no readable message; the text is only diagnostic.
             failure = _provider_failure(record) or ProviderFailure("turn failed without a provider message")
-        elif record_type == "error":
-            # A top-level error is a notice (reconnect, retry) unless a turn.failed follows it; it is never a verdict.
-            advisory = _error_from(record) or advisory
+        elif record_type in {"error", "item.completed"}:
+            item = record if record_type == "error" else record.get("item")
+            if isinstance(item, dict) and item.get("type") == "error":
+                notice = _error_from(item) or ""
+                # The private key distinguishes equal byte counts on different files across retries.
+                cutoffs = re.finditer(r"Loaded only ([0-9]{1,16}) of ([0-9]{1,16}) bytes from `[^`\r\n]*", notice)
+                truncated = False
+                for cutoff in cutoffs:
+                    if int(cutoff[1]) >= int(cutoff[2]):
+                        continue
+                    truncated = True
+                    instruction_warnings[cutoff[0]] = (
+                        f"Project instructions truncated. Loaded only {cutoff[1]} of {cutoff[2]} bytes. "
+                        "Parent must check omitted rules against the result and any edits before acceptance."
+                    )
+                if not truncated and record_type == "error":
+                    advisory = notice or advisory
         _collect_touched(record, touched)
         message = _completed_agent_message(record)
         if message is not None:
             text = message.get("text")
-            core = _decode_possible_json(text) if isinstance(text, str) else None
-    return ParsedOutput(core, tokens, cost, session_id, failure, _observed_models(records), advisory, tuple(touched))
+            # Only legacy streams without turn framing can publish a message at EOF.
+            candidate = _decode_possible_json(text) if isinstance(text, str) else None
+            if not framed:
+                core = candidate
+    return ParsedOutput(
+        core,
+        tokens,
+        cost,
+        session_id,
+        failure,
+        _observed_models(records),
+        advisory,
+        tuple(touched),
+        instruction_warnings,
+    )
 
 
 #: Most peer-reported file paths kept per attempt; a bound against a pathological transcript.
@@ -2724,6 +2779,12 @@ def _terminal_envelope(
         "remaining": [],
         "blockers": [reason, *extra_blockers],
     }
+    if status == "timeout" and _is_write_verb(context.request.verb):
+        delta = "unavailable" if workspace_delta is None else f"{len(workspace_delta)} observed entries"
+        core["remaining"].append(
+            f"Workspace delta {delta}. Parent must confirm termination, inspect the actual diff and save a "
+            "reviewed summary with outstanding checks and owner before assigning new work. Never replay the write."
+        )
     incident = _write_incident(
         paths,
         context.request,
@@ -3635,6 +3696,16 @@ def _process_exists(pid: int) -> bool:
     return True
 
 
+def _validate_job_result_identity(record: dict[str, Any], result: dict[str, Any]) -> None:
+    """Require the result to belong to the retained request before applying a cancellation."""
+    request = record.get("request")
+    fields = ("run_id", "direction", "verb")
+    if not isinstance(request, dict) or not all(field in request for field in fields):
+        raise ValueError("job has no complete request identity; legacy or incomplete result cannot be verified")
+    if any(result[field] != request[field] for field in fields):
+        raise ValueError("job result identity does not match the retained request")
+
+
 def job_result(workspace: Path, job_id: str) -> dict[str, Any]:
     """Return a completed public envelope or the job's current lifecycle state."""
     record = _read_job(workspace, job_id)
@@ -3646,6 +3717,7 @@ def job_result(workspace: Path, job_id: str) -> dict[str, Any]:
         # or truncated record cannot masquerade as a validated envelope, even
         # when a late cancellation is about to overwrite the status fields.
         stored = read_stored_envelope(record["result"])
+        _validate_job_result_identity(record, stored)
         if _job_cancel_requested(_job_record_path(workspace, job_id), paths=BridgePaths(workspace)):
             return _cancelled_envelope(stored)
         return stored
@@ -3976,6 +4048,10 @@ def _run_as_supervisor(request: Request, job_id: str) -> dict[str, Any]:
         _write_json(record_path, record, paths=paths)
     try:
         output = run_request(request, _job_path=record_path)
+        record = _read_job(request.workspace, job_id)
+        if record is None:
+            raise ValueError("supervisor job record disappeared")
+        _validate_job_result_identity(record, output)
     except (OSError, ValueError) as error:
         # Leave a terminal record so lifecycle callers stop polling
         # a supervisor that died before writing its result.
@@ -3985,9 +4061,6 @@ def _run_as_supervisor(request: Request, job_id: str) -> dict[str, Any]:
             failed["error"] = str(error)
             _write_json(record_path, failed, paths=paths)
         raise
-    record = _read_job(request.workspace, job_id)
-    if record is None:
-        raise ValueError("supervisor job record disappeared")
     if _job_cancel_requested(record_path, paths=paths):
         output = _cancelled_envelope(output)
         record["status"] = "cancelled"

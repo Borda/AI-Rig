@@ -60,7 +60,7 @@ def _reply(incident: str | None) -> str:
     """Return a stopped bridge:review reply whose verdict already carries the quota wording."""
     verdict = "Codex quota exhausted: usage limit reached"
     return json.dumps({"status": "blocked", "verdict": verdict, "findings": [], "files_touched": [], "remaining": [],
-                       "blockers": [verdict], "incident": incident})  # fmt: skip
+                       "run_id": "review-run", "verb": "review", "blockers": [verdict], "incident": incident})  # fmt: skip
 
 
 def _seed(run_dir: Path, files: dict[str, str]) -> None:
@@ -178,7 +178,10 @@ class TestStep4VerifierQuotaStop:
         The gate record is the on-disk trace of the in-context gate flag, so the stop survives a compaction between the
         launch and Step 4.
         """
-        _put(tmp_path / "launch" / _INCIDENT, json.dumps({"schema_version": 2, "fault": "quota-exhausted"}))
+        _put(
+            tmp_path / "launch" / _INCIDENT,
+            json.dumps({"run_id": "review-run", "verb": "review", "fault": "quota-exhausted"}),
+        )
         _seed(run_dir, files)
 
         result = _run_step4_check(tmp_path)
@@ -217,13 +220,26 @@ class TestStep4VerifierQuotaStop:
         A persisted reply decides alone: when Codex returned one, the Codex record may hold peer text, so its opening
         line never counts.
         """
-        _put(tmp_path / "launch" / _INCIDENT, json.dumps({"fault": fault}))
+        _put(tmp_path / "launch" / _INCIDENT, json.dumps({"run_id": "review-run", "verb": "review", "fault": fault}))
         _seed(run_dir, files)
 
         result = _run_step4_check(tmp_path)
 
         assert result.returncode == 0, result.stdout + result.stderr
         assert result.stdout == "REVIEW_CODEX=none\n"
+
+    @_skip_no_bash
+    def test_swapped_quota_requires_evidence_recheck(self, tmp_path: Path, run_dir: Path) -> None:
+        """The review shell must distinguish an unresolved quota link from a confirmed stop and a clear reply."""
+        _put(tmp_path / "launch" / _INCIDENT, json.dumps({"run_id": "another", "fault": "quota-exhausted"}))
+        _seed(run_dir, {"codex-review-reply.json": _reply(_INCIDENT), "foundry--codex.md": _GATE_RECORD})
+
+        result = _run_step4_check(tmp_path)
+
+        assert result.returncode == 0
+        assert result.stdout.startswith("REVIEW_CODEX=unresolved")
+        assert "recheck" in result.stdout
+        assert "quota-blocked" not in result.stdout
 
     @_skip_no_bash
     def test_missing_run_dir_sentinel_blocks(self, tmp_path: Path) -> None:

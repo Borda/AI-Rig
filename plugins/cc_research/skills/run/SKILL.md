@@ -364,7 +364,7 @@ Run all checks before touching code. Fail fast with clear message. After Colab a
     - `FINGERPRINT=different` → the comparability stop (`modes/colab-setup.md`), with no measurement and no spend.
     - `WARNING=` with `COMPUTE=local` (automatic route off or unavailable) → print the resolver warning once and continue R2 on the stored local route.
     - `COMPUTE=colab` → load `## Mode: colab` and run its §Approval once checks 6–7 and 9–10 pass. Automatic failures use the local fallback block there.
-06. **`--codex` check**: distinguish the installed-and-enabled bridge target from absence. `claude` CLI not needed — run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/check_bridge.py" --status` (`timeout: 5000`; reads plugin registry + settings). `absent` → print `⚠ bridge@borda-ai-rig not installed. Install it from the Borda AI Rig marketplace.` and **stop**. `disabled` → print `⚠ bridge@borda-ai-rig is disabled. Enable it and reload plugins.` and **stop**. `available` → continue.
+06. **`--codex` check**: distinguish the installed-and-enabled bridge target from absence. `claude` CLI not needed — run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/check_bridge.py" --status` (`timeout: 5000`; reads plugin registry + settings). `absent` → print `⚠ bridge@borda-ai-rig not installed. Install it from the Borda AI Rig marketplace.` and **stop**. `stale` → print `⚠ Registered Bridge payload missing or incomplete. Repair the active install and reload plugins.` and **stop**. `disabled` → print `⚠ bridge@borda-ai-rig is disabled. Enable it and reload plugins.` and **stop**. `available` → continue.
 07. **Docker check** (resolved route `docker`): run `docker ps` via Bash (`timeout: 5000`). If non-zero: print `⚠ Docker daemon not running. Start Docker Desktop and retry.` and **stop**.
 08. **Flag conflict**: if `--colab` and `--compute=docker` both active: print `⚠ --colab and --compute=docker are mutually exclusive. Use one or the other.` and **stop**.
 09. **`--colab` + `--codex` compatibility note** (non-blocking): if the resolved route is `colab` and `--codex` is active, print `ℹ --colab + --codex active: Codex Phase 2c will receive colab_hw context so generated code can target the right GPU (H100/T4 bf16 vs fp16). Phase 5 metric verification runs through the Colab helper as usual.` and continue. Pass `colab_hw` to Codex spawn prompt (Phase 2c — see `modes/codex-copilot.md`).
@@ -1022,7 +1022,7 @@ IFS= read -r CLAUDE_SKILL_DIR < "${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}"
 cat "$CLAUDE_SKILL_DIR/modes/report.md"  # timeout: 5000
 ```
 
-`state.json`: preserve `status = goal-achieved` if already set; otherwise set `status = completed`. Preserve any `stop_reason`, including `stuck`.
+`state.json`: preserve `status = goal-achieved` if already set; otherwise set `status = completed`. Preserve any `stop_reason`, including `stuck`. In this terminal update, record the UTC completion time in `completed_at` as an ISO 8601 timestamp ending in `Z`. Preserve the original value if repeating the finalization step.
 
 **Wrap-up — always, before R7** (R7 may be skipped; this must not be):
 

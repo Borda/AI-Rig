@@ -33,6 +33,7 @@ because the hook itself reads real git state and the six setup commands dominate
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -49,6 +50,7 @@ from typing import NamedTuple
 from unittest import mock
 
 import pytest
+from _scan_helpers import index_path_for, run_scan
 
 _HOOKS = Path(__file__).parent.parent.parent / "hooks"
 _INJECT = _HOOKS / "inject-preamble.py"
@@ -812,29 +814,64 @@ class TestInjectPreambleCurrency:
         assert result.returncode == 0, result.stderr
         assert result.stdout == ""
 
+    @pytest.mark.integration
     @pytest.mark.parametrize(
-        ("edit", "currency"),
-        [pytest.param(False, "current", id="unchanged"), pytest.param(True, "stale", id="edited")],
+        ("content", "currency"),
+        [pytest.param(b"pass\n", "current", id="unchanged"), pytest.param(b"x = 1\n", "stale", id="edited")],
     )
-    def test_checkout_index_in_copy_without_repository(
-        self, tmp_path: Path, plugin_root: Path, hook_tmp: Path, edit: bool, currency: str
-    ) -> None:
-        """An index recorded in a checkout is current in a copy without ``.git`` until a source file changes."""
+    def test_mixed_export_past_header_window(self, tmp_path, bare_plugin_root, hook_tmp, content, currency):
+        """A different blob digest beyond the header window must still detect same-length edits."""
+        repo = tmp_path / "proj"
+        repo.mkdir()
+        sources = {f"module_{i:03}.py": "pass" for i in range(160)}
+        _apply(repo, Change(writes=sources))
+        tail = repo / "last.py"
+        tail.write_bytes(content)
+        path = _write_index(tmp_path / "indexes", repo, git_sha="")
+        data = json.loads(path.read_text())
+        digest = hashlib.sha1(b"blob 4\0pass", usedforsecurity=False).hexdigest()
+        data["file_shas"] = dict.fromkeys(sources, digest)
+        data["file_shas"][tail.name] = hashlib.sha256(b"blob 5\0pass\n").hexdigest()
+        data["source_fingerprint"] = _INJECT_MODULE.fingerprint_file_hashes(data["file_shas"])
+        path.write_text(json.dumps(data))
+        assert path.read_bytes().index(b"last.py") > _INJECT_MODULE.HEADER_PEEK_BYTES
+        result = _run_inject(repo, path.parent, bare_plugin_root, hook_tmp)
+        assert result.returncode == 0, result.stderr
+        assert f" - {currency}" in result.stdout
+
+    @pytest.mark.integration
+    def test_prompt_rejects_foreign_copy(self, tmp_path, plugin_root, hook_tmp, scan_index):
+        """The prompt declines a copied index with matching Git blob digests and another root key."""
         repo = tmp_path / "checkout" / "proj"
         _init_repo(repo)
-        (repo / "module.py").write_text("X = 1\n")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-q", "-m", "add module")
-        idx_dir = tmp_path / "idx"
-        index_path = _write_index(idx_dir, repo, git_sha=_git_head(repo))
+        run_scan(scan_index, repo)
         copy = tmp_path / "export" / "proj"
         shutil.copytree(repo, copy, ignore=shutil.ignore_patterns(".git"))
-        index_path.write_text(json.dumps({**json.loads(index_path.read_text()), "scan_root": str(copy.resolve())}))
-        if edit:
-            (copy / "module.py").write_text("X = 2\n")
+        result = _run_inject(copy, index_path_for(copy).parent, plugin_root, hook_tmp)
+        assert result.returncode == 0, result.stderr
+        assert " - stale" in result.stdout
 
-        result = _run_inject(copy, idx_dir, plugin_root, hook_tmp, cwd=copy)
-
+    @pytest.mark.integration
+    @pytest.mark.parametrize(
+        ("change", "currency"),
+        [
+            pytest.param(Change(), "current", id="unchanged"),
+            pytest.param(Change(writes={"module.py": "X = 2\n"}), "stale", id="edited"),
+            pytest.param(Change(deletes=("module.py",)), "stale", id="deleted"),
+        ],
+    )
+    def test_prompt_after_git_loss_before_first_commit(
+        self, tmp_path, plugin_root, hook_tmp, scan_index, change, currency
+    ):
+        """A missing commit id cannot identify which file hash format the scanner used."""
+        repo = tmp_path / "proj"
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        (repo / "module.py").write_bytes(b"X = 1\n")
+        run_scan(scan_index, repo)
+        (repo / ".git").rename(tmp_path / "history")
+        _apply(repo, change)
+        result = _run_inject(repo, index_path_for(repo).parent, plugin_root, hook_tmp)
         assert result.returncode == 0, result.stderr
         assert f" - {currency}" in result.stdout
 
@@ -999,16 +1036,22 @@ class TestInjectPreambleHeaderFields:
         assert prompt.returncode == 0, prompt.stderr
         assert " - 1 modules - current" in prompt.stdout
 
-    def test_header_never_reads_beyond_prefix_budget(self, tmp_path: Path) -> None:
-        """Reading a large real index must keep every read bounded to the declared header budget.
-
-        The file is twice the peek budget; a reader that asks for the whole file trips the assertion in the wrapped
-        ``read``.
-        """
+    @pytest.mark.parametrize(
+        ("fragment", "head"),
+        [
+            pytest.param(b"", "", id="no-map"),
+            pytest.param(b'"file_shas":{"bad\\q":"123"},', "", id="invalid-escape"),
+            pytest.param(b'"file_shas":{"bad\xff":"123"},', "", id="invalid-utf8"),
+            pytest.param(b'"file_shas":{"m.py":"' + b"b" * 40 + b'",', "a" * 40, id="git-checkout"),
+        ],
+    )
+    def test_header_never_reads_beyond_prefix_budget(self, tmp_path: Path, fragment: bytes, head: str) -> None:
+        """Ordinary checkout hashes and malformed digest keys keep the header read within one bounded chunk."""
 
         class BudgetedReader(io.BufferedReader):
             def read(self, size: int = -1) -> bytes:
-                """Reject unbounded reads at the file I/O boundary."""
+                """Reject a second read or an unbounded request at the file I/O boundary."""
+                assert self.tell() == 0
                 assert 0 <= size <= _INJECT_MODULE.HEADER_PEEK_BYTES
                 return super().read(size)
 
@@ -1018,9 +1061,13 @@ class TestInjectPreambleHeaderFields:
                 return BudgetedReader(io.FileIO(self, "r"))
 
         path = tmp_path / "large.json"
-        path.write_text(json.dumps({"git_sha": "a" * 40, "padding": "x" * (_INJECT_MODULE.HEADER_PEEK_BYTES * 2)}))
-
-        assert _INJECT_MODULE.header_fields(BudgetedPath(path))["git_sha"] == "a" * 40
+        prefix = b'{"git_sha":"' + b"a" * 40 + b'",' + fragment
+        suffix = b'"}}' if head else b'"}'
+        path.write_bytes(prefix + b'"padding":"' + b"x" * (_INJECT_MODULE.HEADER_PEEK_BYTES * 2) + suffix)
+        recorded = {}
+        fields = _INJECT_MODULE.header_fields(BudgetedPath(path), file_shas=recorded, head=head)
+        assert fields["git_sha"] == "a" * 40
+        assert recorded == ({"m.py": "b" * 40} if head else {})
 
     def test_returns_identity_fields(self, tmp_path: Path) -> None:
         """A small index yields git_sha, scanned_at, scan_root and fingerprint exactly as written.

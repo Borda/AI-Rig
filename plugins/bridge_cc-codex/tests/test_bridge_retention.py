@@ -23,6 +23,7 @@ from _bridge_link_probes import directory_symlinks_supported, hardlinks_supporte
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 import bridge_call
+import bridge_usage
 
 DAY = 86400
 
@@ -380,14 +381,44 @@ def test_preserves_unresolved_records_and_shared_transcripts(store: bridge_call.
     assert not expired["job"].exists()
 
 
+@pytest.mark.integration
 def test_unresolved_jobs_do_not_consume_completed_capacity(store: bridge_call.BridgePaths) -> None:
     """An unresolved reservation neither counts toward 200 completions nor loses its own artifacts."""
     completions = _seed_completions(store, detached=True)
     unresolved = _unresolved(store, "running")
+    rows = [
+        json.dumps(
+            {
+                "run_id": f"run-{index}",
+                "status": "complete",
+                "direction": "claude_to_codex",
+                "report_path": store.relative(members["report"]),
+                "transcript_path": store.relative(members["transcript"]),
+                "tokens": {"input_tokens": 2, "output_tokens": 1},
+            }
+        )
+        + "\n"
+        for index, members in enumerate(completions)
+    ]
+    (store.root / "health.jsonl.1").write_text("".join(rows[:100]), encoding="utf-8")
+    (store.root / "health.jsonl").write_text("".join(rows[100:]), encoding="utf-8")
     bridge_call._prune_artifacts(store)
     assert unresolved.is_file()
     assert len(list(store.root.glob("result-*.json"))) == 200
     assert completions[-1]["job"].is_file()
+    completions[-1]["report"].unlink()
+    result = bridge_usage.summarize([store.workspace])
+    coverage, expired, absent_transcript, missing = result["diagnostics"]
+    assert absent_transcript["code"] == "missing_transcript"
+    assert coverage["reports_retained"] == 199
+    assert coverage["reports_unavailable"] == 2
+    assert coverage["reports_likely_expired"] == 1
+    assert (expired["source"], expired["row"], expired["code"]) == ("health.jsonl.1", 1, "report_likely_expired")
+    assert (missing["source"], missing["row"], missing["code"]) == ("health.jsonl", 101, "missing_recent_report")
+    group = result["groups"][0]
+    assert group["attempts"] == group["calls"] == group["missing_cost_attempts"] == 201
+    assert group["normalized"] == {"input_tokens_total": 402, "output_tokens_total": 201}
+    assert group["unknown_spend"] is True
 
 
 def test_preserves_report_written_before_supervisor_finishes(store: bridge_call.BridgePaths) -> None:
@@ -557,6 +588,7 @@ from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 import bridge_call
+import bridge_usage
 
 workspace, role = Path(sys.argv[2]), sys.argv[3]
 def wait(name):

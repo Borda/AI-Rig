@@ -622,7 +622,7 @@ class TestRunBinding:
         other.write_bytes(original)
         outcome = harness.call(*step, "--state-file", str(other))
         assert (outcome.code, outcome.value("NEXT")) == (colab_run.Exit.REFUSED, "report-and-stop"), outcome.text
-        assert str(harness.state_path.resolve()) in outcome.text
+        assert colab_run.visible_name(str(harness.state_path.resolve())) in outcome.text
         assert harness.fake.calls == []
         assert harness.state_path.read_bytes() == other.read_bytes() == original
         assert not (_run_dir(harness) / "request-2.json").exists()
@@ -753,7 +753,7 @@ class TestRunBinding:
         other = harness.state_path.with_name("new.json")
         outcome = harness.call(*_REQUEST, "--state-file", str(other))
         assert (outcome.code, outcome.value("NEXT")) == (5, "report-and-stop"), outcome.text
-        assert str(harness.state_path.resolve()) in outcome.text
+        assert colab_run.visible_name(str(harness.state_path.resolve())) in outcome.text
         assert path.read_bytes() == original
         assert not other.exists()
         assert harness.fake.calls == []

@@ -169,6 +169,10 @@ def test_setup_approval_question_discloses_issue_time_deadline() -> None:
     question = next(line for line in lines if line.startswith("3. Obtain explicit approval"))
     assert "300-second deadline measured from plan issuance" in question
     assert "not from approval" in question
+    assert "approval reference" in question
+    assert "full approval digest" not in question
+    assert any("operations-<reference>.md" in line and "full" in line for line in lines)
+    assert all("full authentication digest" not in line and "full live digest" not in line for line in lines)
 
 
 def test_setup_expiry_renews_digest_with_one_new_approval() -> None:
@@ -179,7 +183,7 @@ def test_setup_expiry_renews_digest_with_one_new_approval() -> None:
     assert "once per stage" in recovery
     assert "Repeat that stage's operations-file and approval steps once for the new digest" in recovery
     assert "a new operations file" in recovery
-    assert "same question-text contract carrying the new digest and file path" in recovery
+    assert "same question-text contract carrying the new approval reference and file path" in recovery
     assert "never reuse the expired digest or its approval" in recovery
     assert "configuration, authentication, and live verification" in recovery
     assert "A second expiry stops" in recovery
@@ -208,3 +212,39 @@ def test_setup_waits_for_operator_before_checking_or_advancing(stage: str) -> No
     assert "End the turn" in handoff
     assert "only after the user reports the command finished" in handoff
     assert "re-plan with `--action check`" in handoff
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_setup_approvals_follow_pending_stages(host: str) -> None:
+    """Empty operation lists must not cause approval or skip a needed manual repair or paid call decision."""
+    lines = (SKILLS.parent / f"{host}-skills/setup/SKILL.md").read_text(encoding="utf-8").splitlines()
+    empty = next(line for line in lines if "empty `operations` list" in line and "approval" in line)
+    assert "manual_next_action" in empty
+    assert "configuration" in empty
+    assert any("authentication" in line and "`remaining`" in line and "`action=authenticate`" in line for line in lines)
+    assert any("live=required" in line and "`remaining` still lists `live-verification`" in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("timeout_ms", "allowed"),
+    [pytest.param(592999, False, id="short-by-one-ms"), pytest.param(593001, True, id="spare-ms")],
+)
+def test_foreground_write_checks_full_caller_budget_before_dispatch(timeout_ms: int, allowed: bool) -> None:
+    """A synchronous write has room for termination, drain and the caller's margin before starting."""
+    lines = (SKILLS / "implement/SKILL.md").read_text(encoding="utf-8").splitlines()
+    dispatch = next(i for i, line in enumerate(lines) if 'bridge_call.py" implement --task' in line)
+    check = next(line for line in lines[:dispatch] if "Bash `timeout`" in line and "milliseconds" in line)
+    formula = re.search(r"1000 × \(([0-9.]+) × soft seconds \+ (\d+) \+ (\d+)\)", check)
+    assert formula
+    assert "do not dispatch" in check
+    factor, drain, margin = map(float, formula.groups())
+    assert (timeout_ms >= 1000 * (factor * 470 + drain + margin)) is allowed
+
+
+@pytest.mark.parametrize("skill", ["advise", "implement", "review", "result"])
+def test_caller_surfaces_project_instruction_cutoff_even_on_success(skill: str) -> None:
+    """An otherwise complete result cannot silently bypass omitted project instructions."""
+    lines = (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    warning = next(line for line in lines if "Project instructions truncated" in line)
+    assert "status=complete" in warning
+    assert "omitted rules" in warning

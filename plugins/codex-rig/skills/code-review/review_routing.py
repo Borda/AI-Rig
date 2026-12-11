@@ -166,6 +166,8 @@ def derive_mechanical_risk(out_dir: Path) -> tuple[str, list[str], set[str]]:
     paths = tracked_paths | read_review_paths(out_dir, "untracked.txt")
     changed_lines, unknown_size_rows = _numstat_size(out_dir / "numstat.txt", tracked_paths)
 
+    # Git numstat has no rows for new, untracked files. A live filesystem read could differ from the capture.
+    unknown_size_rows += len(paths - tracked_paths)
     lower_paths = {path.lower() for path in paths}
     evidence = [f"files={len(paths)}", f"changed_lines={changed_lines}", f"unknown_size_rows={unknown_size_rows}"]
     broad_names = {"pyproject.toml", "package.json", "cargo.toml", "uv.lock", "poetry.lock", "package-lock.json"}
@@ -197,7 +199,7 @@ def derive_mechanical_risk(out_dir: Path) -> tuple[str, list[str], set[str]]:
     config_paths = sorted(
         path
         for path in lower_paths
-        if path in broad_names or path.endswith(("config.toml", "config.yaml", "config.yml"))
+        if Path(path).name in broad_names or path.endswith(("config.toml", "config.yaml", "config.yml"))
     )
     if high_paths:
         tier = "HIGH_RISK"
@@ -214,7 +216,11 @@ def derive_mechanical_risk(out_dir: Path) -> tuple[str, list[str], set[str]]:
     mandatory_signals: set[str] = set()
     if any(path.startswith("tests/") or "/tests/" in path for path in lower_paths):
         mandatory_signals.add("test_or_error_path")
-    if any(any(marker in path for marker in ("tensor", "dataset", "dataloader", "data/")) for path in lower_paths):
+    if any(
+        "data" in path.split("/")[:-1]
+        or {"tensor", "tensors", "dataset", "datasets", "dataloader", "dataloaders"}.intersection(_path_tokens(path))
+        for path in lower_paths
+    ):
         mandatory_signals.update({"data_tensor_boundary", "axis_data_steward"})
     if any(path.startswith(".github/") for path in lower_paths):
         mandatory_signals.add("axis_cicd_steward")

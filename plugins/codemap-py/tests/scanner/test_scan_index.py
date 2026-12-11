@@ -210,7 +210,9 @@ class TestClassifyEntity:
         ("path_str", "name", "expected_type", "expected_pkg"),
         [
             pytest.param("tests/test_foo.py", "tests.test_foo", EntityType.TEST, "tests", id="tests-dir"),
-            pytest.param("test_bar.py", "test_bar", EntityType.PKG, "test_bar", id="root-test-file"),
+            pytest.param("test_bar.py", "test_bar", EntityType.TEST, "test_bar", id="root-test-file"),
+            pytest.param("bar_test.py", "bar_test", EntityType.TEST, "bar_test", id="root-test-suffix"),
+            pytest.param("testing.py", "testing", EntityType.PKG, "testing", id="root-nontest"),
             pytest.param("src/pkg/conftest.py", "pkg.conftest", EntityType.TEST, "pkg", id="conftest"),
             pytest.param("docs/conf.py", "docs.conf", EntityType.DOCS, "docs", id="docs-dir"),
             pytest.param("doc/api.py", "doc.api", EntityType.DOCS, "doc", id="doc-singular"),

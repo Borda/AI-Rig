@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 """find_run_id.py — locate the latest completed run id under a state-dir base.
 
-Scans ``<state_dir_base>/*/state.json`` files sorted by mtime descending (newest first)
-and returns the basename of the first matching directory whose ``state.json`` has
+Rank matching ``<state_dir_base>/*/state.json`` files by timezone-aware ``completed_at``,
+falling back to state-file mtime. Return the greatest run ID on ties. Require
 ``status`` in (``"completed"``, ``"goal-achieved"``). When ``--match-program <path>``
 is supplied, the run's ``program_file`` field must additionally name the same file as
 ``<path>`` — both sides are resolved with ``os.path.realpath`` (non-strict), because
@@ -36,6 +36,7 @@ import argparse
 import json
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 
 #: Run state statuses that count as a finished run when choosing which run id to report.
@@ -43,19 +44,7 @@ _COMPLETED_STATUSES: frozenset[str] = frozenset({"completed", "goal-achieved"})
 
 
 def _safe_mtime(path: Path) -> float:
-    """Return ``path``'s mtime, or ``-inf`` when it is unavailable.
-
-    Guards the sort key against a directory deleted between ``iterdir`` and ``stat``
-    (concurrent /research:run cleanup or the 30-day artifact TTL sweep). A vanished
-    entry sorts last (oldest) and is skipped by the later ``state.json`` read, so the
-    function still returns ``None`` on no-match rather than raising (exit-1 contract).
-
-    Args:
-        path: Candidate run directory.
-
-    Returns:
-        The directory mtime, or ``float("-inf")`` on any ``OSError``.
-    """
+    """Rank missing state files last if a run vanished during discovery."""
     try:
         return path.stat().st_mtime
     except OSError:
@@ -110,11 +99,8 @@ def _normalise_program(value: object) -> object:
 def find_run_id(state_dir: Path, match_program: str | None = None) -> str | None:
     """Return the basename of the latest completed run directory under ``state_dir``.
 
-    Iterates immediate subdirectories of ``state_dir`` sorted by mtime descending
-    (newest first), inspects each ``<subdir>/state.json``, and returns the first
-    match. A match requires ``status`` in ``{"completed", "goal-achieved"}``; when
-    ``match_program`` is supplied, the ``program_file`` field must also name the same
-    file once both sides pass through :func:`_normalise_program`.
+    Prefer a timezone-aware completion event. Legacy or malformed timestamps fall back
+    to the state file’s own modification time, never its parent directory’s.
 
     Args:
         state_dir: Directory containing per-run subdirectories.
@@ -131,9 +117,7 @@ def find_run_id(state_dir: Path, match_program: str | None = None) -> str | None
         candidates = [p for p in state_dir.iterdir() if p.is_dir()]
     except OSError:
         return None
-    # Sort by mtime descending — newest first; ties broken by name for determinism.
-    # _safe_mtime guards against a dir removed between iterdir and stat (race/TTL sweep).
-    candidates.sort(key=lambda p: (_safe_mtime(p), p.name), reverse=True)
+    matches: list[tuple[float, str]] = []
     wanted = _normalise_program(match_program)
     for run_dir in candidates:
         state = _load_state(run_dir / "state.json")
@@ -143,8 +127,19 @@ def find_run_id(state_dir: Path, match_program: str | None = None) -> str | None
             continue
         if match_program is not None and _normalise_program(state.get("program_file", "")) != wanted:
             continue
-        return run_dir.name
-    return None
+        modified = _safe_mtime(run_dir / "state.json")
+        if modified == float("-inf"):
+            continue
+        completed = state.get("completed_at")
+        if isinstance(completed, str):
+            try:
+                stamp = datetime.fromisoformat(completed.replace("Z", "+00:00"))
+                if stamp.tzinfo is not None:
+                    modified = stamp.timestamp()
+            except (ValueError, OverflowError, OSError):
+                pass  # Legacy or malformed event, retain the observed state-file time.
+        matches.append((modified, run_dir.name))
+    return max(matches)[1] if matches else None
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:

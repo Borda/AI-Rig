@@ -315,13 +315,22 @@ def _configured_ref(root: Path) -> str | None:
     return value
 
 
-def _installed_versions(run: RunCommand, plugins: tuple[tuple[str, str], ...]) -> dict[str, str]:
-    """Return the enabled version of each selected Codex plugin."""
+def _installed_plugins(run: RunCommand) -> list[dict[str, object]]:
+    """Require a complete, identifiable plugin inventory before inferring absence."""
     result = _run(run, ["codex", "plugin", "list", "--marketplace", MARKETPLACE, "--json"])
     payload = _json_output(result, "plugin list")
     installed = payload.get("installed")
-    if not isinstance(installed, list):
+    if not isinstance(installed, list) or not all(
+        isinstance(item, dict) and isinstance(item.get("pluginId"), str) and item["pluginId"].strip()
+        for item in installed
+    ):
         raise SyncError("plugin list is missing installed entries")
+    return installed
+
+
+def _installed_versions(run: RunCommand, plugins: tuple[tuple[str, str], ...]) -> dict[str, str]:
+    """Return the enabled version of each selected Codex plugin."""
+    installed = _installed_plugins(run)
     versions: dict[str, str] = {}
     for display_name, plugin_id in plugins:
         matches = [
@@ -447,12 +456,24 @@ def _upgrade_marketplace(run: RunCommand, stdout: TextIO, sleep: Callable[[float
         )
 
 
-def _remove_managed_plugins(run: RunCommand, stdout: TextIO, plugins: tuple[tuple[str, str], ...]) -> None:
+def _remove_managed_plugins(
+    run: RunCommand, stdout: TextIO, plugins: tuple[tuple[str, str], ...], *, allow_missing_cli: bool = False
+) -> None:
     """Remove the requested managed plugins while tolerating entries that are already absent."""
     for _display_name, plugin_id in plugins:
-        removed = _run(run, ["codex", "plugin", "remove", plugin_id], required=False)
-        state = "removed" if removed.returncode == 0 else "not installed"
-        print(f"  [ok] {plugin_id}: {state}", file=stdout)
+        try:
+            _run(run, ["codex", "plugin", "remove", plugin_id])
+        except SyncError as error:
+            if allow_missing_cli and isinstance(error.__cause__, FileNotFoundError):
+                print(f"  [warning] Codex CLI not installed; removal unverified: {plugin_id}", file=stdout)
+                continue
+            if error.__cause__ or "not installed" not in str(error).lower():
+                raise
+            if any(item["pluginId"] == plugin_id for item in _installed_plugins(run)):
+                raise
+            print(f"  [ok] {plugin_id}: not installed", file=stdout)
+        else:
+            print(f"  [ok] {plugin_id}: removed", file=stdout)
 
 
 def _clear(run: RunCommand, environ: Mapping[str, str], stdout: TextIO) -> int:
@@ -466,7 +487,7 @@ def _clear(run: RunCommand, environ: Mapping[str, str], stdout: TextIO) -> int:
         result = _run(run, command)
         if result.stdout:
             print(result.stdout.rstrip(), file=stdout)
-    _remove_managed_plugins(run, stdout, MANAGED_PLUGINS)
+    _remove_managed_plugins(run, stdout, MANAGED_PLUGINS, allow_missing_cli=True)
     return 0
 
 

@@ -510,9 +510,11 @@ repos:
         # Coverage: maintained benchmark docs/scripts plus the tracked methodology policy; excludes generated, result, and test trees.
         files: ^benchmarks/(?!manifests/|results/|tests/).*\.(md|py|sh)$|^benchmarks/policy/provider-parity-methodology\.json$
 
+      # Share a Node environment so both checks work without an npm install in the checkout.
       - id: opencode-rig-version-sync
         name: "🔢 opencode-rig version sources agree"
-        language: system
+        language: node
+        additional_dependencies: ["jsonc-parser@3.3.1", "typescript@5.9.3"]
         entry: node plugins/opencode-rig/scripts/sync_version.mjs --check
         # package.json is the npm release authority; rig.json, src/version.ts, and the README
         # marker must agree before a tarball can be published.
@@ -521,10 +523,10 @@ repos:
 
       - id: opencode-rig-package-check
         name: "📦 opencode-rig package contents"
-        language: system
+        language: node
+        additional_dependencies: ["jsonc-parser@3.3.1", "typescript@5.9.3"]
         entry: node plugins/opencode-rig/scripts/pack_check.mjs
-        # Self-contained Node check over `npm pack --dry-run`: it needs no node_modules and
-        # fails on a missing shipped resource or a leaked test/artifact path.
+        # Inspect the dry-run tarball for missing resources and leaked tests or artifacts.
         files: ^plugins/opencode-rig/
         pass_filenames: false
 

@@ -8,8 +8,6 @@
 
 import { randomUUID } from "node:crypto"
 import {
-  appendFileSync,
-  chmodSync,
   existsSync,
   closeSync,
   lstatSync,
@@ -17,6 +15,7 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  readdirSync,
   renameSync,
   rmSync,
   statSync,
@@ -38,11 +37,12 @@ import {
   type DelegationOutcome,
 } from "../delegation-ledger.ts"
 import { designedWriteSafe } from "../designed-writes.ts"
-import { sha256, sha256File, scopeDigest, type ScopeEntry } from "../digest.ts"
+import { sha256, sha256File, comparePaths, scopeDigest, type ScopeEntry } from "../digest.ts"
 import { dispatchRole, ROLE_IDS, type RoleId } from "../dispatch.ts"
 import { doctorReport, installedAgentStatus, resolveAgentDirs, staleRuns } from "../doctor.ts"
 import {
   assertPinnedHead,
+  assertExecutionCheckout,
   collectCommitScope,
   branchBase,
   BRANCH_SCOPE_MESSAGES,
@@ -50,7 +50,6 @@ import {
   detectDrift,
   lineDiffCount,
   lineHashes,
-  pinnedHeadCheckpoint,
   refreshScope,
   scopeBase,
 } from "../evidence.ts"
@@ -62,7 +61,7 @@ import {
   type Finding,
   type FindingsDocument,
 } from "../findings.ts"
-import { detectGates, runGate, type GateResult, type GateSpec } from "../gates.ts"
+import { gateDefinitions, detectGates, gateCommand, runGate, type GateSpec } from "../gates.ts"
 import { inspectionSequence } from "../inspection.ts"
 import { redact } from "../journal.ts"
 import { executeScript, INTERPRETERS, resolveScript, type ScriptInterpreter, type ScriptSource } from "../script.ts"
@@ -111,7 +110,9 @@ import {
   finalizeRun,
   loadRun,
   saveRun,
+  requirementsForRun,
   writeReport,
+  type GateBinding,
   type FileRecord,
   type FindingsSummary,
   type RunRecord,
@@ -120,8 +121,18 @@ import {
 import { SKILLS } from "../skill-manifest.ts"
 import { PLUGIN_VERSION } from "../version.ts"
 import { activeRun, rememberRun, skillForRun } from "../state.ts"
-import { ensureDir, readJsonIfExists, writeJsonAtomic } from "../util/fsx.ts"
+import { ensureDir, readJsonIfExists, readLines, writeJsonAtomic } from "../util/fsx.ts"
 import { runGit } from "../util/git.ts"
+import {
+  applicableGates,
+  duringVerification,
+  matchesSandboxCommand,
+  executionGuard,
+  type VerificationBatch,
+  verificationProblems,
+  verifiedPackage,
+  withRunWrite,
+} from "../verification.ts"
 import type { RigOptions } from "../options.ts"
 
 type Ctx = Plugin.Context
@@ -139,7 +150,6 @@ export interface Registration {
 
 const SKILL_IDS = SKILLS.map((skill) => skill.id)
 const WRITE_ROLES: ReadonlySet<string> = new Set(["rig-builder", "rig-creator"])
-const MAX_FILES = 5_000
 
 const str = { type: "string" } as const
 const strArray = { type: "array", items: str } as const
@@ -210,6 +220,13 @@ function readFindings(paths: RigPaths, run: RunRecord): FindingsDocument {
   ) {
     throw new Error("remediation findings do not match the bound source inventory")
   }
+  if (
+    run.skill === "code-review" &&
+    (!Array.isArray(document.coverage) ||
+      !document.coverage.length ||
+      document.coverage.some((area) => typeof area !== "string" || !area.trim()))
+  )
+    throw new Error("review coverage is missing or blank")
   return { ...document, findings: validateFindings(document.findings) }
 }
 
@@ -261,11 +278,11 @@ function trivialScope(projectRoot: string, owned: readonly string[]): ScopeRecor
   const entries: ScopeEntry[] = [
     ...(collected?.entries ?? []),
     ...missing.map((path) => ({ path, status: "?", sha256: sha256("") })),
-  ].sort((left, right) => left.path.localeCompare(right.path))
+  ].sort(comparePaths)
   return {
     base: scopeBase(projectRoot),
     paths: [...owned],
-    dirty: entries.length > 0,
+    dirty: collected?.dirty ?? false,
     entries,
     digest: scopeDigest(entries),
   }
@@ -407,9 +424,9 @@ function findingsSummary(path: string, findings: readonly Finding[]): FindingsSu
   }
 }
 
-function gateTable(run: RunRecord): string {
+function gateTable(run: RunRecord, binding?: GateBinding): string {
   if (run.gates.length === 0) return "No gate receipts."
-  const current = new Set(currentGateReceipts(run))
+  const current = new Set(currentGateReceipts(run, binding))
   const latest = new Map(run.gates.map((gate) => [gate.id, gate]))
   return [
     "| Gate | Status | Exit | Command | Currency |",
@@ -914,6 +931,17 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
   const registrations: Registration[] = []
   const save = (run: RunRecord) => saveRun(paths, run)
 
+  /** Resolve the active pointer before waiting. Only synchronous handlers may write under the lock. */
+  function runWriter<T>(write: (raw: unknown, context: any) => T, createsRun = false) {
+    return async (raw: unknown, context: any) => {
+      const input = raw as { action: string; run_id?: string }
+      if ((input.action === "start" && createsRun) || input.action === "inspect" || input.action === "read")
+        return write(raw, context)
+      const run = resolveRun(paths, context.sessionID, input.run_id)
+      return withRunWrite(paths, run, () => write({ ...input, run_id: run.run_id }, context))
+    }
+  }
+
   // Concurrency ceiling for inline dispatch. Options are immutable per plugin
   // instance, so one counter is enough.
   let activeDispatches = 0
@@ -938,7 +966,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
         "Create and finalize an evidence run: bind scope bytes, record inputs and outputs, refresh edited source, and validate completion requirements for the owning skill.",
       input: EVIDENCE_INPUT,
       options: { codemode: true },
-      execute: async (raw: unknown, context: any) => {
+      execute: runWriter((raw: unknown, context: any) => {
         const input = raw as EvidenceInput
 
         if (input.action === "start") {
@@ -1054,6 +1082,8 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             if (scope.base !== input.release_head)
               throw new Error("pinned release HEAD changed during scope collection")
           }
+          if (input.gate_exemption !== undefined && !input.gate_exemption.trim())
+            throw new Error("gate_exemption requires a reason and manual substitute")
           const run = createRun(paths, { skill: input.skill, scope, ...(plan ? { plan } : {}) })
           const baseline = trivialOwned
             ? {
@@ -1070,9 +1100,15 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             ...(branch?.note ? { limits: [...run.limits, branch.note] } : {}),
             ...source,
             ...(input.trivial_plan?.trim() ? { trivial_plan: input.trivial_plan.trim() } : {}),
-            ...(input.gate_exemption ? { gate_exemption: input.gate_exemption } : {}),
+            ...(input.gate_exemption ? { gate_exemption: input.gate_exemption.trim() } : {}),
           }
           try {
+            if (requirementsForRun(created).gates) {
+              const specs = applicableGates(paths, created, options)
+              if (created.gate_exemption && specs.length)
+                throw new Error("gate_exemption cannot replace applicable configured gates")
+              appendJournal(paths, created, { event: "gates.required", ids: specs.map((spec) => spec.id) })
+            }
             save(created)
             rememberRun(paths.artifactRoot, context.sessionID, { runId: created.run_id, skill: created.skill })
             if (baseline)
@@ -1120,15 +1156,24 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           if (next.digest !== previous) {
             delete updated.review
             delete updated.findings
+            if (run.skill === "rig-release") updated.outputs = []
           }
           // A finalized ledger cannot be appended to, so archive it and let the
           // next challenge start a fresh one; an in-progress ledger keeps
           // appending because its rounds remain the honest history.
-          if (run.loop?.stop_reason) {
+          if (run.loop?.stop_reason && next.digest !== previous) {
             const ledger = join(paths.runsRoot, run.skill, run.run_id, "loop.jsonl")
             if (existsSync(ledger)) renameSync(ledger, `${ledger}.${Date.now()}.closed`)
+            delete updated.loop
           }
-          delete updated.loop
+          if (requirementsForRun(updated).gates) {
+            const specs = applicableGates(paths, updated, options)
+            if (specs.length) delete updated.gate_exemption
+            appendJournal(paths, updated, {
+              event: "gates.required",
+              ids: specs.map((spec) => spec.id),
+            })
+          }
           appendJournal(paths, updated, {
             event: "scope.refresh",
             previous_status: run.status,
@@ -1156,7 +1201,15 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             throw new Error(
               `recorded outputs outside the run scope: ${outside.join(", ")}; the run certifies only its declared paths`,
             )
-          if (input.reviewer && detectDrift(paths.projectRoot, run.scope)) {
+          if (input.reviewer !== undefined && !input.reviewer.trim())
+            throw new Error("reviewer identity must be nonblank")
+          if (
+            run.gate_exemption &&
+            input.decision &&
+            /^manual (?:acceptance )?check (passed|failed)\b/i.test(input.decision.trim())
+          )
+            assertExecutionCheckout(paths, run.scope)
+          if ((input.reviewer || (run.gate_exemption && input.decision)) && detectDrift(paths.projectRoot, run.scope)) {
             throw new Error(
               "source changed after the recorded scope; refresh the scope before recording independent review so the reviewer evidence binds to current bytes",
             )
@@ -1186,7 +1239,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
               ? {
                   review: {
                     run_id: run.run_id,
-                    reviewer: input.reviewer,
+                    reviewer: input.reviewer.trim(),
                     source_digest: run.scope.digest,
                     ...(run.skill === "rig-plan" ? { plan_digest: input.plan_digest } : {}),
                   },
@@ -1196,7 +1249,11 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           checkReleaseHead()
           save(updated)
           if (input.decision) {
-            appendJournal(paths, updated, { event: "decision", text: input.decision })
+            appendJournal(paths, updated, {
+              event: "decision",
+              text: input.decision,
+              source_digest: gateSourceDigest(run, paths.projectRoot),
+            })
           }
           return {
             content: `Recorded.\n${runSummary(updated)}\ninputs: ${updated.inputs.length}\noutputs: ${updated.outputs.length}\nlimits: ${updated.limits.length}`,
@@ -1204,12 +1261,23 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           }
         }
 
-        // finalize
+        // Avoid even a stale status transition until all in-flight checks have published.
+        const directory = join(paths.runsRoot, run.skill, run.run_id)
+        if (readdirSync(directory).some((file) => file.startsWith(".checking-")))
+          return {
+            content: "FINALIZE FAILED: verification checks are still outstanding",
+            metadata: { run_id: run.run_id, ok: false, status: run.status },
+          }
+        let binding: GateBinding | undefined
+        let manualPassed = false
+        let packageVerified = false
         let drift = false
         let planDigest: string | undefined
         let sourceDigest: string | undefined
         let actualFindings: readonly Finding[] | undefined
         const bindingProblems: string[] = []
+        const severeIds = new Set<string>()
+        const loopSignatures: string[] = []
         try {
           assertOwnedPathsSafe(paths, run)
           drift = detectDrift(paths.projectRoot, run.scope)
@@ -1248,6 +1316,46 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             }
           }
           if (run.findings) actualFindings = readFindings(paths, run).findings
+          if (requirementsForRun(run).gates) {
+            assertExecutionCheckout(paths, run.scope)
+            const specs = applicableGates(paths, run, options)
+            binding = { digest: gateSourceDigest(run, paths.projectRoot), ids: specs.map((spec) => spec.id) }
+            let boundIds: string[] = []
+            for (const line of readLines(join(directory, "journal.jsonl"))) {
+              const entry = JSON.parse(line)
+              if (entry.run_id !== run.run_id) continue
+              if (entry.event === "gates.required") boundIds = entry.ids
+              if (entry.event === "challenge.severe") for (const id of entry.ids) severeIds.add(id)
+              if (
+                entry.event === "decision" &&
+                entry.source_digest === binding.digest &&
+                /^manual (?:acceptance )?check (passed|failed)\b/i.test(entry.text.trim())
+              )
+                manualPassed = /^manual (?:acceptance )?check passed\b/i.test(entry.text.trim())
+            }
+            bindingProblems.push(...verificationProblems(paths, run, options, boundIds, specs, binding))
+            if (run.skill === "rig-release") packageVerified = verifiedPackage(paths, run)
+            if (run.skill === "rig-implement" && run.plan) {
+              const rounds = readLoop(join(directory, "loop.jsonl"))
+              const last = latestRecord(rounds)
+              if (last && !run.loop)
+                bindingProblems.push("challenge loop is outstanding; finish rig_loop before finalizing")
+              if (
+                run.loop &&
+                (!last ||
+                  last.run_id !== run.run_id ||
+                  last.source_digest !== run.scope.digest ||
+                  last.stop_reason !== run.loop.stop_reason)
+              )
+                bindingProblems.push("challenge ledger does not match the current run and scope")
+              for (const round of rounds)
+                for (const finding of round.findings)
+                  if (["high", "critical", "security"].includes(finding.severity)) severeIds.add(finding.signature)
+              for (const finding of last?.findings ?? [])
+                if ((finding.status === "fixed" || finding.status === "rejected") && finding.evidence?.trim())
+                  loopSignatures.push(finding.signature)
+            }
+          }
         } catch (error) {
           bindingProblems.push(error instanceof Error ? error.message : String(error))
         }
@@ -1260,16 +1368,6 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
         } catch (error) {
           bindingProblems.push(error instanceof Error ? error.message : String(error))
         }
-        const loopSignatures =
-          run.skill === "rig-implement" && run.loop
-            ? [
-                ...new Set(
-                  readLoop(join(paths.runsRoot, run.skill, run.run_id, "loop.jsonl")).flatMap((record) =>
-                    record.findings.map((finding) => finding.signature),
-                  ),
-                ),
-              ]
-            : undefined
         const extraLimits: string[] = []
         if (measurement) {
           if (measurement.unmeasured.length > 0)
@@ -1287,7 +1385,11 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           plan_digest: planDigest,
           source_findings_digest: sourceDigest,
           findings: actualFindings,
-          ...(loopSignatures ? { loop_signatures: loopSignatures } : {}),
+          loop_signatures: loopSignatures,
+          severe_ids: [...severeIds],
+          binding,
+          manual_passed: manualPassed,
+          package_verified: packageVerified,
         })
         const result = bindingProblems.length
           ? {
@@ -1319,17 +1421,17 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           }
         }
         const completed: RunRecord = { ...finalRun, status: "completed" }
-        const reportPath = writeReport(paths, completed, measurement ?? undefined)
+        const reportPath = writeReport(paths, completed, measurement ?? undefined, binding)
         const withReport: RunRecord = { ...completed, report_path: reportPath }
         save(withReport)
         const measured = measurement
           ? `\n\nMeasured change: ${measurement.lines} line(s) across ${measurement.files} file(s) from the start bytes${measurement.unmeasured.length ? `; not measured: ${measurement.unmeasured.join(", ")}` : ""}`
           : ""
         return {
-          content: `Run completed.\n${runSummary(withReport)}\nreport: ${reportPath}${measured}\n\n${gateTable(withReport)}`,
+          content: `Run completed.\n${runSummary(withReport)}\nreport: ${reportPath}${measured}\n\n${gateTable(withReport, binding)}`,
           metadata: { run_id: run.run_id, ok: true, report_path: reportPath },
         }
-      },
+      }, true),
     })
   })
   registrations.push(evidence)
@@ -1362,19 +1464,16 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
         if (options.execution === "all-sandbox") throw new Error("all-sandbox requires rig_sandbox for gate execution")
         let run = resolveRun(paths, context.sessionID, input.run_id)
         requireInProgress(run)
-        const checkpoint =
-          run.skill === "rig-release" ? pinnedHeadCheckpoint(paths.projectRoot, run.scope.base) : undefined
-        const checkReleaseHead = () => {
-          if (checkpoint !== undefined && pinnedHeadCheckpoint(paths.projectRoot, run.scope.base) !== checkpoint)
-            throw new Error("pinned release HEAD changed during gate execution or approval; stop this run")
-        }
         assertOwnedPathsSafe(paths, run)
-        const specs = detectGates(paths.projectRoot, options.gates)
+        const checkHead = executionGuard(paths, run)
+        const specs = applicableGates(paths, run, options)
         if (specs.length === 0) {
           throw new Error("no configured gates detected; record gate_exemption instead of inventing a command")
         }
         const selected = selectGates(specs, input.names)
-        const files = input.files ?? run.scope.entries.map((entry) => entry.path).slice(0, MAX_FILES)
+        const fullScope = run.scope.entries.map((entry) => entry.path)
+        const files = input.files ?? fullScope
+        const partial = selected.some((spec) => gateCommand(spec, files) !== gateCommand(spec, fullScope))
         for (const spec of selected) {
           if (spec.needsFiles && files.length === 0) {
             throw new Error(`gate '${spec.id}' needs files, but the run scope is empty`)
@@ -1385,79 +1484,59 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           throw new Error("source changed after the recorded scope; refresh the scope before running gates")
         }
         const approvedScope = run.scope
-        const approvedDigest = gateSourceDigest(run)
-        const fileArgs = files
-          .map((file) => (file.startsWith("-") ? `./${file}` : file))
-          .map((arg) => (/^[a-zA-Z0-9_./:-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'"'"'`)}'`))
-          .join(" ")
-        await ctx.permission.assert({
-          sessionID: context.sessionID,
-          agent: context.agent,
-          source: { type: "tool", messageID: context.messageID, id: context.id },
-          action: "shell",
-          resources: selected.map((spec) => (spec.needsFiles ? `${spec.command} ${fileArgs}` : spec.command)),
-          metadata: { gates: selected.map((spec) => spec.id) },
+        const approvedDigest = gateSourceDigest(run, paths.projectRoot)
+        return duringVerification(paths, run, async (batch) => {
+          await ctx.permission.assert({
+            sessionID: context.sessionID,
+            agent: context.agent,
+            source: { type: "tool", messageID: context.messageID, id: context.id },
+            action: "shell",
+            resources: selected.map((spec) => gateCommand(spec, files)),
+            metadata: { gates: selected.map((spec) => spec.id) },
+          })
+
+          run = loadRun(paths, run.skill, run.run_id)
+          requireInProgress(run)
+          checkHead()
+          if (
+            detectDrift(paths.projectRoot, approvedScope) ||
+            gateSourceDigest(run, paths.projectRoot) !== approvedDigest
+          )
+            throw new Error("run scope changed during approval; refresh the scope and request gate approval again")
+          const timeout = input.timeout_ms ?? options.gateTimeoutMs
+          const directory = ensureDir(join(paths.runsRoot, run.skill, run.run_id, "gates"))
+          let drift = false
+          for (const spec of selected) {
+            const result = await runGate(spec, paths.projectRoot, files, timeout, directory)
+            batch.samples.push({ ...result.receipt, log_path: result.log_path })
+            checkHead()
+            // Retain intermediate drift even if a later gate restores the original bytes.
+            drift =
+              detectDrift(paths.projectRoot, run.scope) ||
+              gateSourceDigest(run, paths.projectRoot) !== approvedDigest ||
+              drift
+          }
+          // A rewriting batch may validate different bytes in each gate. Preserve
+          // its samples without certifying any scope, including a later reversion.
+          const updated = await batch.publish(drift || partial ? undefined : approvedDigest)
+          const binding = { digest: gateSourceDigest(updated, paths.projectRoot), ids: specs.map((spec) => spec.id) }
+          drift ||= binding.digest !== approvedDigest
+          const failed = currentGateReceipts(updated, binding).filter((receipt) => receipt.status === "failed")
+          return {
+            content: [
+              gateTable(updated, binding),
+              "",
+              drift
+                ? "Source changed while gates ran. Receipts do not certify a source digest; refresh the scope and rerun gates."
+                : partial
+                  ? "The file selection differs from the full scope. Rerun without a files override before finalization."
+                  : failed.length === 0
+                    ? "All recorded gates passed."
+                    : `FAILED: ${failed.map((receipt) => receipt.id).join(", ")}. Fix the cause and rerun the same gate; do not retry unchanged.`,
+            ].join("\n"),
+            metadata: { run_id: run.run_id, failed: failed.map((receipt) => receipt.id) },
+          }
         })
-
-        run = loadRun(paths, run.skill, run.run_id)
-        requireInProgress(run)
-        checkReleaseHead()
-        if (detectDrift(paths.projectRoot, approvedScope) || gateSourceDigest(run) !== approvedDigest)
-          throw new Error("run scope changed during approval; refresh the scope and request gate approval again")
-        const timeout = input.timeout_ms ?? options.gateTimeoutMs
-        const samples: GateResult[] = []
-        const directory = ensureDir(join(paths.runsRoot, run.skill, run.run_id, "gates"))
-        let drift = false
-        for (const spec of selected) {
-          checkReleaseHead()
-          samples.push(await runGate(spec, paths.projectRoot, files, timeout, directory))
-          checkReleaseHead()
-          // Retain intermediate drift even if a later gate restores the original bytes.
-          drift = detectDrift(paths.projectRoot, run.scope) || drift
-        }
-        // A rewriting batch may validate different bytes in each gate. Preserve
-        // its samples without certifying any scope, including a later reversion.
-        const results = samples.map((result) => ({
-          ...result,
-          receipt: {
-            ...result.receipt,
-            log_path: result.log_path,
-            ...(drift ? {} : { source_digest: approvedDigest }),
-          },
-        }))
-        checkReleaseHead()
-        for (const result of results) {
-          const sample = `${safeName(result.receipt.id)}-${randomUUID()}`
-          writeFileSync(join(directory, `${sample}.json`), `${json(result.receipt)}\n`, {
-            encoding: "utf8",
-            flag: "wx",
-            mode: 0o600,
-          })
-          appendFileSync(join(directory, "receipts.jsonl"), `${JSON.stringify(result.receipt)}\n`, {
-            encoding: "utf8",
-            mode: 0o600,
-          })
-          chmodSync(join(directory, "receipts.jsonl"), 0o600)
-        }
-        // A rerun after a fix supersedes the earlier receipt for completion, preserving history.
-        const gates = [...run.gates, ...results.map((result) => result.receipt)]
-        const updated: RunRecord = { ...run, gates }
-        save(updated)
-        writeJsonAtomic(join(directory, "summary.json"), gates)
-
-        const failed = currentGateReceipts(updated).filter((receipt) => receipt.status === "failed")
-        return {
-          content: [
-            gateTable(updated),
-            "",
-            drift
-              ? "Source changed while gates ran. Receipts do not certify a source digest; refresh the scope and rerun gates."
-              : failed.length === 0
-                ? "All recorded gates passed."
-                : `FAILED: ${failed.map((receipt) => receipt.id).join(", ")}. Fix the cause and rerun the same gate; do not retry unchanged.`,
-          ].join("\n"),
-          metadata: { run_id: run.run_id, failed: failed.map((receipt) => receipt.id) },
-        }
       },
     })
   })
@@ -1470,7 +1549,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
         "Write or read a validated findings inventory with bucket accounting. Findings are untrusted until verified against source; every finding must end in one terminal bucket. For code-review, correctness is mandatory and axes/aspects must be recorded with coverage.",
       input: FINDINGS_INPUT,
       options: { codemode: true },
-      execute: async (raw: unknown, context: any) => {
+      execute: runWriter((raw: unknown, context: any) => {
         const input = raw as FindingsInput
         const run = resolveRun(paths, context.sessionID, input.run_id)
         const directory = join(paths.runsRoot, run.skill, run.run_id)
@@ -1522,7 +1601,8 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             "code-review requires correctness axis/aspect (must run correctness review). Add 'correctness' to axes or aspects.",
           )
         }
-        const coverage = (input.coverage ?? existing?.coverage ?? []) as readonly string[]
+        const coverage = (input.coverage ?? existing?.coverage ?? []).map((area) => area.trim())
+        if (coverage.some((area) => !area)) throw new Error("review coverage entries cannot be blank")
         if (run.skill === "code-review" && coverage.length === 0)
           throw new Error("write requires coverage: the files or areas actually reviewed")
         if (run.skill === "code-review" && normalizedAxes.includes("correctness") && coverage.length === 0) {
@@ -1530,10 +1610,10 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             "code-review with correctness axis requires non-empty coverage of files/areas actually inspected",
           )
         }
-        if (run.skill === "code-review" && !input.reviewer) {
+        if (run.skill === "code-review" && !input.reviewer?.trim()) {
           throw new Error("a code-review findings write requires reviewer: the independent reviewer identity")
         }
-        if (run.skill === "rig-implement" && !input.reviewer) {
+        if (run.skill === "rig-implement" && !input.reviewer?.trim()) {
           throw new Error("a final-challenge findings write requires reviewer: the independent challenger identity")
         }
         if (run.skill === "code-review" && detectDrift(paths.projectRoot, run.scope)) {
@@ -1561,6 +1641,14 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             : {}),
         }
         ensureDir(directory)
+        if (run.skill === "rig-implement" && run.plan) {
+          const ids = incoming
+            .filter(
+              (finding) => ["security", "critical", "high"].includes(finding.severity) && finding.status !== "rejected",
+            )
+            .map((finding) => finding.id)
+          if (ids.length) appendJournal(paths, run, { event: "challenge.severe", ids })
+        }
         writeJsonAtomic(path, document)
 
         const summary = findingsSummary(path, merged)
@@ -1568,7 +1656,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           ...run,
           findings: summary,
           ...((run.skill === "code-review" || run.skill === "rig-implement") && input.reviewer
-            ? { review: { run_id: run.run_id, reviewer: input.reviewer, source_digest: run.scope.digest } }
+            ? { review: { run_id: run.run_id, reviewer: input.reviewer.trim(), source_digest: run.scope.digest } }
             : {}),
         }
         save(updated)
@@ -1582,7 +1670,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           ].join("\n"),
           metadata: { run_id: run.run_id, open: summary.open },
         }
-      },
+      }),
     })
   })
   registrations.push(findings)
@@ -1594,7 +1682,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
         "Drive the adversarial convergence ledger: append scored rounds, print the old+new progress table, and finalize with a validated stop reason.",
       input: LOOP_INPUT,
       options: { codemode: true },
-      execute: async (raw: unknown, context: any) => {
+      execute: runWriter((raw: unknown, context: any) => {
         const input = raw as LoopInput
         const run = resolveRun(paths, context.sessionID, input.run_id)
         if (run.skill !== "rig-challenge" && run.skill !== "rig-implement")
@@ -1742,7 +1830,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           ].join("\n\n"),
           metadata: { run_id: run.run_id, stop_reason: input.stop_reason },
         }
-      },
+      }),
     })
   })
   registrations.push(loop)
@@ -2313,29 +2401,95 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
         const logDirectory = active
           ? join(paths.runsRoot, safeName(active.skill), safeName(active.runId), "sandbox")
           : join(paths.artifactRoot, "sandbox")
-        if (image) {
-          await ctx.permission.assert({
-            sessionID: context.sessionID,
-            agent: context.agent,
-            source: { type: "tool", messageID: context.messageID, id: context.id },
-            action: "rig_sandbox",
-            resources: [realWorktree],
-            metadata: { image, ...(source.commit ? { commit: source.commit } : {}) },
-          })
-        }
+        const candidate =
+          active &&
+          isProjectRoot &&
+          options.execution === "all-sandbox" &&
+          !input.network &&
+          (!options.sandboxImage || image === options.sandboxImage)
+            ? loadRun(paths, active.skill, active.runId)
+            : undefined
+        const files = candidate?.scope.entries.map((entry) => entry.path) ?? []
+        const matches =
+          candidate?.status === "in_progress" && requirementsForRun(candidate).gates
+            ? applicableGates(paths, candidate, options).filter(
+                (spec) => (!spec.needsFiles || files.length > 0) && matchesSandboxCommand(spec, files, input.argv),
+              )
+            : []
+        // Identical configured commands still have independent gate IDs.
+        const binding =
+          candidate && matches.length
+            ? { digest: gateSourceDigest(candidate, paths.projectRoot), ids: matches.map((spec) => spec.id) }
+            : undefined
+        const passed =
+          candidate && binding
+            ? currentGateReceipts(candidate, binding).filter(
+                (receipt) => receipt.status === "passed" && receipt.source === "sandbox:" + image,
+              )
+            : []
+        const match =
+          matches.find(
+            (spec) => !passed.some((receipt) => receipt.id === spec.id && receipt.command === gateCommand(spec, files)),
+          ) ?? matches[0]
+        const run = match ? candidate : undefined
+        const execute = async (batch?: VerificationBatch) => {
+          const checkHead = run ? executionGuard(paths, run) : undefined
+          if (run && detectDrift(paths.projectRoot, run.scope))
+            throw new Error("source changed; refresh the scope before running sandbox gates")
+          if (image) {
+            await ctx.permission.assert({
+              sessionID: context.sessionID,
+              agent: context.agent,
+              source: { type: "tool", messageID: context.messageID, id: context.id },
+              action: "rig_sandbox",
+              resources: [realWorktree],
+              metadata: { image, ...(source.commit ? { commit: source.commit } : {}) },
+            })
+          }
 
-        const outcome = await runInSandbox({
-          worktree: realWorktree,
-          source,
-          review: isReview,
-          argv: input.argv,
-          image,
-          timeoutMs: input.timeout_ms ?? options.gateTimeoutMs,
-          ...(input.network === true ? { network: true } : {}),
-          logDirectory,
-        })
-        const { next_action } = sandboxPolicy(paths, options, { realWorktree, isProjectRoot }, outcome)
-        return sandboxReply({ ...outcome, next_action }, logDirectory)
+          checkHead?.()
+          if (run && binding?.digest !== gateSourceDigest(run, paths.projectRoot))
+            throw new Error("gate definitions changed during approval; request gate approval again")
+          const outcome = await runInSandbox({
+            worktree: realWorktree,
+            source,
+            review: isReview,
+            scope: run?.scope,
+            definitions: run ? gateDefinitions(paths.projectRoot) : undefined,
+            argv: input.argv,
+            image,
+            timeoutMs: input.timeout_ms ?? options.gateTimeoutMs,
+            ...(input.network === true ? { network: true } : {}),
+            logDirectory,
+          })
+          if (batch && match) {
+            batch.samples.push({
+              id: match.id,
+              command: gateCommand(match, files),
+              source: "sandbox:" + image,
+              status: outcome.status === "failed" ? "failed" : "skipped",
+              exit_code: outcome.exit_code,
+              duration_ms: outcome.duration_ms,
+              stdout_sha256: outcome.stdout_sha256 ?? "",
+              stderr_sha256: outcome.stderr_sha256 ?? "",
+              tail: outcome.tail ?? "",
+              log_path: outcome.log_path,
+              reason: outcome.reason ?? outcome.log_error ?? outcome.disposition,
+            })
+          }
+          const { next_action } = sandboxPolicy(paths, options, { realWorktree, isProjectRoot }, outcome)
+          const reply = sandboxReply({ ...outcome, next_action }, logDirectory)
+          if (run && batch) {
+            if (outcome.disposition === "ran-passed" && !outcome.log_error && "receipt_path" in reply.metadata)
+              batch.samples[0] = { ...batch.samples[0]!, status: "passed" }
+            checkHead?.()
+            const drift =
+              detectDrift(paths.projectRoot, run.scope) || binding?.digest !== gateSourceDigest(run, paths.projectRoot)
+            await batch.publish(drift ? undefined : binding?.digest)
+          }
+          return reply
+        }
+        return run ? duringVerification(paths, run, execute) : execute()
       },
     })
   })
@@ -2345,7 +2499,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
     editor.add({
       name: "rig_review_prepare",
       description:
-        "Prepare a pull request review in one consent: create the host temp root, confirm the dedicated ref is absent, fetch the PR head into refs/rig-review/pr-<n>-<sha12>, verify that SHA and add a detached worktree under the temp root. Every path and command is plugin-generated and literal; returns the worktree, ref and verified SHA.",
+        "Prepare a pull request review in one consent: create the host temp root, fetch the PR head into a new dedicated ref or reuse a verified fetch receipt for that exact head, verify the SHA and add a detached worktree under the temp root. Every path and command is plugin-generated and literal; returns the worktree, ref and verified SHA.",
       input: REVIEW_PREPARE_INPUT,
       options: { codemode: true },
       execute: async (raw: unknown, context: any) => {
@@ -2358,7 +2512,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           throw new Error("head_sha must be the observed PR head as 40 lowercase hex characters")
 
         const tempRoot = reviewTempRoot()
-        const worktree = join(tempRoot, `review-pr${input.pr_number}`)
+        const worktree = join(tempRoot, `review-pr${input.pr_number}-${randomUUID()}`)
         const ref = `refs/rig-review/pr-${input.pr_number}-${input.head_sha.slice(0, 12)}`
         const fetchArgs = [
           "fetch",
@@ -2388,30 +2542,52 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             : undefined
 
         ensureDir(tempRoot)
-        const existing = runGit(paths.projectRoot, ["show-ref", "--verify", "--quiet", ref], { timeout: 5_000 })
-        if (existing.error) throw new Error(`cannot check ${ref}: ${existing.error.message}`)
-        if (existing.status === 0)
-          throw new Error(`dedicated review ref already exists: ${ref}; aborting without fetching`)
-        if (existing.status !== 1) throw new Error(`cannot check ${ref}: ${gitFailure(existing)}`)
+        const ownershipPath = join(paths.artifactRoot, "review", "fetch-" + sha256(ref) + ".json")
+        const checkRef = () => {
+          const existing = runGit(paths.projectRoot, ["show-ref", "--verify", "--quiet", ref], { timeout: 5_000 })
+          if (existing.error || (existing.status !== 0 && existing.status !== 1))
+            throw new Error("cannot check " + ref + ": " + gitFailure(existing))
+          if (existing.status === 1) return false
+          const receipt = readJsonIfExists<Record<string, unknown>>(ownershipPath)
+          if (
+            receipt?.schema !== 1 ||
+            receipt.ref !== ref ||
+            receipt.head_sha !== input.head_sha ||
+            receipt.pr_number !== input.pr_number ||
+            receipt.pr_repo_url !== input.pr_repo_url
+          )
+            throw new Error("dedicated review ref already exists without a matching verified receipt: " + ref)
+          return true
+        }
+        const reuse = checkRef()
 
         await ctx.permission.assert({
           sessionID: context.sessionID,
           agent: context.agent,
           source: { type: "tool", messageID: context.messageID, id: context.id },
           action: "shell",
-          resources: [fetchCommand, worktreeCommand],
+          resources: reuse ? [worktreeCommand] : [fetchCommand, worktreeCommand],
           metadata: { pr: input.pr_number, head_sha: input.head_sha },
         })
 
-        const fetched = runGit(paths.projectRoot, fetchArgs, {
-          timeout: options.gateTimeoutMs,
-          maxBuffer: 8_000_000,
-        })
-        if (fetched.error || fetched.status !== 0) throw new Error(`review fetch failed: ${gitFailure(fetched)}`)
+        if (checkRef() !== reuse) throw new Error("review ref changed during approval")
+        if (!reuse) {
+          const fetched = runGit(paths.projectRoot, fetchArgs, { timeout: options.gateTimeoutMs, maxBuffer: 8_000_000 })
+          if (fetched.error || fetched.status !== 0) throw new Error("review fetch failed: " + gitFailure(fetched))
+        }
         const verified = runGit(paths.projectRoot, ["rev-parse", ref], { timeout: 5_000 })
         const found = verified.stdout?.toString("utf8").trim()
         if (verified.error || verified.status !== 0 || found !== input.head_sha)
           throw new Error(`fetched SHA does not match the observed PR head: ${found || gitFailure(verified)}`)
+        // Save ownership before worktree creation, so a failed add can retry without overwriting a ref.
+        if (!reuse)
+          writeJsonAtomic(ownershipPath, {
+            schema: 1,
+            pr_number: input.pr_number,
+            pr_repo_url: input.pr_repo_url,
+            head_sha: found,
+            ref,
+          })
         const added = runGit(paths.projectRoot, worktreeArgs, {
           timeout: options.gateTimeoutMs,
           maxBuffer: 8_000_000,
@@ -2421,7 +2597,10 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
         const directory = run
           ? join(paths.runsRoot, safeName(run.skill), safeName(run.run_id))
           : join(paths.artifactRoot, "review")
-        const receiptPath = join(directory, `review-prepare-pr-${input.pr_number}-${input.head_sha.slice(0, 12)}.json`)
+        const receiptPath = join(
+          directory,
+          `review-prepare-pr-${input.pr_number}-${input.head_sha.slice(0, 12)}-${randomUUID()}.json`,
+        )
         const receipt = {
           schema: 1,
           pr_number: input.pr_number,
@@ -2431,7 +2610,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
           worktree,
           temp_root: tempRoot,
           disposition: "prepared",
-          fetch_exit: fetched.status ?? 0,
+          fetch_exit: 0,
           worktree_exit: added.status ?? 0,
           created_at: new Date().toISOString(),
           log_path: receiptPath,
@@ -2442,6 +2621,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             `Review prepared for PR #${input.pr_number}.`,
             `worktree: ${worktree}`,
             `ref: ${ref}`,
+            reuse ? "Reused the verified fetch for this head." : "Fetched and verified the PR head.",
             `verified head: ${input.head_sha}`,
             "Use this worktree for verification; remove it with git worktree remove --force after verification, including on failure.",
             `receipt: ${receiptPath}`,
@@ -2687,7 +2867,7 @@ function validateLoopFindings(findings: readonly LoopFinding[] | undefined): Loo
 
 function requireReviewer(reviewer: string | undefined): string {
   if (!reviewer?.trim()) throw new Error("this loop action requires reviewer: the independent challenger identity")
-  return reviewer
+  return reviewer.trim()
 }
 
 function validateStop(

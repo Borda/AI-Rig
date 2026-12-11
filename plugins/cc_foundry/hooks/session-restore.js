@@ -24,9 +24,8 @@
 //   almost every /clear has no pending handover.
 //
 // SIZE GUARD
-//   Over MAX_INJECT_CHARS the doc is not injected whole — only ## Goal, the
-//   files table, ## Next step, and a `/foundry:session recall <slug>` pointer. A
-//   context reset that immediately re-imports 8K+ chars defeats its own purpose.
+//   Budget the entire framed output. Preserve named recall and prioritize the goal
+//   and next step over the files table when even those excerpts need clipping.
 //
 // CONSUMPTION
 //   After injection, independently rewrite the unchanged document's flag and clear the unchanged pointer.
@@ -43,7 +42,7 @@ const crypto = require("crypto");
 const { openStateFile, readStateFile, openProjectState, sameEntry } = require("./lib/project-state.js");
 
 const MAX_AGE_MS = 30 * 60 * 1000; // auto-restore window
-const MAX_INJECT_CHARS = 8000; // above this, head + pointer only
+const MAX_INJECT_CHARS = 8000; // Includes the warning, untrusted boundaries and recall pointer.
 
 /**
  * Split a doc into its frontmatter block and body. Returns null when there is no leading `---` block.
@@ -93,20 +92,31 @@ function ageMinutes(createdMs) {
   return Math.floor((Date.now() - createdMs) / 60000);
 }
 
-function buildOutput(slug, body, fields, docPath) {
+/** Keep a clipped section valid UTF-16 even at an astral character boundary. */
+function clip(text, limit) {
+  if (text.length <= limit) return text;
+  return text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
+}
+
+function buildOutput(slug, body, fields, docPath, budget) {
   const age = ageMinutes(Date.parse(fields.created));
   const branch = fields.branch ? `, branch ${fields.branch}` : "";
-  if (body.length <= MAX_INJECT_CHARS) {
-    return `[session] restored from \`${slug}\` — dumped ${age} min ago${branch}. Source: ${docPath}\n\n${body.trim()}\n`;
-  }
-  const head = [section(body, "## Goal"), section(body, "## Files touched"), section(body, "## Next step")]
-    .filter(Boolean)
-    .join("\n\n");
-  return (
-    `[session] restored from \`${slug}\` — dumped ${age} min ago${branch}. ` +
-    `Doc is ${body.length} chars, injecting head only. Source: ${docPath}\n\n` +
-    `${head}\n\n→ /foundry:session recall ${slug} for the full document\n`
-  );
+  const banner = `[session] restored from \`${slug}\` — dumped ${age} min ago${branch}. Source: ${docPath}\n\n`;
+  const full = banner + body.trim() + "\n";
+  if (full.length <= budget) return full;
+
+  const recall = `\n\nContent omitted. → /foundry:session recall ${slug} for the full document\n`;
+  // Leave two separators and room for both action sections, even with a huge branch name or file table.
+  const header = banner.length <= budget / 4 ? banner : "[session] restored partial handover\n\n";
+  const room = budget - header.length - recall.length - 4;
+  const goal = section(body, "## Goal");
+  const next = section(body, "## Next step");
+  const first = clip(goal, room - Math.min(next.length, Math.floor(room / 2)));
+  const last = clip(next, room - first.length);
+  const files = section(body, "## Files touched");
+  const remaining = room - first.length - last.length;
+  const table = remaining > 32 ? clip(files, remaining) : "";
+  return header + [first, table, last].filter(Boolean).join("\n\n") + recall;
 }
 
 /**
@@ -177,11 +187,10 @@ process.stdin.on("end", () => {
     if (Number.isNaN(createdMs) || createdMs > now || now - createdMs > MAX_AGE_MS) process.exit(0);
 
     const boundary = `untrusted-${crypto.randomBytes(16).toString("hex")}`;
-    process.stdout.write(
-      `Handover written by a prior session in this checkout via /foundry:session dump; confirm the next step with the user before acting.\n<${boundary}>\n` +
-        buildOutput(slug, split.body, fields, docPath) +
-        `</${boundary}>\n`,
-    );
+    const start = `Handover written by a prior session in this checkout via /foundry:session dump; confirm the next step with the user before acting.\n<${boundary}>\n`;
+    const end = `</${boundary}>\n`;
+    const output = buildOutput(slug, split.body, fields, docPath, MAX_INJECT_CHARS - start.length - end.length);
+    process.stdout.write(start + output + end);
 
     try {
       verifyStore(cwd, dir, store);

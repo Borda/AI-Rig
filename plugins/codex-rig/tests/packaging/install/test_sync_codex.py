@@ -1197,3 +1197,26 @@ def test_sync_calls_older_payload_installer_without_plugin_root(sync: ModuleType
     assert template in (home / "AGENTS.md").read_bytes()
     installer_calls = [call for call in calls if Path(call[1]).name == "install_global_agents.py"]
     assert len(installer_calls) == 3
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_removal_requires_confirmed_absence(sync: ModuleType, present: bool) -> None:
+    """Never continue an installation when a failed removal leaves a disabled plugin installed."""
+    plugin = _PLUGIN_IDS[0]
+    entries = [{"pluginId": plugin, "enabled": False}] if present else []
+
+    def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Answer a failed removal followed by a structured inventory."""
+        if command[2] == "remove":
+            return subprocess.CompletedProcess(command, 1, "", "plugin not installed")
+        assert command[2] == "list"
+        return subprocess.CompletedProcess(command, 0, json.dumps({"installed": entries}), "")
+
+    output = io.StringIO()
+    if present:
+        with pytest.raises(sync.SyncError, match="remove"):
+            sync._remove_managed_plugins(run, output, (("Example", plugin),))
+        assert "[ok]" not in output.getvalue()
+    else:
+        sync._remove_managed_plugins(run, output, (("Example", plugin),))
+        assert "not installed" in output.getvalue()

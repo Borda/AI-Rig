@@ -86,6 +86,7 @@ it("accepts complete terminal dispositions from the bound source inventory", () 
     finalizeRun(remediation(run), {
       drift: false,
       source_findings_digest: sha256("source"),
+      manual_passed: true,
       findings: [
         closedFinding,
         { ...closedFinding, id: "F-second", status: "deferred", disposition: "Separate API migration" },
@@ -149,7 +150,7 @@ it("retains the inline trivial implementation path", () => {
   expect(
     finalizeRun(
       { ...run, gate_exemption: "Manual check", trivial_plan: "Fix the label; inspect the output" } as RunRecord,
-      { drift: false },
+      { drift: false, manual_passed: true },
     ).ok,
   ).toBe(true)
 })

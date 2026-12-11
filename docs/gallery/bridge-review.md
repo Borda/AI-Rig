@@ -1,10 +1,16 @@
 # Bridge gallery: a real `review` call
 
-<!-- gallery-record: bridge_cc-codex 0.19.0 -->
+Claude Code asked Codex, through the Bridge plugin, to review the portable deadline module of `codemap-py`.
 
-Claude Code asked Codex, through the Bridge plugin, to review the portable deadline module of `codemap-py`. This page records that one run: the request, what it used, the result envelope and a check of the top finding.
+## Offline replay with Bridge 0.20.0
 
-## Run record
+<!-- gallery-record: bridge_cc-codex 0.20.0 -->
+
+On 2026-12-11 UTC, Bridge 0.20.0 read the stored envelope below. We then replayed the `review` request through `run_request` with a simulated Codex child. We used the recorded verdict, findings and confidence gaps as the child’s answer and left transcript-only details empty.
+
+With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93. When we removed only that event, Bridge returned `blocked` even though the child exited with code 0. The replay made no model call. The timing, token counts and model output below belong to the original live call.
+
+## Original live call with Bridge 0.19.0
 
 | Field                                      | Value                                                                       |
 | ------------------------------------------ | --------------------------------------------------------------------------- |

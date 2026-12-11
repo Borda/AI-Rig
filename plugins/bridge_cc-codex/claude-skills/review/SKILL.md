@@ -47,6 +47,8 @@ Parse `$ARGUMENTS`: required review instructions, inline or via `task-file` (or 
   - `xhigh` = unusually broad and consequential
   - `max` = explicit caller request only
 
+Before the first attempt, compare a broad review to the partition limits below. For large independent work within the authorized call count, use `--partition-file` when each file stands alone or `--split-file` to keep related files, callers, tests and cross-file obligations together. Preserve explicit caller inputs and model, budget and network choices. When a split cannot preserve them, keep the single review. Each scope retains the same single read-only retry policy.
+
 Run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/bridge_call.py" review --task "<instructions>"`; pass each option separately.
 
 - A `--task-file` supplied in `$ARGUMENTS` is passed through unchanged and never deleted; create and delete a scratch file only for text you move out of `--task` yourself.
@@ -99,6 +101,8 @@ Partitioned review (optional): `--partition-file PATH` replaces the instructions
 
 Return compact JSON envelope. Keep bounded transcript at bridge-reported workspace-relative artifact path. Never inline peer `details`. Add one usage line copied from the envelope: `codex <model>/<effort> · in <input_tokens> (cached <cached_input_tokens>) · out <output_tokens> · <duration_seconds>s`; omit a counter the envelope lacks; never estimate cost.
 
+Report every `Project instructions truncated` warning and its byte counts to the caller even on `status=complete`. Check the omitted rules against the result and any edits before acceptance. A combined-size notice alone does not establish truncation. Never replay a write to recover a warning.
+
 <!-- policy-sibling: plugins/bridge_cc-codex/claude-skills/advise/SKILL.md, plugins/bridge_cc-codex/claude-skills/implement/SKILL.md, plugins/bridge_cc-codex/claude-skills/result/SKILL.md, plugins/bridge_cc-codex/codex-skills/review/SKILL.md, plugins/bridge_cc-codex/codex-skills/advise/SKILL.md, plugins/bridge_cc-codex/codex-skills/implement/SKILL.md (confidence reporting) -->
 
 For each call, report confidence from its envelope. The bridge derives a numeric `confidence` for `status=complete` as 1.00 minus the deductions in `confidence_gaps`. When `confidence` is `null`, `confidence_null_reason` names the exact cause from the closed set in `rules/envelope.md` §Confidence. Report that code beside the status, carry each `confidence_gaps` line as a named gap, and never substitute a number. Report the whole-partition score separately from per-wave confidence using the multi-wave recipe above.
@@ -108,7 +112,7 @@ For each call, report confidence from its envelope. The bridge derives a numeric
 If the Bash call fails before producing JSON (missing interpreter, non-zero exit, malformed stdout), stop and report the raw failure; never fabricate a status. Otherwise handle the status:
 
 - `status=error` (exit 2): a refused invocation, such as both `--task` and `--task-file`; report its `error` and fix the invocation, never retry unchanged.
-- `status=partial`: a single call can return it with a `remaining` list; a split returns it when some scope completed or answered in part, with each scope's `remaining` entries raised to the top-level `remaining` list. Report the findings with their scope numbers and every unanswered scope, `remaining` entry and failed row's status and blockers as the unreviewed scope; it is never a clean review.
+- `status=partial`: a single call can return it with a `remaining` list; a split returns it when some scope completed or answered in part, with each scope's `remaining` entries raised to the top-level `remaining` list. Report the findings with their scope numbers and every unanswered scope, `remaining` entry and failed row's status and blockers as the unreviewed scope; it is never a clean review. Name the parent as next owner even when blockers are empty. In any authorized continuation, map each unanswered obligation to one owner once, preserve earlier findings, and close each gap against evidence before reporting an all-clear. Never replay a completed scope.
 - `status=blocked`: open the JSON file referenced by `incident` and inspect its `fault`; `incident` may be `null` — then report blocked with no incident detail.
   - **Provider stop** — harness-classified only when `incident` is non-null and its `fault` is `quota-exhausted`, `rate-limited` or `capacity`; verdict or blocker text alone never classifies. A classified `fault` can also arrive under `status=timeout`.
     - Lead the reply with a bold `! BLOCKED` line naming the peer (Codex) and the cause.
@@ -122,6 +126,8 @@ If the Bash call fails before producing JSON (missing interpreter, non-zero exit
 - `status=timeout`: open the incident first; for a provider-stop `fault` follow the provider stop above, otherwise report the returned `effort` and the unreviewed scope; narrow the scope or raise `--timeout-seconds` — never resend at a higher effort against the same budget.
 - `status=refused`: report its `fault`; a request at inherited depth one or greater is refused (`recursion-depth`); never retry — the request already exceeded permitted cross-host chain depth.
   - A failed `github-read` preflight is also refused: fetch the data yourself and send a fresh call with `--network none`.
+
+For a split or partition, record the group count, size in files or named obligations, and slowest group in the parent report. Match each `run_id` to local `bridge_usage.py --calls` data to compare first-attempt completion, whole-call elapsed seconds, observed cost coverage and missed findings against similarly sized single reviews at the same `plugin_version` and known `first_attempt_effort`. Final effort can change on retry. Report unavailable comparisons explicitly. Never dispatch another review for measurement alone.
 
 Reconcile every scope; disclose unanswered work. Never treat transcript fragments as a completed review.
 

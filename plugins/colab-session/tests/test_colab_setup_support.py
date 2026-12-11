@@ -77,8 +77,8 @@ def test_setup_permission_block_invokes_merge_directly(tmp_path: Path) -> None:
     [command] = lines[start + 1 : end]
     assert "$(" not in command
     assert "`" not in command
-    argv = shlex.split(command.replace("${CLAUDE_PLUGIN_ROOT}", str(_PLUGIN)), comments=True)
-    assert argv[:3] == ["python", "-I", str(_PLUGIN / "bin/merge_settings_permissions.py")]
+    argv = shlex.split(command.replace("${CLAUDE_PLUGIN_ROOT}", _PLUGIN.as_posix()), comments=True)
+    assert argv[:3] == ["python", "-I", (_PLUGIN / "bin/merge_settings_permissions.py").as_posix()]
     settings = tmp_path / ".claude" / "settings.json"
     settings.parent.mkdir()
     settings.write_text("{}", encoding="utf-8")
@@ -92,10 +92,10 @@ def test_claude_setup_probe_uses_skill_scoped_python_allowance() -> None:
     """The readiness check and permission merge can run before the user settings contain either rule."""
     lines = (_PLUGIN / "claude-skills/setup/SKILL.md").read_text(encoding="utf-8").splitlines()
     probe = next(line for line in lines if " available --" in line)
-    argv = shlex.split(probe.replace("${CLAUDE_PLUGIN_ROOT}", str(_PLUGIN)), comments=True)
+    argv = shlex.split(probe.replace("${CLAUDE_PLUGIN_ROOT}", _PLUGIN.as_posix()), comments=True)
     allowed = next(line for line in lines if line.startswith("allowed-tools:"))
 
-    assert argv == ["python", "-I", str(_PLUGIN / "bin/colab_run.py"), "available", "--explicit", "--full"]
+    assert argv == ["python", "-I", (_PLUGIN / "bin/colab_run.py").as_posix(), "available", "--explicit", "--full"]
     assert "Bash(python -I *)" in allowed
 
 

@@ -189,6 +189,8 @@ Plain `/bridge:setup` and `$bridge:setup` invocations use those defaults. `all`:
 1. Inspects, proposes, and reports every supported stage.
 2. Asks for one expiring, one-use approval before safe configuration or repair, bound to the exact action, target, resolved scope, workspace, observed-state fingerprint, native argv, external capability, rollback record, and stop condition.
 
+Use `remaining` to decide which stages apply. Empty plans skip configuration approval. A disabled Codex installation still requires manual enablement. Check the 24-character approval reference in `limits` against the plan, then pass the full unchanged signed digest to `--approve` in your own terminal.
+
 The plugin inventory check and approved configuration both run in the resolved workspace. A setup attempt can reclaim a stale mutation marker only while it holds the operating-system lock for that target and scope.
 
 > The digest is authenticated with a host-held per-user HMAC key so a caller cannot forge or alter a plan, but the digest is not consent: the operator or host permission surface must still approve the displayed operation.
@@ -296,6 +298,8 @@ The verb skills accept the bridge's task text and these caller-selected fields:
 | `review`                        | `--split-file PATH` (Claude to Codex only) runs one to three narrow review tasks from a JSON array in parallel through `bin/bridge_split.py`, each an ordinary review call, and returns one envelope: `complete` only when every scope completed, `partial` when some did, otherwise the shared failure status. The wall time is that of one call and the soft budget stays at most 230 seconds; a scope that timed out, was blocked or errored is a gap and is never resent, a scope that never exits is stopped at a backstop below the 595 second caller limit, and the top-level `incident` names a quota-exhausted scope's record. `confidence` is the lowest scope score only when every scope has one (no wave of a multi-wave partition carries one; the caller derives the partition score from every wave's `splits` rows only when every group is scored and no files were skipped, see `rules/envelope.md` §Confidence). `--partition-file PATH` (a JSON object with `task` and an `A..B` range, an `against` commit for the tracked working-tree diff or a `paths` list of explicit files, including named untracked files) partitions a scope too large for one call: the range or commit is resolved at the start of every wave, files are packed by lines into groups, three groups run per call as one `--wave`, and the envelope adds `wave`, `waves`, `groups`, `partition_digest` and `skipped`. A completed wave with later groups or skipped files reports `partial`, later waves pass `--expect-digest`, the number of waves is not capped, and files with no line count or no reviewable content (binary, `-diff`, an unusable name, a submodule, a changed file Git hides) are listed in `skipped` and reviewed by no group. |
 | `advise` and `review`           | May receive one bounded retry at the next lower supported effort tier, so the retry can finish within the same budget.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
+For a large, separable review, start with a partition. Use explicit scopes to keep cross-file obligations together. A scope with a mismatched identity, malformed result or conflicting exit becomes an error row. Retain the other scopes’ findings and have the parent verify each uncovered obligation once before accepting the review.
+
 ### Task text and timing
 
 - Pass task text with `--task`, or with `--task-file <path>` for unauthored text or when it contains a backtick, `$`, double quote, backslash or a flag-shaped token. On native Windows always use `--task-file`, including with `bin/python.cmd`, so task text never reaches batch argument expansion. The two sources are mutually exclusive, and the file must be a regular file of at most 64 KiB, inside the workspace or at a path printed by `bin/bridge_task_path.py --workspace <workspace>`.
@@ -307,6 +311,8 @@ The verb skills accept the bridge's task text and these caller-selected fields:
 - A `status=error` object (exit 2) is a refused invocation, such as passing both `--task` and `--task-file`: fix the invocation rather than retrying it unchanged.
 
 ### Detached jobs
+
+A finished job must match its original run ID, direction and verb before delivery or late cancellation. A legacy record missing request identity cannot establish completion.
 
 Long-running implementation work may be detached. Use the job identifier printed by the bridge to inspect or stop it — one check when you have a reason to look, never a polling loop; any state other than `queued`, `running` or `cancel_requested` is final:
 
@@ -469,6 +475,8 @@ Each child attempt writes its bounded host transcript once. Complete Codex comma
 
 > The public envelope returns the compact decision core, including decisions, blockers, and remaining work, with observed metadata and workspace-relative transcript or incident references; verbose peer `details` stay in the transcript as additional evidence and never substitute for required public fields.
 
+Each completed Codex turn must supply its own answer. Once the stream includes thread or turn events, Bridge waits for `turn.completed` before accepting the answer. Legacy standalone messages remain supported. Each distinct instruction cutoff across attempts produces a `Project instructions truncated` finding with byte counts and no host path. Even on success, check the omitted rules against the result and any edits before relying on them. A combined-size notice alone cannot prove truncation. For MCP calls omit optional identifiers to use defaults. Explicit null values are rejected before launch.
+
 Bridge state is project-local:
 
 ```text
@@ -486,6 +494,7 @@ Artifact handling:
 - Incident records (schema version 2) never persist child command arguments or environment data. They record:
   - the classified fault and reason, model, effort, verb, budget, transcript path and child exit code;
   - for a blocked or killed write call, the observed worktree delta (`null` when it was not computed): new Git status lines plus the file paths the Codex transcript reported.
+  - After a write timeout confirm termination, inspect the actual diff and save a reviewed summary, outstanding checks and owner outside the rotating store. Bridge never replays the write.
   - The delta stays advisory: an unavailable Git or an empty delta does not prove that no edit landed, so inspect the actual worktree independently.
 - Provider stops are reported plainly:
   - Out of credits, over a usage limit or out of subscription: `blocked` after one attempt, incident fault `quota-exhausted`, verdict naming the peer. `rate-limited` and `capacity` are reported the same way.
@@ -577,8 +586,9 @@ This plugin is distributed under the Apache License, Version 2.0; see [LICENSE](
 [`bin/bridge_usage.py`](bin/bridge_usage.py) reads explicitly selected project stores without provider calls or writes: `python "$BRIDGE_PLUGIN_ROOT/bin/bridge_usage.py" --workspace /absolute/project` (replace the variable with the installed plugin root).
 
 - Repeat `--workspace` to consolidate projects.
+- The `retained_history_only` diagnostic reports retained and unavailable report counts per workspace. Likely expiry is an estimate based on age or position across retained segments. Missing recent reports and conflicting identities stay visible.
 - Output separates version/model cohorts, partial outcomes, observed attempt usage, unknown spend and evidence gaps; it does not score provider quality or fabricate historical metadata.
-- Add `--calls` to also list every call with its start/end times, message sizes, attempts and the expected fields it lacks, for completeness checks and later replay.
+- Add `--calls` to list each call’s start and end times, message sizes, attempts, applied effort and missing fields. Compare first attempts only when `first_attempt_effort` and `plugin_version` are known and match across calls.
 
 See [offline usage audit](docs/operations.md#offline-usage-audit).
 

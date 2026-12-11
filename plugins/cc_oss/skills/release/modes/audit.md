@@ -35,7 +35,7 @@ Slow work runs side by side. Phase headings below name the work; this list fixes
 
 1. **Prerequisites, sequential**: Delegation strategy steps 1–2 (waived-changes ledger, published baseline, gather prompt), then the **Phase 2a** preflight block, its run-path block and its partition file.
 2. **Fan-out, one response**: the gather spawn (Phase 1), the Codex wave runner spawn (Phase 2a, only when `CODEX_AVAILABLE=1`), both watch files, and every check that needs no gather output: Phase 1a, Phase 1b, the Phase 2 data-gathering block and the Unreleased leftovers scan.
-3. **While agents run**: interpret Checks 4a, 4b, 5 and 6 and answer the pip-audit gap question. Then end the turn.
+3. **While agents run**: interpret Checks 4a, 4b, 5 and 6. Ask the Check 6 install-or-skip question only when `PIP_AUDIT_MISSING=1`. Then end the turn.
 4. **Gather returned**: validate its envelope, reconcile the ledger, apply the breaking-waiver gate and the Phase 1c breaking-change gate, then spawn the Phases 5–6 changelog audit and contributors agents. When `SHIPPED_ELSEWHERE_TAGS` is non-empty, the data block's unreleased-commit and changed-file sections wait for this step and are read against `release-shipped-${CSID}`. Changelog scope and Changelog evidence wait for this run's Agent A envelope, validated by `parse_release_envelopes.py`; never fill them from an earlier run's changelog audit file.
 5. **Join before the verdict**: no Findings summary verdict and no verdict line while gather, the changelog audit, the contributors agent or the Codex wave runner is outstanding. A runner that is `timed_out` counts as returned, with the pass not completed. Then run the **Pinned-head check** below once.
 

@@ -37,7 +37,7 @@ NOT for: auto-compact survival (`compaction.md` skill contract); reviving a fini
 - Closure log `session/dropped.jsonl` holds one JSON line per `drop`.
 - Doc size cap: ~1.5K tokens (~75 lines). Compress prose, never drop a decision.
 - Hook auto-restore window: unconsumed **and** `created` within 30 min. Outside it, `recall` is the manual path.
-- Hook truncation threshold: ~8000 chars — above it hook injects `## Goal` + files table + `## Next step` + a `→ /foundry:session recall <slug>` pointer instead of the whole doc.
+- Automatic restore has an 8,000 UTF-16 unit limit including framing. If needed, keep bounded excerpts of `## Goal` and `## Next step`, fit the files table in remaining space and signal omissions with a `→ /foundry:session recall <slug>` pointer. Named recall retrieves the stored body intact even after consumption.
 - Stale threshold: 14 days (`⚠ stale` prefix when listing) — applies to handover docs **and** parked items
 - Delete threshold: 30 days — consumed handover docs only, swept during `list`. **Unconsumed handovers and parked items never auto-deleted**; only `drop` removes a parked item.
 - Files-table row cap: 25 (over that, group by directory, state elided count)
@@ -480,7 +480,7 @@ End with a `## Confidence` block per `quality-gates.md` — score on: every acco
 | Skill contract (`compaction.md`) | in-flight skill phase state | auto-compact | `.temp/state/skill-contract.md` |
 | Session handover (this skill) | plan, decisions, lessons, files table, open loops | explicit `dump` before `/clear` | `session/` in the checkout's state store |
 
-**Restore is best-effort, dump is not.** Hook injects only when pointer exists, doc unconsumed, and under 30 minutes old — a deliberately narrow window, so an old dump never ambushes an unrelated session. Everything outside it is reachable by `/foundry:session recall <slug>`, which has no age gate. The four cases landing there: dumped and walked away (>30 min); doc over ~8K chars (hook injects head plus a pointer); fresh terminal rather than a `/clear` (matcher is `clear`); wanting the same doc a second time (first restore set `consumed: true`).
+**Restore is best-effort, dump is not.** Hook injects only when pointer exists, doc unconsumed, and under 30 minutes old — a deliberately narrow window, so an old dump never ambushes an unrelated session. Everything outside it is reachable by `/foundry:session recall <slug>`, which has no age gate. The four cases landing there: dumped and walked away (>30 min); handover exceeds the framed limit (hook injects excerpts plus a pointer); fresh terminal rather than a `/clear` (matcher is `clear`); wanting the same doc a second time (first restore set `consumed: true`).
 
 **`recall`, not `resume`.** Claude Code's native `/resume` revives a whole past conversation — strictly better recall than any document. This mode name stays clear of it deliberately; the two aren't alternatives.
 

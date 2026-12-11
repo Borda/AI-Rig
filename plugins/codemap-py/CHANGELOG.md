@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.47.0
+
+- Diff impact uses the selected checkout for paths and hunks and reports each changed module's internal import count. Test selection includes standalone changed tests, follows direct and dependent fixtures by name and flags unresolved support code instead of targeting it with pytest. Explicit fixture requests no longer mask unresolved autouse consumers.
+- Incremental scans reclassify tests carried from older indexes and replace coverage annotations even when only measurements change or a replacement database has the same timestamp. Missing or omitted coverage inputs clear old results.
+- Freshness checks compare each source in its recorded digest format in one pass, including mixed digests beyond the prompt header and scans before the first commit. Losing Git metadata in place preserves matching content, while a copy at a different root requires its own index.
+
 ## 0.46.5
 
 - An index built in a Git checkout is no longer reported stale when its files are copied somewhere without `.git`, such as a source export: unchanged files compare as unchanged, and real edits are still detected.

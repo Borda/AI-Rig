@@ -156,7 +156,7 @@ describe("finalizeRun", () => {
     const { run } = setup(project, "rig-implement")
     const result = finalizeRun(
       { ...run, gate_exemption: "No check exists in this documentation-only project." },
-      { drift: false },
+      { drift: false, manual_passed: true },
     )
     expect(result.ok).toBe(true)
   })
@@ -370,4 +370,12 @@ describe("writeReport / renderReport", () => {
     expect(rendered).toContain("- none recorded")
     expect(rendered).toContain("- no challenge loop")
   })
+})
+
+it("does not accept an unrecorded or whitespace-only manual substitute", () => {
+  const { run } = setup(Project.withCommit(), "rig-implement")
+  expect(
+    finalizeRun({ ...run, gate_exemption: "Manual inspection in place of absent gates" }, { drift: false }).ok,
+  ).toBe(false)
+  expect(finalizeRun({ ...run, gate_exemption: "   " }, { drift: false }).ok).toBe(false)
 })

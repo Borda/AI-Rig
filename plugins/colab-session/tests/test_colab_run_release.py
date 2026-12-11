@@ -89,7 +89,7 @@ class TestRunIdentity:
         (``test_colab_run_registry.py``).
         """
         record = _orphaned_attempt(harness)
-        _record_state_file(record, "/gone/state/state.json")
+        _record_state_file(record, str(harness.root / "gone" / "state.json"))
         outcome = harness.call("down")
         assert (outcome.code, _verdict(outcome)) == (0, "verified")
         assert harness.fake.endpoint_of("airig-demo-1") is None
@@ -1072,7 +1072,7 @@ def test_unreadable_binding_refusal_names_repair_command(ready: Harness) -> None
     done = ready.call("sync")
     assert done.code != 0, done.text
     assert not ready.fake.commands("stop"), done.text
-    assert str(owner) in done.text
+    assert colab_run.visible_name(str(owner)) in done.text
     assert "after running the check command" in done.text
     assert done.value("CHECK_CMD") == f"{colab_run.CLI_COMMAND} sessions"
 

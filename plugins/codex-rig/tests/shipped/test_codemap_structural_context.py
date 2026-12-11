@@ -444,3 +444,48 @@ def test_review_uses_the_head_from_each_checkout_receipt(
     assert argv[1] == "context"
     assert argv[argv.index("--expect-head") + 1] == _HEAD
     assert artifact["status"] == "available"
+
+
+def test_wrong_remediation_checkout_cannot_use_legacy_query(
+    review: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retained PR receipt for another worktree must not trigger an unrestricted diff-impact query."""
+    _, run = review
+    (run / "pr").mkdir()
+    (run / "local-checkout.json").rename(run / "pr/local-checkout.json")
+    wrong = run.parent / "other"
+    wrong.mkdir()
+    monkeypatch.setattr(_ADAPTER.shutil, "which", mock.Mock(return_value=str(run / "codemap-py")))
+    child = mock.Mock(return_value=subprocess.CompletedProcess([], 1, b"", b"error"))
+    monkeypatch.setattr(_ADAPTER.subprocess, "run", child)
+    artifact = _run_adapter(wrong, run)
+    child.assert_not_called()
+    assert artifact["queries"] == []
+    assert "checkout" in artifact["probe"]["detail"]
+
+
+def test_in_place_remediation_uses_verified_head(review: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """An in-place PR run keeps its index outside the edited checkout and binds the captured diff."""
+    root, original = review
+    run = root / ".reports/run"
+    (run / "pr").mkdir(parents=True)
+    (original / "local-checkout.json").rename(run / "pr/local-checkout.json")
+    (original / "diff.patch").rename(run / "diff.patch")
+    record = _record(root, run, "available", None)
+    monkeypatch.setattr(_ADAPTER.shutil, "which", mock.Mock(return_value=str(original / "codemap-py")))
+
+    def answer(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
+        """Keep legacy doctor's bytes separate from decoded context output."""
+        if argv[1] == "context":
+            return subprocess.CompletedProcess(argv, 0, json.dumps(record), "")
+        return subprocess.CompletedProcess(argv, 1, b"", b"unsupported")
+
+    child = mock.Mock(side_effect=answer)
+    monkeypatch.setattr(_ADAPTER.subprocess, "run", child)
+    artifact = _run_adapter(root, run)
+    child.assert_called_once()
+    argv = child.call_args.args[0]
+    assert argv[argv.index("--expect-head") + 1] == _HEAD
+    assert not Path(argv[argv.index("--index-dir") + 1]).is_relative_to(root)
+    assert artifact["structural_context"]["expected_head"] == _HEAD
+    assert json.loads((run / "codemap-structural-context.json").read_bytes()) == record

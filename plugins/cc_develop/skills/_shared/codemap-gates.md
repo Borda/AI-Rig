@@ -10,12 +10,14 @@ command -v codemap-py >/dev/null 2>&1 && _CODEMAP_SHARED=$(python -I "$PLUGIN_RO
 
 Read currency: `IFS= read -r CODEMAP_CURRENCY < "${TMPDIR:-/tmp}/dev-codemap-currency-${CSID}" 2>/dev/null || CODEMAP_CURRENCY="no_index"`.
 
+A missing, timed-out or invalid registered checker leaves freshness `unknown`. Report the reason and continue when the CLI and index are usable, even in strict mode. Only a verified `current` verdict establishes freshness.
+
 Contract (version as loaded) — follow both gates with develop's skip flag:
 
 - **Gate A — missing index**: fire when `CODEMAP_ENABLED=false` and `CODEMAP_RAW=auto`.
 - **Gate B — stale index**: fire when `CODEMAP_ENABLED=true` and `CODEMAP_CURRENCY=stale`.
 
-Gate A prepares automatically by default; `LAZY_CODEMAP` is the explicit confirm-first preference. Gate B follows the same default/opt-out preference in the loaded contract. Inherited `SCAN_NO_AUTOBUILD=1` freezes both gates and must be carried to every later query. The contract's own build/rebuild action is the gated `codemap-py index` launcher. After successful preparation, rerun `dev_codemap_gate.py <current-skill>` to persist enabled/current state. On Gate B's skip branch, run `dev_codemap_gate.py <current-skill> --skip` to persist disabled state without changing the raw flag. On its stale-data continuation branch, retain the stale currency sentinel and pass `--no-heal` to every later query, including later tool calls. Every prompt, option, preparation action, and failure outcome lives in that provider contract; apply it without consumer overrides.
+Gate A prepares automatically by default; `LAZY_CODEMAP` is the explicit confirm-first preference. Gate B follows the same default/opt-out preference in the loaded contract. Inherited `SCAN_NO_AUTOBUILD=1` freezes both gates and must be carried to every later query. The contract's own build/rebuild action is the gated `codemap-py index` launcher. After successful preparation, rerun `dev_codemap_gate.py <current-skill>` to persist the observed enabled and currency values. On Gate B's skip branch, run `dev_codemap_gate.py <current-skill> --skip` to persist disabled state without changing the raw flag. On its stale-data continuation branch, retain the stale currency sentinel and pass `--no-heal` to every later query, including later tool calls. Every prompt, option, preparation action, and failure outcome lives in that provider contract; apply it without consumer overrides.
 
 **Fallback when codemap-py plugin absent**: skip both gates, proceed with `CODEMAP_ENABLED` as-is — no structural gating, file-read context only. Never break load.
 

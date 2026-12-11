@@ -100,7 +100,7 @@ def _coverage(index: dict) -> dict:
     stored_shas = index.get("file_shas")
     undetermined = False
     if isinstance(stored_shas, dict):
-        current = _current_file_shas()
+        current = _current_file_shas(stored_shas)
         changed = index_io._changed_py_files(index)
         stale = bool(changed)
         undetermined = current.status == _SHAS_GIT_ERROR
@@ -189,6 +189,10 @@ _REDUCERS: dict[str, tuple[str, str]] = {
         "source fingerprints could not be read, so whether the index is stale is UNKNOWN — "
         "this answer may describe an out-of-date tree. ",
         "Re-run /codemap-py:scan-codebase, or verify with grep.",
+    ),
+    "unresolved_fixtures": (
+        "some test support dependencies or implicit fixture consumers could not be resolved. ",
+        "Check autouse fixtures and collection hooks before choosing pytest targets.",
     ),
     "module_degraded": ("the queried module failed to parse and was skipped; ", "verify with grep."),
     "degraded": (
@@ -750,6 +754,7 @@ def _cmd_coverage(
     module_name: str | None = None,
     query_target: str | None = None,
     answer_hint: bool = False,
+    unresolved_fixtures: bool = False,
     **extra: object,
 ) -> dict:
     """Merge shared coverage with direction-scoped completeness and per-command metadata.
@@ -783,6 +788,7 @@ def _cmd_coverage(
             degraded-file relevance; defaults to ``module_name`` when omitted.
         answer_hint: the payload carries a zero-caller ``hint`` beside this block; only rewords the
             complete-answer ``note`` (see :func:`_coverage_note`) and is never emitted itself.
+        unresolved_fixtures: test support dependencies could not be resolved to runnable targets.
         **extra: per-command fields (method, not_covered, hint, scope, etc.).
     """
     base = _coverage(index)
@@ -798,6 +804,8 @@ def _cmd_coverage(
     # The alias veto leads (it names this symbol's own blind spot); the reducers behind it keep their remedies.
     if resolved_command in {"fn-blast", "fn-central", "fn-rdeps"} and alias_limitations:
         reasons = ["symbol_alias_ambiguous", *reasons]
+    if unresolved_fixtures:
+        reasons.append("unresolved_fixtures")
     complete, reason = _first_veto(reasons)
     compact_mode = _should_compact_coverage()
     alias_payload = _compact_alias_limitations(alias_limitations) if compact_mode and alias_limitations else {}

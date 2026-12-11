@@ -292,6 +292,26 @@ class TestInjection:
         assert "slug: plan-x" not in out
         assert "consumed:" not in out
 
+    @pytest.mark.parametrize("heading", ["Goal", "Files touched", "Next step"])
+    def test_restore_budget_includes_framing_and_recall(self, run_hook, tmp_path: Path, heading: str) -> None:
+        """Bound each high-priority section without corrupting Unicode or the full recall source."""
+        doc = _write_handover(tmp_path, slug="long")
+        marker = f"## {heading}\n"
+        source = doc.read_text(encoding="utf-8").replace(marker, marker + "🚀" * 12000 + "\n")
+        doc.write_bytes(source.encode())
+
+        out = run_hook(HOOK, _payload(tmp_path)).stdout
+
+        assert len(out.encode("utf-16-le")) <= 8000 * 2
+        assert "## Goal" in out
+        assert "## Next step" in out
+        assert "omitted" in out
+        assert "/foundry:session recall long" in out
+        assert "�" not in out
+        assert out.rstrip().endswith(">")
+        assert "</untrusted-" in out
+        assert doc.read_bytes() == source.replace("consumed: false", "consumed: true").encode()
+
     def test_oversized_doc_injects_head_only(self, run_hook, tmp_path: Path) -> None:
         """Above the size guard only the goal, files table, next step and a recall pointer are injected.
 

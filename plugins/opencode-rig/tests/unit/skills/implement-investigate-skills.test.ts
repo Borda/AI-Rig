@@ -119,7 +119,7 @@ describe("implementation workflow", () => {
     await harness.call("rig_evidence", {
       action: "record",
       run_id,
-      decision: "Inline mini-plan and manual acceptance check recorded.",
+      decision: "Manual check passed: read the revised notes against the inline mini-plan.",
     })
     const finalized = await harness.call("rig_evidence", { action: "finalize", run_id })
     expect(finalized.metadata.ok).toBe(true)

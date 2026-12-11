@@ -38,7 +38,7 @@ def _make_run(
         run_id: Subdirectory name.
         status: Value for the ``status`` field.
         program_file: Optional ``program_file`` value (omitted when ``None``).
-        mtime: Optional explicit mtime applied to the run directory.
+        mtime: Optional explicit mtime applied to the directory and its state file.
 
     Returns:
         Path to the created run directory.
@@ -55,6 +55,7 @@ def _make_run(
         payload["program_file"] = program_file
     (run_dir / "state.json").write_text(json.dumps(payload), encoding="utf-8")
     if mtime is not None:
+        os.utime(run_dir / "state.json", (mtime, mtime))
         os.utime(run_dir, (mtime, mtime))
     return run_dir
 
@@ -65,8 +66,42 @@ def _make_runs(parent: Path, statuses: dict[str, str]) -> None:
         _make_run(parent, run_id, status)
 
 
+def _stamp_completion(run: Path, completion: str) -> None:
+    """Set a terminal time independently of filesystem timestamps."""
+    state = run / "state.json"
+    payload = json.loads(state.read_text(encoding="utf-8"))
+    state.write_text(json.dumps({**payload, "completed_at": completion}), encoding="utf-8")
+
+
 class TestFindRunIdNoFilter:
     """Verify run discovery without a program filter."""
+
+    @pytest.mark.parametrize(
+        "arguments", [pytest.param([], id="retro"), pytest.param(["--match-program", "prog.md"], id="fortify")]
+    )
+    def test_completion_outweighs_copied_state_and_notes(
+        self, tmp_path: Path, arguments: list[str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A late copy, child file or more recent incomplete run never outranks the latest terminal event."""
+        old = _make_run(tmp_path, "old", "completed", "prog.md")
+        new = _make_run(tmp_path, "new", "goal-achieved", "prog.md")
+        _make_run(tmp_path, "running", "running", "prog.md")
+        _stamp_completion(new, "2024-06-01T04:30:00Z")
+        _stamp_completion(old, "2024-06-01T06:00:00+02:00")
+        os.utime(old / "state.json", (_NOW + 100, _NOW + 100))
+        os.utime(new / "state.json", (_NOW, _NOW))
+        (old / "note.md").touch()
+        os.utime(new, (_NOW, _NOW))
+
+        assert main([str(tmp_path), *arguments]) == 0
+        assert capsys.readouterr().out == "new\n"
+
+    def test_legacy_state_mtime_breaks_ties_by_name(self, tmp_path: Path) -> None:
+        """An added note cannot promote an older directory or break a tie in state modification times."""
+        _make_run(tmp_path, "second", "completed", mtime=_NOW)
+        first = _make_run(tmp_path, "first", "completed", mtime=_NOW)
+        (first / "note.md").touch()
+        assert find_run_id(tmp_path) == "second"
 
     def test_latest_completed_wins(self, tmp_path: Path) -> None:
         """Latest completed run wins by mtime even when older runs also completed."""
@@ -122,24 +157,20 @@ class TestFindRunIdNoFilter:
         """The sort-key helper degrades a vanished dir to -inf instead of raising."""
         assert _mod._safe_mtime(tmp_path / "gone") == float("-inf")
 
-    def test_dir_vanishing_during_sort_does_not_crash(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A dir removed after is_dir() but before the sort's stat must not raise.
-
-        Faithfully models the race: is_dir() during enumeration succeeds (dir present), then the sort key's stat raises
-        FileNotFoundError for the vanished dir. The surviving completed run is still resolved.
-        """
+    def test_state_vanishing_during_selection_does_not_crash(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Ignore state files removed by a cleanup after enumeration and before reading recency."""
         _make_run(tmp_path, "survivor", "completed")
         vanished = _make_run(tmp_path, "vanished", "completed")
         real_stat = Path.stat
-        real_is_dir = Path.is_dir
 
         def _flaky_stat(self: Path, *args: object, **kwargs: object) -> os.stat_result:
-            """Expose the vanished directory only during the later sort-key stat."""
-            if self == vanished:
+            """Simulate a file vanishing during the timestamp lookup."""
+            if self == vanished / "state.json":
                 raise FileNotFoundError(self)
             return real_stat(self, *args, **kwargs)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(Path, "is_dir", lambda self: True if self == vanished else real_is_dir(self))
         monkeypatch.setattr(Path, "stat", _flaky_stat)
 
         assert find_run_id(tmp_path) == "survivor"

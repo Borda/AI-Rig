@@ -1,5 +1,5 @@
 /** Durable receipts, honest loop stops, and explicit run recovery. */
-import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { sha256 } from "../../src/digest.ts"
@@ -163,25 +163,44 @@ describe("gate history", () => {
     expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
   })
 
-  it("rejects a release gate that restores the pin after reading a different commit", async () => {
-    const project = Project.withCommit({ ".gitignore": ".opencode-rig/\n", "src/a.ts": "baseline\n" })
-    const first = project.git("rev-parse", "HEAD")
-    project.write("src/a.ts", "candidate\n")
-    const candidate = project.commit("candidate")
-    project.write(
-      ".opencode-rig/switch.cjs",
-      `const { execFileSync } = require('node:child_process')\n` +
-        `execFileSync('git', ['checkout', '--detach', '${first}'])\n` +
-        `const bytes = require('node:fs').readFileSync('src/a.ts', 'utf8')\n` +
-        `execFileSync('git', ['checkout', '--detach', '${candidate}'])\n` +
-        `process.exitCode = bytes === 'baseline\\n' ? 0 : 1\n`,
-    )
-    const harness = await createHarness(project, { gates: ["node .opencode-rig/switch.cjs"] })
-    await harness.call("rig_evidence", { action: "start", skill: "rig-release", release_head: candidate })
-    await expect(harness.call("rig_gate", { action: "run" })).rejects.toThrow(/pinned release HEAD changed/)
-    expect(project.git("rev-parse", "HEAD")).toBe(candidate)
-    expect(JSON.parse((await harness.call("rig_evidence", { action: "inspect" })).content).gates).toEqual([])
-  })
+  it.each(["rig-release", "rig-optimize"])(
+    "rejects a %s gate that restores the pin after reading a different commit",
+    async (skill) => {
+      // Exercise checkout conversion while keeping the pin-switch probe byte-identical to its Git blob.
+      const project = Project.withCommit({
+        ".gitattributes": "src/a.ts text eol=lf\n",
+        ".gitignore": ".opencode-rig/\n",
+        "src/a.ts": "baseline\n",
+      })
+      const first = project.git("rev-parse", "HEAD")
+      project.write("src/a.ts", "candidate\n")
+      const candidate = project.commit("candidate")
+      project.git("config", "core.autocrlf", "true")
+      project.write(
+        ".opencode-rig/switch.cjs",
+        `const { execFileSync } = require('node:child_process')\n` +
+          `execFileSync('git', ['checkout', '--detach', '${first}'])\n` +
+          `const bytes = require('node:fs').readFileSync('src/a.ts', 'utf8')\n` +
+          `execFileSync('git', ['checkout', '--detach', '${candidate}'])\n` +
+          `process.exitCode = bytes === 'baseline\\n' ? 0 : 1\n`,
+      )
+      const harness = await createHarness(project, { gates: ["node .opencode-rig/switch.cjs"] })
+      await harness.call("rig_evidence", {
+        action: "start",
+        skill,
+        ...(skill === "rig-release" ? { release_head: candidate } : { commit: candidate }),
+      })
+      await expect(harness.call("rig_gate", { action: "run" })).rejects.toThrow(
+        /pinned (?:release|commit) HEAD changed/,
+      )
+      expect(project.git("rev-parse", "HEAD")).toBe(candidate)
+      expect(project.read("src/a.ts")).toBe("candidate\n")
+      const run = JSON.parse((await harness.call("rig_evidence", { action: "inspect" })).content)
+      expect(run.gates).toHaveLength(1)
+      expect(run.gates[0].status).toBe("passed")
+      expect(run.gates[0].source_digest).toBeUndefined()
+    },
+  )
 
   it("leaves a source-rewriting gate receipt unbound to any source digest", async () => {
     const { project, harness, runPath } = await started("rig-implement", [
@@ -439,4 +458,258 @@ describe("run write boundaries", () => {
     expect(result.metadata.status).toBe("absent")
     expect(result.content).toContain("No grant to revoke")
   })
+})
+
+describe("complete gate evidence", () => {
+  it.each([0, 1])("preserves passing and failing concurrent checks when gate %i waits", async (slow) => {
+    const commands = [0, 1].map(
+      (index) => `node -e "setTimeout(()=>process.exit(${index}),${slow === index ? 350 : 0})"`,
+    )
+    const { harness, directory, runPath } = await started("rig-implement", commands)
+    await Promise.all(
+      ["configured-1", "configured-2"].map((id) => harness.call("rig_gate", { action: "run", names: [id] })),
+    )
+    const run = runAt(runPath)
+    expect(run.gates.map((gate) => gate.status).sort()).toEqual(["failed", "passed"])
+    expect(JSON.parse(readFileSync(join(directory, "gates", "summary.json"), "utf8"))).toEqual(run.gates)
+    expect(
+      readFileSync(join(directory, "gates", "receipts.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual(run.gates)
+    expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+  })
+
+  it("blocks completion during a rerun and retains refreshed source and decisions", async () => {
+    const { harness, project, runPath } = await started("rig-implement", [
+      'node -e "setTimeout(()=>process.exit(0),450)"',
+    ])
+    await harness.call("rig_gate", { action: "run" })
+    const pending = harness.call("rig_gate", { action: "run" })
+    await new Promise((resolve) => setImmediate(resolve))
+    const blocked = await harness.call("rig_evidence", { action: "finalize" })
+    project.write("src/a.ts", "export const x = 4\n")
+    await harness.call("rig_evidence", { action: "refresh", message: "revised implementation" })
+    await harness.call("rig_evidence", { action: "record", limits: ["retain these decisions"] })
+    await pending
+    expect(blocked.metadata.ok).toBe(false)
+    expect(blocked.content).toMatch(/outstanding|in progress/)
+    const run = runAt(runPath)
+    expect(run.scope.digest).toBe(collectScope(project.root, ["src/a.ts"]).digest)
+    expect(run.limits).toContain("retain these decisions")
+    expect(run.gates.at(-1)?.source_digest).toBeUndefined()
+    expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+  })
+
+  it("requires every configured command and rejects a replaced command under the same ID", async () => {
+    const { project, harness, runPath } = await started("rig-implement", ["node --version", "node --help"])
+    await harness.call("rig_gate", { action: "run", names: ["configured-1"] })
+    expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+    const run_id = runAt(runPath).run_id
+    const replacement = await createHarness(project, { gates: ["node -p 123", "node --help"] })
+    await replacement.call("rig_gate", { action: "run", run_id, names: ["configured-2"] })
+    expect((await replacement.call("rig_evidence", { action: "finalize", run_id })).metadata.ok).toBe(false)
+    await replacement.call("rig_gate", { action: "run", run_id, names: ["configured-1"] })
+    expect((await replacement.call("rig_evidence", { action: "finalize", run_id })).metadata.ok).toBe(true)
+  })
+
+  it("requires a clean candidate and the unchanged package file list", async () => {
+    const project = Project.withCommit({ ".gitignore": ".opencode-rig/\n", "src/a.ts": "release\n" })
+    const harness = await createHarness(project, { gates: ["node --version"] })
+    const begun = await harness.call("rig_evidence", {
+      action: "start",
+      skill: "rig-release",
+      release_head: project.git("rev-parse", "HEAD"),
+      paths: ["src"],
+    })
+    await harness.call("rig_gate", { action: "run" })
+    expect((await harness.call("rig_evidence", { action: "finalize" })).content).toMatch(/package-files/)
+    const output = `.opencode-rig/runs/rig-release/${begun.metadata.run_id}/package-files.txt`
+    project.write(output, "src/a.ts\n")
+    await harness.call("rig_evidence", { action: "record", outputs: [output] })
+    project.write(output, "changed\n")
+    expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+    project.write(output, "src/a.ts\n")
+    expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+  })
+
+  it("requires a current manual outcome and disallows exemptions for configured code checks", async () => {
+    const project = Project.withCommit()
+    const harness = await createHarness(project)
+    const request = {
+      action: "start",
+      skill: "rig-implement",
+      trivial_plan: trivialPlan(),
+      gate_exemption: "No runner, inspect return value",
+    }
+    await expect(harness.call("rig_evidence", { ...request, gate_exemption: "   " })).rejects.toThrow(/exemption/)
+    await harness.call("rig_evidence", request)
+    expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+    await harness.call("rig_evidence", { action: "record", decision: "Manual check failed: value differs" })
+    expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+    await harness.call("rig_evidence", { action: "record", decision: "Manual check passed: return value verified" })
+    expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+    const configured = await createHarness(project, { gates: ["node --version"] })
+    await expect(configured.call("rig_evidence", request)).rejects.toThrow(/exemption/)
+  })
+})
+
+it("blocks completion for an optional gate until its outstanding result is saved", async () => {
+  const { harness, runPath } = await started("rig-investigate", ['node -e "setTimeout(()=>process.exit(0),200)"'])
+  const pending = harness.call("rig_gate", { action: "run" })
+  await new Promise((resolve) => setImmediate(resolve))
+  const early = await harness.call("rig_evidence", { action: "finalize" })
+  const outcome = await Promise.allSettled([pending])
+  expect(early.metadata.ok).toBe(false)
+  expect(outcome[0]?.status).toBe("fulfilled")
+  expect(runAt(runPath).gates).toHaveLength(1)
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+})
+
+it("refuses a run that lost its failed receipt despite a preserved history", async () => {
+  const { harness, project, runPath } = await started("rig-implement", [
+    "node -e \"process.exit(require('fs').existsSync('bad')?1:0)\"",
+  ])
+  await harness.call("rig_gate", { action: "run" })
+  const original = readFileSync(runPath)
+  project.write("bad", "1")
+  await harness.call("rig_gate", { action: "run" })
+  writeFileSync(runPath, original)
+  const final = await harness.call("rig_evidence", { action: "finalize" })
+  expect(final.metadata.ok).toBe(false)
+  expect(final.content).toMatch(/receipt history/)
+})
+
+it("requires the checked out commit and matching bytes for host checks", async () => {
+  const project = Project.withCommit()
+  project.write("src/a.ts", "candidate\n")
+  project.commit("candidate")
+  const harness = await createHarness(project, { gates: ["node --version"] })
+  const request = { action: "start", skill: "rig-optimize" }
+  await harness.call("rig_evidence", { ...request, commit: "HEAD~1" })
+  await expect(harness.call("rig_gate", { action: "run" })).rejects.toThrow(/commit/)
+  expect(harness.assertions).toHaveLength(0)
+  await harness.call("rig_evidence", { ...request, commit: "HEAD" })
+  project.write("src/a.ts", "dirty\n")
+  await expect(harness.call("rig_gate", { action: "run" })).rejects.toThrow(/commit/)
+  project.write("src/a.ts", "candidate\n")
+  await harness.call("rig_gate", { action: "run" })
+  await harness.call("rig_evidence", { action: "record", reviewer: "auditor" })
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+})
+
+it("refuses a manual substitute recorded against another checkout", async () => {
+  const project = Project.withCommit()
+  project.write("src/a.ts", "candidate\n")
+  project.commit("candidate")
+  const harness = await createHarness(project)
+  await harness.call("rig_evidence", {
+    action: "start",
+    skill: "rig-optimize",
+    commit: "HEAD~1",
+    gate_exemption: "No runner, inspect the output",
+  })
+  await expect(
+    harness.call("rig_evidence", { action: "record", decision: "Manual check passed: output verified" }),
+  ).rejects.toThrow(/commit/)
+})
+
+it("requires a fresh pass after the detected script changes outside the scope", async () => {
+  const project = Project.withCommit()
+  const script = (command: string) => project.write("package.json", JSON.stringify({ scripts: { test: command } }))
+  script("node --version")
+  const harness = await createHarness(project)
+  await harness.call("rig_evidence", { action: "start", skill: "rig-implement", trivial_plan: trivialPlan() })
+  await harness.call("rig_gate", { action: "run" })
+  script('node -e "process.exit(1)"')
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+  script("node --help")
+  await harness.call("rig_gate", { action: "run" })
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+})
+
+it.each([true, false])(
+  "retains a retired failing gate as history after refresh, source changed: %s",
+  async (changed) => {
+    const { harness, project, runPath } = await started("rig-implement", [
+      "node --version",
+      'node -e "process.exit(1)"',
+    ])
+    await harness.call("rig_gate", { action: "run" })
+    const replacement = await createHarness(project, { gates: ["node --version"] })
+    const run_id = runAt(runPath).run_id
+    expect((await replacement.call("rig_evidence", { action: "finalize", run_id })).metadata.ok).toBe(false)
+    project.write("src/a.ts", changed ? "changed\n" : project.read("src/a.ts"))
+    await replacement.call("rig_evidence", { action: "refresh", run_id, message: "Retire obsolete gate" })
+    await replacement.call("rig_gate", { action: "run", run_id })
+    const result = await replacement.call("rig_evidence", { action: "finalize", run_id })
+    expect(result.metadata.ok).toBe(true)
+    expect(runAt(runPath).gates).toHaveLength(3)
+    expect(result.content).toMatch(/configured-2.*failed.*stale/)
+  },
+)
+
+it("supersedes a host pass when a failing rerun changes the checked out commit's files", async () => {
+  const project = Project.withCommit()
+  const original = project.read("src/a.ts")
+  const command = "node .opencode-rig/check.cjs"
+  project.write(".opencode-rig/check.cjs", "process.exit(0)")
+  const harness = await createHarness(project, { gates: [command] })
+  await harness.call("rig_evidence", { action: "start", skill: "rig-optimize", commit: "HEAD" })
+  await harness.call("rig_evidence", { action: "record", reviewer: "auditor" })
+  await harness.call("rig_gate", { action: "run" })
+  project.write(".opencode-rig/check.cjs", "require('node:fs').writeFileSync('src/a.ts','dirty');process.exit(1)")
+  await expect(harness.call("rig_gate", { action: "run" })).rejects.toThrow(/commit/)
+  project.write("src/a.ts", original)
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+  const run = JSON.parse((await harness.call("rig_evidence", { action: "inspect" })).content)
+  expect(run.gates.map((sample: { status: string }) => sample.status)).toEqual(["passed", "failed"])
+  expect(run.gates[1].source_digest).toBeUndefined()
+  project.write(".opencode-rig/check.cjs", "process.exit(0)")
+  await harness.call("rig_gate", { action: "run" })
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+})
+
+it("invalidates earlier samples if hashing a gate definition fails after a selective rerun", async () => {
+  const { harness, project, runPath } = await started("rig-implement", [
+    "node --version",
+    "node .opencode-rig/check.cjs",
+  ])
+  project.write(".opencode-rig/check.cjs", "process.exit(0)")
+  await harness.call("rig_gate", { action: "run" })
+  project.write(".opencode-rig/check.cjs", "require('node:fs').mkdirSync('package.json');process.exit(2)")
+  const retry = { action: "run", names: ["configured-2"] }
+  await expect(harness.call("rig_gate", retry)).rejects.toThrow(/regular file/)
+  rmSync(project.path("package.json"), { recursive: true })
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+  expect(runAt(runPath).gates.at(-1)).toMatchObject({ status: "failed", exit_code: 2 })
+  project.write(".opencode-rig/check.cjs", "process.exit(0)")
+  await harness.call("rig_gate", retry)
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+})
+
+it("blocks completion when a rerun could not publish its receipt", async () => {
+  const { harness, directory, project } = await started("rig-implement", ["node .opencode-rig/check.cjs"])
+  const ledger = join(directory, "gates", "receipts.jsonl")
+  project.write(".opencode-rig/check.cjs", "process.exit(0)")
+  await harness.call("rig_gate", { action: "run" })
+  project.write(".opencode-rig/check.cjs", "process.exit(1)")
+  renameSync(ledger, ledger + ".backup")
+  await expect(harness.call("rig_gate", { action: "run" })).rejects.toThrow(/history is incomplete/)
+  renameSync(ledger + ".backup", ledger)
+  const final = await harness.call("rig_evidence", { action: "finalize" })
+  expect(final.metadata.ok).toBe(false)
+  expect(final.content).toMatch(/outstanding/)
+})
+
+it("keeps a previous pass when approval was declined before execution", async () => {
+  const { harness, runPath } = await started("rig-implement")
+  await harness.call("rig_gate", { action: "run" })
+  harness.ctx.permission.assert = async () => {
+    throw new Error("declined")
+  }
+  await expect(harness.call("rig_gate", { action: "run" })).rejects.toThrow(/declined/)
+  expect(runAt(runPath).gates).toHaveLength(1)
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
 })

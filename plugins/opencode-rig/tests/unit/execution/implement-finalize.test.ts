@@ -60,7 +60,7 @@ const converged: LoopSummary = {
 }
 
 function finalize(run: RunRecord, extra: Partial<Parameters<typeof finalizeRun>[1]> = {}) {
-  return finalizeRun(run, { drift: false, plan_digest: run.plan?.digest, ...extra })
+  return finalizeRun(run, { drift: false, manual_passed: true, plan_digest: run.plan?.digest, ...extra })
 }
 
 describe("frozen-plan implementation finalize", () => {
@@ -143,4 +143,11 @@ describe("frozen-plan implementation finalize", () => {
     expect(result.ok).toBe(false)
     expect(result.status).toBe("blocked")
   })
+})
+
+it("requires a disposition for an alleged severe rejection", () => {
+  const result = finalize(frozenRun(Project.withCommit()), {
+    findings: [finding({ status: "rejected", disposition: " " })],
+  })
+  expect(result.ok).toBe(false)
 })

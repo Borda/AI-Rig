@@ -45,16 +45,65 @@ def _write_json(path: Path, payload: object) -> Path:
 def _reply(incident: object) -> dict:
     """Return a stopped bridge reply whose verdict already carries the quota wording."""
     verdict = "Codex quota exhausted: usage limit reached"
-    return {"status": "blocked", "verdict": verdict, "findings": [], "files_touched": [], "remaining": [],
+    return {"run_id": "expected", "status": "blocked", "verdict": verdict, "findings": [], "files_touched": [], "remaining": [],
             "blockers": [verdict], "incident": incident}  # fmt: skip
 
 
 class TestBridgeQuotaCheck:
-    """``bridge_quota_check.py REPLY`` prints ``quota-exhausted`` or ``none``."""
+    """Classify matching replies and distinguish unresolved evidence."""
+
+    @pytest.mark.parametrize(
+        ("reply_id", "record"),
+        [
+            pytest.param("expected", {"run_id": "another"}, id="swapped"),
+            pytest.param("expected", {}, id="missing-incident-id"),
+            pytest.param(None, {"run_id": "expected"}, id="missing-reply-id"),
+            pytest.param(None, {}, id="legacy-unbound"),
+            pytest.param("expected", {"run_id": "expected", "verb": "implement"}, id="wrong-operation"),
+            pytest.param("expected", {"run_id": "expected", "direction": "codex_to_claude"}, id="wrong-direction"),
+        ],
+    )
+    def test_unbound_incident_remains_unresolved(
+        self, workdir: Path, capsys: pytest.CaptureFixture[str], reply_id: str | None, record: dict
+    ) -> None:
+        """Neither unbound legacy quota records nor conflicting identities can decide subsequent dispatch."""
+        _write_json(workdir / _INCIDENT, {"fault": "quota-exhausted", **record})
+        body = dict(_reply(_INCIDENT), run_id=reply_id, verb="review", direction="claude_to_codex")
+        reply = _write_json(workdir / "reply.json", body)
+
+        assert main([str(reply)]) == 0
+        assert capsys.readouterr().out == "unresolved\n"
+
+    @_skip_no_git
+    @pytest.mark.parametrize(
+        ("near", "outer", "expected"),
+        [
+            pytest.param("timeout", "quota-exhausted", "quota-exhausted", id="matching-parent"),
+            pytest.param("quota-exhausted", "timeout", "none", id="unrelated-child"),
+        ],
+    )
+    def test_identity_selects_between_duplicate_paths(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        near: str,
+        outer: str,
+        expected: str,
+    ) -> None:
+        """A nearer incident from another run cannot shadow a matching parent record."""
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        _write_json(tmp_path / "nested" / _INCIDENT, {"run_id": "other", "fault": near})
+        _write_json(tmp_path / _INCIDENT, {"run_id": "expected", "fault": outer})
+        reply = _write_json(tmp_path / "reply.json", _reply(_INCIDENT))
+        monkeypatch.chdir(tmp_path / "nested")
+
+        assert main([str(reply)]) == 0
+        assert capsys.readouterr().out.strip() == expected
 
     def test_quota_incident_classifies_the_reply(self, workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """A reply linking a harness incident with fault quota-exhausted is a quota stop."""
-        _write_json(workdir / _INCIDENT, {"schema_version": 2, "fault": "quota-exhausted"})
+        _write_json(workdir / _INCIDENT, {"schema_version": 2, "run_id": "expected", "fault": "quota-exhausted"})
         reply = _write_json(workdir / "reply.json", _reply(_INCIDENT))
 
         code = main([str(reply)])
@@ -83,7 +132,7 @@ class TestBridgeQuotaCheck:
         from the current directory up to the Git root.
         """
         subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-        _write_json(tmp_path / workspace / _INCIDENT, {"fault": "quota-exhausted"})
+        _write_json(tmp_path / workspace / _INCIDENT, {"run_id": "expected", "fault": "quota-exhausted"})
         reply = _write_json(tmp_path / "reply.json", _reply(_INCIDENT))
         (tmp_path / cwd).mkdir(parents=True)
         monkeypatch.chdir(tmp_path / cwd)
@@ -133,9 +182,11 @@ class TestBridgeQuotaCheck:
         [
             pytest.param(None, _INCIDENT, {"fault": "quota-exhausted"}, id="model-authored-null-incident"),
             pytest.param(_INCIDENT, None, None, id="incident-file-missing"),
-            pytest.param(_INCIDENT, _INCIDENT, {"fault": "blocked"}, id="old-bridge-generic-fault"),
-            pytest.param(_INCIDENT, _INCIDENT, {"fault": "rate-limited"}, id="rate-limited"),
-            pytest.param(_INCIDENT, _INCIDENT, {"fault": "capacity"}, id="capacity"),
+            pytest.param(
+                _INCIDENT, _INCIDENT, {"run_id": "expected", "fault": "blocked"}, id="old-bridge-generic-fault"
+            ),
+            pytest.param(_INCIDENT, _INCIDENT, {"run_id": "expected", "fault": "rate-limited"}, id="rate-limited"),
+            pytest.param(_INCIDENT, _INCIDENT, {"run_id": "expected", "fault": "capacity"}, id="capacity"),
             pytest.param(_INCIDENT, _INCIDENT, ["quota-exhausted"], id="record-not-an-object"),
             pytest.param("../escape.json", "../escape.json", {"fault": "quota-exhausted"}, id="parent-traversal"),
             pytest.param(

@@ -61,6 +61,7 @@ def _install_native_boundary(
     monkeypatch: pytest.MonkeyPatch,
     *,
     claude_installed: bool | Literal["disabled"] = False,
+    codex_installed: bool | Literal["disabled"] = False,
     claude_authenticated: bool = False,
     malformed_claude_inventory: bool = False,
     configuration_returncode: int = 0,
@@ -82,7 +83,8 @@ def _install_native_boundary(
         if command == ["claude", "--version"]:
             return _completed(command, "2.1.227\n")
         if command == ["codex", "plugin", "list", "--json"]:
-            return _completed(command, '{"installed": []}\n')
+            installed = [{"id": "bridge@borda-ai-rig", "enabled": codex_installed is True}] if codex_installed else []
+            return _completed(command, json.dumps({"installed": installed}) + "\n")
         if command == ["claude", "plugin", "list", "--json"]:
             if malformed_claude_inventory:
                 return _completed(command, "not-json\n")
@@ -276,9 +278,9 @@ def invoke(
 ) -> Callable[..., dict[str, object]]:
     """Run one public setup invocation for the Codex host and return its sole JSON result."""
 
-    def _invoke(*extra: str, workspace: Path | None = None) -> dict[str, object]:
+    def _invoke(*extra: str, workspace: Path | None = None, host: str = "codex") -> dict[str, object]:
         """Run ``main`` against ``workspace`` (default ``tmp_path``) with ``extra`` arguments."""
-        exit_code = setup.main(["--current-host", "codex", "--workspace", str(workspace or tmp_path), *extra])
+        exit_code = setup.main(["--current-host", host, "--workspace", str(workspace or tmp_path), *extra])
         captured = capsys.readouterr()
         assert exit_code in {0, 2}
         assert captured.err == ""
@@ -1152,7 +1154,13 @@ class TestExecution:
         assert result["state_changed"] is True
         assert result["authentication"] == "not-checked"
         assert result["status"] == "partial"
-        assert result["remaining"] == ["authentication", "session-workspace-verification", "live-verification"]
+        assert result["classification"] == "fresh-session-required"
+        assert result["remaining"] == [
+            "configuration",
+            "authentication",
+            "session-workspace-verification",
+            "live-verification",
+        ]
 
     def test_native_configuration_failure_is_terminal_and_claims_no_state_change(
         self,
@@ -1322,6 +1330,7 @@ class TestExecution:
 
         assert result["status"] == "partial"
         assert result["classification"] == classification
+        assert ("configuration" in result["remaining"]) is not inventory_after_configuration
         assert result["state_changed"] is True
         assert _commands(calls).count(["claude", "plugin", "list", "--json"]) == 4
 
@@ -1673,3 +1682,51 @@ class TestStateAndLocks:
         setup._release_mutation_lock(owner[0])
 
         assert lock.read_bytes() == b"other-owner\n"
+
+
+@pytest.mark.parametrize("action", ["check", "all"])
+@pytest.mark.parametrize("live", ["prompt", "skip"])
+@pytest.mark.parametrize("installed", [False, "disabled", True])
+def test_codex_setup_identifies_missing_configuration_independently_of_writes(
+    invoke: Callable[..., dict], native: Callable[..., Calls], action: str, live: str, installed: bool | str
+) -> None:
+    """Check, planning and skipped inference must agree on every missing host prerequisite."""
+    calls = native(codex_installed=installed)
+    plan = invoke("--action", action, "--live", live, host="claude")
+    assert ("configuration" in plan["remaining"]) is (installed is not True)
+    assert ("live-verification" in plan["remaining"]) is (live != "skip")
+    assert bool(plan["operations"]) is (action == "all" and installed is False)
+    assert ("manually" in plan["manual_next_action"]) is (installed == "disabled")
+    assert (plan["classification"] == "static-ready") is (installed is True and live == "prompt")
+    assert _bridge_commands(calls) == []
+
+
+@pytest.mark.parametrize("live", ["prompt", "skip"])
+def test_missing_login_survives_empty_configuration_plan(
+    invoke: Callable[..., dict], native: Callable[..., Calls], live: str
+) -> None:
+    """An installed target still requires login even if inference is skipped."""
+    native(claude_installed=True)
+    plan = invoke("--live", live)
+    assert plan["operations"] == []
+    assert plan["remaining"][0] == "authentication"
+    assert plan["classification"] != "static-ready"
+    assert "authentication" in plan["manual_next_action"]
+
+
+def test_setup_reference_distinguishes_signed_nonces_without_authorizing_execution(
+    tmp_path: Path, invoke: Callable[..., dict], native: Callable[..., Calls], approve: Callable[..., dict]
+) -> None:
+    """Long live plans get a compact digest of the complete signed token, valid only for display."""
+    native(**CONFIGURED_PEER)
+    workspace = tmp_path / ("project" * 10)
+    workspace.mkdir()
+    first = invoke("--action", "verify-live", workspace=workspace)
+    second = invoke("--action", "verify-live", workspace=workspace)
+    login = invoke("--action", "authenticate", workspace=workspace)
+    plans = [first, second, login]
+    assert len(first["approval_digest"]) > 1500
+    references = [hashlib.sha256(plan["approval_digest"].encode("ascii")).hexdigest()[:24] for plan in plans]
+    assert len(set(references)) == 3
+    assert all(f"Approval reference {ref}" in str(plan["limits"]) for ref, plan in zip(references, plans, strict=True))
+    assert approve(references[0], "--action", "verify-live", workspace=workspace)["status"] == "denied"

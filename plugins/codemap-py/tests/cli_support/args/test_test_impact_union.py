@@ -158,3 +158,13 @@ def test_missing_launcher_reports_failure(
     output = capsys.readouterr()
     assert "codemap-py" in output.err
     assert not output.out
+
+
+def test_no_mocks_keeps_changed_tests(union_helper: ModuleType, diff_file: Path) -> None:
+    """A changed standalone test stays selected without adding unrelated mock-only paths or support files."""
+    diff = json.loads(diff_file.read_bytes())
+    diff["changed_modules"][0]["path"] = "test_a.py"
+    diff["changed_modules"][1]["path"] = "tests/conftest.py"
+    diff["test_impact"]["test_files"].append("test_a.py")
+    summary = union_helper.union_summary(diff, union_helper.batch_targets(diff), _batch_payload())
+    assert summary["test_impact"]["test_files"] == ["test_a.py", "tests/a space.py", "tests/b.py", "tests/it's.py"]

@@ -67,7 +67,7 @@ If `CODEX_AVAILABLE=false`: degrade gracefully — match `dispatch-prelude.md` r
 | `style` | `foundry:linting-expert` |
 | ambiguous / config-only changes | `foundry:sw-engineer` |
 
-Print `⚠ bridge@borda-ai-rig is absent or disabled — falling back to <agent> for this comment.` Set `IMPL_AGENT=<fallback agent>`; proceed to Step 12a with fallback. Skip Codex review loop (Step 12b) when bridge unavailable — single dispatch only.
+Print `⚠ bridge@borda-ai-rig is absent, stale or disabled — falling back to <agent> for this comment.` Set `IMPL_AGENT=<fallback agent>`; proceed to Step 12a with fallback. Skip Codex review loop (Step 12b) when bridge unavailable — single dispatch only.
 
 **Codex quota stop (`codex-blocked:quota`) — rest of this run.** After every bridge call in 12a and 12b:
 
@@ -88,6 +88,7 @@ IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null |
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; run the Step 12 setup block first"; exit 1; }
 # harness incident fault only; a peer-authored blocked reply carries incident null
 _FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$IMPL_DIR/comment-bridge-reply.json") || _FAULT=none  # timeout: 15000
+[ "$_FAULT" != unresolved ] || { echo "COMMENT_QUOTA=unresolved — recheck the original reply and incident from the launch directory before any paid retry"; exit 0; }
 [ "$_FAULT" = quota-exhausted ] && echo codex-blocked:quota > "$IMPL_DIR/codex-quota-blocked.txt"
 if [ -e "$IMPL_DIR/codex-quota-blocked.txt" ]; then echo "COMMENT_QUOTA=codex-blocked:quota — Codex quota exhausted; no further bridge call this run"; else echo "COMMENT_QUOTA=none"; fi
 ```

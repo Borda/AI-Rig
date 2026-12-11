@@ -2119,6 +2119,13 @@ def _render_v2_handoff(
     else:
         plain_summary, separator, technical_detail = outcome["summary"].partition(" Reason: ")
         technical_summary = f"Reason: {technical_detail}" if separator else None
+    delivery_action = None
+    if handoff["skill"] == "code-remediate" and plain_summary.startswith("Remediate PR ["):
+        # Move only the finalizer's fixed action slot to the footer. Authored paragraphs keep their original order.
+        parts = plain_summary.split("\n\n", 5)
+        if len(parts) == 6 and parts[2].startswith("**Review input** — ") and parts[4].startswith("**Next step** — "):
+            delivery_action = parts.pop(4).removeprefix("**Next step** — ")
+            plain_summary = "\n\n".join(parts)
     review_report = None
     if handoff["presentation_version"] == 7:
         if report_root is None:
@@ -2268,6 +2275,8 @@ def _render_v2_handoff(
     action_lines = [] if actions_last else lines
     if remaining_by_id and (not actions_last or handoff["branch"] != "closed"):
         action_lines.extend(("", "**Recommendations / next steps**" if actionable_summary else "**Next steps**", ""))
+        if delivery_action:
+            action_lines.extend((delivery_action, ""))
         if workflow_actions:
             for item in remaining_by_id.values():
                 action = "\n  ".join(item["next_action"].splitlines())
@@ -2331,7 +2340,9 @@ def _render_v2_handoff(
         for artifact in handoff["artifacts"]
     )
     if actionable_summary and not remaining_by_id and handoff["branch"] != "closed":
-        action_lines.extend(("", "**Recommendations / next steps**", "", "No further action is required."))
+        action_lines.extend(
+            ("", "**Recommendations / next steps**", "", delivery_action or "No further action is required.")
+        )
     if actions_last:
         lines.extend(action_lines)
     return "\n".join(lines) + "\n"

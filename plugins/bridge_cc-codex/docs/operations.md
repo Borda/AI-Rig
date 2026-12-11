@@ -23,7 +23,7 @@ Plain setup uses `action=all target=peer scope=auto live=prompt`.
 - After each approved operator command, end the turn and wait for the user to report completion before checking or advancing.
 - A denial, changed digest, replay, failed probe, or failed operation stops without a hidden retry.
 
-An `approval-expired` result allows one fresh plan and approval per stage (configuration, authentication, and live verification), never reuse of the expired digest or its approval. For live verification, rerun the stage's precondition plan first and stop if configuration or authentication is missing. Re-plan the same action once, write a new operations file, and repeat the stage's approval question with the new full digest and file path, disclosing the 300-second deadline measured from plan issuance, not approval. A second expiry stops that stage.
+An `approval-expired` result allows one fresh plan and approval per stage (configuration, authentication, and live verification), never reuse of the expired digest or its approval. For live verification, rerun the stage's precondition plan first and stop if configuration or authentication is missing. Re-plan the same action once, write a new operations file, and repeat the stage's approval question with the new approval reference and file path, disclosing the 300-second deadline measured from plan issuance, not approval. A second expiry stops that stage.
 
 ```text
 /bridge:setup action=check target=peer scope=auto live=skip
@@ -32,7 +32,8 @@ $bridge:setup action=check target=peer scope=auto live=skip
 
 Use `action=check` for inspection only. The setup result is defined by `schemas/setup-result.schema.json` and reports the strongest evidence reached: `static`, `host-authenticated`, `session-ready`, `workspace-ready`, or `live-verified`.
 
-- Static readiness, authentication, session/workspace binding, and inference are separate claims.
+- Static readiness, authentication, session/workspace binding, and inference are separate claims. `remaining` follows inventory and login evidence even for read-only checks and skipped live calls. Skip an empty configuration approval and follow any manual repair guidance.
+- Compare the 24 hexadecimal characters after `Approval reference` in `limits` to the operations file. This display reference comes from SHA-256 of the entire signed digest. Keep the full exact `approval_digest` with that operation and use it in the operator command. A reference alone cannot authorize execution.
 - `live=skip` remains `inference-unverified`; `live=required` is non-ready when approval or verification fails.
 - A successful setup-CLI live probe is point-in-time evidence and remains partial until the host skill has applicable loaded-session/workspace evidence.
 - The deterministic planner records only credential-free state and operation fingerprints; it never stores provider tokens, API keys, browser/device codes, account secrets, or raw login output.
@@ -120,7 +121,7 @@ Finalization freezes the bounded capture under its lock; a failed drain returns 
 | `effort_substituted` | The requested effort was valid but unsupported by the target capability declaration. | Review the recorded requested and applied levels; repeat only with an intentional supported choice. |
 | Missing command or changed flags | A host CLI is absent or no longer matches `rules/cli-baseline.json`. | Install or upgrade the host CLI, or use a bridge version that supports it; never edit the baseline at runtime. |
 | `bootstrap-required` | The current host cannot prove the loaded Bridge skill, trust, authentication, or fresh session needed to invoke setup. | Complete the external host bootstrap and start a fresh session; setup cannot repair its own invocation surface. |
-| `configuration-needed` or `repairable` | The peer host has a supported native operation that can be applied safely. | Review the exact plan and approve its digest; do not substitute a generic CLI command. |
+| `configuration-needed` or `repairable` | Installation or enablement remains unverified. | Approve only a listed operation. If none exists, follow `manual_next_action` and inspect again. |
 | `authentication-needed` or `auth-flow-launched` | The peer provider login is separate from Bridge configuration and may require a browser or device flow. | Approve the no-capture provider flow; only a separate redacted status probe can establish `host-authenticated`. |
 | `fresh-session-required` | A host restart or newly loaded MCP/plugin surface is needed. | Restart the relevant host manually and invoke setup again; setup never terminates or restarts a host. |
 | `trust-required` | The host requires an operator trust decision before loading the plugin or MCP server. | Complete the host trust prompt outside setup, then use a fresh session. |
@@ -154,7 +155,7 @@ Output-limit recovery steps:
 1. Read `blockers` and the bounded `transcript_path`. When `incident` is present, open the JSON file at that workspace-relative path and inspect its `fault` member.
    - `confidence_null_reason` names the same stop as `output-limit` without opening the incident; every envelope carries one closed-set code whenever `confidence` is `null` (`rules/envelope.md` §Confidence).
    - Optional Codex-only `partial_output` in the envelope and incident is an unverified fragment of the last complete agent message, bounded to 4 KiB of UTF-8; it is absent for Claude and when no message was seen.
-   - Label it unverified and use it only to scope the split follow-up, never as findings or a verdict: status stays `blocked`, fault stays `output-limit`, and findings stay empty.
+   - Label it unverified and use it only to scope the split follow-up, never as findings or a verdict: status stays `blocked`, fault stays `output-limit`, and the fragment supplies no findings. Separate harness warnings can still appear.
    - Treat the call as incomplete even if the transcript contains useful work.
    - For `implement`, inspect `workspace_delta`, changed files, and relevant tests before another request; the delta is advisory and an empty or unavailable-Git delta does not prove that no edits landed.
 2. For `advise` or `review`, divide the original scope into explicit, independently checkable packages by file, module, symbol, or question. Name the covered paths and expected output in each request so no part of the original scope is silently dropped. The follow-up brief must keep commands small with no inline scripts or data, passing small inputs as arguments, and ask for bounded output through focused searches or path-limited diffs.
@@ -217,20 +218,23 @@ Health telemetry is optional. Nonregular health members are rejected before open
 
 Run `python "$BRIDGE_PLUGIN_ROOT/bin/bridge_usage.py" --workspace /absolute/project` with the actual installed plugin root, or use the plugin's portable Python launcher. Repeat `--workspace` for each selected project. The command prints JSON and performs no network calls, provider calls, subprocess launches or writes. It reads only bounded local health records and directly linked evidence. Save output only to a private local destination; it can identify workspace locations.
 
+The workspace's `retained_history_only` diagnostic counts `reports_retained`, `reports_unavailable` and the unavailable subset `reports_likely_expired`. A missing linked report is `report_likely_expired` after 30 days or 200 later deduplicated calls across the rotated and current ledgers, otherwise `missing_recent_report`. Ledger time and order approximate file modification times. An identity mismatch stays a separate diagnostic and disqualifies that report as a usage source.
+
 The report keeps requested and observed models separate, groups release cohorts independently, and exposes malformed, missing or unsafe evidence. Legacy records remain unattributed. Recorded `complete` is a peer outcome, not independent correctness; `partial` remains separate. Compare like tasks before drawing efficiency conclusions, and do not rank providers from sparse or unequal samples.
 
 Raw usage counters are preserved. Codex input includes cached input; Claude input totals combine uncached input, cache creation and cache reads when all required fields exist. Cached input and reasoning output details are not added again to totals. Unknown usage or spend is explicit, not zero. Earlier interrupted attempts can have incomplete usage even when some counters exist; observed totals are lower bounds in that case. No prices or missing historical data are invented.
 
 New local records include a cached plugin release and SHA-256 of the runtime file, plus ordered observations for executed attempts. Observed model names come only from provider metadata; absent identity stays unknown, and multiple reported models remain a set. A pre-dispatch refusal has no executed attempt. Public result fields retain final-attempt semantics; private attempt records support whole-call accounting. These records add no agent steps, model calls or external telemetry.
 
-Each row and result report also records `started_at` (wall clock at call entry; `ts` is the end), `task_bytes` (outgoing task) and `response_bytes` (public envelope before accounting warnings), plus `job_id` for detached jobs. Each executed attempt adds `started_at`, `ended_at`, `returncode`, `timed_out`, `stdout_bytes` and `stderr_bytes`.
+Each row and result report also records `started_at` (wall clock at call entry; `ts` is the end), `task_bytes` (outgoing task) and `response_bytes` (public envelope before accounting warnings), plus `job_id` for detached jobs. Each executed attempt adds the applied `effort`, `started_at`, `ended_at`, `returncode`, `timed_out`, `stdout_bytes` and `stderr_bytes`.
 
 One call is one round trip: request out, answer back, in either direction. Nested hops stay refused by the recursion guard, so no parent link exists.
 
 Pass `--calls` to `bridge_usage.py` to list each deduplicated call with:
 
-- a `missing` list of expected fields it lacks;
-- an `unknown` list for values the provider never reports: Codex cost, and the Codex model name, which Codex CLI 0.167.1 leaves out of its JSON stream (the bridge trusts provider metadata only, so the model stays unknown instead of being read from user config).
+- `first_attempt_effort` from the first executed attempt, or null when unavailable. Compare only calls with the same known first effort and plugin version. A retry can lower the final effort.
+- A `missing` list of expected fields it lacks.
+- An `unknown` list for historical attempts without recorded first effort and values the provider never reports, such as Codex cost and the model name omitted from Codex CLI 0.167.1 JSON. Bridge trusts only provider metadata for observed model names.
 
 A refusal has no attempt, so absent attempt and model fields are not gaps.
 

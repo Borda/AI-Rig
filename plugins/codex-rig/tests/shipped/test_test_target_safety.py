@@ -21,7 +21,7 @@ HELPER = load_module("safe_test_targets", Path(__file__).resolve().parents[2] / 
     return_value=SimpleNamespace(launcher="cm"),
 )
 @mock.patch.object(HELPER.codemap_adapter, "_run_json", autospec=True, return_value=(0, {}, ""))
-@mock.patch.object(HELPER.subprocess, "run", autospec=True, return_value=SimpleNamespace(returncode=0, stdout=""))
+@mock.patch.object(HELPER.subprocess, "run", autospec=True, return_value=SimpleNamespace(returncode=0, stdout=b""))
 def test_revision_options_never_reach_subprocesses(mock_git, mock_execute, mock_resolve, tmp_path, entrypoint):
     """Reject an output option before either Git or the codemap adapter can execute it."""
     args = (tmp_path, "--output=sentinel")
@@ -37,15 +37,23 @@ def test_revision_options_never_reach_subprocesses(mock_git, mock_execute, mock_
     autospec=True,
     side_effect=[
         SimpleNamespace(returncode=0, stdout="a" * 40),
-        SimpleNamespace(returncode=0, stdout=""),
-        SimpleNamespace(returncode=0, stdout=""),
+        SimpleNamespace(returncode=0, stdout=b""),
+        SimpleNamespace(returncode=0, stdout=b""),
     ],
 )
 def test_git_verifies_base_and_terminates_options(mock_run, tmp_path):
     """Resolve a revision to a commit and delimit revision and path arguments before diffing."""
     assert HELPER.changed_files(tmp_path, "HEAD") == []
     assert mock_run.call_args_list[0].args[0][-3:] == ["--verify", "--end-of-options", "HEAD^{commit}"]
-    assert mock_run.call_args_list[1].args[0][-5:] == ["diff", "--name-only", "--end-of-options", "a" * 40, "--"]
+    assert mock_run.call_args_list[1].args[0][-7:] == [
+        "diff",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        "--end-of-options",
+        "a" * 40,
+        "--",
+    ]
 
 
 @pytest.mark.parametrize("path", ["../test_outside.py", "../outside.py", "C:/outside/test_escape.py"])
@@ -127,9 +135,7 @@ def test_changed_symlink_loop_does_not_abort_selection(tmp_path):
     assert report["sources"] == {"test_value.py": "heuristic"}
 
 
-@mock.patch.object(
-    HELPER, "codemap_targets", autospec=True, side_effect=lambda *args: (["../test_outside.py"], "available")
-)
+@mock.patch.object(HELPER, "codemap_targets", autospec=True, return_value=(["../test_outside.py"], "available", set()))
 def test_codemap_cannot_select_an_external_test(mock_codemap_targets, tmp_path):
     """Reject an external test returned by the provider before opening it as a sandbox fixture."""
     with pytest.raises(HELPER.TargetError, match="path-outside-root"):

@@ -1552,10 +1552,6 @@
       "kind": "command",
       "src": "skills/plan/SKILL.md:285"
     },
-    "605075a3f6f6f6990441978939a8ac07aefd3df3ac831ae066859d78056902ce": {
-      "kind": "command",
-      "src": "skills/_shared/codex-prepass.md:3"
-    },
     "60aed754bcd9a9f52bdf86697fd1afbef74bce3b6cd019f5eb13ca29d2f2d6b6": {
       "kind": "command",
       "src": "skills/_shared/runner-detection.md:17"
@@ -3796,7 +3792,7 @@
     },
     "ed9ad5ba2119d14fc7103cb08d1ddf7409fd825c69ccfe14ac0eef5f50fa2d24": {
       "kind": "block",
-      "src": "skills/fix/SKILL.md:814",
+      "src": "skills/fix/SKILL.md:822",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name develop) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _DEV_DIR < \"${TMPDIR:-/tmp}/dev-fix-dev-dir-${CSID}\" 2>/dev/null || _DEV_DIR=\"\"\nIFS= read -r _PYTEST_CMD < \"${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}\" 2>/dev/null || _PYTEST_CMD=\"\"\n_CHANGED=$({ git diff --name-only HEAD 2>/dev/null; git ls-files --others --exclude-standard; } | sort -u | tr '\\n' ' ' | sed 's/ *$//')\npython -I \"$PLUGIN_ROOT/bin/append_ledger.py\" \"$_DEV_DIR/checkpoint.md\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" \"develop:fix\" \"review+quality (after fix applied)\" \"$_DEV_DIR\" \"dev-dir=$_DEV_DIR, changed-files=$_CHANGED, pytest-cmd=$_PYTEST_CMD; phase-report=$_DEV_DIR/checkpoint.md\" \"resume: re-cat own agent-resolution.md; review and close gaps (Step 4) \u2192 Final Report\" -- calls_ahead=40 \"drop=fix analysis and targeted-test results\"\nIFS= read -r _DEV_SHARED < \"${TMPDIR:-/tmp}/dev-shared-${CSID}\" 2>/dev/null || _DEV_SHARED=\"\"\n[ -z \"$_DEV_SHARED\" ] && _DEV_SHARED=\"plugins/cc_develop/skills/_shared\"\npython -I \"$PLUGIN_ROOT/bin/compaction_boundary.py\" \"$_DEV_SHARED\""
     },
     "edc8d3ab30e1659b9bff308d7db63632b492a2c8aa45a0d97a0ecf36c59809bb": {
@@ -4127,6 +4123,6 @@
       "src": "skills/debug/SKILL.md:380"
     }
   },
-  "plugin": "cc_develop@0.58.0",
+  "plugin": "cc_develop@0.58.1",
   "schema": 2
 }

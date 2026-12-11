@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.58.1
+
+- `/develop:fix` now selects tests again when a diagnosis timestamp contains stray carriage returns. Valid LF and CRLF handoffs still reuse the earlier selection.
+- The Codex pre-pass includes non-ignored new files in its size estimate and partitions them explicitly so large additions stay in review scope.
+- Missing or invalid Codemap checker results now report unknown freshness with a reason while keeping a usable index available.
+- Bridge availability follows the active Claude profile and project settings. A registered install reports `stale` if its path, dispatch skill, launcher, Python dependency or schema is missing. Incomplete cache entries no longer enable dispatch.
+
 ## 0.58.0
 
 - `/develop:feature`, `fix`, `review` and `--worktree` runs no longer stop mid-run on macOS: Claude Code refused to run their shell blocks on bash 3.2, and the workaround then asked for permission.

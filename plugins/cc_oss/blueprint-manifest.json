@@ -33,11 +33,6 @@
       "kind": "command",
       "src": "skills/analyse/modes/vitality.md:16"
     },
-    "00df22b9dfe35ee0c626ef00ab0d08a1468a89a2ac2cf7cf03a948cb9f212c4e": {
-      "kind": "block",
-      "src": "skills/resolve/modes/comment-dispatch.md:84",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r IMPL_DIR < \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" 2>/dev/null || IMPL_DIR=\"\"\n[ -n \"$IMPL_DIR\" ] || { echo \"! BLOCKED \u2014 IMPL_DIR sentinel missing; run the Step 12 setup block first\"; exit 1; }\n\n_FAULT=$(python -I \"$PLUGIN_ROOT/bin/bridge_quota_check.py\" \"$IMPL_DIR/comment-bridge-reply.json\") || _FAULT=none\n[ \"$_FAULT\" = quota-exhausted ] && echo codex-blocked:quota > \"$IMPL_DIR/codex-quota-blocked.txt\"\nif [ -e \"$IMPL_DIR/codex-quota-blocked.txt\" ]; then echo \"COMMENT_QUOTA=codex-blocked:quota \u2014 Codex quota exhausted; no further bridge call this run\"; else echo \"COMMENT_QUOTA=none\"; fi"
-    },
     "00fe3685e086afe8beb61bef1d176f4e832d476b6f4319b7854dca64f8e94ae0": {
       "kind": "command",
       "src": "skills/resolve/modes/report-intake.md:13"
@@ -54,9 +49,13 @@
       "kind": "command",
       "src": "skills/resolve/modes/dispatch-phase2.md:337"
     },
+    "0174f869fb3636cd5de856a364b7699caed379217a86c9d2b15d8824493483b2": {
+      "kind": "command",
+      "src": "skills/analyse/modes/vitality-codex-review.md:68"
+    },
     "01755dfb2d52cd1b7de874e7b99dbf34fc2899e0ceb8aa273022ec47987ab19e": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "0179b697e66329e2b04e7edd7904d8765b3cf5dbd7ab6513555f389daaaa15f7": {
       "kind": "command",
@@ -159,7 +158,7 @@
     },
     "03c47ce9d87fd57c5fcb1663d76dcba866ac742fa1c82205151fa1e3472a4996": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:552"
+      "src": "skills/review/modes/post-agent.md:558"
     },
     "03c5d1705c9f8dfeda8f9e93072c114dec8db2ae98bc34b08f05aba92d57fec5": {
       "kind": "command",
@@ -201,11 +200,11 @@
     },
     "05045e977017eb826ad87eaff43cb92b348c9092dab2419f2809daa193e8bc96": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "055bf22fcee451da5c157a279b1d48cfab9a9ea21f82aa05501ae6e1f5588412": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:838"
+      "src": "skills/resolve/modes/dispatch-prelude.md:839"
     },
     "056db32c5dd4b1fccea29831627e708fef1e6c3ca4098804988eb3a1f85c7b3a": {
       "kind": "block",
@@ -323,7 +322,7 @@
     },
     "07cc72049df104038aef82e30695616b16017fbe54c3603b9079784bc3320523": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "07f1cb7626f13d31585295c212c4887bf4b02e729b0e76738300c8c49d5c6043": {
       "kind": "command",
@@ -335,7 +334,7 @@
     },
     "07ff09255094a21132ed90a0cf299040b8e594f61313c00e77fcf015aa39e67c": {
       "kind": "command",
-      "src": "skills/analyse/modes/vitality-adversarial-rework.md:138"
+      "src": "skills/analyse/modes/vitality-adversarial-rework.md:140"
     },
     "080bf1e6d0d3d1e9cd58347ef88ff153abaabf1d542121710155c35e228c2de4": {
       "kind": "command",
@@ -413,7 +412,7 @@
     },
     "09c8e2e99abc51944c726ec044bd2a3b9c308b84563f6d8fc897f93fdc72be49": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:65"
+      "src": "skills/review/modes/post-agent.md:71"
     },
     "09ed3f91aaf4f4e768ca1a04eadc0d72b4378c8bf6bfee835eb463ac8ec32daa": {
       "kind": "command",
@@ -441,7 +440,7 @@
     },
     "0a623e7ecdd50010225b4fcb3b483fe5b3a623ddcb9d3aaa59d4e578306590c7": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:159",
+      "src": "skills/review/modes/post-agent.md:165",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _REPORT_DIR < \"${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}\" 2>/dev/null || _REPORT_DIR=\"\"\n[ -n \"$_REPORT_DIR\" ] || { echo \"! BLOCKED \u2014 report-dir sentinel missing; cannot render rerun hints\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/find_review_report.py\" --report \"$_REPORT_DIR/review-report.md\" --rerun-hints"
     },
     "0a750d93801f40c75bb96e04d4756f1fa906d0568fc2b48d09f296f93dc4b5c7": {
@@ -483,7 +482,7 @@
     },
     "0b1fda2eb517391657fc0e0e19f12c63ec9ea1bc55476934600675fea49e6a43": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "0b4c8f8fabe2f21f42a6da24a2717dc64f4368c9289ca4f14a2b1fa082f1d8f2": {
       "kind": "command",
@@ -587,7 +586,7 @@
     },
     "0def43265e822c12461a7dcd00b8398df413776471d4a5d1ac85960fcfbdb8c9": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:455"
+      "src": "skills/review/modes/post-agent.md:461"
     },
     "0e0fd8ac55ec07b0c002de83d962feff758cd3163f0e98259460c0a1ad13ba6b": {
       "kind": "command",
@@ -723,6 +722,11 @@
       "kind": "command",
       "src": "skills/review/modes/claim-repro.md:111"
     },
+    "11942f6e63a488abad41137f3877964570bc4bae080cae6c502ccc8741f20b7b": {
+      "kind": "block",
+      "src": "skills/release/templates/audit-checks.md:7",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/release-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\nTARGET=$(echo \"$CLEAN_ARGS\" | awk '{print $2}')\n\nIFS= read -r RANGE < \"${TMPDIR:-/tmp}/release-range-${CSID}\" 2>/dev/null || RANGE=\"\"\nif [ -z \"$RANGE\" ]; then\n    LAST_TAG=$(git describe --tags --abbrev=0 --exclude='*rc*' --exclude='*dev*' --exclude='*alpha*' --exclude='*beta*' 2>/dev/null || git rev-list --max-parents=0 HEAD)\n    RANGE=\"$LAST_TAG..HEAD\"\nfi\necho \"audit scope: target=${TARGET:-none} range=$RANGE\"\nIFS= read -r SHIPPED_TAGS < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SHIPPED_ELSEWHERE_TAGS\" 2>/dev/null || SHIPPED_TAGS=\"\"\n[ -z \"$SHIPPED_TAGS\" ] || echo \"! off-branch tags already shipped: $SHIPPED_TAGS - unreleased-commit and changed-file sections below include their backports; read them against release-shipped-${CSID}\"\nAUDIT_RC=0\n_AUDIT_ARGS=(); _AUDIT_N=1\n[ -z \"$TARGET\" ] || { _AUDIT_ARGS[_AUDIT_N]=--tag; _AUDIT_N=$((_AUDIT_N+1)); _AUDIT_ARGS[_AUDIT_N]=$TARGET; _AUDIT_N=$((_AUDIT_N+1)); }\n[ -z \"$RANGE\" ] || { _AUDIT_ARGS[_AUDIT_N]=--range; _AUDIT_N=$((_AUDIT_N+1)); _AUDIT_ARGS[_AUDIT_N]=$RANGE; _AUDIT_N=$((_AUDIT_N+1)); }\nAUDIT_OUT=$(python -I \"$PLUGIN_ROOT/bin/run_audit_checks.py\" \"${_AUDIT_ARGS[@]}\") || AUDIT_RC=$?\necho \"$AUDIT_OUT\"\necho \"audit-rc: $AUDIT_RC\"\nprintf '%s\\n' \"$AUDIT_OUT\" | awk '/^## dependency CVE scan:$/ { section = NR; missing = 0 } section && NR == section + 1 && $0 == \"pip-audit-status: not-installed\" { missing = 1 } END { print \"PIP_AUDIT_MISSING=\" (missing ? 1 : 0) }'"
+    },
     "11a92e5f7f2386cb0e69bb2e447af318563a08d7a383d40f24f97289192df599": {
       "kind": "command",
       "src": "skills/resolve/modes/preflight.md:80"
@@ -823,7 +827,7 @@
     },
     "14f7db76c3d8b1547ad2f6c0dd17f77a28a198491e3e0bb7dcad9e2b97e86b71": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:112"
+      "src": "skills/review/modes/post-agent.md:118"
     },
     "1512a48e5429269078d9b3440eb0292de6879fda70c0db470a1d62b93dbf2643": {
       "kind": "command",
@@ -901,7 +905,7 @@
     },
     "16d9ac77cd92a4eefcb3f4ed4c7e112b934bd59ed20ef5df45fc66e107417e3c": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:259"
+      "src": "skills/review/modes/post-agent.md:265"
     },
     "16da5f07f1bf07adb33cf2c619bda49f4fef2dae6d1afe47eedf1acc09a76411": {
       "kind": "command",
@@ -993,7 +997,7 @@
     },
     "18975e1c2ae2b2940bf7241c76b91e858cac7dd9238a15a4b6dd77f7fe4d3c1f": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:401"
+      "src": "skills/review/modes/post-agent.md:407"
     },
     "18ada80689e63410aa7e03c7d5d529da1d9a3496c67fd017e4a9b4c236ab0102": {
       "kind": "command",
@@ -1034,6 +1038,10 @@
     "1a3eec77a8e4fda52572757cd836b336e97125d6dd479b6765c1168a81840fbf": {
       "kind": "command",
       "src": "skills/resolve/modes/lint-qa-gate.md:169"
+    },
+    "1a47035d63a593ad9ea35e58fbb88ce14829174654303bfebd529500c51ab161": {
+      "kind": "command",
+      "src": "skills/resolve/modes/comment-dispatch.md:84"
     },
     "1a556836eff1d137b3211fcd8760c0ba1083df66a816db22c42513c0e34be805": {
       "kind": "command",
@@ -1082,7 +1090,7 @@
     },
     "1b9715c291950230be4bcdf664343373542a5dca0689c7ef5a6aa709cf740e6a": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "1b991b30906e0565e5066558464f853489302fede79042471b7a375419c90f95": {
       "kind": "command",
@@ -1114,7 +1122,7 @@
     },
     "1cb0cf6cbcf34d18d3ca8ff3bd6fef439e3710780f2806a277154cb7cff09db5": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:455"
+      "src": "skills/review/modes/post-agent.md:461"
     },
     "1cc6558513e9ae773710a1cbacf3c31ea016eb6ad61b62cfd0be155b6aae3365": {
       "kind": "command",
@@ -1230,6 +1238,11 @@
       "kind": "command",
       "src": "skills/resolve/modes/exec-approval.md:241"
     },
+    "1f2d62c02076d2abbb71bcb8ebfe9802423dfc5fe342d3bd88b5a129ae853f67": {
+      "kind": "block",
+      "src": "skills/resolve/modes/comment-dispatch.md:84",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r IMPL_DIR < \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" 2>/dev/null || IMPL_DIR=\"\"\n[ -n \"$IMPL_DIR\" ] || { echo \"! BLOCKED \u2014 IMPL_DIR sentinel missing; run the Step 12 setup block first\"; exit 1; }\n\n_FAULT=$(python -I \"$PLUGIN_ROOT/bin/bridge_quota_check.py\" \"$IMPL_DIR/comment-bridge-reply.json\") || _FAULT=none\n[ \"$_FAULT\" != unresolved ] || { echo \"COMMENT_QUOTA=unresolved \u2014 recheck the original reply and incident from the launch directory before any paid retry\"; exit 0; }\n[ \"$_FAULT\" = quota-exhausted ] && echo codex-blocked:quota > \"$IMPL_DIR/codex-quota-blocked.txt\"\nif [ -e \"$IMPL_DIR/codex-quota-blocked.txt\" ]; then echo \"COMMENT_QUOTA=codex-blocked:quota \u2014 Codex quota exhausted; no further bridge call this run\"; else echo \"COMMENT_QUOTA=none\"; fi"
+    },
     "1f34251afd6844d475a0e49f7138fcf3e49afef8f4d9b7db8b7e5ca4b54f2dae": {
       "kind": "command",
       "src": "skills/resolve/modes/final-report.md:11"
@@ -1270,7 +1283,7 @@
     },
     "201a98ea6af08579cbdd7cbc2065cbebb905272fdaeec6a5ad9db76cd5db9de6": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:259"
+      "src": "skills/review/modes/post-agent.md:265"
     },
     "205dbec10f6a72f2478ce03331887efd00682ce44aa748ff34391a9b713bff40": {
       "kind": "command",
@@ -1356,7 +1369,7 @@
     },
     "2318ff59ac6407c21509a8b2ec8b4bd0460392a22ed9e48ceada895056f29642": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:138"
+      "src": "skills/review/modes/post-agent.md:144"
     },
     "231b96b34dd3bb114cda8de40ae08746d7f3f7b4f16e6a853f9211206ab4c8bb": {
       "kind": "command",
@@ -1509,7 +1522,7 @@
     },
     "27d6073bee18729f39dee3789cc036aa92044eaf14e148997cba2ad6ecf10519": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:112"
+      "src": "skills/review/modes/post-agent.md:118"
     },
     "283b776b2a79aff3c45973bc6bd99df3ddebaee14f3d76ca6804a3d4a34c36e2": {
       "kind": "command",
@@ -1533,7 +1546,7 @@
     },
     "289db007ae3e40d7d3836bfa06f45b77d76e78782fda1e5db5e22e795f430d6e": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "28a47c32fe83fb70f3c5de7641836c9b7b8ab8b114920dccdcd624dc6a98e3d7": {
       "kind": "command",
@@ -1571,11 +1584,6 @@
       "kind": "command",
       "src": "skills/analyse/modes/thread.md:102"
     },
-    "2990ec3f1562e9c0bf40799c52829bb45e46d4aeafe9fc1dc00128d505e9c8a1": {
-      "kind": "block",
-      "src": "skills/review/modes/post-agent.md:23",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" 2>/dev/null || RUN_DIR=\"\"\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 run-dir sentinel empty; Step 4 cannot read the Step 2 Codex record\"; exit 1; }\n_FAULT=none\nif [ -s \"$RUN_DIR/codex-review-reply.json\" ]; then\n\n    _FAULT=$(python -I \"$PLUGIN_ROOT/bin/bridge_quota_check.py\" \"$RUN_DIR/codex-review-reply.json\" 2>/dev/null) || _FAULT=none\nelse\n\n    _CODEX_LINE=\"\"; [ -f \"$RUN_DIR/foundry--codex.md\" ] && IFS= read -r _CODEX_LINE < \"$RUN_DIR/foundry--codex.md\"\n    case \"$_CODEX_LINE\" in \"\u2298 codex-blocked:quota\"*) _FAULT=quota-exhausted ;; esac\nfi\nif [ \"$_FAULT\" = quota-exhausted ]; then echo \"REVIEW_CODEX=quota-blocked \u2014 Codex out of credits this run; every foundry:challenger verifier prompt ends with --no-codex\"; else echo \"REVIEW_CODEX=none\"; fi"
-    },
     "29ab906e395f60c3fcc4606d62e1187f33c623d2f6a5c7497a28ccbf8f3dc92f": {
       "kind": "block",
       "src": "skills/review/modes/scope-context.md:267",
@@ -1611,7 +1619,7 @@
     },
     "2a80f8a534ce59d9db6429c2811abcc78c640aaaea7d21b87687366517fcfc36": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:138"
+      "src": "skills/review/modes/post-agent.md:144"
     },
     "2ac2d4fa58961a0192c23aa915fd76b55a87610a5315e095ce68778599120e57": {
       "kind": "block",
@@ -1619,7 +1627,7 @@
     },
     "2ac998e2bd5cfa6fe4d59460a1294bc84216c6736a9a32277633a8b21ae6cdaf": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "2ad0c99f73dbddd6085c93951f16e85db9a62459b6df834e42b22a6b437f2b92": {
       "kind": "command",
@@ -1686,11 +1694,6 @@
     "2c315d6bd04528c37b83c4705b585189abb2efb81231bd4a9dc890d01e3703ad": {
       "kind": "command",
       "src": "skills/review/modes/scope-context.md:17"
-    },
-    "2ca640df0f8ce904bc06ecf06fe6654269856e757ec549dffe964e7843b8fc4d": {
-      "kind": "block",
-      "src": "skills/analyse/modes/vitality-codex-review.md:68",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REVIEW_DIR < \"${TMPDIR:-/tmp}/vitality-review-dir-${CSID}\" 2>/dev/null || REVIEW_DIR=\"\"\n[ -n \"$REVIEW_DIR\" ] || { echo \"! BLOCKED \u2014 vitality-review-dir sentinel missing; rerun vitality Step 5 setup\"; exit 1; }\n\n_FAULT=$(python -I \"$PLUGIN_ROOT/bin/bridge_quota_check.py\" \"$REVIEW_DIR/codex-repo-review.json\") || _FAULT=none\n[ \"$_FAULT\" = quota-exhausted ] && echo codex-blocked:quota > \"$REVIEW_DIR/codex-quota-blocked.txt\"\nif [ -e \"$REVIEW_DIR/codex-quota-blocked.txt\" ]; then echo \"CODEX_QUOTA=codex-blocked:quota \u2014 no further bridge:review this run; challenger prompts get --no-codex\"; else echo \"CODEX_QUOTA=none\"; fi"
     },
     "2cf2fb8f5f9ea812998341bad0c4706b4ecf18225e0e1a157c9dc6e212ed410d": {
       "kind": "command",
@@ -1765,7 +1768,7 @@
     },
     "2ea8c91278a84c950254efbb1f1f22a9ae6417b3c714f0d373b9f2e72ed2ff76": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:430",
+      "src": "skills/review/modes/post-agent.md:436",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r _PR_TAG < \"${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}\" 2>/dev/null || _PR_TAG=\"unknown\"\nIFS= read -r _REPORT_DIR < \"${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}\" 2>/dev/null || _REPORT_DIR=\"\"\nIFS= read -r _RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" 2>/dev/null || _RUN_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" \"oss:review\" \"reply (after consolidation)\" \"$_RUN_DIR\" \"final-report=$_REPORT_DIR/review-report.md, pr=$_PR_TAG\" \"draft contributor reply (--reply) or stop at Step 7\"\n[ -s \"$_REPORT_DIR/findings.jsonl\" ] && jq -r 'select(.codex_eligible == true) | \"\\(.id)\\t\\(.title)\"' \"$_REPORT_DIR/findings.jsonl\""
     },
     "2ebd5efdd4ddee895759b3f875c487c28681338a0d8530509a872d7d110412c5": {
@@ -1848,7 +1851,7 @@
     },
     "30323cf0bb43d5535f14c27ef4a2d79c18afaf2a968a8b0bb128ced8953caf89": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:138"
+      "src": "skills/review/modes/post-agent.md:144"
     },
     "309a01b762556d69b38970c7ed93619e307b75f5fe3ff4da319dfd6908c3264f": {
       "kind": "command",
@@ -1876,7 +1879,7 @@
     },
     "313891707a623e34c8e3724e62b5bb105796cce7ff825253c46c943ecfb64f3c": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:455"
+      "src": "skills/review/modes/post-agent.md:461"
     },
     "3146f8e63e961991e10c2042040414190e447e56e762a5c0b612051b20c83305": {
       "kind": "command",
@@ -1900,7 +1903,7 @@
     },
     "31fd203829000993eefb32bab92531e0d41eec077d29dc3ab56105a7b9158b59": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "323489bf0e48d6d6adc1dec1a0b1cfb5405e8c7d821b3f941a8de929df089dea": {
       "kind": "command",
@@ -2449,7 +2452,7 @@
     },
     "407482ebeda94251a8d95b0922e14ba377cbd1c731c0d7ba809e67daa02298c1": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:82"
+      "src": "skills/review/modes/post-agent.md:88"
     },
     "407b2e2f194b758fd950446174843fe07a4b70388b1415d43c63b177497928d3": {
       "kind": "command",
@@ -2466,10 +2469,6 @@
     "40ae6004b2750ad7ba449c4aa127ce1a96aa8f721f898d09c1b4afa43f8dac51": {
       "kind": "command",
       "src": "skills/resolve/modes/run-coordination.md:42"
-    },
-    "40c74fa98faeccfeb885aa9be030643d998466f879004e84b572111a422f3287": {
-      "kind": "command",
-      "src": "skills/review/modes/post-agent.md:23"
     },
     "40ccd4d6f86cacab1673b69be63e68d0cf22ba41a83e87052ea6319c7acde43b": {
       "kind": "command",
@@ -2882,11 +2881,6 @@
       "kind": "command",
       "src": "skills/review/modes/claim-repro.md:33"
     },
-    "4b81cee3e7df19f2861039b102213986aa91522485ce4fbe8ecb01b7c91f7877": {
-      "kind": "block",
-      "src": "skills/analyse/modes/vitality-adversarial-rework.md:60",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REVIEW_DIR < \"${TMPDIR:-/tmp}/vitality-review-dir-${CSID}\" 2>/dev/null || REVIEW_DIR=\"\"\n[ -n \"$REVIEW_DIR\" ] || { echo \"! BLOCKED \u2014 vitality-review-dir sentinel missing; rerun vitality Step 5 setup\"; exit 1; }\nIFS= read -r REWORK_ITER < \"${TMPDIR:-/tmp}/vitality-rework-iter-${CSID}\" 2>/dev/null || REWORK_ITER=\"0\"\nIFS= read -r CODEX_AVAILABLE < \"${TMPDIR:-/tmp}/vitality-codex-available-${CSID}\" 2>/dev/null || CODEX_AVAILABLE=\"0\"\n_QUOTA_MARK=\"$REVIEW_DIR/codex-quota-blocked.txt\"\n\n_CH_FAULT=$(python -I \"$PLUGIN_ROOT/bin/bridge_quota_check.py\" --challenger \"$REVIEW_DIR\" \"challenger-iter${REWORK_ITER}.json\" 2>/dev/null) || _CH_FAULT=none\n[ \"$_CH_FAULT\" = quota-exhausted ] && echo codex-blocked:quota > \"$_QUOTA_MARK\"\n\nif [ \"$CODEX_AVAILABLE\" = \"1\" ] && [ ! -e \"$_QUOTA_MARK\" ] && [ ! -f \"$REVIEW_DIR/codex-iter${REWORK_ITER}.done\" ]; then\n    _FAULT=$(python -I \"$PLUGIN_ROOT/bin/bridge_quota_check.py\" \"$REVIEW_DIR/codex-iter${REWORK_ITER}.json\" 2>/dev/null) || _FAULT=none\n    [ \"$_FAULT\" = quota-exhausted ] && echo codex-blocked:quota > \"$_QUOTA_MARK\"\nfi\nif [ \"$CODEX_AVAILABLE\" = \"1\" ] && [ -e \"$_QUOTA_MARK\" ]; then\n    echo \"\u2298 codex-blocked:quota \u2014 challenger-only from here, challenger prompt gets --no-codex\"\nelse\n    [ \"$CODEX_AVAILABLE\" = \"1\" ] && { [ -f \"$REVIEW_DIR/codex-iter${REWORK_ITER}.done\" ] || echo \"\u23f1 codex iter${REWORK_ITER} timed_out \u2014 no .done sentinel\"; }\nfi\n\nREWORK_VERDICT=\"timed_out\"\n[ -f \"$REVIEW_DIR/challenger-iter${REWORK_ITER}.done\" ] || echo \"\u26a0 challenger iter${REWORK_ITER} did not complete\"\nif [ -f \"$REVIEW_DIR/challenger-iter${REWORK_ITER}.done\" ]; then\n    REWORK_JSON=$(grep \"^REWORK_JSON:\" \"$REVIEW_DIR/challenger-iter${REWORK_ITER}.md\" 2>/dev/null | tail -n 1 | sed 's/^REWORK_JSON: //')\n    _VERDICT=$(printf '%s' \"$REWORK_JSON\" | jq -r '.verdict // empty' 2>/dev/null)\n    case \"$_VERDICT\" in pass|needs_rework) REWORK_VERDICT=\"$_VERDICT\";; esac\nfi\necho \"REWORK_VERDICT=$REWORK_VERDICT (iter ${REWORK_ITER})\""
-    },
     "4bbb7cef0bc359b589abb999b8479a0243558e47d11daa893f7e34a0f98b5f16": {
       "kind": "block",
       "src": "skills/resolve/modes/item-selection.md:304"
@@ -2922,7 +2916,7 @@
     },
     "4c86a8b589353e6710fa39183f4770e4b5ae8d301b577e6d0b39b3b1146cc469": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:112"
+      "src": "skills/review/modes/post-agent.md:118"
     },
     "4c88d78c8a4479008d354ae671fe5eec254e8f1d07fc1b6043b5a4e27588b94f": {
       "kind": "block",
@@ -2971,7 +2965,7 @@
     },
     "4e1f0545f32acd41a0345ee05950e36f63f7e289407464f0e6b6570d1b92fe73": {
       "kind": "block",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "4e256230aa479eec77e1c82ff672254887bd8171b087246a72d636aed0e95089": {
       "kind": "command",
@@ -3072,7 +3066,7 @@
     },
     "4f8a5b86d72a4b3cb0ad188da5fd3c99134a64446190dcecb27c73ace3a33013": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:259"
+      "src": "skills/review/modes/post-agent.md:265"
     },
     "4f964d9d7bfe81435be38ca73d7d3b262c85eae76eb33e41fa546062b7a0649d": {
       "kind": "command",
@@ -3084,7 +3078,7 @@
     },
     "4fc56303e0dc54e1006bcf4a2f15e0bb828975fd17965efe5ee436d440a15480": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:838"
+      "src": "skills/resolve/modes/dispatch-prelude.md:839"
     },
     "4fca5c9de8d45dd1dc033b4bd9a94f6f4c5b3c42348389bb1a92d2918ca76fd4": {
       "kind": "command",
@@ -3369,7 +3363,7 @@
     },
     "560bfec20dc8d5d95c0c7f375599d3f03e3c5b399c31de6d7b2740e92307d36f": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:274",
+      "src": "skills/review/modes/post-agent.md:280",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n_CR=$'\\r'\n_RUN_DIR=\"\"; IFS= read -r _RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" 2>/dev/null || [ -n \"$_RUN_DIR\" ] || _RUN_DIR=\"\"\n_RUN_DIR=${_RUN_DIR%$_CR}\n\n[ -z \"$_RUN_DIR\" ] || printf '%s\\n' \"$_RUN_DIR\" > \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" || exit 1\n_REPORT_RECORD=\"$_RUN_DIR/report-dir.txt\"\nif [[ -z \"$_RUN_DIR\" || ! -f \"$_REPORT_RECORD\" || -L \"$_REPORT_RECORD\" ]] || ! IFS= read -r _REPORT_DIR < \"$_REPORT_RECORD\"; then\n    echo \"! BLOCKED \u2014 original report-dir record unavailable\"\n    exit 1\nfi\n_PR_REPORT_DIR=\"${_REPORT_DIR%/*}\"\n_REVIEW_REPORT_ROOT=\"${_PR_REPORT_DIR%/*}\"\n_REPORT_LAYOUT='^(.*/)?[.]reports/review/pr-[0-9]+/run-[0-9]{3,}$'\nif [[ ! \"$_REPORT_DIR\" =~ $_REPORT_LAYOUT || \"/$_REPORT_DIR/\" == */../* || ! -d \"$_REPORT_DIR\" ]]; then\n    echo \"! BLOCKED \u2014 original report directory is unavailable or outside the review run layout\"\n    exit 1\nfi\nif [[ -L \"$_RUN_DIR\" || -L \"$_REPORT_DIR\" || -L \"$_PR_REPORT_DIR\" || -L \"$_REVIEW_REPORT_ROOT\" || -L \"${_REVIEW_REPORT_ROOT%/*}\" ]]; then\n    echo \"! BLOCKED \u2014 a run directory uses a symlink\"\n    exit 1\nfi\nIFS= read -r _HEAD < \"$_RUN_DIR/head-sha.txt\" 2>/dev/null || _HEAD=\"\"\n_HEAD_RE='^([0-9a-f]{7,40}|[0-9a-f]{64})$'\n[[ \"$_HEAD\" =~ $_HEAD_RE && ! -L \"$_RUN_DIR/head-sha.txt\" && ! -L \"$_REPORT_DIR/head-sha.txt\" ]] ||\n    { echo \"! BLOCKED \u2014 no safe original head-sha.txt evidence\"; exit 1; }\nIFS= read -r _RUN_MODE < \"$_RUN_DIR/review-mode.txt\" || _RUN_MODE=\"\"\n[[ \"$_RUN_MODE\" == fresh || \"$_RUN_MODE\" == fill-gaps ]] || { echo \"! BLOCKED \u2014 original review mode unavailable\"; exit 1; }\nREPLY_MODE=\"\"; _WORKTREE=\"\"\nif [[ -e \"$_RUN_DIR/run-record.json\" || -L \"$_RUN_DIR/run-record.json\" ]]; then\n    _RECORD=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$_RUN_DIR\") ||\n        { echo \"! BLOCKED \u2014 run record unreadable during parent recovery\"; exit 1; }\n    REPLY_MODE=$(jq -ber '.scope | if has(\"reply_mode\") then (.reply_mode | select(. == \"true\" or . == \"false\")) else \"\" end' <<< \"$_RECORD\") ||\n        { echo \"! BLOCKED \u2014 invalid recorded reply mode\"; exit 1; }\n    _WORKTREE=$(jq -br '.scope.worktree // empty' <<< \"$_RECORD\") || exit $?\n    if [ -n \"$_WORKTREE\" ]; then\n        _ORIG_ROOT=$(jq -ber '.scope.orig_root | strings | select(length > 0)' <<< \"$_RECORD\") ||\n            { echo \"! BLOCKED \u2014 original review checkout missing from run record\"; exit 1; }\n        printf '%s\\n' \"$_ORIG_ROOT\" > \"${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}\" &&\n            printf '%s\\n' \"$_WORKTREE\" > \"${TMPDIR:-/tmp}/oss-review-wt-${CSID}\" || exit 1\n    fi\nfi\nif [[ \"$_RUN_MODE\" == fill-gaps ]]; then\n    [[ ! -L \"$_RUN_DIR/fill-gaps.json\" && ! -L \"$_REPORT_DIR/fill-gaps.json\" ]] &&\n        jq -e --arg head \"$_HEAD\" '.head_sha == $head' \"$_RUN_DIR/fill-gaps.json\" >/dev/null &&\n        cp \"$_RUN_DIR/fill-gaps.json\" \"$_REPORT_DIR/fill-gaps.json\" || { echo \"! BLOCKED \u2014 original fill-gaps plan unavailable or invalid\"; exit 1; }\nfi\nif [[ -e \"$_RUN_DIR/lineup.launch.md\" || -e \"$_REPORT_DIR/lineup.launch.md\" || -e \"$_REPORT_DIR/lineup.md\" ]]; then\n    [[ -s \"$_RUN_DIR/lineup.launch.md\" && ! -L \"$_RUN_DIR/lineup.launch.md\" && ! -L \"$_REPORT_DIR/lineup.launch.md\" ]] &&\n        cp \"$_RUN_DIR/lineup.launch.md\" \"$_REPORT_DIR/lineup.launch.md\" || { echo \"! BLOCKED \u2014 original launch lineup unavailable\"; exit 1; }\n    python -I \"$PLUGIN_ROOT/bin/find_review_report.py\" --report \"$_REPORT_DIR/review-report.md\" --restore-lineup || exit 1\nfi\ncp \"$_RUN_DIR/head-sha.txt\" \"$_REPORT_DIR/head-sha.txt\" &&\n    printf '%s\\n' \"${_REPORT_DIR%$_CR}\" > \"${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}\" || exit 1\nif [[ -s \"$_RUN_DIR/snapshot-dir.txt\" ]]; then\n    IFS= read -r _SNAP_DIR < \"$_RUN_DIR/snapshot-dir.txt\" || exit 1\n    _SNAP_HEAD=$(jq -er --arg pr \"${_PR_REPORT_DIR##*/pr-}\" 'select((.number | tostring) == $pr) | .headRefOid | select(test(\"^([0-9a-f]{40}|[0-9a-f]{64})$\"))' \"$_SNAP_DIR/pr-meta.json\") ||\n        { echo \"! BLOCKED \u2014 original PR snapshot unavailable or mismatched\"; exit 1; }\n    [[ \"$_SNAP_HEAD\" == \"$_HEAD\"* ]] || { echo \"! BLOCKED \u2014 original snapshot disagrees with the frozen review head\"; exit 1; }\n    printf '%s\\n' \"$_SNAP_DIR\" > \"${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}\" || exit 1\nfi\nFILL_GAPS_MODE=false\n[[ \"$_RUN_MODE\" == fill-gaps ]] && FILL_GAPS_MODE=true\n{\n    printf 'FILL_GAPS_MODE=%s\\n' \"$FILL_GAPS_MODE\"\n    [ -z \"$_WORKTREE\" ] || printf 'WT_ENABLED=true\\n'\n    [ -z \"$REPLY_MODE\" ] || printf 'REPLY_MODE=%s\\n' \"$REPLY_MODE\"\n} | tee -a \"${TMPDIR:-/tmp}/oss-review-flags-${CSID}\" || exit 1"
     },
     "564b61cff80b8b06b13b6ff357f2d8e023f491089a2ff11a9f862838e6898e8a": {
@@ -3467,7 +3461,7 @@
     },
     "596931351e0a070c02e515a478e9c4dca9e20ab50ee024d1f6f4b0af95b1b4f9": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:392"
+      "src": "skills/review/modes/post-agent.md:398"
     },
     "596d3a04734852e989ffaf729f40a5f024d093183a2da02e8e04920ef74c63b5": {
       "kind": "block",
@@ -3493,6 +3487,10 @@
     "5a2cb2cff999bf9bba7d2da5230f2bd71d997c625938a6d22d328061a5d8684d": {
       "kind": "command",
       "src": "skills/review/modes/agent-launch.md:17"
+    },
+    "5a35347c113e0009496a26f2041419e4b2444a82841dcb06e729d82880196694": {
+      "kind": "command",
+      "src": "skills/resolve/modes/dispatch-prelude.md:523"
     },
     "5a416653792ede696b07584be77b6e2523a5a94fe4d78468a27b7e5f178911de": {
       "kind": "block",
@@ -3619,7 +3617,7 @@
     },
     "5d38c48b39e5f3ce16c7402c497c17d0fbbbbd97f2f665c7e97ce5481f74fb08": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:838"
+      "src": "skills/resolve/modes/dispatch-prelude.md:839"
     },
     "5d5949ac49c02305ff01c16915fa167041f6da4d9d5bd3e1531d48faf90ad0fa": {
       "kind": "command",
@@ -3661,7 +3659,7 @@
     },
     "5e4583215a2c097bc88945139706097730a102e3c0c097627936b7d8891f0a4f": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:838"
+      "src": "skills/resolve/modes/dispatch-prelude.md:839"
     },
     "5e5fb45c5da709a9079af9bd7634d57b44ed3d66bdb1d326406470593a29010a": {
       "kind": "block",
@@ -3670,7 +3668,7 @@
     },
     "5eae69e807d07c5b1c9669e89b2d903d697af683276f61db6644e5cebd86d0c8": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "5ef83685a97eb5a4e93323adeaabb373c51fc609d1b54202af836f389e2ff5f0": {
       "kind": "block",
@@ -3710,7 +3708,7 @@
     },
     "605075a3f6f6f6990441978939a8ac07aefd3df3ac831ae066859d78056902ce": {
       "kind": "command",
-      "src": "skills/resolve/modes/comment-dispatch.md:129"
+      "src": "skills/resolve/modes/comment-dispatch.md:130"
     },
     "608006e5e2ebbac2a56b71e10d75282b29d529afd5e63e7c4a95fe0466a0f5de": {
       "kind": "command",
@@ -3776,7 +3774,7 @@
     },
     "61d14fdacba86609cd0de367e639554afe171ac699ea9a55df2f4457bceace2c": {
       "kind": "block",
-      "src": "skills/resolve/modes/dispatch-prelude.md:610",
+      "src": "skills/resolve/modes/dispatch-prelude.md:611",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n[ -f \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" ] && IFS= read -r IMPL_DIR < \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" || IMPL_DIR=\"\"\n[ -n \"$IMPL_DIR\" ] || { echo \"! BLOCKED \u2014 IMPL_DIR sentinel missing; prelude never ran\"; exit 1; }\nIFS= read -r PR_NUMBER < \"${TMPDIR:-/tmp}/resolve-pr-number-${CSID}\" 2>/dev/null || PR_NUMBER=\"\"\nIFS= read -r PR_REF < \"${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}\" 2>/dev/null || PR_REF=\"\"\nif [ \"$PR_NUMBER\" = \"n/a\" ]; then\n    [ \"$PR_REF\" = \"n/a (local report)\" ] || { echo \"! BLOCKED \u2014 PR reference missing or stale for local report\"; exit 1; }\nelse\n    case \"$PR_NUMBER\" in ''|*[!0-9]*) echo \"! BLOCKED \u2014 PR number missing or invalid\"; exit 1 ;; esac\n    case \"$PR_REF\" in \"#$PR_NUMBER\"|https://*/pull/\"$PR_NUMBER\") ;; *) echo \"! BLOCKED \u2014 PR reference missing or mismatched\"; exit 1 ;; esac\nfi\n[ -f \"${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}\" ] && IFS= read -r COMMIT_MODE < \"${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}\" || COMMIT_MODE=\"unset\"\n\nIFS= read -r _BATCH_TAG < \"$IMPL_DIR/c1-item-current.txt\" 2>/dev/null || _BATCH_TAG=\"\"\ncase \"$_BATCH_TAG\" in ''|*[!0-9]*) echo \"! BLOCKED \u2014 no C1 item briefed (c1-item-current.txt missing or invalid) \u2014 write c1-item-now.txt and run the brief block first\"; exit 1 ;; esac\n_C1_FILE=\"$IMPL_DIR/c1-reply-${_BATCH_TAG}.json\"\n[ -s \"$_C1_FILE\" ] || { echo \"! BLOCKED \u2014 $_C1_FILE missing/empty; persist the Codex batch reply via the Write tool before running this block\"; exit 1; }\njq -e . \"$_C1_FILE\" >/dev/null 2>&1 || { echo \"! BLOCKED \u2014 $_C1_FILE is not valid JSON\"; exit 1; }\npython -I - \"$_C1_FILE\" \"$IMPL_DIR/c1-head-${_BATCH_TAG}.txt\" \"$IMPL_DIR/c1-actual-files-${_BATCH_TAG}.json\" \"$_BATCH_TAG\" <<'PY'\nimport json\nfrom pathlib import Path\nimport subprocess\nimport sys\n\nreply = json.loads(Path(sys.argv[1]).read_text(encoding=\"utf-8\"))\nif not isinstance(reply, dict):\n    raise SystemExit(\"! BLOCKED \u2014 C1 reply must be a bridge public object\")\nitem = reply\nif not {\"status\", \"verdict\", \"findings\", \"files_touched\", \"remaining\", \"blockers\"} <= item.keys():\n    raise SystemExit(\"! BLOCKED \u2014 C1 bridge reply is missing public fields\")\nif any(not isinstance(item[field], list) for field in (\"findings\", \"files_touched\", \"remaining\", \"blockers\")):\n    raise SystemExit(\"! BLOCKED \u2014 C1 bridge reply has invalid list fields\")\nif item.get(\"verdict\") not in {\"DONE\", \"UNCERTAIN\"}:\n    raise SystemExit(\"! BLOCKED \u2014 C1 verdict is invalid\")\nif item.get(\"status\") != \"complete\" and item[\"verdict\"] == \"DONE\":\n    raise SystemExit(\"! BLOCKED \u2014 C1 cannot mark incomplete bridge work DONE\")\nif item[\"verdict\"] == \"DONE\" and (item[\"remaining\"] or item[\"blockers\"]):\n    raise SystemExit(\"! BLOCKED \u2014 C1 cannot mark remaining work DONE\")\nroot = Path(subprocess.check_output([\"git\", \"rev-parse\", \"--show-toplevel\"], text=True).strip())\nhead = subprocess.check_output([\"git\", \"rev-parse\", \"HEAD\"], cwd=root, text=True).strip()\nif head != Path(sys.argv[2]).read_text(encoding=\"utf-8\").strip():\n    raise SystemExit(\"! BLOCKED \u2014 C1 changed HEAD; inspect the bridge commit before continuing\")\nstaged = subprocess.check_output([\"git\", \"diff\", \"--cached\", \"--name-only\", \"-z\", \"--\"], cwd=root)\nif staged:\n    raise SystemExit(\"! BLOCKED \u2014 C1 staged files; inspect index before continuing\")\ntracked = subprocess.check_output([\"git\", \"diff\", \"HEAD\", \"--name-only\", \"-z\", \"--\"], cwd=root)\nuntracked = subprocess.check_output([\"git\", \"ls-files\", \"--others\", \"--exclude-standard\", \"-z\", \"--\"], cwd=root)\nactual = sorted({name for name in (tracked + untracked).decode(\"utf-8\").split(\"\\0\") if name})\nif any(\"\\n\" in name or \"\\t\" in name for name in actual):\n    raise SystemExit(\"! BLOCKED \u2014 C1 changed a path that cannot fit the item file ledger\")\nif item[\"verdict\"] == \"UNCERTAIN\":\n    if actual:\n        raise SystemExit(\"! BLOCKED \u2014 C1 reported UNCERTAIN after changing files: \" + \", \".join(actual))\nelse:\n    claimed = item.get(\"files_touched\")\n    if not isinstance(claimed, list) or not all(isinstance(name, str) for name in claimed):\n        raise SystemExit(\"! BLOCKED \u2014 C1 files_touched must be a list of paths\")\n    if not actual or sorted(claimed) != actual:\n        raise SystemExit(\"! BLOCKED \u2014 C1 files_touched differs from Git paths; actual: \" + \", \".join(actual))\nPath(sys.argv[3]).write_text(json.dumps(actual), encoding=\"utf-8\")\nPY\n_C1_RC=$?\n[ \"$_C1_RC\" -eq 0 ] || { echo \"! BLOCKED \u2014 C1 Git attribution failed (rc=$_C1_RC)\"; exit 1; }\nwhile IFS= read -r _ID; do\n    case \"$_ID\" in ''|*[!0-9]*) echo \"! BLOCKED \u2014 non-numeric id in $_C1_FILE\"; exit 1 ;; esac\n    _ITEM_DATA=$(jq -b -c \". | select(.id == $_ID)\" \"$IMPL_DIR/action-items.jsonl\")\n    [ -n \"$_ITEM_DATA\" ] || { echo \"! BLOCKED \u2014 item $_ID not found in action-items.jsonl\"; exit 1; }\n    _AUTHOR=$(printf '%s' \"$_ITEM_DATA\" | jq -b -r '.author')\n    _COMMENT=$(printf '%s' \"$_ITEM_DATA\" | jq -b -r '.full_comment_text')\n    [ -n \"$_COMMENT\" ] || { echo \"! BLOCKED \u2014 item $_ID has empty full_comment_text\"; exit 1; }\n    _ENTRY=$(jq -b -c . \"$_C1_FILE\")\n    [ -n \"$_ENTRY\" ] || { echo \"! BLOCKED \u2014 C1 reply missing in $_C1_FILE\"; exit 1; }\n    _SUMMARY=$(printf '%s' \"$_ENTRY\" | jq -b -r '(.findings[0] // \"\") | gsub(\"[\\n\\t]\"; \" \")')\n    [ -n \"$_SUMMARY\" ] || _SUMMARY=\"resolve review item $_ID\"\n    _FILES=(); _FILES_N=1\n    while IFS= read -r _f; do [ -n \"$_f\" ] && { _FILES[_FILES_N]=$_f; _FILES_N=$((_FILES_N+1)); }; done < <(jq -b -r '.[]' \"$IMPL_DIR/c1-actual-files-${_BATCH_TAG}.json\")\n    [ \"${#_FILES[@]}\" -gt 0 ] || { echo \"! BLOCKED \u2014 no Git changed files for item $_ID\"; exit 1; }\n    if [ \"$COMMIT_MODE\" = \"each\" ]; then\n        export RESOLVE_APPROVED_HOOKS=\"\"\n        RESOLVE_APPROVED_HOOKS=\"\"; IFS= read -r RESOLVE_APPROVED_HOOKS < \"$IMPL_DIR/approved-hooks.txt\" 2>/dev/null || [ -n \"$RESOLVE_APPROVED_HOOKS\" ] || RESOLVE_APPROVED_HOOKS=\"\"\n        python -I \"$PLUGIN_ROOT/bin/commit_action_item.py\" --build --summary \"$_SUMMARY\" \\\n            --item-id \"$_ID\" --author \"$_AUTHOR\" --pr \"$PR_REF\" --comment \"$_COMMENT\" \\\n            --challenge \"evidence=VALID suggestion=VALID resolution=codex-direct\" \\\n            --files \"${_FILES[@]}\" --codex || { echo \"! BLOCKED \u2014 C1 per-item commit failed; no completed item record was written\"; exit 1; }\n    else\n        printf '%s\\n' \"${_FILES[@]}\" >> \"$IMPL_DIR/c1-deferred-files.txt\";\n    fi\n    printf '%s\\t%s\\n' \"$_ID\" \"$_SUMMARY\" >> \"$IMPL_DIR/c1-item-summary.tsv\"\n    for _f in \"${_FILES[@]}\"; do printf '%s\\t%s\\n' \"$_ID\" \"$_f\" >> \"$IMPL_DIR/c1-item-files.tsv\"; done\ndone < <(jq -b -r --arg id \"$_BATCH_TAG\" 'select(.verdict==\"DONE\" and .status==\"complete\") | $id' \"$_C1_FILE\")\n\nmv \"$IMPL_DIR/c1-item-current.txt\" \"$IMPL_DIR/c1-item-current.txt.done\""
     },
     "620d55632f1d3cca336829d7a836ae3ac4ce4c4727cb9d65fff30b60960a8ce0": {
@@ -3867,7 +3865,7 @@
     },
     "63eb1ed37bf5cb2663cb59e50fcc8ebab64ef193abc5e26da370e3e7f860d1e6": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "63fd43f570d3e819d1f690d6ace0f68b965371ca74305b087ca6a07a81f6c490": {
       "kind": "command",
@@ -3917,7 +3915,7 @@
     },
     "64ad0dfb7ed693293c6a9c77bf8c43c51114e293804fca9293980cb096d1f268": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:259"
+      "src": "skills/review/modes/post-agent.md:265"
     },
     "64b687b432cc7b4ca453911c643c4feb525d80583c16459de1f33742792f28f0": {
       "kind": "command",
@@ -3926,6 +3924,11 @@
     "64ca6bb270bd975333946fcee1d1422499fd44c4a87e4b4e55dc0c4cdead4ae7": {
       "kind": "command",
       "src": "skills/resolve/modes/dispatch-prelude.md:447"
+    },
+    "64ce554c944ddff30409fb5b6493e6cd20d145bec5919ad2171793436cf1d017": {
+      "kind": "block",
+      "src": "skills/review/modes/post-agent.md:23",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" 2>/dev/null || RUN_DIR=\"\"\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 run-dir sentinel empty; Step 4 cannot read the Step 2 Codex record\"; exit 1; }\n_FAULT=none\nif [ -s \"$RUN_DIR/codex-review-reply.json\" ]; then\n\n    _FAULT=$(python -I \"$PLUGIN_ROOT/bin/bridge_quota_check.py\" \"$RUN_DIR/codex-review-reply.json\" 2>/dev/null) || _FAULT=unresolved\nelse\n\n    _CODEX_LINE=\"\"; [ -f \"$RUN_DIR/foundry--codex.md\" ] && IFS= read -r _CODEX_LINE < \"$RUN_DIR/foundry--codex.md\"\n    case \"$_CODEX_LINE\" in \"\u2298 codex-blocked:quota\"*) _FAULT=quota-exhausted ;; esac\nfi\nif [ \"$_FAULT\" = unresolved ]; then echo \"REVIEW_CODEX=unresolved \u2014 recheck the original reply and incident before any paid retry\"; elif [ \"$_FAULT\" = quota-exhausted ]; then echo \"REVIEW_CODEX=quota-blocked \u2014 Codex out of credits this run; every foundry:challenger verifier prompt ends with --no-codex\"; else echo \"REVIEW_CODEX=none\"; fi"
     },
     "64fbbbd704a0136a1c43a3ddb2533f9ef4fabd182fef6aa32ebd443475c455f5": {
       "kind": "command",
@@ -4196,7 +4199,7 @@
     },
     "6bff42dfdd3333fdd71691a21ed65c75f38e56f4a499e40af3e1f5cf83713df2": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:552"
+      "src": "skills/review/modes/post-agent.md:558"
     },
     "6c32fc1d5e7af50f53409b299ea2adc7e72ab23944350d20320d07a5092e509f": {
       "kind": "command",
@@ -4246,6 +4249,10 @@
     "6d6bc213fde09b7fd5dc333ef71946c19304ff4d3a749ef9e12967e02af20d43": {
       "kind": "block",
       "src": "skills/review/modes/agent-launch.md:119"
+    },
+    "6d6f1e04b0df976347f74a99eb8bece40d43350e9dbcf5f9e9fe560d6003dfe7": {
+      "kind": "command",
+      "src": "skills/review/modes/post-agent.md:23"
     },
     "6d6f3d659a8618daa2a6455314feb89e60ed58651d486490c40f2666c0dc1b54": {
       "kind": "command",
@@ -4542,7 +4549,7 @@
     },
     "72aec0333991efd7a37f2a41f1339ada197b5a9a95cd59fd3f73b888cb6c9ad9": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:82",
+      "src": "skills/review/modes/post-agent.md:88",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _PR_TAG < \"${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}\" 2>/dev/null || _PR_TAG=\"\"\n[[ \"$_PR_TAG\" =~ ^[0-9]+$ ]] || exit 0\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" 2>/dev/null || RUN_DIR=\"\"\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 run-dir sentinel empty; CI state cannot reach the run record\"; exit 1; }\nIFS= read -r _CI_DIR < \"${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}\" 2>/dev/null || _CI_DIR=\"\"\njq -bn --arg ci_dir \"$_CI_DIR\" '{ci_dir: $ci_dir}' |\n    python -I \"$PLUGIN_ROOT/bin/run_record.py\" set --run-dir \"$RUN_DIR\" --section scope --value-stdin || { echo \"! BLOCKED \u2014 run record refused the CI directory (reason above)\"; exit 1; }\njq -bcn '\"consumed\"' | python -I \"$PLUGIN_ROOT/bin/run_record.py\" set --run-dir \"$RUN_DIR\" --decision ci-initial-grant --step step5-ci --value-stdin || { echo \"! BLOCKED \u2014 run record refused the CI grant (reason above)\"; exit 1; }"
     },
     "72b0736b099b2d469d16263b16c2f742644908d8c7cae68a254ea2c515f92726": {
@@ -4581,7 +4588,7 @@
     },
     "7303ccc1c7c1ddae13c1cc6d0e4ade34741705cccb20e14b588a33f6abd6532b": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:259",
+      "src": "skills/review/modes/post-agent.md:265",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n_CR=$'\\r'\n_RUN_DIR=\"\"; IFS= read -r _RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" 2>/dev/null || [ -n \"$_RUN_DIR\" ] || _RUN_DIR=\"\"\n_RUN_DIR=${_RUN_DIR%$_CR}\n[ -n \"$_RUN_DIR\" ] || { echo \"! BLOCKED \u2014 run-dir sentinel empty; run record cannot be checked\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" check --run-dir \"$_RUN_DIR\" --skill review || { echo \"! BLOCKED \u2014 run record refused (reason above); start a fresh /oss:review\"; exit 1; }\n_RECORD=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$_RUN_DIR\") || { echo \"! BLOCKED \u2014 run record unreadable after its check (reason above); offer a fresh start, never guess state\"; exit 1; }\nIFS= read -r _HEAD < \"$_RUN_DIR/head-sha.txt\" 2>/dev/null || _HEAD=\"\"\nIFS= read -r _RECORDED < \"$_RUN_DIR/report-dir.txt\" 2>/dev/null || _RECORDED=\"\"\nprintf '%s\\n' \"$_RECORD\" | jq -e --arg head \"$_HEAD\" --arg dir \"$_RECORDED\" '(($head | length) >= 7) and (.frozen_head | startswith($head)) and (.scope.report_dir == $dir)' > /dev/null || { echo \"! BLOCKED \u2014 run record disagrees with head-sha.txt or report-dir.txt; start a fresh /oss:review\"; exit 1; }\nprintf '%s\\n' \"$_RECORD\" | jq -bS --arg s scope '.[$s]'"
     },
     "7303e1347cd1a99f4999049042389cac2ed9b18d32881e0bb31fb714877487f7": {
@@ -4667,7 +4674,7 @@
     },
     "74a4a1c27b522e3d0d5f4cd9ed0fd6c4bb70cad172069adb1b50bc65613fdb21": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:65"
+      "src": "skills/review/modes/post-agent.md:71"
     },
     "74be27dba4917bb61dde31e9d66e87f4798b43d7f3997739f885f4e1031666ba": {
       "kind": "command",
@@ -4740,7 +4747,7 @@
     },
     "76d7bedb0d34b54fa9d6735e9f4a9da703592f9359b0b8cdcc6bf744695f61cb": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:455"
+      "src": "skills/review/modes/post-agent.md:461"
     },
     "76e60f7229eaad8623649d037f1c30632ccb7004d97a19b84036e6beaf1fc9f3": {
       "kind": "command",
@@ -4868,7 +4875,7 @@
     },
     "7ab2d6ab9004bd215047832dc2e0a874169b8eaf683682909eee09da44cfadb9": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "7ad7e580bd70a3af7e659626d3cef9d52ab69a615981f764daa7584dfb10d8df": {
       "kind": "command",
@@ -4947,7 +4954,7 @@
     },
     "7cd14fb1ca03cd4240c61f2c57cddd8fee639bd0f54b6655f5cbfac198913e08": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:112"
+      "src": "skills/review/modes/post-agent.md:118"
     },
     "7ce3435b66e31f4e021534ae0caf5646a2c41ce1bd4a15832a46527ec1b4cc9e": {
       "kind": "command",
@@ -5068,7 +5075,7 @@
     },
     "7ffac39a6ac583ec86f1b5630fbc0016fb8fdd190ae7cc9166ecea734b9a1a1e": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "8025d0d267cfab75a3c6f9823f12fbaecc58a04006c1755ca88e6e13493b1222": {
       "kind": "command",
@@ -5080,7 +5087,7 @@
     },
     "80553edda7f99cf83812461bd93543e66332f6f82c331988377d58cf6f6358eb": {
       "kind": "block",
-      "src": "skills/resolve/modes/dispatch-prelude.md:838",
+      "src": "skills/resolve/modes/dispatch-prelude.md:839",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r IMPL_DIR < \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" 2>/dev/null || IMPL_DIR=\"\"\n[ -n \"$IMPL_DIR\" ] || { echo \"! BLOCKED \u2014 IMPL_DIR sentinel missing; Step 3b/prelude never ran\"; exit 1; }\n_DONE=\"$IMPL_DIR/challenge-log-now.txt.done\"\n[ -s \"$_DONE\" ] || { echo \"! BLOCKED \u2014 $_DONE missing; run the Challenge-log append block first\"; exit 1; }\nwhile IFS=$' \\t\\r' read -r _ID _RESOLUTION _DOMAIN _EXTRA || [ -n \"$_ID\" ]; do\n    [ -n \"$_ID\" ] || continue\n    case \"$_ID\" in *[!0-9]*) echo \"! BLOCKED \u2014 item id '$_ID' not numeric\"; exit 1 ;; esac\n    case \"$_RESOLUTION\" in codex-direct|rejected|as-suggested|self-resolved|unverified|already-fixed) ;; *) echo \"! BLOCKED \u2014 resolution '$_RESOLUTION' not one of the six known values\"; exit 1 ;; esac\n    jq -bcn --arg r \"$_RESOLUTION\" --arg d \"$_DOMAIN\" '{resolution: $r, domain: $d}' | python -I \"$PLUGIN_ROOT/bin/run_record.py\" set --run-dir \"$IMPL_DIR\" --decision \"challenge-$_ID\" --step challenge-log --value-stdin || exit $?\ndone < \"$_DONE\""
     },
     "8075c59fb62a78f78d7b8dea25fc7672bfde89d738014def44fcbeb028b0e2e7": {
@@ -5295,7 +5302,7 @@
     },
     "85fb74f10c9f6ff6748f1f63d4fb6e7bebf5b849869ac1dc0ecd4a60970e14b8": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:455"
+      "src": "skills/review/modes/post-agent.md:461"
     },
     "86006195620836c8b23cc367f23ab7cd304ac4bab6ab455790a8d42abae73286": {
       "kind": "command",
@@ -5405,7 +5412,7 @@
     },
     "883121c6634b6a8fb1937c5fe7afc3153cb60e957cadf77993a24fcbb1b71086": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:838"
+      "src": "skills/resolve/modes/dispatch-prelude.md:839"
     },
     "8831af9bd38caf066623b323b763669ecab1567519e86f08d9dd924f3435b009": {
       "kind": "command",
@@ -5611,7 +5618,7 @@
     },
     "8c4eee56f98bd75e48a405f6717610bdf2c8f30319521f8dc2e152d4261bdd79": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:516",
+      "src": "skills/review/modes/post-agent.md:522",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n_CR=$'\\r'\nIFS= read -r _RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" 2>/dev/null || _RUN_DIR=\"\"\nIFS= read -r _REPORT_DIR < \"${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}\" 2>/dev/null || _REPORT_DIR=\"\"\nIFS= read -r _PR_TAG < \"${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}\" 2>/dev/null || _PR_TAG=\"n/a\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --preserve-other-owner \"oss:review\" \"follow-up gate (Step 7a)\" \"${_RUN_DIR%$_CR}\" \"final-report=${_REPORT_DIR%$_CR}/review-report.md, pr=${_PR_TAG%$_CR}\" \"resume: re-read report header, re-issue Step 7a AskUserQuestion; /oss:resolve reads the report file directly\""
     },
     "8c503b5c264b1da87eeade395764464e33fc7bf2e8b1bafafb54681a94743869": {
@@ -5628,7 +5635,7 @@
     },
     "8c951964b8aa0b420b03817297b38b317143308dab72bfb94f942fff102816c5": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:455"
+      "src": "skills/review/modes/post-agent.md:461"
     },
     "8cb55986e2d1da1061e334529e96516aae9e3a427ecf2e9a0899171336f3c21e": {
       "kind": "command",
@@ -5709,7 +5716,7 @@
     },
     "8e84989a1ac95555d39907c02bcde31fddf7ffe59bd164c98f696957ea1c5643": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:52",
+      "src": "skills/review/modes/post-agent.md:58",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" 2>/dev/null || RUN_DIR=\"\"\njq -e '.claims | length > 0' \"$RUN_DIR/claims.json\" >/dev/null 2>&1 || { echo \"claims: none to reproduce\"; exit 0; }\nIFS= read -r REVIEW_SKILL_DIR < \"${TMPDIR:-/tmp}/review-skill-dir-${CSID}\" 2>/dev/null || REVIEW_SKILL_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$REVIEW_SKILL_DIR/modes/claim-repro.md\""
     },
     "8ef7baefc034c9d1f466f07320c5dd0951792c51aefc2668b61fcdd6171c2bea": {
@@ -5752,7 +5759,7 @@
     },
     "901cd95a7d1b2e312bc07124b8db081c0ac2a0372cfc3d8682749130cc06ffac": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:552",
+      "src": "skills/review/modes/post-agent.md:558",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n_CR=$'\\r'\nIFS= read -r _PR_TAG < \"${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}\" 2>/dev/null || _PR_TAG=\"\"\nIFS= read -r _RESOLVE_PR < \"${TMPDIR:-/tmp}/oss-resolve-active-${CSID}\" 2>/dev/null || _RESOLVE_PR=\"\"\n\n_PR_TAG=${_PR_TAG%$_CR}\nif [[ \"$_PR_TAG\" =~ ^[0-9]+$ ]] && [ \"${_RESOLVE_PR%$_CR}\" = \"$_PR_TAG\" ]; then\n    :\nelse\n    IFS= read -r _RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" 2>/dev/null || _RUN_DIR=\"\"\n    python -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --clear-if-owned \"oss:review\" \"${_RUN_DIR%$_CR}\"\nfi"
     },
     "904f8fe085c61800e65087dd00f84b1a0758445ea094fb671e6cde20db6f7167": {
@@ -5765,7 +5772,7 @@
     },
     "90b9891e4f3b95f79e427f70d21557b3c75c70db46189ced9798f7a0f8ef1fb6": {
       "kind": "block",
-      "src": "skills/resolve/modes/dispatch-prelude.md:731"
+      "src": "skills/resolve/modes/dispatch-prelude.md:732"
     },
     "90c396e184539894b4d51e923ad44891fc14137d8e7c888d3451ce78d38ffaaa": {
       "kind": "command",
@@ -5858,7 +5865,7 @@
     },
     "9428ccff23b60fa8423ed91d4316125de015627beef25677e26c6fcfecfdac65": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "947bf64921a7111781d313f7991369167fca9a2d7ba543f6f962c97eacdf556f": {
       "kind": "command",
@@ -5952,7 +5959,7 @@
     },
     "965115b81ba01a11e0872a7c3a658ddd7dcb00478431479ffcc5eba35e4b0071": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:494"
+      "src": "skills/review/modes/post-agent.md:500"
     },
     "9656649753ef7604b5eccee6b757ca65fd4febb1203e346270166a0a1152bcd5": {
       "kind": "command",
@@ -6017,7 +6024,7 @@
     },
     "97c4536ace50d21c9bbb232c172cd249f4722dd51dc5c8ccd45d24080aa79ae6": {
       "kind": "block",
-      "src": "skills/analyse/modes/vitality-adversarial-rework.md:138"
+      "src": "skills/analyse/modes/vitality-adversarial-rework.md:140"
     },
     "97ce59f1cc61184c01b13ee648ffe6556d2957ea8343ebe261e0d6ceb13a641f": {
       "kind": "command",
@@ -6159,7 +6166,7 @@
     },
     "9c803df592d78b5ac0c907259bdd1d1d882db4602613c915292d94b1ba692b1b": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:494"
+      "src": "skills/review/modes/post-agent.md:500"
     },
     "9c8b7c907d1c5ad88935c821ee8513c799697212e96fd0098ba08d3d13c95c8c": {
       "kind": "block",
@@ -6249,6 +6256,10 @@
       "kind": "command",
       "src": "skills/resolve/modes/preflight.md:80"
     },
+    "9e1210f4813e7b98b882cfb4586805cf5a6a155d0257d1304607be6501369417": {
+      "kind": "command",
+      "src": "skills/analyse/modes/vitality-adversarial-rework.md:60"
+    },
     "9e1a4a93a09a67e079c004c6b888339c5d6d1645365fb537b9c12536879807e6": {
       "kind": "block",
       "src": "skills/resolve/modes/dispatch-closeout.md:197",
@@ -6302,7 +6313,7 @@
     },
     "9f396c94a13b581cea6691c4f1eafc3dbb7a774ea46056452636dbefedf1cf8e": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:259"
+      "src": "skills/review/modes/post-agent.md:265"
     },
     "9f39866c8c7dbb61c011f418937d34ab4bc8d8cd880bb2274bbb78bc8f2daae1": {
       "kind": "command",
@@ -6327,7 +6338,7 @@
     },
     "9ffb3baebc591ff35a03e299e1477ee2ee6a59da14c9b8c6886e760e9b066899": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:65"
+      "src": "skills/review/modes/post-agent.md:71"
     },
     "a0361d9a083f141319638316abd6a97a11470b352db28afd62114cc48ccdcbfa": {
       "kind": "command",
@@ -6457,7 +6468,7 @@
     },
     "a33236d0ca685eee6fad3e89247540d3bde47c2a7edd0922e47164b4a452f8ca": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:494"
+      "src": "skills/review/modes/post-agent.md:500"
     },
     "a35df2e36da5ed363262134bcd5e481ca61d0c0b451d4ad447aadc86783ed9f0": {
       "kind": "command",
@@ -6477,7 +6488,7 @@
     },
     "a3b0820de54183e4bc7a561f4459ddc6bd56353baf6ee378a96e4e9c6cab7a92": {
       "kind": "command",
-      "src": "skills/resolve/modes/comment-dispatch.md:129"
+      "src": "skills/resolve/modes/comment-dispatch.md:130"
     },
     "a3d06091bb98f634e8e230f9a33fdcb2c6ec1cdb7d9470cab37dbb1bee903911": {
       "kind": "command",
@@ -6485,7 +6496,7 @@
     },
     "a3df42f5bf6d40913112afc424211fbfe5db1ff1d474db009cc4376b6f9815ad": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:112"
+      "src": "skills/review/modes/post-agent.md:118"
     },
     "a3f665cef0a978dd27accce93579cccdd06c4362f6e5c83c2ad89c75ddc5b02e": {
       "kind": "command",
@@ -6513,7 +6524,7 @@
     },
     "a484936ad9b24ca2a5f24dc78af938c266e86f3988d1db7152039ac3e8b1a9d7": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:455"
+      "src": "skills/review/modes/post-agent.md:461"
     },
     "a49409bf5e164a66b2209bcc51d337989f8e619e676f053cfbe6fc863cccfd15": {
       "kind": "command",
@@ -6525,7 +6536,7 @@
     },
     "a4b07af3cfe98068bf566a4d050b18c23ed6063144a569c1ea29826a3b47be29": {
       "kind": "command",
-      "src": "skills/analyse/modes/vitality-adversarial-rework.md:138"
+      "src": "skills/analyse/modes/vitality-adversarial-rework.md:140"
     },
     "a4c2463b5baba1b88b4aaba2f6fd90cebc2877b3930d7491e5308b4c96290044": {
       "kind": "command",
@@ -6573,7 +6584,7 @@
     },
     "a5c49f6a4ae1808cab37300f3be25cf04c086edb936e57ff5dbfc9d8f54ef25c": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:348",
+      "src": "skills/review/modes/post-agent.md:354",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n_CR=$'\\r'\n[ -f \"${TMPDIR:-/tmp}/oss-review-flags-${CSID}\" ] && while IFS='=' read -r _SK _SV; do case \"$_SK\" in REPLY_MODE) REPLY_MODE=$_SV ;; WT_ENABLED) WT_ENABLED=$_SV ;; FILL_GAPS_MODE) FILL_GAPS_MODE=$_SV ;; DIRECT_PATH_MODE) DIRECT_PATH_MODE=$_SV ;; REVIEW_FILE) REVIEW_FILE=$_SV ;; esac; done < \"${TMPDIR:-/tmp}/oss-review-flags-${CSID}\"\nIFS= read -r _REPORT_DIR < \"${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}\" 2>/dev/null || _REPORT_DIR=\"\"\n[ -n \"$_REPORT_DIR\" ] || { echo \"! BLOCKED \u2014 report-dir sentinel missing; cannot validate publication\"; exit 1; }\nIFS= read -r _RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" 2>/dev/null || _RUN_DIR=\"\"\nif [[ -n \"$_RUN_DIR\" && -e \"$_RUN_DIR/run-record.json\" ]]; then\n    IFS= read -r _HEAD < \"$_REPORT_DIR/head-sha.txt\" || { echo \"[gate] parent evidence: head-sha.txt\"; exit 1; }\n    _HEAD=${_HEAD%$_CR}\n    _HEAD_RE='^([0-9a-f]{7,40}|[0-9a-f]{64})$'\n    [[ \"$_HEAD\" =~ $_HEAD_RE ]] || { echo \"[gate] parent evidence: head-sha.txt\"; exit 1; }\n    _MIRROR_HEAD=\"$_HEAD\"\n    _RECORD=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$_RUN_DIR\") || exit $?\n    if [ \"${FILL_GAPS_MODE:-false}\" = true ]; then\n        IFS= read -r _SNAP_DIR < \"$_RUN_DIR/snapshot-dir.txt\" || exit 1\n        _MIRROR_HEAD=$(jq -ber --arg head \"$_HEAD\" '.headRefOid | select(startswith($head))' \"${_SNAP_DIR%$_CR}/pr-meta.json\") || exit 1\n    fi\n    jq -e --arg head \"$_MIRROR_HEAD\" '.frozen_head == $head' <<< \"$_RECORD\" >/dev/null ||\n        { echo \"! BLOCKED \u2014 publication head disagrees with the frozen run record\"; exit 1; }\nfi\nif [ \"${FILL_GAPS_MODE:-false}\" = \"true\" ]; then\n    python -I \"$PLUGIN_ROOT/bin/find_review_report.py\" --report \"$_REPORT_DIR/review-report.md\" --producer --publish --fill-gaps\nelse\n    python -I \"$PLUGIN_ROOT/bin/find_review_report.py\" --report \"$_REPORT_DIR/review-report.md\" --producer --publish\nfi\n_PUB_RC=$?; [ \"$_PUB_RC\" -eq 0 ] || exit \"$_PUB_RC\"\n[[ -n \"$_RUN_DIR\" && -e \"$_RUN_DIR/run-record.json\" ]] || { echo \"\u26a0 no run record beside this run; the release is not mirrored into it\" >&2; exit 0; }\njq -bcn --arg report \"$_REPORT_DIR/review-report.md\" --arg head \"$_MIRROR_HEAD\" '{state: \"published\", report: $report, head: $head}' |\n    python -I \"$PLUGIN_ROOT/bin/run_record.py\" set --run-dir \"$_RUN_DIR\" --section publication --value-stdin || { echo \"! BLOCKED \u2014 run record refused the publication (reason above)\"; exit 1; }"
     },
     "a5deebbb62e27735d9740f044fdfbeb4a4efdf7e121009482555004faacf7d0f": {
@@ -6788,7 +6799,7 @@
     },
     "ab1327b2c2dca5fe6dec8fe0879704b0019c2cf41deda46dbfb8285060b32ff2": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:138"
+      "src": "skills/review/modes/post-agent.md:144"
     },
     "ab2c0408bf26fb3976c817ba7c71c247dc6b9488d435aebd50a55a6fcdeeb423": {
       "kind": "command",
@@ -6945,7 +6956,7 @@
     },
     "aecc03518ceb54395a298eb723f609f7a50f52aca34bbd80784f420f0b1c119f": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:65"
+      "src": "skills/review/modes/post-agent.md:71"
     },
     "aefa12e3f8f31c6bcc86bc2580ebf20f0581eeedd379004f5f5d9dc10492c13d": {
       "kind": "block",
@@ -6975,6 +6986,11 @@
     "afeac169e1ee90a610b3557cb1927639071acf01b5e6a19ecf0a3e474eecf784": {
       "kind": "command",
       "src": "skills/resolve/modes/lint-qa-gate.md:42"
+    },
+    "b009204d2488ee7ef4dcc3b62b0aaaeddc849c58bd00eaac33ea8db8de8cb7b8": {
+      "kind": "block",
+      "src": "skills/analyse/modes/vitality-adversarial-rework.md:60",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REVIEW_DIR < \"${TMPDIR:-/tmp}/vitality-review-dir-${CSID}\" 2>/dev/null || REVIEW_DIR=\"\"\n[ -n \"$REVIEW_DIR\" ] || { echo \"! BLOCKED \u2014 vitality-review-dir sentinel missing; rerun vitality Step 5 setup\"; exit 1; }\nIFS= read -r REWORK_ITER < \"${TMPDIR:-/tmp}/vitality-rework-iter-${CSID}\" 2>/dev/null || REWORK_ITER=\"0\"\nIFS= read -r CODEX_AVAILABLE < \"${TMPDIR:-/tmp}/vitality-codex-available-${CSID}\" 2>/dev/null || CODEX_AVAILABLE=\"0\"\n_QUOTA_MARK=\"$REVIEW_DIR/codex-quota-blocked.txt\"\n\n_CH_FAULT=$(python -I \"$PLUGIN_ROOT/bin/bridge_quota_check.py\" --challenger \"$REVIEW_DIR\" \"challenger-iter${REWORK_ITER}.json\" 2>/dev/null) || _CH_FAULT=none\n[ \"$_CH_FAULT\" = quota-exhausted ] && echo codex-blocked:quota > \"$_QUOTA_MARK\"\n\nif [ \"$CODEX_AVAILABLE\" = \"1\" ] && [ ! -e \"$_QUOTA_MARK\" ] && [ ! -f \"$REVIEW_DIR/codex-iter${REWORK_ITER}.done\" ]; then\n    _FAULT=$(python -I \"$PLUGIN_ROOT/bin/bridge_quota_check.py\" \"$REVIEW_DIR/codex-iter${REWORK_ITER}.json\" 2>/dev/null) || _FAULT=none\n    [ \"$_FAULT\" = quota-exhausted ] && echo codex-blocked:quota > \"$_QUOTA_MARK\"\nfi\nif [ \"$CODEX_AVAILABLE\" = \"1\" ] && [ -e \"$_QUOTA_MARK\" ]; then\n    echo \"\u2298 codex-blocked:quota \u2014 challenger-only from here, challenger prompt gets --no-codex\"\nelif [ \"${_FAULT:-none}\" = unresolved ]; then\n    echo \"CODEX_QUOTA=unresolved \u2014 recheck the original reply and incident from the launch directory before any paid retry\"\nelse\n    [ \"$CODEX_AVAILABLE\" = \"1\" ] && { [ -f \"$REVIEW_DIR/codex-iter${REWORK_ITER}.done\" ] || echo \"\u23f1 codex iter${REWORK_ITER} timed_out \u2014 no .done sentinel\"; }\nfi\n\nREWORK_VERDICT=\"timed_out\"\n[ -f \"$REVIEW_DIR/challenger-iter${REWORK_ITER}.done\" ] || echo \"\u26a0 challenger iter${REWORK_ITER} did not complete\"\nif [ -f \"$REVIEW_DIR/challenger-iter${REWORK_ITER}.done\" ]; then\n    REWORK_JSON=$(grep \"^REWORK_JSON:\" \"$REVIEW_DIR/challenger-iter${REWORK_ITER}.md\" 2>/dev/null | tail -n 1 | sed 's/^REWORK_JSON: //')\n    _VERDICT=$(printf '%s' \"$REWORK_JSON\" | jq -r '.verdict // empty' 2>/dev/null)\n    case \"$_VERDICT\" in pass|needs_rework) REWORK_VERDICT=\"$_VERDICT\";; esac\nfi\necho \"REWORK_VERDICT=$REWORK_VERDICT (iter ${REWORK_ITER})\""
     },
     "b069915cc3aadc42e576daf0a68023dcb3c43e895bcbbf3a6b3b6b53aae53647": {
       "kind": "block",
@@ -7044,7 +7060,7 @@
     },
     "b1881b0e9f87eb8a90719bb2cbdd15f52fa0235fdff689a13acda129dcdd1d69": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:112"
+      "src": "skills/review/modes/post-agent.md:118"
     },
     "b2165a70565a4ce6a29cc55cd5fcc0db28497f0f2fc2b5e1507aa1549acc7dd1": {
       "kind": "command",
@@ -7072,7 +7088,7 @@
     },
     "b27dedb29d93cb2e580891f2298fbd0f6502e26952d3ebf5420ac3334ce08e40": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:430"
+      "src": "skills/review/modes/post-agent.md:436"
     },
     "b2895ee9fc7228277fb829a7fe3f1f45bd08fa46bac8463d0765aafac2dd93eb": {
       "kind": "command",
@@ -7157,7 +7173,7 @@
     },
     "b3f61ccbf9600cb3377cb28baa0eb770984d1823c1b14c630382bb2c68439a6f": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:138"
+      "src": "skills/review/modes/post-agent.md:144"
     },
     "b40131eaa941e22832cbb8231145584d38e3cd55a4f09f2eb869b75e83ae2af2": {
       "kind": "command",
@@ -7173,7 +7189,7 @@
     },
     "b4284587dc105c6705c19f5eb40ee062ef411862a4340e66f3561df4c36bdc68": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:65"
+      "src": "skills/review/modes/post-agent.md:71"
     },
     "b44ff62d2eab9bf16a01a005fdc013b9093366c69cfc5a49ac977063fa80f850": {
       "kind": "command",
@@ -7272,7 +7288,7 @@
     },
     "b6da5ab5c732fe5fffffae6de971093a3b069f629884a576520b54071593a454": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "b6dc779363b919eeab01f8ee87c96d3367dfd93debca84fceffef953e8b76749": {
       "kind": "block",
@@ -7339,7 +7355,7 @@
     },
     "b8ad2e8b4e842d533d7f0f0ef8681015fa9cd7b83581509b5e97a563f2654f59": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "b905e22c52e796867e77503c0e887fb0e944ac7895ff2f9d5ffd271e7e78e635": {
       "kind": "command",
@@ -7371,7 +7387,7 @@
     },
     "b9a83a6a8ed707b89c1d919e23103358db7a0ab75dc0103c4460e06c8818571b": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:112"
+      "src": "skills/review/modes/post-agent.md:118"
     },
     "b9b6b5e25cf6833d12ebfde291892d59b74aa1cbed93fbe8c75925d6e2a76e7a": {
       "kind": "command",
@@ -7386,6 +7402,11 @@
       "kind": "command",
       "src": "skills/review/modes/scope-context.md:17"
     },
+    "b9fad075694721a223c7fe7578e3259c96089d4cfdadc8c34b642797000e59be": {
+      "kind": "block",
+      "src": "skills/analyse/modes/vitality-codex-review.md:68",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REVIEW_DIR < \"${TMPDIR:-/tmp}/vitality-review-dir-${CSID}\" 2>/dev/null || REVIEW_DIR=\"\"\n[ -n \"$REVIEW_DIR\" ] || { echo \"! BLOCKED \u2014 vitality-review-dir sentinel missing; rerun vitality Step 5 setup\"; exit 1; }\n\n_FAULT=$(python -I \"$PLUGIN_ROOT/bin/bridge_quota_check.py\" \"$REVIEW_DIR/codex-repo-review.json\") || _FAULT=none\n[ \"$_FAULT\" != unresolved ] || { echo \"CODEX_QUOTA=unresolved \u2014 recheck the original reply and incident from the launch directory before any paid retry\"; exit 0; }\n[ \"$_FAULT\" = quota-exhausted ] && echo codex-blocked:quota > \"$REVIEW_DIR/codex-quota-blocked.txt\"\nif [ -e \"$REVIEW_DIR/codex-quota-blocked.txt\" ]; then echo \"CODEX_QUOTA=codex-blocked:quota \u2014 no further bridge:review this run; challenger prompts get --no-codex\"; else echo \"CODEX_QUOTA=none\"; fi"
+    },
     "ba115bf34864fa4a68763376bed8af8ebd975f11fbf65865be550221cbc7f88f": {
       "kind": "command",
       "src": "skills/resolve/modes/dispatch-phase2.md:337"
@@ -7396,7 +7417,7 @@
     },
     "ba230244594390eaf652c3e64f16bfa3b49ba874e0aa7e7e74fd660224849859": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:82"
+      "src": "skills/review/modes/post-agent.md:88"
     },
     "ba3a879fde7d416844867979fb4f13091f8c3ee65d28f607ecaf6bf7420df4ac": {
       "kind": "command",
@@ -7436,7 +7457,7 @@
     },
     "bb3f29bc87b2617832608e0da6d23f846f1ffeabf7589df171ca893ed607f887": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:65"
+      "src": "skills/review/modes/post-agent.md:71"
     },
     "bb42d19ef280d05840bdc32116c28a22be9fc810e565bc8de8cb66ffd368d448": {
       "kind": "command",
@@ -7460,7 +7481,7 @@
     },
     "bb6f0322c8a046e0521d288284d927ffcbb6e0dbe8043f76f8f639f48df47a92": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:455"
+      "src": "skills/review/modes/post-agent.md:461"
     },
     "bb8f736c4cf3fa9a3e1ebca019b13362550ee96bf18dddcd5faf22e0a8266327": {
       "kind": "command",
@@ -7476,7 +7497,7 @@
     },
     "bbdf30cad938a441b359609bae1c3225f3ad17abc1403308c16d91dcd48a0eeb": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:159"
+      "src": "skills/review/modes/post-agent.md:165"
     },
     "bbe8dde5e38a7ec2b5016f3e170605112a2745e502b7239655bf4252404df280": {
       "kind": "block",
@@ -7489,11 +7510,11 @@
     },
     "bc157280237f099ee4a94a1a86757129d9de5c14f073797b94d9f1cfa8f64491": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "bc25a355d1c78aee4233db425a4f59e6ed91e97cb2aec697850b5fa39e507d89": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:455"
+      "src": "skills/review/modes/post-agent.md:461"
     },
     "bc2ac0995bc585cbc470701eb1dc045174af8fb7aa4b40ab5d19b5d6b90f2722": {
       "kind": "command",
@@ -7547,18 +7568,13 @@
       "kind": "command",
       "src": "skills/resolve/modes/push.md:179"
     },
-    "bde7501b38d1041361dc641b19cfd88f91c883eabc02cac2aa7fa72a0c7316a2": {
-      "kind": "block",
-      "src": "skills/release/templates/audit-checks.md:7",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/release-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\nTARGET=$(echo \"$CLEAN_ARGS\" | awk '{print $2}')\n\nIFS= read -r RANGE < \"${TMPDIR:-/tmp}/release-range-${CSID}\" 2>/dev/null || RANGE=\"\"\nif [ -z \"$RANGE\" ]; then\n    LAST_TAG=$(git describe --tags --abbrev=0 --exclude='*rc*' --exclude='*dev*' --exclude='*alpha*' --exclude='*beta*' 2>/dev/null || git rev-list --max-parents=0 HEAD)\n    RANGE=\"$LAST_TAG..HEAD\"\nfi\necho \"audit scope: target=${TARGET:-none} range=$RANGE\"\nIFS= read -r SHIPPED_TAGS < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SHIPPED_ELSEWHERE_TAGS\" 2>/dev/null || SHIPPED_TAGS=\"\"\n[ -z \"$SHIPPED_TAGS\" ] || echo \"! off-branch tags already shipped: $SHIPPED_TAGS - unreleased-commit and changed-file sections below include their backports; read them against release-shipped-${CSID}\"\nAUDIT_RC=0\n_AUDIT_ARGS=(); _AUDIT_N=1\n[ -z \"$TARGET\" ] || { _AUDIT_ARGS[_AUDIT_N]=--tag; _AUDIT_N=$((_AUDIT_N+1)); _AUDIT_ARGS[_AUDIT_N]=$TARGET; _AUDIT_N=$((_AUDIT_N+1)); }\n[ -z \"$RANGE\" ] || { _AUDIT_ARGS[_AUDIT_N]=--range; _AUDIT_N=$((_AUDIT_N+1)); _AUDIT_ARGS[_AUDIT_N]=$RANGE; _AUDIT_N=$((_AUDIT_N+1)); }\nAUDIT_OUT=$(python -I \"$PLUGIN_ROOT/bin/run_audit_checks.py\" \"${_AUDIT_ARGS[@]}\") || AUDIT_RC=$?\necho \"$AUDIT_OUT\"\necho \"audit-rc: $AUDIT_RC\"\nprintf '%s\\n' \"$AUDIT_OUT\" | grep -q '^pip-audit-status: not-installed' && echo \"PIP_AUDIT_MISSING=1\" || echo \"PIP_AUDIT_MISSING=0\""
-    },
     "bdfabdfd8a07af71f24606bd6008db69f9764d0df3a86a4402422f06e7107c53": {
       "kind": "block",
       "src": "skills/resolve/modes/dispatch-phase2.md:398"
     },
     "be0c5510d9b64c1c9008fee2b1172d8f26dfacfad48a6af43db7ae5aba5f16a0": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:200",
+      "src": "skills/review/modes/post-agent.md:206",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n_CR=$'\\r'\nIFS= read -r _REPORT_DIR < \"${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}\" || exit 1\n_RUN_DIR=\"\"; IFS= read -r _RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" || [ -n \"$_RUN_DIR\" ] || exit 1\n_RUN_DIR=${_RUN_DIR%$_CR}\n[[ -n \"$_REPORT_DIR\" && -n \"$_RUN_DIR\" ]] || exit 1\nIFS= read -r _ORIGINAL_DIR < \"$_RUN_DIR/report-dir.txt\" && [[ \"$_REPORT_DIR\" == \"$_ORIGINAL_DIR\" ]] ||\n    { echo \"! BLOCKED \u2014 report directory disagrees with the Step 2 run record\"; exit 1; }\nIFS= read -r _HEAD < \"$_REPORT_DIR/head-sha.txt\" 2>/dev/null || _HEAD=\"\"\n_HEAD=${_HEAD%$_CR}\n_HEAD_RE='^([0-9a-f]{7,40}|[0-9a-f]{64})$'\n[[ \"$_HEAD\" =~ $_HEAD_RE ]] &&\n    cmp -s \"$_RUN_DIR/head-sha.txt\" \"$_REPORT_DIR/head-sha.txt\" || { echo \"[gate] parent evidence: head-sha.txt\"; exit 1; }\n_REPORT=\"$_REPORT_DIR/review-report.md\"\nsed -n $'s/\\r$//; 1d; /^---$/q; /^Gate:/p' \"$_REPORT\" |\n    grep -qxE \"Gate: REVIEW_V1_REJECT_[A-Z]+ @$_HEAD\" || { echo \"! BLOCKED \u2014 rejection gate disagrees with the frozen review head\"; exit 1; }\nIFS= read -r _RUN_MODE < \"$_RUN_DIR/review-mode.txt\" || _RUN_MODE=\"\"\ncase \"$_RUN_MODE\" in\n    fill-gaps)\n        cmp -s \"$_RUN_DIR/fill-gaps.json\" \"$_REPORT_DIR/fill-gaps.json\" || { echo \"[gate] parent evidence: fill-gaps.json\"; exit 1; }\n\n        python -I \"$PLUGIN_ROOT/bin/fill_gaps_scope.py\" verify --report \"$_REPORT\" || exit 1 ;;\n    fresh)\n        [[ ! -e \"$_RUN_DIR/fill-gaps.json\" && ! -e \"$_REPORT_DIR/fill-gaps.json\" ]] || { echo \"[gate] parent evidence: review-mode.txt\"; exit 1; } ;;\n    *) echo \"[gate] parent evidence: review-mode.txt\"; exit 1 ;;\nesac\n_MIRROR_HEAD=\"$_HEAD\"\nif [ -e \"$_RUN_DIR/run-record.json\" ]; then\n    _RECORD=$(python -I \"$PLUGIN_ROOT/bin/run_record.py\" read --run-dir \"$_RUN_DIR\") || exit $?\n    if [ \"$_RUN_MODE\" = fill-gaps ]; then\n\n        IFS= read -r _SNAP_DIR < \"$_RUN_DIR/snapshot-dir.txt\" || exit 1\n        _MIRROR_HEAD=$(jq -ber --arg head \"$_HEAD\" '.headRefOid | select(startswith($head))' \"${_SNAP_DIR%$_CR}/pr-meta.json\") || exit 1\n    fi\n    jq -e --arg head \"$_MIRROR_HEAD\" '.frozen_head == $head' <<< \"$_RECORD\" >/dev/null ||\n        { echo \"! BLOCKED \u2014 rejection head disagrees with the frozen run record\"; exit 1; }\nfi\npython -I \"$PLUGIN_ROOT/bin/find_review_report.py\" --report \"$_REPORT\" --publish-rejection || exit 1\n[ -e \"$_RUN_DIR/run-record.json\" ] || { echo \"\u26a0 no run record beside this run; the rejection is not mirrored into it\" >&2; exit 0; }\njq -bcn --arg report \"$_REPORT\" --arg head \"$_MIRROR_HEAD\" '{state: \"rejected\", report: $report, head: $head}' |\n    python -I \"$PLUGIN_ROOT/bin/run_record.py\" set --run-dir \"$_RUN_DIR\" --section publication --value-stdin || { echo \"! BLOCKED \u2014 run record refused the rejection (reason above)\"; exit 1; }"
     },
     "be33c9e6edbc718e28d9220abe40d8785b421cee6e9e406f7837d5fe73b1f8b3": {
@@ -7576,6 +7592,10 @@
     "be6925f95e50f68ef32ea10fc70f15e49b88d86ff352729e0ca887bcc2f347c4": {
       "kind": "command",
       "src": "skills/resolve/modes/dispatch-closeout.md:17"
+    },
+    "be7c8f040b5bac724a3e03c5a2ae19086765c5ee7930afd9e9d02bdb50b2b996": {
+      "kind": "command",
+      "src": "skills/release/templates/audit-checks.md:7"
     },
     "be8b4367b92dd4426c7a7a90099e4787340181c62c3cff8ea101981c180554cf": {
       "kind": "command",
@@ -7651,7 +7671,7 @@
     },
     "bf61840ad932ebd2b807f8cfc32b426b0604060464fb16152386fdfacf38a113": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:401"
+      "src": "skills/review/modes/post-agent.md:407"
     },
     "bf7af7b36861cd8e8e8812e96ef0d2b0495a9493e2d810809af886a6d9ae9461": {
       "kind": "command",
@@ -7759,10 +7779,6 @@
       "kind": "block",
       "src": "skills/resolve/modes/item-selection.md:249"
     },
-    "c1f3d62032e76f55297f91bb2b11cd2cfabf20ea6d04d5d570f40b9dd954ea8f": {
-      "kind": "command",
-      "src": "skills/release/templates/audit-checks.md:7"
-    },
     "c228e5737707e6828f8e92fe53ff060699b36c9e8f58dce08a0086faa4bfb068": {
       "kind": "command",
       "src": "skills/resolve/modes/lint-qa-gate.md:169"
@@ -7794,6 +7810,11 @@
     "c300001ce735393848a8a199a5c049d63b23bc6147670d185c6155ed0b8dabb5": {
       "kind": "command",
       "src": "skills/resolve/modes/pr-intelligence.md:274"
+    },
+    "c305b58e28ce13b4be3c40610713fe0432f3f4ff8d2a4b1a061e50fc972bd4b9": {
+      "kind": "block",
+      "src": "skills/resolve/modes/dispatch-prelude.md:523",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n[ -f \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" ] && IFS= read -r IMPL_DIR < \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" || IMPL_DIR=\"\"\n[ -n \"$IMPL_DIR\" ] || { echo \"! BLOCKED \u2014 IMPL_DIR sentinel missing; prelude never ran\"; exit 1; }\nIFS= read -r _QUOTA_TAG < \"$IMPL_DIR/c1-item-current.txt\" 2>/dev/null || _QUOTA_TAG=\"\"\ncase \"$_QUOTA_TAG\" in ''|*[!0-9]*) echo \"! BLOCKED \u2014 no C1 item briefed (c1-item-current.txt missing or invalid)\"; exit 1 ;; esac\n_C1_REPLY=\"$IMPL_DIR/c1-reply-${_QUOTA_TAG}.json\"\n[ -s \"$_C1_REPLY\" ] || { echo \"! BLOCKED \u2014 $_C1_REPLY missing/empty; persist the bridge reply via the Write tool first\"; exit 1; }\n\n_FAULT=$(python -I \"$PLUGIN_ROOT/bin/bridge_quota_check.py\" \"$_C1_REPLY\") || _FAULT=none\n[ \"$_FAULT\" != unresolved ] || { echo \"C1_QUOTA=unresolved \u2014 recheck the original reply and incident from the launch directory before any paid retry\"; exit 0; }\n[ \"$_FAULT\" = quota-exhausted ] || { echo \"C1_QUOTA=none (item $_QUOTA_TAG) \u2014 parse the reply as usual\"; exit 0; }\n\nprintf 'codex-blocked:quota item=%s\\n' \"$_QUOTA_TAG\" > \"$IMPL_DIR/c1-quota-blocked.txt\"\necho \"C1_QUOTA=codex-blocked:quota (item $_QUOTA_TAG) \u2014 Codex quota exhausted: no further C1 call this run; this and later C1 candidates route through Phase 1+2\"\n\n_C1_AFTER=$(git status --porcelain=v1 --untracked-files=all) || { echo \"! BLOCKED \u2014 C1 cannot inspect Git status\"; exit 1; }\n[ -z \"$_C1_AFTER\" ] || { echo \"! BLOCKED \u2014 C1 quota stop left changes; run the partial-edit handoff block below, then route item $_QUOTA_TAG through Phase 1+2: $_C1_AFTER\"; exit 1; }\nIFS= read -r _C1_HEAD < \"$IMPL_DIR/c1-head-${_QUOTA_TAG}.txt\" 2>/dev/null || _C1_HEAD=\"\"\n_C1_NOW_HEAD=$(git rev-parse HEAD) || _C1_NOW_HEAD=\"\"\n[ -n \"$_C1_HEAD\" ] && [ \"$_C1_NOW_HEAD\" = \"$_C1_HEAD\" ] || { echo \"! BLOCKED \u2014 C1 changed HEAD before the quota stop; inspect the bridge commit\"; exit 1; }"
     },
     "c31da39ebe619e83081688549a82980cfe245887269ae0863802176da9d4beb5": {
       "kind": "command",
@@ -7871,7 +7892,7 @@
     },
     "c4c310283f3b1588030b3baf5c13109698f1fa1f3e95ee9a15ae27132c322797": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "c4c7d2a987c6785865b1df5c9dd9434f5ce06e9019e82d5038c22a0f24920463": {
       "kind": "command",
@@ -8062,7 +8083,7 @@
     },
     "c8e9027f7570614dfb7428f49c15a628245ebca7b0180edf907c0a7cc4539dbb": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:494"
+      "src": "skills/review/modes/post-agent.md:500"
     },
     "c8eaa2c956f2271e4904b5b35ee4600feeed79c5542362b90344a28568368d7f": {
       "kind": "command",
@@ -8466,7 +8487,7 @@
     },
     "d22af21dbbee7eced82162a8c6e694db8dce14a8013e618dab70c05555b94001": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:455",
+      "src": "skills/review/modes/post-agent.md:461",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\n_CR=$'\\r'\nIFS= read -r _WORKTREE < \"${TMPDIR:-/tmp}/oss-review-wt-${CSID}\" 2>/dev/null || _WORKTREE=\"\"\n_WORKTREE=${_WORKTREE%$_CR}\nif python -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --in-snapshot \"$_WORKTREE\"; then\n    IFS= read -r _INVOKING_CWD 2>/dev/null < \"${TMPDIR:-/tmp}/oss-review-invoking-cwd-${CSID}\" || _INVOKING_CWD=\"\"\n\n    if [ -z \"${_INVOKING_CWD%$_CR}\" ] || ! cd -- \"${_INVOKING_CWD%$_CR}\" || python -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --in-snapshot \"$_WORKTREE\"; then\n        echo \"Delivery checkpoint deferred until after ExitWorktree\"\n        exit 3\n    fi\nfi\nIFS= read -r _RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" 2>/dev/null || _RUN_DIR=\"\"\nIFS= read -r _REPORT_DIR < \"${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}\" 2>/dev/null || _REPORT_DIR=\"\"\nIFS= read -r _PR_TAG < \"${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}\" 2>/dev/null || _PR_TAG=\"n/a\"\nIFS= read -r _RESOLVE_PR < \"${TMPDIR:-/tmp}/oss-resolve-active-${CSID}\" 2>/dev/null || _RESOLVE_PR=\"\"\n_PR_TAG=${_PR_TAG%$_CR}\nREPLY_MODE=false\n[ -f \"${TMPDIR:-/tmp}/oss-review-flags-${CSID}\" ] && while IFS='=' read -r _SK _SV; do case \"$_SK\" in REPLY_MODE) REPLY_MODE=${_SV%$_CR} ;; esac; done < \"${TMPDIR:-/tmp}/oss-review-flags-${CSID}\"\nif [ \"$REPLY_MODE\" != true ] && [[ \"$_PR_TAG\" =~ ^[0-9]+$ ]] && [ \"${_RESOLVE_PR%$_CR}\" = \"$_PR_TAG\" ]; then\n    IFS= read -r _RESOLVE_RUN < \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" 2>/dev/null || _RESOLVE_RUN=\"\"\n    if python -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --has-owned \"oss:resolve\" \"${_RESOLVE_RUN%$_CR}\"; then\n        exit 0\n    fi\nfi\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --preserve-other-owner \"oss:review\" \"delivery (after worktree exit)\" \"${_RUN_DIR%$_CR}\" \"final-report=${_REPORT_DIR%$_CR}/review-report.md, pr=$_PR_TAG\" \"resume: re-read the report header and continue with Step 8 (--reply) or the Step 7a follow-up gate. Finish either route with Step 7b's ownership-checked cleanup\""
     },
     "d238463e9e0859e11b14634aa4e81b05294b7730d0382a443e35f8de33ee829c": {
@@ -8636,7 +8657,7 @@
     },
     "d709df48c5be70b24ad60f96871d48fb20aebd4bfc22f86eb731f350f8dbcd4b": {
       "kind": "block",
-      "src": "skills/resolve/modes/comment-dispatch.md:166",
+      "src": "skills/resolve/modes/comment-dispatch.md:167",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _OSS_RESOLVE < \"${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}\" 2>/dev/null || _OSS_RESOLVE=\"\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RESOLVE/modes/lint-qa-gate.md\""
     },
     "d71d232046c4cd67431bd1e0fda53ec58c80049c7e9b616bf20462cea9118298": {
@@ -8763,7 +8784,7 @@
     },
     "d96c3edf67748ed4b1fea3e4ca82af91f80b295a691a68661690585df62027ed": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:259"
+      "src": "skills/review/modes/post-agent.md:265"
     },
     "d985e86eaff5ac962b89f740f58464d1d7405412aa9d2d10764715277de35593": {
       "kind": "command",
@@ -8863,7 +8884,7 @@
     },
     "dbcd04f13a9eabd5503bf8e73868b0b3e5d45ac1ba23d01e8f6ac9ac73d84c5d": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "dc2c661c733f348bb9c587d87bb549a9fe289654f0ce197adbdadf56f8dddc58": {
       "kind": "command",
@@ -8887,7 +8908,7 @@
     },
     "dc6215fcf8d77c1bac0e5e02986b8726de03105e0369ae1601de864e050e147a": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "dc7d3122ef84a96328167f92c9ab3680d8aa860ce30376e6002a077acb3fb33a": {
       "kind": "command",
@@ -9110,7 +9131,7 @@
     },
     "e1593402a634d386c536fbd387bf37ddf4203b51dc6ee723e23a3e8ebf23cd69": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:95",
+      "src": "skills/review/modes/post-agent.md:101",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$PLUGIN_ROOT/skills/review/modes/ci-status.md\""
     },
     "e1a1aef7624c0ac4996dc0ee0c03503196da685049b80e88e156a7083d21e59a": {
@@ -9264,7 +9285,7 @@
     },
     "e52bbd24f3b43d543e309f8e36e42015e60bf7e0049632bc7d429f7f86b9ffc4": {
       "kind": "block",
-      "src": "skills/review/modes/post-agent.md:392"
+      "src": "skills/review/modes/post-agent.md:398"
     },
     "e55f3d748309f49bf7a9a7f45369939cc6f6a20687bade734eae449142077c09": {
       "kind": "command",
@@ -9312,7 +9333,7 @@
     },
     "e662e3470f8fc5270cc5bc340da38387ad56f0b28530e4bc216bd7ac5fce93f0": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:558"
+      "src": "skills/resolve/modes/dispatch-prelude.md:559"
     },
     "e673ec819f46042d59cda1a85316cb349d4b760e01607d013d957d0df170c6c1": {
       "kind": "command",
@@ -9377,7 +9398,7 @@
     },
     "e8ae7cd8e08965ce324426f5178a9ec67622f54087c7f39801b71a924a24d2d0": {
       "kind": "block",
-      "src": "skills/resolve/modes/comment-dispatch.md:129"
+      "src": "skills/resolve/modes/comment-dispatch.md:130"
     },
     "e8b12b67d8bcb789de7e239c65cc2ee4de86367fb686f2b3f2430139fc30b45a": {
       "kind": "command",
@@ -9623,7 +9644,7 @@
     },
     "f08d3cf40463a123605f144629d7896dc4ae2b4230119a263ff8e536c75e689a": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:455"
+      "src": "skills/review/modes/post-agent.md:461"
     },
     "f0de5df4d9c797350c96768fd51f65f10477806a4398db469beba1f3e94346f5": {
       "kind": "command",
@@ -9710,7 +9731,7 @@
     },
     "f33917a11556c38a79bc541f0adc056f0b0951d940732633d592ad14ae863649": {
       "kind": "command",
-      "src": "skills/review/modes/post-agent.md:82"
+      "src": "skills/review/modes/post-agent.md:88"
     },
     "f33e7b38de6b63880945c35eb8f19acc47bbbdae046c04bb8bddc96b1811e491": {
       "kind": "command",
@@ -10152,11 +10173,6 @@
       "kind": "command",
       "src": "skills/review/modes/preflight.md:258"
     },
-    "fd52f6115004e55d9d5b1c48637a27c4d4b0c7e6a33c9c96420c8b0be8def825": {
-      "kind": "block",
-      "src": "skills/resolve/modes/dispatch-prelude.md:523",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n[ -f \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" ] && IFS= read -r IMPL_DIR < \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" || IMPL_DIR=\"\"\n[ -n \"$IMPL_DIR\" ] || { echo \"! BLOCKED \u2014 IMPL_DIR sentinel missing; prelude never ran\"; exit 1; }\nIFS= read -r _QUOTA_TAG < \"$IMPL_DIR/c1-item-current.txt\" 2>/dev/null || _QUOTA_TAG=\"\"\ncase \"$_QUOTA_TAG\" in ''|*[!0-9]*) echo \"! BLOCKED \u2014 no C1 item briefed (c1-item-current.txt missing or invalid)\"; exit 1 ;; esac\n_C1_REPLY=\"$IMPL_DIR/c1-reply-${_QUOTA_TAG}.json\"\n[ -s \"$_C1_REPLY\" ] || { echo \"! BLOCKED \u2014 $_C1_REPLY missing/empty; persist the bridge reply via the Write tool first\"; exit 1; }\n\n_FAULT=$(python -I \"$PLUGIN_ROOT/bin/bridge_quota_check.py\" \"$_C1_REPLY\") || _FAULT=none\n[ \"$_FAULT\" = quota-exhausted ] || { echo \"C1_QUOTA=none (item $_QUOTA_TAG) \u2014 parse the reply as usual\"; exit 0; }\n\nprintf 'codex-blocked:quota item=%s\\n' \"$_QUOTA_TAG\" > \"$IMPL_DIR/c1-quota-blocked.txt\"\necho \"C1_QUOTA=codex-blocked:quota (item $_QUOTA_TAG) \u2014 Codex quota exhausted: no further C1 call this run; this and later C1 candidates route through Phase 1+2\"\n\n_C1_AFTER=$(git status --porcelain=v1 --untracked-files=all) || { echo \"! BLOCKED \u2014 C1 cannot inspect Git status\"; exit 1; }\n[ -z \"$_C1_AFTER\" ] || { echo \"! BLOCKED \u2014 C1 quota stop left changes; run the partial-edit handoff block below, then route item $_QUOTA_TAG through Phase 1+2: $_C1_AFTER\"; exit 1; }\nIFS= read -r _C1_HEAD < \"$IMPL_DIR/c1-head-${_QUOTA_TAG}.txt\" 2>/dev/null || _C1_HEAD=\"\"\n_C1_NOW_HEAD=$(git rev-parse HEAD) || _C1_NOW_HEAD=\"\"\n[ -n \"$_C1_HEAD\" ] && [ \"$_C1_NOW_HEAD\" = \"$_C1_HEAD\" ] || { echo \"! BLOCKED \u2014 C1 changed HEAD before the quota stop; inspect the bridge commit\"; exit 1; }"
-    },
     "fd6cad4dcea37a4a120dfa61632a7a7d795b342c839b461577a3cbebc3772ebd": {
       "kind": "command",
       "src": "skills/resolve/modes/dispatch-phase2.md:437"
@@ -10264,7 +10280,7 @@
     },
     "ffe21183ef55a757f780e558fb2391f4d3eaa88fbb21553466681b14bbf752b6": {
       "kind": "command",
-      "src": "skills/resolve/modes/dispatch-prelude.md:838"
+      "src": "skills/resolve/modes/dispatch-prelude.md:839"
     },
     "fff91e7dbddd0ac4c0777c9f147c6cf6e94c23dd757a45feb3ec53161d1733e3": {
       "kind": "block",
@@ -10272,6 +10288,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/changelog-contributors.md\""
     }
   },
-  "plugin": "cc_oss@0.75.0",
+  "plugin": "cc_oss@0.75.1",
   "schema": 2
 }

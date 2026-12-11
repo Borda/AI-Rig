@@ -1,6 +1,6 @@
 # Bounded self-healing
 
-> Write-capable `implement` calls are reported with their partial transcript and workspace delta after a timeout; they are never automatically retried.
+> Write-capable `implement` calls are reported with their partial transcript and workspace delta after a timeout; they are never automatically retried. The parent confirms termination and inspects the actual diff, then records reviewed changes, outstanding checks, uncovered scope and next owner in the task report outside the rotating artifact store before any new assignment.
 
 > A bridge call performs at most one remedy. It writes one incident record for every fault and attempts one optional health.jsonl append for every completed call, including unsuccessful calls; unsafe telemetry paths or health I/O failures preserve the original result and add a sanitized nonblocking warning to public findings.
 

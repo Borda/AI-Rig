@@ -55,6 +55,26 @@ HEAD_MISMATCH = "source-head-mismatch"
 INVALID_FAIL_EXIT_CODE = "gate-check-invalid-fail-exit-code"
 
 
+@pytest.mark.parametrize("absolute", [pytest.param(False, id="ancestor"), pytest.param(True, id="absolute")])
+def test_retry_reads_archived_command_at_original_coordinates(tmp_path: Path, absolute: bool) -> None:
+    """A historical command path must bind to the archived log even after the stage changes."""
+    output = tmp_path / "run-001"
+    assert _run_lint_gate(tmp_path, output, None, _python_command("print('first')")).returncode == 0
+    manifest = output / "gates.json"
+    gates = json.loads(manifest.read_bytes())
+    lint = next(c for c in gates["checks"] if c["id"] == "lint")
+    path = output / lint["command_path"]
+    lint["command_path"] = (path if absolute else path.relative_to(tmp_path)).as_posix()
+    manifest.write_text(json.dumps(gates), encoding="utf-8")
+    (output / "gates.checks.jsonl").write_text(
+        "".join(json.dumps(check, sort_keys=True) + "\n" for check in gates["checks"]), encoding="utf-8"
+    )
+    retry = _run_lint_gate(tmp_path, output, None, _python_command("print('second')"))
+    assert retry.returncode == 0, retry.stderr
+    archive = output / "gate-attempts/001"
+    assert "command-changed:lint" in (archive / "rerun.txt").read_text(encoding="utf-8")
+
+
 def test_free_form_retry_preserves_unreferenced_inventories(tmp_path: Path) -> None:
     """Inventory-shaped files outside the prior receipt keep their public names and stay out of its archive."""
     output = tmp_path / "review"
@@ -67,6 +87,7 @@ def test_free_form_retry_preserves_unreferenced_inventories(tmp_path: Path) -> N
     retry = _run_lint_gate(tmp_path, output, None, _python_command("print('second')"))
     assert retry.returncode == 0, retry.stderr
     archive = output / "gate-attempts/001"
+    assert "command-changed:lint" in (archive / "rerun.txt").read_text(encoding="utf-8")
     for path, identity in zip(foreign, identities):
         assert path.is_file()
         assert os.path.samestat(identity, path.stat())
@@ -196,6 +217,7 @@ def test_retry_requires_all_prior_summaries(tmp_path: Path, missing: str) -> Non
     assert retry.returncode == 0, retry.stderr
     assert marker.is_file()
     archive = output / "gate-attempts/001"
+    assert "command-changed:lint" in (archive / "rerun.txt").read_text(encoding="utf-8")
     assert (archive / "gates.json").read_bytes() == prior
     assert {name: (archive / name).read_bytes() for name in summaries} == summaries
 

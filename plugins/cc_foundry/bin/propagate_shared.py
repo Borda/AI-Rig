@@ -460,6 +460,10 @@ MANIFEST: list[dict[str, object]] = [
         ],
     },
     {
+        "canonical": "plugins/cc_foundry/bin/review_inventory.py",
+        "copies": ["plugins/cc_develop/bin/review_inventory.py"],
+    },
+    {
         # Bridge availability detector. Every consumer gates its bridge dispatch on this,
         # so every consumer must ship it: a shared file resolved through
         # ${CLAUDE_PLUGIN_ROOT} points at the *calling* plugin's bin/, and the caller is

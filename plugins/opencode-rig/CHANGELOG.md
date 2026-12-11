@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.20.0
+
+- Concurrent checks retain their individual results. Completion requires every applicable command to pass on the current scope, including full file coverage and matching isolated checks under `all-sandbox`. Changed project check definitions invalidate earlier results. Refresh retires removed checks without losing their history. Commit checks require a matching clean checkout and reject temporary HEAD changes. A rerun that fails after execution supersedes the previous pass. Sandbox checks verify the target bytes of linked project definitions. Documentation fixes can substitute a recorded manual check for recognized test commands with common runner flags. Release readiness also needs a clean scope and a verified package file list.
+- Refresh preserves severe challenge obligations until a current loop resolves them or review evidence disproves them. Blank reviewers and coverage cannot complete a review. Incomplete delegation answers count as blocked in the ledger and calibration.
+- Repeating a PR review or retrying failed worktree creation reuses only a verified fetch for the same repository and head, with a fresh worktree each time.
+- Explicit file selection retains real Git status and hashes clean files without marking them dirty. Unicode paths now sort consistently across locales. Refresh and rerun checks if an older scope digest differs.
+- Package checks catch missing transitive imports and referenced assets. Version synchronization refuses missing or duplicate markers before writing any mirror and verifies the result. Pre-commit installs the parsers for both checks, so they run in a clean checkout without a separate npm install.
+
 ## 0.19.2
 
 - `code-review` covers the whole change instead of its last part: a workspace review includes every commit of your branch since the default branch plus uncommitted changes, and a PR review runs from the merge base to the head, so a PR whose head is a merge commit is reviewed instead of stopped. `rig_evidence` accepts `branch: true` for the workspace scope and `base` beside `commit` for the PR range, and refuses a `base` it cannot read or one given without `commit`. With no default branch the run records that limit and reviews uncommitted changes. It stops when git cannot compare the branch with the default, and, naming `git fetch --unshallow`, when local history does not reach the merge base. In a shallow clone `base` must be an ancestor of `commit`, and extra remotes are ordered the same way as in the other plugins. The README lists the range stops and limits.

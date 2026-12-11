@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.20.0
+
+- Bridge blocks unfinished Codex turns even when the child exits cleanly. Background results and split reviews must match the original request. Invalid identifiers fail before dispatch.
+- Reviews flag each distinct instruction cutoff across attempts, preserve partial findings and identify unfinished work. Large independent groups can be reviewed separately while related files stay together.
+- Setup gives each approval a distinct reference, reports unmet prerequisites alongside pending edits and only asks about remaining work.
+- Bridge checks for completion at the timeout boundary and records recovery steps when a write times out. Usage reports distinguish likely retention expiry from missing evidence and show each attempt’s effort so a retry cannot mislabel the first attempt.
+
 ## 0.19.1
 
 - The README opens with a quick start for a first Claude Code to Codex call, states the minimum CLI versions (Claude Code 2.1.227, Codex 0.148.0), and says that forward calls work without the Codex plugin although `/bridge:setup` still proposes installing it.

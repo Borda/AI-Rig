@@ -16,7 +16,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from _scan_helpers import index_path_for, run_git, run_query, run_scan
+from _host_skips import skip_file_symlink_unavailable
+from _scan_helpers import index_path_for, run_git, run_query, run_scan, write_tree
 
 #: Source of ``lib.py`` with ``helper`` returning ``x + {offset}``; ``untouched`` never changes.
 _LIB_TEMPLATE = "def helper(x):\n    return x + {offset}\n\n\ndef untouched(y):\n    return y\n"
@@ -159,6 +160,292 @@ class TestDiffImpact:
 
         assert "index" in data
         assert all("index" not in m for m in data["changed_modules"])
+
+
+@pytest.mark.integration
+def test_diff_uses_selected_project_for_paths_and_hunks(tmp_path, edited_project, scan_query):
+    """Another checkout changes the same filename on a different line and also changes a second file."""
+    root, index_path = edited_project
+    other = tmp_path / "other"
+    write_tree(other, {"lib.py": _LIB_TEMPLATE.format(offset=1), "app.py": "import lib\n"})
+    _init_committed_repo(other)
+    (other / "lib.py").write_text(_LIB_TEMPLATE.format(offset=1).replace("return y", "return 2"))
+    (other / "app.py").write_text("import lib\nX = 1\n")
+    nested = other / "nested"
+    nested.mkdir()
+    patch = nested / "review.patch"
+    patch.write_bytes(_review_diff(other))
+    args = ("--root", str(root), "--no-heal", "diff-impact")
+
+    direct = run_query(scan_query, other, index_path, *args)
+    child = run_query(scan_query, nested, index_path, *args)
+    saved = run_query(scan_query, nested, index_path, *args, "--diff-file", patch.name)
+
+    (entry,) = direct["changed_modules"]
+    assert entry["changed_symbols"] == ["lib::helper"]
+    assert child["changed_modules"] == [entry]
+    assert [m["path"] for m in saved["changed_modules"]] == ["app.py", "lib.py"]
+    assert saved["changed_modules"][1]["changed_symbols"] == ["lib::untouched"]
+
+
+@pytest.mark.integration
+def test_diff_counts_internal_dependencies_without_ranking(git_project, scan_index, scan_query):
+    """The changed modules have zero, one and several internal imports, with one external import excluded."""
+    root, index_path = git_project
+    (root / "runner.py").write_text("import app\nimport lib\nimport os\n")
+    run_git(root, "add", "runner.py")
+    run_scan(scan_index, root)
+    single = _diff_impact(scan_query, root, index_path)
+    (root / "app.py").write_text("import lib\n")
+    (root / "lib.py").write_text(_LIB_TEMPLATE.format(offset=3))
+    multiple = _diff_impact(scan_query, root, index_path)
+    ranked = run_query(scan_query, root, index_path, "--no-heal", "coupled", "--top", "1")
+
+    assert ranked["coupled"][0]["internal_dep_count"] == 2
+    assert single["changed_modules"][0]["coupled_internal_deps"] == 2
+    assert {m["module"]: m["coupled_internal_deps"] for m in multiple["changed_modules"]} == {
+        "lib": 0,
+        "app": 1,
+        "runner": 2,
+    }
+
+
+@pytest.mark.integration
+def test_diff_includes_standalone_changed_tests(tmp_path, scan_index, scan_query):
+    """Both pytest naming patterns contribute their own paths without importers or callers."""
+    write_tree(tmp_path, {"tests/test_other.py": "def test_other(): pass\n"})
+    _init_committed_repo(tmp_path)
+    write_tree(
+        tmp_path, {"test_first.py": "def test_first(): pass\n", "tests/second_test.py": "def test_second(): pass\n"}
+    )
+    run_git(tmp_path, "add", ".")
+    run_scan(scan_index, tmp_path)
+    result = _diff_impact(scan_query, tmp_path, index_path_for(tmp_path))
+    assert result["test_impact"]["test_files"] == ["test_first.py", "tests/second_test.py"]
+    assert result["test_impact"]["total"] == 2
+    assert result["index"]["query_complete"] is True
+
+
+@pytest.mark.integration
+def test_diff_follows_fixture_consumers_and_mock_edges(tmp_path, scan_index, scan_query):
+    """The affected fixture consumer and mock run, excluding support modules and unrelated tests."""
+    write_tree(
+        tmp_path,
+        {
+            "service.py": "def value(): return 1\n",
+            "tests/conftest.py": "import pytest\nimport service\n@pytest.fixture\ndef number(): return service.value()\n",
+            "tests/test_consumer.py": "def test_value(number): assert number\n",
+            "tests/test_fake.py": "from unittest.mock import patch\n@patch('service.value')\ndef test_mock(fake): pass\n",
+            "tests/test_other.py": "def test_other(): pass\n",
+        },
+    )
+    _init_committed_repo(tmp_path)
+    (tmp_path / "service.py").write_text("def value(): return 2\n")
+    run_scan(scan_index, tmp_path)
+    path = index_path_for(tmp_path)
+    result = _diff_impact(scan_query, tmp_path, path)
+    direct = run_query(scan_query, tmp_path, path, "--no-heal", "test-impact", "service::value", "--no-mocks")
+    assert result["test_impact"]["test_files"] == ["tests/test_consumer.py", "tests/test_fake.py"]
+    assert direct["test_files"] == ["tests/test_consumer.py"]
+    assert direct["test_modules"] == ["tests.test_consumer"]
+    assert direct["index"]["query_complete"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("target", ["tests.conftest::number", "tests.conftest.number", "service::value"])
+def test_fixture_identity_follows_local_and_nested_consumers(tmp_path, scan_index, scan_query, target):
+    """Direct and reverse calls reach dependent fixtures without selecting unrelated users of the same provider."""
+    write_tree(
+        tmp_path,
+        {
+            "service.py": "def value(): return 1\n",
+            "tests/conftest.py": (
+                "import pytest\nimport service\n@pytest.fixture\ndef number(): return service.value()\n"
+                "@pytest.fixture\ndef doubled(number): return 2 * number\n"
+                "@pytest.fixture\ndef other(): return 2\n"
+            ),
+            "tests/sub/conftest.py": "import pytest\n@pytest.fixture\ndef nested(doubled): return doubled\n",
+            "tests/sub/test_nested.py": "def test_value(nested): assert nested\n",
+            "tests/test_direct.py": "def test_direct(number): assert number\n",
+            "tests/test_other.py": "def test_other(other): assert other\n",
+        },
+    )
+    run_scan(scan_index, tmp_path)
+    result = run_query(scan_query, tmp_path, index_path_for(tmp_path), "--no-heal", "test-impact", target)
+    assert result["test_files"] == ["tests/sub/test_nested.py", "tests/test_direct.py"]
+    assert result["test_modules"] == ["tests.sub.test_nested", "tests.test_direct"]
+    assert result["index"]["query_complete"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("target", ["tests.conftest::setup", "service::value", "service", "tests.conftest"])
+def test_untraced_fixture_keeps_impact_incomplete(tmp_path, scan_index, scan_query, target):
+    """A traced sibling cannot prove coverage for an autouse fixture with no indexed consumers."""
+    write_tree(
+        tmp_path,
+        {
+            "service.py": "def value(): return 1\n",
+            "tests/conftest.py": (
+                "import pytest\nimport service\n@pytest.fixture(autouse=True)\ndef setup(): service.value()\n"
+                "@pytest.fixture\ndef number(): return 1\n"
+            ),
+            "tests/test_known.py": "def test_value(number): assert number\n",
+            "tests/test_implicit.py": "def test_implicit(): pass\n",
+        },
+    )
+    run_scan(scan_index, tmp_path)
+    result = run_query(scan_query, tmp_path, index_path_for(tmp_path), "--no-heal", "test-impact", target)
+    assert result["index"]["query_complete"] is False
+    assert "fixture" in result["index"]["note"]
+    assert result["test_files"] == ([] if "::" in target else ["tests/test_known.py"])
+
+
+@pytest.fixture(scope="module", name="autouse_project")
+def _autouse_project(tmp_path_factory, scan_index):
+    """Scan explicit and implicit fixture users, then carry forward the unchanged provider."""
+    root = tmp_path_factory.mktemp("autouse")
+    write_tree(
+        root,
+        {
+            "service.py": "def value(): return 1\n",
+            "tests/conftest.py": (
+                "import pytest\nimport service\nfrom pytest import fixture\noptions = {'autouse': True}\n"
+                "@pytest.fixture(autouse=True)\ndef setup(): service.value()\n"
+                "@fixture(autouse=False, scope='session')\ndef number(): return 1\n"
+                "@fixture(**options)\ndef dynamic(): return 1\n"
+            ),
+            "tests/test_known.py": "def test_value(setup, number, dynamic): assert number\n",
+            "tests/test_implicit.py": "def test_implicit(): pass\n",
+        },
+    )
+    _init_committed_repo(root)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("CODEMAP_LOGGING", "false")  # The suite's telemetry fixture is function-scoped.
+        run_scan(scan_index, root)
+        (root / "service.py").write_text("def value(): return 2\n")
+        run_scan(scan_index, root, "--incremental")
+    return root, index_path_for(root)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(("test-impact", "tests.conftest::setup"), id="fixture"),
+        pytest.param(("test-impact", "tests.conftest"), id="provider"),
+        pytest.param(("test-impact", "service"), id="module"),
+        pytest.param(("test-impact", "service::value", "--no-mocks"), id="function-no-mocks"),
+        pytest.param(("diff-impact",), id="whole-change"),
+    ],
+)
+def test_explicit_autouse_consumer_keeps_implicit_impact_unresolved(tmp_path, autouse_project, scan_query, args):
+    """Explicit requests cannot certify complete coverage when the same fixture also runs implicitly."""
+    root, index = autouse_project
+    result = run_query(scan_query, tmp_path, index, "--root", str(root), "--no-heal", *args)
+    assert result.get("test_impact", result)["test_files"] == ["tests/test_known.py"]
+    assert result["index"]["query_complete"] is False
+    assert any(item["reason"] == "unresolved_fixtures" for item in result["index"]["remedies"])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("target", "complete"),
+    [
+        pytest.param("tests.conftest::number", True, id="explicit-only"),
+        pytest.param("tests.conftest::dynamic", False, id="dynamic-activation"),
+    ],
+)
+def test_explicit_fixture_activation_depends_on_selected_decorator(autouse_project, scan_query, target, complete):
+    """A static opt-out resolves independently of sibling fixtures while unpacked options remain uncertain."""
+    root, index = autouse_project
+    result = run_query(scan_query, root, index, "--no-heal", "test-impact", target)
+    assert result["test_files"] == ["tests/test_known.py"]
+    assert result["index"]["query_complete"] is complete
+
+
+@pytest.fixture(
+    name="unavailable_provider",
+    params=["missing", pytest.param("symlink", marks=skip_file_symlink_unavailable, id="external-link")],
+)
+def _unavailable_provider(tmp_path, scan_index, request):
+    """Build a stored provider no longer available at its indexed location."""
+    root = tmp_path / "project"
+    write_tree(
+        root,
+        {
+            "conftest.py": "import pytest\n@pytest.fixture\ndef number(): return 1\n",
+            "test_known.py": "def test_value(number): assert number\n",
+        },
+    )
+    run_scan(scan_index, root)
+    provider = root / "conftest.py"
+    outside = provider.rename(tmp_path / "outside.py")
+    if request.param == "symlink":
+        provider.symlink_to(outside)
+    return root
+
+
+@pytest.mark.integration
+def test_unavailable_fixture_declaration_keeps_impact_incomplete(unavailable_provider, scan_query):
+    """Missing or externally redirected fixture source cannot establish explicit-only activation."""
+    root = unavailable_provider
+    result = run_query(scan_query, root, index_path_for(root), "--no-heal", "test-impact", "conftest::number")
+    assert result["test_files"] == ["test_known.py"]
+    assert any(item["reason"] == "unresolved_fixtures" for item in result["index"]["remedies"])
+
+
+@pytest.mark.integration
+def test_fixture_cycle_remains_unresolved_with_known_sibling(tmp_path, scan_index, scan_query):
+    """A runnable sibling cannot discharge a separate fixture cycle with no runnable consumer."""
+    write_tree(
+        tmp_path,
+        {
+            "tests/conftest.py": (
+                "import pytest\n@pytest.fixture\ndef first(second): return second\n"
+                "@pytest.fixture\ndef second(first): return first\n"
+                "@pytest.fixture\ndef other(): return 1\n"
+            ),
+            "tests/test_known.py": "def test_value(other): assert other\n",
+        },
+    )
+    run_scan(scan_index, tmp_path)
+    result = run_query(scan_query, tmp_path, index_path_for(tmp_path), "--no-heal", "test-impact", "tests.conftest")
+    assert result["test_files"] == ["tests/test_known.py"]
+    assert result["index"]["query_complete"] is False
+    assert "fixture" in result["index"]["note"]
+
+
+@pytest.mark.integration
+def test_support_imports_keep_consumers_and_exclude_helpers(tmp_path, scan_index, scan_query):
+    """A helper imported by a test is a dependency, not an extra pytest target or an unresolved fixture."""
+    write_tree(
+        tmp_path,
+        {
+            "service.py": "VALUE = 1\n",
+            "tests/__init__.py": "",
+            "tests/helpers.py": "import service\nexpected = service.VALUE\n",
+            "tests/test_values.py": "from tests import helpers\ndef test_value(): assert helpers.expected\n",
+            "tests/test_other.py": "def test_other(): pass\n",
+        },
+    )
+    run_scan(scan_index, tmp_path)
+    result = run_query(scan_query, tmp_path, index_path_for(tmp_path), "--no-heal", "test-impact", "service")
+    assert result["test_files"] == ["tests/test_values.py"]
+    assert result["test_modules"] == ["tests.test_values"]
+    assert result["index"]["query_complete"] is True
+
+
+@pytest.mark.integration
+def test_unresolved_support_does_not_claim_complete_impact(tmp_path, scan_index, scan_query):
+    """An untraced conftest side effect leaves a visible gap and never becomes a pytest target."""
+    write_tree(tmp_path, {"service.py": "VALUE = 1\n", "tests/conftest.py": "import service\n"})
+    _init_committed_repo(tmp_path)
+    (tmp_path / "service.py").write_text("VALUE = 2\n")
+    run_scan(scan_index, tmp_path)
+    result = _diff_impact(scan_query, tmp_path, index_path_for(tmp_path))
+    assert result["test_impact"]["test_files"] == []
+    assert result["index"]["query_complete"] is False
+    assert "fixture" in result["index"]["note"]
 
 
 class TestDiffFileMode:

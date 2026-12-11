@@ -63,4 +63,6 @@ On `status=blocked`, open the JSON file referenced by `incident`; inspect its `f
 - **Write call**: inspect the worktree and `workspace_delta` first; a null or empty delta does not prove that no edit landed.
 - `output-limit`: report uncertain completion; report `partial_output` only labelled as an unverified fragment and use it to scope the split follow-up, never as findings or a verdict; the follow-up brief must keep commands small with no inline scripts or data. Inspect transcript, worktree delta, changed files, and checks; never replay the original write-capable task.
 
+On a write timeout, keep ownership with the parent. Confirm peer termination before any reassignment. Inspect the incident, actual diff, untracked files and affected checks, even for an empty or unavailable delta. Before the evidence rotates, return a handoff for the parent to save in the existing task report outside `.temp/bridge` with run ID, reviewed changes or unknown state, outstanding checks, unverified scope and next owner. The parent must save it before assigning only the verified remainder once. Never replay the original write.
+
 Request verified remaining work as a fresh bounded task with file ownership and bounded tool output.

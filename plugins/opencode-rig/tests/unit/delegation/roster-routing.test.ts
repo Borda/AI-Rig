@@ -138,11 +138,11 @@ describe("parseEnvelope (trailing block only)", () => {
   })
 
   it("reads a bare trailing field run", () => {
-    expect(parseEnvelope("note\n\nstatus: fail\nacceptance: x").status).toBe("fail")
+    expect(parseEnvelope("note\n\nstatus: fail\nacceptance: x\nevidence: bad result").status).toBe("fail")
   })
 
   it("a trailing real result wins over an earlier filled fenced example", () => {
-    const text = "```envelope\nstatus: pass\n```\nmore prose\n\nstatus: fail\nacceptance: real"
+    const text = "```envelope\nstatus: pass\n```\nmore prose\n\nstatus: fail\nacceptance: real\nevidence: check failed"
     expect(parseEnvelope(text)).toMatchObject({ status: "fail", present: true })
   })
 
@@ -165,7 +165,7 @@ describe("parseEnvelope (trailing block only)", () => {
   })
 
   it("normalizes CRLF line endings", () => {
-    const text = "done\r\n\r\n```envelope\r\nstatus: pass\r\nacceptance: crlf ok\r\n```\r\n"
+    const text = "done\r\n\r\n```envelope\r\nstatus: pass\r\nacceptance: crlf ok\r\nevidence: passed\r\n```\r\n"
     expect(parseEnvelope(text)).toMatchObject({ status: "pass", acceptance: "crlf ok", present: true })
   })
 
@@ -183,4 +183,16 @@ describe("parseEnvelope (trailing block only)", () => {
       present: true,
     })
   })
+})
+
+it.each([
+  "",
+  "acceptance: ok",
+  "evidence: seen",
+  "acceptance:   \nevidence: seen",
+  "acceptance: ok\nevidence: ",
+  "acceptance: ok\nacceptance: duplicate\nevidence: seen",
+  "acceptance: ok\nevidence: seen\nevidence: duplicated",
+])("blocks incomplete or ambiguous envelope fields %j", (fields) => {
+  expect(parseEnvelope("status: pass\n" + fields)).toMatchObject({ present: false, status: "blocked" })
 })

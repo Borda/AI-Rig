@@ -43,6 +43,7 @@ Used by:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import itertools
 import json
 import os
@@ -50,6 +51,7 @@ import re
 import stat
 import subprocess
 import sys
+import sysconfig
 import tempfile
 from collections.abc import Callable, Iterator
 from fnmatch import fnmatch
@@ -660,7 +662,7 @@ def _spawn(
 
 
 def _audit_locked(
-    pip_audit: str, uv: str, extras: list[str], deadline: float
+    pip_audit: list[str], uv: str, extras: list[str], deadline: float
 ) -> tuple[subprocess.CompletedProcess[str] | None, str, list[list[str | None]] | None]:
     """Audit the ``uv.lock`` runtime set through a ``pylock.toml`` export.
 
@@ -696,12 +698,12 @@ def _audit_locked(
         # pip-audit rejects empty locks. An explicitly empty package list establishes an empty runtime set.
         if not packages:
             return subprocess.CompletedProcess([], 0, stdout=_EMPTY_AUDIT_JSON, stderr=""), target, packages
-        proc, why = _spawn([pip_audit, "--locked", tmp, "--format=json"], 120, deadline=deadline)
+        proc, why = _spawn([*pip_audit, "--locked", tmp, "--format=json"], 120, deadline=deadline)
     return (proc, target, packages) if proc else (None, why, None)
 
 
 def _audit_declared(
-    pip_audit: str, reqs: list[str], deadline: float
+    pip_audit: list[str], reqs: list[str], deadline: float
 ) -> tuple[subprocess.CompletedProcess[str] | None, str]:
     """Audit the requirements ``pyproject.toml`` declares (core plus non-dev extras) when there is no lock.
 
@@ -715,12 +717,12 @@ def _audit_declared(
     with tempfile.TemporaryDirectory() as tmp:
         req = Path(tmp) / "requirements.txt"
         req.write_text("\n".join(reqs) + "\n", encoding="utf-8")
-        proc, why = _spawn([pip_audit, "-r", str(req), "--format=json"], 180, deadline=deadline)
+        proc, why = _spawn([*pip_audit, "-r", str(req), "--format=json"], 180, deadline=deadline)
     return (proc, target) if proc else (None, why)
 
 
 def _run_pip_audit(
-    pip_audit: str, deadline: float
+    pip_audit: list[str], deadline: float
 ) -> tuple[subprocess.CompletedProcess[str] | None, str, list[list[str | None]] | None]:
     """Audit the dependencies the project ships, never the environment ``pip-audit`` happens to run in.
 
@@ -730,7 +732,7 @@ def _run_pip_audit(
     unlocked scan, which would audit different versions than the release pins.
 
     Args:
-        pip_audit: Resolved path to the ``pip-audit`` executable.
+        pip_audit: Installed scanner command, before the release-specific arguments.
         deadline: Shared monotonic deadline for the dependency section.
 
     Returns:
@@ -791,9 +793,35 @@ def _print_dependency_report(target: str, report: str, diagnostics: list[str]) -
     print(report.rstrip())
 
 
+def _pip_audit_command() -> list[str]:
+    """Find an installed scanner even when the host omits Python and user scripts from PATH."""
+    if executable := which("pip-audit"):
+        return [executable]
+
+    # Isolated launchers often have a shorter PATH than the shell where the tool was installed.
+    # Limit fallback to the running interpreter and user locations, never a checkout-local search.
+    directories = [
+        sysconfig.get_path("scripts"),
+        sysconfig.get_path("scripts", scheme=sysconfig.get_preferred_scheme("user")),
+        os.environ.get("UV_TOOL_BIN_DIR"),
+        os.environ.get("PIPX_BIN_DIR"),
+        str(Path.home() / ".local" / "bin"),
+    ]
+    for directory in dict.fromkeys(directories):
+        if directory and Path(directory).is_absolute():
+            launcher = "pip-audit.exe" if os.name == "nt" else "pip-audit"
+            if executable := which(str(Path(directory) / launcher)):
+                return [executable]
+
+    # Only use a module visible to the same isolated interpreter that will run it.
+    if sys.flags.isolated and importlib.util.find_spec("pip_audit") is not None:
+        return [sys.executable, "-I", "-m", "pip_audit"]
+    return []
+
+
 def _check_dependency_cves(git: str, range_arg: str, deadline: float) -> None:
     """Audit and classify shipped dependencies within one shared deadline."""
-    pip_audit = which("pip-audit")
+    pip_audit = _pip_audit_command()
     if not pip_audit:
         print(PIP_AUDIT_MISSING_SIGNAL)
         print("pip-audit not installed — CVE scan skipped; install with: pip install pip-audit")

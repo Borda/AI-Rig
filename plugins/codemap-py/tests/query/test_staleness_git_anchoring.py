@@ -25,6 +25,8 @@ subprocess count and the failure taxonomy can be observed exactly.
 from __future__ import annotations
 
 import ast
+import hashlib
+import io
 import json
 import os
 import subprocess
@@ -316,6 +318,94 @@ class TestFileShaMemoization:
 
         assert list(mock_check_output.call_args.args[0]) == ["git", "rev-parse", "--show-object-format"]
         assert mock_check_output.call_args.kwargs["cwd"] == str(tmp_path)
+
+
+def _source_digest(content: bytes, algorithm: str) -> str:
+    """Encode an independent legacy content digest or Git blob digest for a fixture."""
+    source = content if algorithm == "md5" else f"blob {len(content)}\0".encode() + content
+    return hashlib.new(algorithm, source, usedforsecurity=False).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        pytest.param("md5", "md5", id="legacy"),
+        pytest.param("sha1", "sha1", id="git-sha1"),
+        pytest.param("sha256", "sha256", id="git-sha256"),
+        pytest.param("sha1", "sha256", id="mixed"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("contents", "changed"),
+    [
+        pytest.param(b"x = 1\n", [], id="unchanged"),
+        pytest.param(b"x = 2\n", ["first.py"], id="edited"),
+    ],
+)
+def test_freshness_reads_each_export_source_once(tmp_path, monkeypatch, first, second, contents, changed):
+    """Check both physical source opens and bytes consumed when the local digest format differs."""
+    (tmp_path / "first.py").write_bytes(contents)
+    (tmp_path / "second.py").write_bytes(b"pass\n")
+    recorded = {
+        "first.py": _source_digest(b"x = 1\n", first),
+        "second.py": _source_digest(b"pass\n", second),
+        "__coverage_mtime__": "123",
+    }
+    monkeypatch.setattr(query.index_io, "_fingerprint_root", tmp_path)
+    original = Path.open
+    reads = []
+
+    class MeteredReader(io.BufferedReader):
+        """Observe actual reads from the source handle including repeated scans."""
+
+        def read(self, size=-1):
+            """Record consumed bytes, excluding EOF."""
+            data = super().read(size)
+            reads[-1] += len(data)
+            return data
+
+    def observe(path, mode="r", *args, **kwargs):
+        """Leave unrelated opens alone and preserve the source file descriptor for fstat."""
+        if path.parent == tmp_path and path.suffix == ".py" and mode == "rb":
+            reads.append(0)
+            return MeteredReader(original(path, mode, buffering=0))
+        return original(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observe)
+    assert query.index_io._changed_py_files({"file_shas": recorded}) == changed
+    assert reads == [len(contents), len(b"pass\n")]
+
+
+@pytest.mark.parametrize("algorithm", ["md5", "sha1", "sha256"])
+def test_export_detects_last_file_deletion(tmp_path, monkeypatch, algorithm):
+    """Empty discovery still invalidates an index for each recorded digest format."""
+    monkeypatch.setattr(query.index_io, "_fingerprint_root", tmp_path)
+    index = {"file_shas": {"gone.py": _source_digest(b"pass\n", algorithm)}}
+    assert query.index_io._changed_py_files(index) == ["gone.py"]
+
+
+def test_unreadable_export_marks_freshness_undetermined(tmp_path, monkeypatch, capsys):
+    """A failed source read cannot turn into a deletion or a complete answer."""
+    path = tmp_path / "source.py"
+    path.write_bytes(b"pass\n")
+    original = Path.open
+
+    def denied(source, *args, **kwargs):
+        """Refuse the source read without relying on host permissions."""
+        if source == path:
+            raise PermissionError("unreadable file")
+        return original(source, *args, **kwargs)
+
+    monkeypatch.setattr(query.index_io, "_fingerprint_root", tmp_path)
+    monkeypatch.setattr(Path, "open", denied)
+    index = {"modules": [], "file_shas": {path.name: _source_digest(b"pass\n", "sha1")}}
+    assert query.index_io._changed_py_files(index) is None
+    status = query._coverage(index)
+    assert query._query_complete(status, command="central", module_status=None, module_name=None) == (
+        False,
+        "stale_undetermined",
+    )
+    assert "PermissionError" in capsys.readouterr().err
 
 
 class TestGitFailureIsUndetermined:

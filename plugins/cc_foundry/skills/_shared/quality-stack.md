@@ -404,7 +404,7 @@ Include `### Codex Pre-pass` section in final report:
 - Available + findings: list what Codex flagged (become `CODEX_FINDINGS` seed)
 - Available + no issues: "Codex pre-pass: no issues found"
 - Quota stop: "Codex pre-pass: codex-blocked:quota — peer out of credits, rest of run in-house"
-- Skipped (unavailable): "bridge@borda-ai-rig absent or disabled — pre-pass skipped"
+- Skipped (unavailable): "bridge@borda-ai-rig absent, stale or disabled — pre-pass skipped"
 
 ## Progressive Review Loop
 

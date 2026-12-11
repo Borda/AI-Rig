@@ -3373,7 +3373,7 @@ def test_background_dispatch_leaves_pid_ownership_to_the_supervisor(
         pid = 123
 
     monkeypatch.setattr(bridge_call.subprocess, "Popen", lambda *args, **kwargs: _Process())
-    started = bridge_call.start_background(_request(tmp_path, background=True))
+    started = bridge_call.start_background(_request(tmp_path, background=True, verb="implement"))
     record_path = tmp_path.resolve() / ".temp" / "bridge" / "jobs" / f"{started['job_id']}.json"
     record = json.loads(record_path.read_text(encoding="utf-8"))
 
@@ -3941,7 +3941,10 @@ def test_supervisor_preserves_a_cancellation_requested_during_its_final_record_w
     paths.prepare()
     job_id = "66666666-6666-4666-8666-666666666666"
     record_path = paths.jobs / f"{job_id}.json"
-    bridge_call._write_json(record_path, {"job_id": job_id, "status": "queued", "pid": None, "result": None})
+    request = bridge_call._request_json(_request(tmp_path, verb="implement"))
+    bridge_call._write_json(
+        record_path, {"job_id": job_id, "status": "queued", "pid": None, "result": None, "request": request}
+    )
     original_write_json = bridge_call._write_json
     cancellation_injected = False
 
@@ -5512,15 +5515,15 @@ def test_wait_failure_reaps_child_and_drains_readers(
     The first wait call in the supervision loop raises OSError while a real child runs. The error propagates unchanged,
     the child is terminated, and both readers are drained.
     """
-    sleep = time.sleep
+    wait = subprocess.Popen.wait
     failure = OSError("OS wait interrupted")
 
-    def fail_first_wait(seconds: float) -> None:
+    def fail_first_wait(process: subprocess.Popen, timeout: float) -> None:
         """Inject one external wait failure; cleanup waits use the real OS function."""
-        monkeypatch.setattr(bridge_call.time, "sleep", sleep)
+        monkeypatch.setattr(subprocess.Popen, "wait", wait)
         raise failure
 
-    monkeypatch.setattr(bridge_call.time, "sleep", fail_first_wait)
+    monkeypatch.setattr(subprocess.Popen, "wait", fail_first_wait)
 
     with pytest.raises(OSError, match=r"OS wait interrupted") as raised:
         bridge_call._run_child([sys.executable, "-c", "import time; time.sleep(30)"], tmp_path, 0.2)
@@ -5530,3 +5533,106 @@ def test_wait_failure_reaps_child_and_drains_readers(
     assert launches.processes[0].poll() is not None, "wait failure abandoned the launched child"
     assert len(launches.readers) == 2
     assert not any(reader.is_alive() for reader in launches.readers)
+
+
+@pytest.mark.parametrize(
+    ("field", "swapped"),
+    [
+        pytest.param("run_id", "other-run", id="run"),
+        pytest.param("direction", "codex_to_claude", id="direction"),
+        pytest.param("verb", "review", id="verb"),
+    ],
+)
+def test_job_result_checks_request_identity_before_cancellation(tmp_path: Path, field: str, swapped: str) -> None:
+    """Reject valid envelopes belonging to another request even if cancellation would replace the status."""
+    paths = bridge_call.BridgePaths(tmp_path)
+    paths.prepare()
+    job_id = "88888888-8888-4888-8888-888888888888"
+    path = paths.jobs / f"{job_id}.json"
+    request = bridge_call._request_json(_request(tmp_path, verb="implement"))
+    record = {"job_id": job_id, "status": "finished", "request": request, "result": _finished_envelope()}
+    bridge_call._write_json(path, record)
+    assert bridge_call.job_result(tmp_path, job_id)["status"] == "complete"
+    record["result"][field] = swapped
+    bridge_call._write_json(path, record)
+    with pytest.raises(ValueError, match="identity"):
+        bridge_call.job_result(tmp_path, job_id)
+    bridge_call._write_json(paths.jobs / f"{job_id}.cancel.json", {"job_id": job_id})
+    with pytest.raises(ValueError, match="identity"):
+        bridge_call.job_result(tmp_path, job_id)
+
+
+@pytest.mark.parametrize("field", ["run_id", "model", "effort"])
+@mock.patch.object(bridge_mcp, "run_request", autospec=True, return_value={"status": "complete"})
+def test_mcp_null_identifiers_never_launch_peer(run: mock.Mock, tmp_path: Path, field: str) -> None:
+    """Explicit null fails at admission while omission generates a usable identifier."""
+    params = {"name": "bridge_advise", "arguments": {"task": "Check.", field: None}}
+    message = {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": params}
+    result = bridge_mcp.handle_message(message, trusted_workspace=tmp_path)
+    run.assert_not_called()
+    assert result["error"]["code"] == -32602
+    del params["arguments"][field]
+    bridge_mcp.handle_message(message, trusted_workspace=tmp_path)
+    assert run.call_args.args[0].run_id
+
+
+@pytest.mark.parametrize(
+    ("exit_time", "timeout"),
+    [pytest.param(0.049, False, id="inside-final-wait"), pytest.param(0.051, True, id="past-cutoff")],
+)
+@mock.patch.object(bridge_call, "_terminate_process_group", autospec=True)
+def test_final_wait_respects_exit_before_cutoff(
+    terminate: mock.Mock, monkeypatch: pytest.MonkeyPatch, exit_time: float, timeout: bool
+) -> None:
+    """An exit in the final wait must not produce an unnecessary timeout retry."""
+    clock = [0.0]
+    process = mock.Mock(spec=subprocess.Popen)
+
+    def advance(seconds: float) -> None:
+        """Advance the controlled monotonic clock."""
+        clock[0] += seconds
+
+    def wait(timeout: float) -> int:
+        """Model the process exit interrupting the wait before the deadline."""
+        advance(min(timeout, exit_time - clock[0]))
+        if clock[0] < exit_time:
+            raise subprocess.TimeoutExpired("peer", timeout)
+        return 0
+
+    monkeypatch.setattr(bridge_call.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bridge_call.time, "sleep", advance)
+    process.poll.side_effect = lambda: 0 if clock[0] >= exit_time else None
+    process.wait.side_effect = wait
+    outcome = bridge_call._wait_for_child(process, bridge_call._ChildOutputBuffer(), [], 0.05, None)
+    assert outcome == (timeout, None, True, timeout)
+    assert terminate.call_count == int(timeout)
+    assert clock[0] == min(exit_time, 0.05)
+
+
+def test_legacy_job_without_request_cannot_claim_verified_identity(tmp_path: Path) -> None:
+    """Distinguish a missing request from a legacy envelope whose request can still be matched."""
+    paths = bridge_call.BridgePaths(tmp_path)
+    paths.prepare()
+    job_id = "88888888-8888-4888-8888-888888888888"
+    path = paths.jobs / f"{job_id}.json"
+    bridge_call._write_json(path, {"job_id": job_id, "status": "finished", "result": _finished_envelope()})
+    with pytest.raises(ValueError, match="legacy"):
+        bridge_call.job_result(tmp_path, job_id)
+
+
+def test_supervisor_rejects_mismatched_result_before_cancellation(tmp_path: Path) -> None:
+    """A supervisor must not record a cancelled result from another request."""
+    paths = bridge_call.BridgePaths(tmp_path)
+    paths.prepare()
+    job_id = "66666666-6666-4666-8666-666666666666"
+    request = _request(tmp_path, verb="implement", depth=1)
+    retained = {**bridge_call._request_json(request), "run_id": "different"}
+    record = {"job_id": job_id, "status": "queued", "pid": None, "request": retained}
+    path = paths.jobs / f"{job_id}.json"
+    bridge_call._write_json(path, record)
+    bridge_call._write_json(paths.jobs / f"{job_id}.cancel.json", {"job_id": job_id})
+    with pytest.raises(ValueError, match="identity"):
+        bridge_call._run_as_supervisor(request, job_id)
+    failed = json.loads(path.read_text(encoding="utf-8"))
+    assert failed["status"] == "failed"
+    assert failed.get("result") is None

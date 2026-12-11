@@ -318,7 +318,7 @@ def _request_from_arguments(verb: str, arguments: dict[str, Any], trusted_worksp
     require_within(timeout, maximum_timeout, "seconds", f"timeout_seconds exceeds the {verb} limit")
     for name in ("model", "effort", "run_id"):
         value = arguments.get(name)
-        if value is not None and (not isinstance(value, str) or not value):
+        if name in arguments and (not isinstance(value, str) or not value):
             raise ValueError(f"{name} must be a non-empty string")
     # Same identifier rule as the CLI: both values reach the Claude child's argv or prompt text.
     for name in ("model", "run_id"):

@@ -571,7 +571,45 @@ def publication_artifact(publication: dict[str, Any], artifact_path: str) -> dic
     return {"label": f"PR publication: {publication['status']}", "path": str(evidence_path)}
 
 
-def pr_handoff_summary(run: Path, commit_status: str | None, publication: dict[str, Any] | None) -> str:
+def _review_input(run: Path, intake: dict[str, Any]) -> str:
+    """Describe only the admitted producer assessment, independently of remediation checks."""
+    if not intake.get("requested_report"):
+        return "No Code Review report was used."
+    source = "Requested joined Code Review" if (run / JOINED_REVIEW_REQUEST).is_file() else "Code Review report"
+    admission = intake.get("admission_status", "completed")
+    if admission != "completed":
+        return f"{source} was {admission}. No completed verdict was used."
+
+    producer, _ = _publication_record(run, "findings-input.txt")
+    metadata = producer.get("metadata") or {}
+    axes = metadata.get("status_axes") or {}
+    sha = metadata.get("reviewed_commit_sha")
+    if _full_oid(sha):
+        source += f" at `{sha[:12]}`"
+    details = []
+    if decision := axes.get("review_decision"):
+        details.append(f"recommendation {final_handoff.literal_code_span(str(decision))}")
+    findings = producer.get("findings") or {}
+    if all(type(findings.get(level)) is int for level in ("critical", "high", "medium", "low")):
+        total = sum(findings[level] for level in ("critical", "high", "medium", "low"))
+        details.append(f"{total} finding{'s' if total != 1 else ''}")
+    if gates := axes.get("gates_status"):
+        details.append(f"review checks {final_handoff.literal_code_span(str(gates))}")
+    details.append(
+        f"{intake['report_items_total']} report items including {intake['review_gate_items_total']} check or follow-up items"
+    )
+    return f"{source} — {', '.join(details)}."
+
+
+def pr_handoff_summary(
+    run: Path,
+    commit_status: str | None,
+    publication: dict[str, Any] | None,
+    *,
+    metadata: dict[str, Any] | None = None,
+    handoff: dict[str, Any] | None = None,
+    historical: bool = False,
+) -> str:
     """Name the collected base PR and distinguish the recorded local disposition from verified publication."""
     directory = run / "pr"
     if directory.is_symlink():
@@ -620,7 +658,58 @@ def pr_handoff_summary(run: Path, commit_status: str | None, publication: dict[s
             "unverified": "A push was attempted, but remote delivery is unverified.",
         }[publication["status"] if publication is not None else None]
         state = f"{local} {push}"
-    return f"{subject}\n\n{DELIVERY_FIELD}{state}"
+    opening = f"{subject}\n\n{DELIVERY_FIELD}{state}"
+    if historical:
+        return opening
+    status = publication["status"] if publication else None
+    reason = (publication or {}).get("reason") or ""
+    closed = status == "skipped" and "publication-pr-not-open" in reason
+    if closed:
+        opening += " The PR was no longer open at preflight."
+    elif status in {"failed", "skipped", "unverified"} and reason:
+        opening += f" Recorded reason — {final_handoff.literal_code_span(reason)}"
+    next_step = ""
+    if closed:
+        next_step = (
+            "The maintainer should check whether the changes landed. If still needed, assess reopening or replacing "
+            "the PR as a new delivery. Do not reuse the previous approval."
+        )
+    elif status == "unverified":
+        next_step = "Verify the remote branch against the approved commit. Do not retry this attempt."
+    elif status == "failed":
+        next_step = "The maintainer should inspect the publication failure. Keep the commit local and do not retry this attempt."
+    if metadata is None or handoff is None:
+        # A publication continuation updates delivery only. The promoted review and resolution ledger stay intact.
+        return f"{opening}\n\n**Next step** — {next_step}" if next_step else opening
+
+    table = metadata["final_resolution_table"]
+    counts = metadata["unresolved_summary"]
+    intake = metadata.get("review_report_intake") or {}
+    opening += f"\n\n**Review input** — {_review_input(run, intake)}"
+    opening += (
+        f"\n\n**Remediation** — {len(table['items'])} ingested, {counts['selected_items_total']} selected, "
+        f"{table['resolution_status_counts']['implemented']} implemented, "
+        f"{counts['selected_items_unresolved']} selected still open, {counts['user_deferred_items']} deferred."
+    )
+    merge = metadata.get("merge_resolution") or {}
+    if merge.get("status") == "completed":
+        opening += " Target branch merged locally."
+    if not next_step and not handoff["remaining"]:
+        if commit_status in {"pending", "blocked"}:
+            next_step = "Resolve the pending local commit decision or blocker before publication."
+        elif counts["selected_items_unresolved"] or counts["user_deferred_items"]:
+            next_step = "Review outstanding items and their owners in the resolution ledger."
+        elif any(
+            check["status"] in {"fail", "timeout", "not-run", "missing-command"} for check in handoff["verification"]
+        ):
+            next_step = "Resolve the incomplete checks listed under Verification before relying on this result."
+        elif status == "skipped":
+            next_step = (
+                "Keep the work local. The maintainer can inspect the publication record if delivery is still needed."
+            )
+        elif commit_status == "committed" and status is None:
+            next_step = "Local delivery only. Publication requires a separate decision and preflight."
+    return f"{opening}\n\n**Next step** — {next_step}" if next_step else opening
 
 
 def check_authored_outcome(outcome: str) -> None:
@@ -653,6 +742,7 @@ def _authored_pr_outcome(opening: str, authored: str) -> str:
     authored = authored.replace("\r\n", "\n").replace("\r", "\n")
     stale_opening = re.match(
         rf"{re.escape(identity)}(?: — [^\n]*)?\n\n{re.escape(DELIVERY_FIELD)}[^\n]*"
+        r"(?:\n\n\*\*Review input\*\* — [^\n]*\n\n\*\*Remediation\*\* — [^\n]*(?:\n\n\*\*Next step\*\* — [^\n]*)?)?"
         rf"|{re.escape(subject)}"
         rf"|{re.escape(label)}(?: — (?:\\[^\n]|[^\]\\\n])*)?{re.escape('](' + url_suffix)}",
         authored,
@@ -1880,6 +1970,16 @@ def derive_handoff(
     handoff["artifacts"] = _artifacts(run, handoff.get("artifacts") or [], artifact_path)
     if handoff.get("branch") == "caller-contract":
         return handoff
+    if metadata.get("mode") == "pr":
+        # A previous draft may link a report that was subsequently rejected. Only attach admitted input.
+        link = str(PurePosixPath(artifact_path.replace("\\", "/")).with_name("findings-input.txt"))
+        handoff["artifacts"] = [item for item in handoff["artifacts"] if item["path"] != link]
+        intake = metadata.get("review_report_intake") or {}
+        if intake.get("requested_report") and intake.get("admission_status", "completed") in {
+            "completed",
+            "preliminary",
+        }:
+            handoff["artifacts"].append({"label": "Review input", "path": link})
     workplan = metadata.get("resolution_workplan")
     if isinstance(workplan, dict) and workplan.get("production_lifecycle"):
         validator = _load_module("codex_rig_validate_artifacts", "validate-artifacts.py")
@@ -2260,7 +2360,13 @@ def _finalize(arguments: argparse.Namespace, notes_rollback: ExitStack) -> dict[
                 or not outcome["summary"].strip()
             ):
                 raise DeriveError("remediation-handoff-outcome-summary-missing")
-            opening = pr_handoff_summary(run, (handoff.get("commit_disposition") or {}).get("status"), publication)
+            opening = pr_handoff_summary(
+                run,
+                (handoff.get("commit_disposition") or {}).get("status"),
+                publication,
+                metadata=draft,
+                handoff=handoff,
+            )
             outcome["summary"] = f"{opening}\n\n{_authored_pr_outcome(opening, outcome['summary'])}"
             draft["pr_handoff_summary"] = opening
         if arguments.skill == "code-review" and handoff.get("branch") != "assessed":
@@ -2794,8 +2900,67 @@ def _preflight_action(arguments: argparse.Namespace) -> dict[str, Any]:
     return {"status": "pass", "stage": arguments.stage}
 
 
+def _check_draft(arguments: argparse.Namespace) -> dict[str, Any]:
+    """Collect correctable omissions at authorship without rendering, attesting or promoting a candidate."""
+    errors: list[dict[str, str]] = []
+    metadata = _load(arguments.metadata)
+    handoff = _load(arguments.handoff)
+    try:
+        _prepare_handoff_draft(arguments.skill, metadata, handoff, errors)
+    except DeriveError:
+        if not errors:
+            raise
+
+    if (
+        arguments.status in {"fail", "timeout"}
+        and handoff.get("branch") not in {"closed", "caller-contract"}
+        and not handoff.get("next_steps")
+    ):
+        errors.append(
+            {
+                "step": "draft",
+                "code": "failed-handoff-next-action-required",
+                "hint": "Bind the next step to an outstanding item and owner.",
+            }
+        )
+    try:
+        branch = final_handoff._validate_branch(arguments.skill, handoff.get("branch"))
+    except final_handoff.HandoffError as error:
+        branch = "standard"
+        problem = "invalid" if "branch" in handoff else "missing"
+        if arguments.skill != "code-review":
+            errors.append({"step": "draft", "code": f"handoff-draft-{problem}:branch", "hint": str(error)})
+    if branch not in {"caller-contract", "closed"}:
+        # Row tables are derived at promotion. Check the authored action bindings independently here.
+        actions = {key: handoff.get(key) for key in ("remaining", "next_steps")}
+        try:
+            final_handoff._validate_remaining(
+                {**actions, "skill": arguments.skill, "tables": []}, set(), branch, owned_actions=True
+            )
+        except final_handoff.HandoffError as error:
+            errors.append({"step": "draft", "code": str(error), "hint": "Bind next steps to owned remaining items."})
+    if arguments.skill == "code-remediate":
+        ledger = arguments.run / "action-items.md"
+        validator = _load_module("codex_rig_validate_artifacts", "validate-artifacts.py")
+        for section in validator.REMEDIATION_LEDGER_SECTIONS:
+            try:
+                validator._require_file_sections(ledger, [section])
+            except (SystemExit, OSError, UnicodeError) as error:
+                errors.append(
+                    {
+                        "step": "draft",
+                        "code": str(error),
+                        "hint": "Render the ledger and author its missing sections from the item evidence.",
+                    }
+                )
+                if not ledger.is_file():
+                    break
+    return {"status": "fail" if errors else "pass", "errors": errors, "promoted": False, "scope": "draft-only"}
+
+
 #: Dispatch table from command-line action name to the function that performs it.
 ACTIONS = {
+    "check-draft": _check_draft,
     "obligations": _obligations_action,
     "review-waiver-scope": _review_waiver_scope_action,
     "preflight": _preflight_action,
@@ -2837,6 +3002,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     metadata = actions.add_parser("metadata", help="Merge derived fields into a metadata draft.")
     workplan = actions.add_parser("workplan", help="Rewrite the managed resolution-workplan.md sections.")
     ledger = actions.add_parser("ledger", help="Rewrite the action-items.md resolution table from items and events.")
+    draft_check = actions.add_parser(
+        "check-draft", help="Report handoff omissions before finalization without writing evidence."
+    )
+    draft_check.add_argument("--handoff", type=Path, required=True)
+    draft_check.add_argument("--skill", choices=("code-remediate", "code-review", "audit"), default="code-remediate")
+    draft_check.add_argument("--status", required=True, choices=("pass", "fail", "timeout"))
     final = actions.add_parser("finalize", help="Derive, render, write, validate, and optionally promote a result.")
     publication_resume = actions.add_parser(
         "publication-resume", help="Read the retained local publication checkpoint."
@@ -2877,6 +3048,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     start.add_argument("--checkpoint", choices=RUN_CHECKPOINTS, default="allocated", help="Checkpoint just reached.")
     start.add_argument("--joined-review", metavar="PR_URL", help="Retain an explicit +review request for this PR.")
     run_actions = (
+        draft_check,
         metadata,
         workplan,
         ledger,
@@ -2892,7 +3064,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     for action in run_actions:
         action.add_argument("--run", type=Path, required=True, help="Remediation run directory.")
-    for action in (metadata, workplan, ledger, final, waiver_scope):
+    for action in (metadata, workplan, ledger, final, waiver_scope, draft_check):
         action.add_argument("--metadata", type=Path, required=True, help="Agent-authored metadata draft JSON.")
     append.add_argument("--ledger", required=True, choices=APPEND_LEDGERS, help="Run ledger receiving the record.")
     append.add_argument("--record", type=Path, help="Staged record file; default <run>/<ledger>.rec.")

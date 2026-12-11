@@ -381,3 +381,33 @@ def test_calibration_result_accounts_for_score_shortfall(
     assert all(limit.startswith("(-0.00) ") for limit in limits)
     assert all(f"accounted by gap: {gap}" in limit for gap, limit in zip(expected_gaps, limits, strict=True))
     assert "not an empirically calibrated probability" in metadata["confidence_gap_closures"][0]["rationale"]
+
+
+@pytest.mark.parametrize(
+    ("versions", "valid", "full_history"),
+    [
+        pytest.param([3, 4], True, False, id="two-steps"),
+        pytest.param([4], False, False, id="skipped"),
+        pytest.param([4, 3], False, False, id="masked-jump"),
+        pytest.param([2, 3], True, True, id="rewritten-branch"),
+        pytest.param([3, 2], False, True, id="rewritten-branch-masked-jump"),
+    ],
+)
+def test_committed_transitions(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    versions: list[int],
+    valid: bool,
+    full_history: bool,
+) -> None:
+    """Catch intermediate version jumps even when the working tree matches HEAD."""
+    repo, cases, run_py = _committed_version_repo(tmp_path, head_cases={"schema_version": 1 if full_history else 2})
+    base = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    for version in versions:
+        cases.write_text(json.dumps({"schema_version": version}), encoding="utf-8")
+        _git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qam", "change")
+    monkeypatch.setenv("CODEX_RIG_CALIBRATION_BASE", "0" * 40 if full_history else base)
+    run = runner.CalibrationRun(paths=_checkout_paths(runner, repo, cases, run_py))
+    runner.check_behavioral_cases_version(run)
+    assert ("behavioral-version-policy" not in run.checks_failed) is valid

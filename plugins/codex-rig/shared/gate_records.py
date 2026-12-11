@@ -2,8 +2,8 @@
 
 ## Purpose
 
-Keep the pytest runner's shard ordering, aggregate status, and retained member names consistent when separate
-consumers publish, archive, validate or use a test gate to admit a worktree publication offer.
+Keep the pytest runner's shard ordering, aggregate status, and retained member names consistent when separate consumers
+publish, archive, validate or use a test gate to admit a worktree publication offer.
 
 ## Scope
 

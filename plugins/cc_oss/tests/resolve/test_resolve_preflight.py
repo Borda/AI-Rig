@@ -61,6 +61,10 @@ def _install_bridge(home: Path, *, enabled: bool = True) -> None:
     registry = home / ".claude" / "plugins" / "installed_plugins.json"
     registry.parent.mkdir(parents=True)
     entry = {"scope": "user", "installPath": str(home / "cache" / "bridge" / "0.2.0"), "version": "0.2.0"}
+    for name in (".claude-plugin/plugin.json", *rp.check_bridge.REQUIRED_DISPATCH_FILES):
+        target = Path(entry["installPath"]) / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text('{"name": "bridge"}', encoding="utf-8")
     registry.write_text(json.dumps({"plugins": {rp.check_bridge.TARGET_SELECTOR: [entry]}}), encoding="utf-8")
     if not enabled:
         settings = home / ".claude" / "settings.json"
@@ -70,6 +74,7 @@ def _install_bridge(home: Path, *, enabled: bool = True) -> None:
 @pytest.fixture
 def preflight_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """Sandbox the preflight under ``tmp_path`` (TMPDIR, cwd, home) with every tool found on PATH; return the home."""
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     home = tmp_path / "home"
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setattr(rp, "which", lambda cmd: "/fake/" + cmd)
@@ -183,6 +188,16 @@ class TestSentinels:
         stub_tools(_GH_OK)
         assert rp.main([]) == 0
         assert (tmp_path / _CODEX_SENTINEL).read_text() == expected
+
+
+def test_project_marker_cannot_enable_bridge_in_other_config(
+    preflight_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A positive marker from a previous profile cannot override the active registry."""
+    _install_bridge(preflight_env)
+    assert rp._check_bridge()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(preflight_env / "empty"))
+    assert not rp._check_bridge()
 
 
 class TestGhAuthCache:

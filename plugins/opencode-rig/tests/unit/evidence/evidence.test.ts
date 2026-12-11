@@ -19,7 +19,7 @@ describe("collectScope", () => {
     project.write("src/a.ts", "export const a = 2\n")
     const scope = collectScope(project.root, ["src"])
     expect(scope.entries.map((entry) => entry.path)).toEqual(["src/a.ts"])
-    expect(scope.entries[0]?.status).toBe("M")
+    expect(scope.entries[0]?.status).toBe(" M")
     expect(scope.digest).toBe(scopeDigest(scope.entries))
     expect(scope.base).toBe(scopeBase(project.root))
   })
@@ -140,7 +140,7 @@ describe("collectScope", () => {
     symlinkSync(project.path("scratch/task"), outside.path("alias"), "junction")
     const scope = collectScope(project.path("scratch/task"), [outside.path("alias/src")])
     expect(scope.paths).toEqual(["src"])
-    expect(scope.entries).toEqual([{ path: "src/a.ts", status: "M", sha256: sha256("updated\n") }])
+    expect(scope.entries).toEqual([{ path: "src/a.ts", status: " M", sha256: sha256("updated\n") }])
   })
 
   it("records no base outside Git", () => {
@@ -288,4 +288,15 @@ describe("branch range", () => {
     expect(collectCommitScope(shallow.root, head, [], root).base_commit).toBe(root)
     expect(() => collectCommitScope(shallow.root, head, [], tip)).toThrow(BRANCH_SCOPE_MESSAGES.shallow)
   })
+})
+
+it("hashes clean selections and keeps commit changes separate from Git dirtiness", () => {
+  const project = Project.withCommit()
+  const scope = collectScope(project.root, ["src/a.ts"])
+  expect(scope.dirty).toBe(false)
+  expect(scope.entries).toEqual([{ path: "src/a.ts", status: "", sha256: sha256("export const a = 1\n") }])
+  expect(collectCommitScope(project.root, "HEAD").dirty).toBe(false)
+  project.write("src/a.ts", "revised\n")
+  expect(collectScope(project.root, ["src/a.ts"]).dirty).toBe(true)
+  expect(detectDrift(project.root, scope)).toBe(true)
 })

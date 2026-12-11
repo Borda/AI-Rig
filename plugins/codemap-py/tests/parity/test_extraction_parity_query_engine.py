@@ -818,6 +818,10 @@ class TestDiffImpactParity:
             "remedies": [{"reason": "stale", "remedy": "Re-run /codemap-py:scan-codebase to update."}],
         }
         current["index"] = legacy["index"]
+        # The golden queried a zero-length ranking. The changed leaf imports no modules.
+        (old_module,) = legacy["changed_modules"]
+        assert old_module["coupled_internal_deps"] is None
+        old_module["coupled_internal_deps"] = 0
         _restore_legacy_impact_command(legacy["test_impact"], current["test_impact"])
         assert current == legacy
 

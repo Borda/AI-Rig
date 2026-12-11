@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.75.1
+
+- Release audit and prepare run an installed `pip-audit` automatically, including when its launcher is outside the shell search path. Only the dependency scan’s missing-tool signal triggers the install-or-skip question. Scan failures remain visible.
+- Review, resolution and vitality check the linked Bridge incident’s run identity before applying a quota stop. Unresolved evidence needs a recheck before any paid retry.
+- Review keeps overflow and failed verification pending under the three-agent total cap, so uncovered critical findings cannot receive unconditional approval.
+- Bridge availability follows the active Claude profile and project settings. A registered install reports `stale` if its path, dispatch skill, launcher, Python dependency or schema is missing. Incomplete cache entries no longer enable dispatch.
+
 ## 0.75.0
 
 - `/oss:review`, `/oss:resolve`, `/oss:release` and `/oss:analyse` no longer stop mid-run on macOS: Claude Code refused to run their shell blocks on bash 3.2, and the workaround then asked for permission.

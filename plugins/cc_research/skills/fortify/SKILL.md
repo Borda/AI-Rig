@@ -97,6 +97,8 @@ IFS= read -r _RESEARCH_SHARED < "${TMPDIR:-/tmp}/research-shared-${CSID}" 2>/dev
 cat "$_RESEARCH_SHARED/unsupported-flag-protocol.md"
 ```
 
+Automatic selection ranks completed and goal-achieved runs by timezone-aware `completed_at`, falling back to the `state.json` modification time when the stamp is missing or invalid. The greatest run ID in lexical order wins ties. Adding notes to a run directory never changes its rank.
+
 **Input resolution** (priority order):
 
 1. Before source-run lookup, any positional input that is not a run-id or a `program.md` path → out of scope. Print only this line, then stop:

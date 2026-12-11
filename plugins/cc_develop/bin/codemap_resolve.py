@@ -17,7 +17,7 @@ consumed by ``query.find_index``) exactly:
   directory contains a space, ``+`` or a non-ASCII character resolve to a filename the
   scanner never writes — a permanent, silent ``no_index``.
 
-Also writes currency status to ``${TMPDIR}/<prefix>-${CSID}`` ("current", "stale", "off"
+Also writes currency status to ``${TMPDIR}/<prefix>-${CSID}`` ("current", "stale", "unknown", "off"
 or "no_index"), where ``<prefix>`` is supplied by the calling plugin via
 ``--currency-prefix``.
 
@@ -136,47 +136,40 @@ def _index_path(root: Path) -> Path:
 
 
 def _currency(cic: str, index: Path) -> tuple[str, str]:
-    """Return ``(status, reason)`` from a single, timed ``check-index-currency`` run.
-
-    ``check-index-currency`` signals the verdict through its **exit code** (0 current, 1 stale, 2 no_index) while always
-    printing the full JSON result to stdout. Gating on ``returncode == 0`` therefore discarded every stale verdict and
-    substituted the "current" fallback, so the stale gate could never fire. The verdict is read from stdout and the exit
-    code is deliberately ignored.
-
-    One run yields both fields; querying ``--field status`` and ``--field reason`` separately spawned two interpreters,
-    and neither call was time-bounded.
-    """
+    """Read the bounded checker verdict, including stale and missing-index results with nonzero exits."""
     try:
-        out = subprocess.run(  # noqa: S603 - argv list, no shell
+        out = subprocess.run(  # noqa: S603 - fixed interpreter and registered checker, no shell
             [sys.executable, cic, "--index-path", str(index)],
             capture_output=True,
-            text=True,
-            encoding="utf-8",  # the verdict's `reason` embeds paths; a code-page decode mangles them
             timeout=_CURRENCY_TIMEOUT_S,
             check=False,
         )
-        data = json.loads(out.stdout.strip())
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return "current", ""  # fail open: an unreadable verdict must not block the gate
-    if not isinstance(data, dict):
-        return "current", ""
-    status = data.get("status")
+        data = json.loads(out.stdout.decode("utf-8"))
+    except subprocess.TimeoutExpired:
+        return "unknown", "checker timed out"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown", "checker could not run"
+    except ValueError:
+        return "unknown", "checker returned invalid JSON"
+    status = data.get("status") if isinstance(data, dict) else None
+    if not isinstance(status, str) or {"current": 0, "stale": 1, "no_index": 2}.get(status) != out.returncode:
+        return "unknown", "checker returned an invalid verdict"
     reason = data.get("reason")
-    return (status if isinstance(status, str) and status else "current"), (reason if isinstance(reason, str) else "")
+    return status, reason if isinstance(reason, str) else ""
 
 
 def _record_currency(prefix: str, index: Path) -> None:
-    """Probe index currency and record it, warning on stderr when the index is stale."""
+    """Keep availability separate from freshness when the registered probe cannot answer."""
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     install = resolve_install_path(config / "plugins" / "installed_plugins.json", "borda-ai-rig", TOOL_LABEL)
-    if install and not Path(install).is_absolute():
-        install = None
-    cic = Path(install) / "bin" / "check-index-currency" if install else None
+    cic = Path(install) / "bin" / "check-index-currency" if install and Path(install).is_absolute() else None
     if cic is None or not cic.is_file():
-        _write_currency(prefix, "current")
-        return
-    currency, reason = _currency(str(cic), index)
+        currency, reason = "unknown", "registered checker missing"
+    else:
+        currency, reason = _currency(str(cic), index)
     _write_currency(prefix, currency)
+    if currency == "unknown":
+        print(f"{TOOL_LABEL}: index freshness unknown — {reason}", file=sys.stderr)
     if currency == "stale":
         print(
             f"⚠ {TOOL_LABEL}: index is stale — {reason}\n  Run /codemap-py:scan-codebase to refresh it.",
@@ -222,6 +215,8 @@ def main(argv: list[str] | None = None) -> int:
         _write_currency(prefix, "off")
         return 0
     if mode == "true":
+        _write_currency(prefix, "unknown")
+        print(f"{TOOL_LABEL}: index freshness unknown — probe bypassed", file=sys.stderr)
         print("true")
         return 0
 

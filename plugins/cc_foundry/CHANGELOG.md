@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.91.1
+
+- Automatic session restore now caps the full framed handover at 8,000 UTF-16 units and keeps the goal, next step and full recall command accessible.
+- Bridge availability follows the active Claude profile and project settings. A registered install reports `stale` if its path, dispatch skill, launcher, Python dependency or schema is missing. Incomplete cache entries no longer enable dispatch.
+- The Codex pre-pass includes non-ignored new files in its size estimate and partitions them explicitly so large additions stay in review scope.
+
 ## 0.91.0
 
 - Skills, the perf-optimizer agent and rule recipes no longer stop mid-run on macOS: Claude Code refused to run their shell blocks on bash 3.2, and the workaround then asked for permission. The commit and GitHub write guards and the pre-approval list now read `NAME[index]=value` as an assignment, so blocks that fill arrays that way run without a question, and the Codex co-author check now handles a repository path containing `'`.

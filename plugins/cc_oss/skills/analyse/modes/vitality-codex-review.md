@@ -72,6 +72,7 @@ IFS= read -r REVIEW_DIR < "${TMPDIR:-/tmp}/vitality-review-dir-${CSID}" 2>/dev/n
 [ -n "$REVIEW_DIR" ] || { echo "! BLOCKED — vitality-review-dir sentinel missing; rerun vitality Step 5 setup"; exit 1; }
 # harness incident fault only; a peer-authored blocked reply carries incident null
 _FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$REVIEW_DIR/codex-repo-review.json") || _FAULT=none  # timeout: 15000
+[ "$_FAULT" != unresolved ] || { echo "CODEX_QUOTA=unresolved — recheck the original reply and incident from the launch directory before any paid retry"; exit 0; }
 [ "$_FAULT" = quota-exhausted ] && echo codex-blocked:quota > "$REVIEW_DIR/codex-quota-blocked.txt"
 if [ -e "$REVIEW_DIR/codex-quota-blocked.txt" ]; then echo "CODEX_QUOTA=codex-blocked:quota — no further bridge:review this run; challenger prompts get --no-codex"; else echo "CODEX_QUOTA=none"; fi
 ```

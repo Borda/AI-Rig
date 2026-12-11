@@ -75,6 +75,8 @@ if [ "$CODEX_AVAILABLE" = "1" ] && [ ! -e "$_QUOTA_MARK" ] && [ ! -f "$REVIEW_DI
 fi
 if [ "$CODEX_AVAILABLE" = "1" ] && [ -e "$_QUOTA_MARK" ]; then
     echo "⊘ codex-blocked:quota — challenger-only from here, challenger prompt gets --no-codex"
+elif [ "${_FAULT:-none}" = unresolved ]; then
+    echo "CODEX_QUOTA=unresolved — recheck the original reply and incident from the launch directory before any paid retry"
 else
     [ "$CODEX_AVAILABLE" = "1" ] && { [ -f "$REVIEW_DIR/codex-iter${REWORK_ITER}.done" ] || echo "⏱ codex iter${REWORK_ITER} timed_out — no .done sentinel"; }
 fi

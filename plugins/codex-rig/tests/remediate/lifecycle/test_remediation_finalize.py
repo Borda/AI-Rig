@@ -772,10 +772,15 @@ def test_the_execution_marker_decides_what_an_approved_attempt_can_report(
             "failed": "The push failed.",
             "unverified": "A push was attempted, but remote delivery is unverified.",
         }[status]
-        assert result["pr_handoff_summary"].split("\n\n") == [
+        parts = result["pr_handoff_summary"].split("\n\n")
+        assert parts[:2] == [
             PR_SUBJECT,
-            f"**Delivery** — Local delivery was recorded. {push}",
+            f"**Delivery** — Local delivery was recorded. {push} Recorded reason — `Recorded outcome.`",
         ]
+        if status == "unverified":
+            assert "Verify the remote branch" in parts[2]
+        if status == "failed":
+            assert "do not retry this attempt" in parts[2]
     else:
         assert result["code"] == "publication-disposition-invalid"
 
@@ -1790,11 +1795,72 @@ class TestFinalizePromotion:
         assert ("Approve / Deny" in rendered) is offers
         assert ("Approve / Deny" in summary["next_action"]["action"]) is offers
         assert handoff["next_steps"].count("pr-worktree-publication") == int(offers)
-        assert ("No further action is required." in rendered) is not offers
+        assert "No further action is required." not in rendered
+        assert ("Publication requires a separate decision and preflight." in rendered) is not offers
         assert "git push" not in rendered
         assert "git push" not in summary["next_action"]["action"]
         assert not (tmp_path / "publication-offer.json").exists()
         assert not (tmp_path / "publication-attempt.json").exists()
+
+    @pytest.mark.integration
+    def test_pr_handoff_separates_review_from_local_checks_and_publication(
+        self, tmp_path: Path, pr_delivery_argv: list[str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Keep a producer recommendation separate from its failed gates and the final local checks."""
+        assert HELPER.main(pr_delivery_argv) == 0, capsys.readouterr().out
+        metadata = json.loads((tmp_path / "result.candidate.json").read_bytes())["metadata"]
+        handoff = json.loads((tmp_path / "final-handoff.json").read_bytes())
+        assert {"label": "Review input", "path": (tmp_path / "findings-input.txt").as_posix()} in handoff["artifacts"]
+        producer = {
+            "metadata": {
+                "status_axes": {"review_decision": "APPROVE", "gates_status": "fail"},
+                "reviewed_commit_sha": "a" * 40,
+            },
+            "findings": dict.fromkeys(("critical", "high", "medium", "low"), 0),
+        }
+        (tmp_path / "findings-input.txt").write_text(json.dumps(producer), encoding="utf-8")
+        publication = {"status": "skipped", "reason": "Preflight returned publication-pr-not-open."}
+        opening = HELPER.pr_handoff_summary(tmp_path, "committed", publication, metadata=metadata, handoff=handoff)
+        assert "Code Review report" in opening
+        assert "joined" not in opening
+        assert "at `aaaaaaaaaaaa`" in opening
+        assert "recommendation `APPROVE`" in opening
+        assert "0 findings" in opening
+        assert "review checks `fail`" in opening
+        assert "2 ingested, 0 selected, 0 implemented" in opening
+        assert "PR was no longer open" in opening
+        assert "No push was attempted." in opening
+        handoff["outcome"]["summary"] = opening + "\n\nFinal diff review found no issues."
+        rendered = HELPER.final_handoff.render_handoff(handoff, report_root=tmp_path)
+        assert "No further action is required." not in rendered
+        assert "check whether the changes landed" in rendered.split("**Recommendations / next steps**")[-1]
+        row_id = handoff["tables"][0]["rows"][0]["id"]
+        handoff.update(
+            remaining=[
+                {"row_id": row_id, "item": "Hosted CI pending.", "owner": "CI", "next_action": "Check the hosted run."}
+            ],
+            next_steps=[row_id],
+        )
+        with_action = HELPER.pr_handoff_summary(tmp_path, "committed", publication, metadata=metadata, handoff=handoff)
+        assert with_action == opening
+        rendered = HELPER.final_handoff.render_handoff(handoff, report_root=tmp_path)
+        assert "Check the hosted run." in rendered
+        assert "check whether the changes landed" in rendered
+        (tmp_path / "joined-review.json").write_text("{}", encoding="utf-8")
+        assert "joined Code Review" in HELPER.pr_handoff_summary(
+            tmp_path, "committed", publication, metadata=metadata, handoff=handoff
+        )
+        for status in ("preliminary", "unavailable"):
+            metadata["review_report_intake"]["admission_status"] = status
+            limited = HELPER.pr_handoff_summary(tmp_path, "committed", None, metadata=metadata, handoff=handoff)
+            assert status in limited
+            assert "APPROVE" not in limited
+        stale = HELPER.derive_handoff(tmp_path, metadata, handoff, 0.95, str(tmp_path / "result.json"))
+        assert all(item["label"] != "Review input" for item in stale["artifacts"])
+        metadata["review_report_intake"].update(requested_report=False, admission_status="completed")
+        absent = HELPER.pr_handoff_summary(tmp_path, "committed", None, metadata=metadata, handoff=handoff)
+        assert "No Code Review report" in absent
+        assert "APPROVE" not in absent
 
     @pytest.mark.integration
     def test_pr_handoff_binds_the_pending_commit_and_reuses_its_linked_subject(
@@ -1821,12 +1887,16 @@ class TestFinalizePromotion:
 
         assert HELPER.main(pr_delivery_argv) == 0, capsys.readouterr().out
         final = (tmp_path / "final.md").read_text(encoding="utf-8")
-        assert final.split("\n\n")[:3] == [
+        assert final.split("\n\n")[:2] + final.split("\n\n")[4:5] == [
             subject,
             "**Delivery** — The local commit is pending. No push has been verified.",
             "Already closed.",
         ]
         assert final.count(subject) == 1
+        assert final.count("**Review input**") == 1
+        assert "2 ingested, 0 selected, 0 implemented" in final
+        assert "pending local commit" in final
+        assert "No further action is required." not in final
         draft_path.write_bytes((tmp_path / "final-handoff.json").read_bytes())
         assert HELPER.main(pr_delivery_argv) == 0, capsys.readouterr().out
         assert (tmp_path / "final.md").read_text(encoding="utf-8") == final
@@ -1835,10 +1905,26 @@ class TestFinalizePromotion:
         result = json.loads(result_path.read_bytes())
         handoff_path = tmp_path / "final-handoff.json"
         handoff = json.loads(handoff_path.read_bytes())
-        handoff["outcome"]["summary"] = subject + "\n\nPushed and verified."
+        # A coordinated change to the prose and its digest cannot turn prior fixes into new implementation.
+        changed = result["metadata"]["pr_handoff_summary"].replace("0 implemented", "2 implemented")
+        result["metadata"]["pr_handoff_summary"] = changed
+        handoff["outcome"]["summary"] = changed + "\n\nAlready closed."
         handoff_path.write_text(json.dumps(handoff), encoding="utf-8")
         HELPER._bind_handoff(tmp_path, result["metadata"], handoff)
         result_path.write_text(json.dumps(result), encoding="utf-8")
+        with pytest.raises(SystemExit, match="remediation-handoff-pr-summary-mismatch"):
+            VALIDATOR.validate("code-remediate", tmp_path, result_path)
+
+        # The preceding bound format contained only subject and delivery. Candidates cannot opt back into it.
+        old = "\n\n".join(changed.split("\n\n")[:2])
+        result["metadata"]["pr_handoff_summary"] = old
+        handoff["outcome"]["summary"] = old + "\n\nAlready closed."
+        handoff_path.write_text(json.dumps(handoff), encoding="utf-8")
+        HELPER._bind_handoff(tmp_path, result["metadata"], handoff)
+        archived = tmp_path / "result.json"
+        archived.write_text(json.dumps(result), encoding="utf-8")
+        VALIDATOR.validate("code-remediate", tmp_path, archived)
+        result_path.write_bytes(archived.read_bytes())
         with pytest.raises(SystemExit, match="remediation-handoff-pr-summary-mismatch"):
             VALIDATOR.validate("code-remediate", tmp_path, result_path)
 
@@ -1879,7 +1965,7 @@ class TestFinalizePromotion:
 
         assert HELPER.main(pr_delivery_argv) == 0, capsys.readouterr().out
         final = (tmp_path / "final.md").read_text(encoding="utf-8")
-        assert final.split("\n\n")[:3] == [
+        assert final.split("\n\n")[:2] + final.split("\n\n")[4:5] == [
             f"{identity} — `Old *title* https://x.example Reason:\u00a0<b>[y](z)</b>`",
             delivery,
             "Fixed X.",
@@ -1891,7 +1977,7 @@ class TestFinalizePromotion:
         draft_path.write_bytes((tmp_path / "final-handoff.json").read_bytes())
         assert HELPER.main(pr_delivery_argv) == 0, capsys.readouterr().out
         final = (tmp_path / "final.md").read_text(encoding="utf-8")
-        assert final.split("\n\n")[:3] == [f"{identity} — `New title`", delivery, "Fixed X."]
+        assert final.split("\n\n")[:2] + final.split("\n\n")[4:5] == [f"{identity} — `New title`", delivery, "Fixed X."]
         assert "Old *title*" not in final
         assert final.count("**Delivery**") == 1
 
@@ -2055,7 +2141,7 @@ class TestFinalizePromotion:
 
         assert HELPER.main(pr_delivery_argv) == 0, capsys.readouterr().out
         final = (tmp_path / "final.md").read_text(encoding="utf-8")
-        assert final.split("\n\n")[:4] == [
+        assert final.split("\n\n")[:2] + final.split("\n\n")[4:6] == [
             PR_SUBJECT,
             "**Delivery** — The local commit is pending. No push has been verified.",
             shown,
@@ -2500,7 +2586,7 @@ class TestFinalizePromotion:
         assert f"[PR publication: skipped](<{tmp_path.as_posix()}/publication.json>)" in rendered
         assert rendered.split("\n\n", 2)[:2] == [
             PR_SUBJECT,
-            "**Delivery** — No remediation commit was required. No push was attempted.",
+            "**Delivery** — No remediation commit was required. No push was attempted. Recorded reason — `No eligible commits.`",
         ]
         VALIDATOR.validate("code-remediate", tmp_path, tmp_path / "result.json")
         (tmp_path / "publication.json").write_bytes(evidence + b"\n")
@@ -2762,3 +2848,91 @@ class TestAuditFinalization:
             check=False,
         )
         assert consumer.returncode == 0, consumer.stdout + consumer.stderr
+
+
+def test_draft_check_collects_repairs_without_promotion(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A read-only check at authorship reports independent omissions, then accepts the repaired fields."""
+    draft = tmp_path / "draft.json"
+    metadata = tmp_path / "metadata.json"
+    ledger = tmp_path / "action-items.md"
+    ledger.write_text("## Review Item Resolution Table\n", encoding="utf-8")
+    metadata.write_text("{}", encoding="utf-8")
+    draft.write_text('{"next_steps":[]}', encoding="utf-8")
+    argv = [
+        "check-draft",
+        "--run",
+        str(tmp_path),
+        "--metadata",
+        str(metadata),
+        "--handoff",
+        str(draft),
+        "--status",
+        "fail",
+    ]
+    assert HELPER.main(argv) == 1
+    errors = json.loads(capsys.readouterr().out)["errors"]
+    assert {error["code"] for error in errors} == {
+        "handoff-draft-missing:branch",
+        "remaining-not-list",
+        "failed-handoff-next-action-required",
+        "missing-artifact-section:action-items.md:Final Resolution Summary",
+        "missing-artifact-section:action-items.md:Final Resolution Table Completeness",
+    }
+    draft.write_text('{"next_steps":["retry"]}', encoding="utf-8")
+    with ledger.open("a", encoding="utf-8") as stream:
+        stream.write("## Final Resolution Summary\n## Final Resolution Table Completeness\n")
+    assert HELPER.main(argv) == 1
+    assert {error["code"] for error in json.loads(capsys.readouterr().out)["errors"]} == {
+        "handoff-draft-missing:branch",
+        "remaining-not-list",
+    }
+    payload = {"branch": "standard", "remaining": [], "next_steps": ["retry"]}
+    draft.write_text(json.dumps(payload), encoding="utf-8")
+    assert HELPER.main(argv) == 1
+    assert json.loads(capsys.readouterr().out)["errors"][0]["code"] == "next-steps-remaining-mismatch"
+    payload["remaining"] = [{"row_id": "retry", "item": "Tests", "owner": "Maintainer", "next_action": "Retry checks"}]
+    draft.write_text(json.dumps(payload), encoding="utf-8")
+    assert HELPER.main(argv) == 0
+    assert not json.loads(capsys.readouterr().out)["promoted"]
+    assert set(tmp_path.iterdir()) == {draft, metadata, ledger}
+
+
+@pytest.mark.parametrize("skill", ["code-review", "audit"])
+def test_check_draft_rejects_unbound_actions_across_workflows(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], skill: str
+) -> None:
+    """An action with no outstanding item must fail even with a complete assessment summary."""
+    draft = tmp_path / "draft.json"
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(
+        json.dumps({"review_status": "assessed", "review_decision": {"recommendation": None}}), encoding="utf-8"
+    )
+    payload = {
+        "branch": "assessed" if skill == "code-review" else "standard",
+        "tables": [{"heading": "Review Snapshot"}],
+        "source_records": [],
+        "remaining": [],
+        "next_steps": ["retry"],
+    }
+    draft.write_text(json.dumps(payload), encoding="utf-8")
+    args = [
+        "check-draft",
+        "--skill",
+        skill,
+        "--run",
+        str(tmp_path),
+        "--metadata",
+        str(metadata),
+        "--handoff",
+        str(draft),
+        "--status",
+        "pass",
+    ]
+    assert HELPER.main(args) == 1
+    assert [error["code"] for error in json.loads(capsys.readouterr().out)["errors"]] == [
+        "next-steps-remaining-mismatch"
+    ]
+    payload["next_steps"] = []
+    draft.write_text(json.dumps(payload), encoding="utf-8")
+    assert HELPER.main(args) == 0
+    assert not json.loads(capsys.readouterr().out)["promoted"]

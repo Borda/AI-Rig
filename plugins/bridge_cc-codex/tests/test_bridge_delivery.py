@@ -21,6 +21,7 @@ if str(BIN_ROOT) not in sys.path:
     sys.path.insert(0, str(BIN_ROOT))
 
 import bridge_call  # noqa: E402
+import bridge_usage  # noqa: E402
 
 INVALID_VERDICT = (
     "invalid model result: model result must contain exactly the peer fields; only confidence_gaps may be absent"
@@ -153,11 +154,10 @@ def _accounting_output(host: str, *, failed: bool = False) -> str:
         )
         return json.dumps(record)
     records = [{"type": "turn.completed", "usage": {"input_tokens": 17, "output_tokens": 4, "cost": 0.125}}]
-    records.append(
-        {"type": "turn.failed", "error": error}
-        if failed
-        else {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(_core())}}
-    )
+    if failed:
+        records.append({"type": "turn.failed", "error": error})
+    else:
+        records.insert(0, {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(_core())}})
     return "\n".join(json.dumps(record) for record in records)
 
 
@@ -552,6 +552,11 @@ class TestFinalResultAccounting:
         first = next(incident for incident in incidents if incident["prior_incident"] is None)
         assert (tmp_path / "accounting-runs.txt").read_text() == "run\nrun\n"
         assert result["status"] == ("blocked" if fail_retry else "complete")
+        [call] = bridge_usage.summarize([tmp_path], include_calls=True)["calls"]
+        assert [attempt["effort"] for attempt in health["telemetry"]["attempts"]] == ["medium", "low"]
+        assert [attempt["effort"] for attempt in call["attempts"]] == ["medium", "low"]
+        assert call["first_attempt_effort"] == "medium"
+        assert result["effort"] == "low"
         assert len(incidents) == (2 if fail_retry else 1)
         assert first["schema_version"] == 2
         assert first["run_id"] == request.run_id

@@ -6,6 +6,7 @@ that execute or mutate it work on a private copy so no case can leak state into 
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import io
 import json
@@ -108,6 +109,55 @@ def installed_package(package_copy: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
 @pytest.mark.packaging
 class TestBuiltPackage:
     """The disposable package built from source is complete, clean, and valid on its own."""
+
+    def test_consumers_check_every_dispatch_dependency(
+        self, package_copy: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Trace shipped Claude entry points through lazy imports and schemas without running provider code."""
+        consumer = REPOSITORY_ROOT / "plugins/cc_foundry/bin"
+        monkeypatch.syspath_prepend(str(consumer))
+        detector = runpy.run_path(str(consumer / "check_bridge.py"))
+        required = {f"claude-skills/{skill}/SKILL.md" for skill in ("advise", "implement", "review")}
+        pending = {
+            name
+            for skill in required
+            for name in validate_package.PLUGIN_PATH_PATTERN.findall((package_copy / skill).read_text(encoding="utf-8"))
+        }
+        # The dispatchers are stdlib-only. Follow all other modules, including the CLI/MCP cycle.
+        while pending:
+            relative = f"bin/{pending.pop()}"
+            if relative in required:
+                continue
+            required.add(relative)
+            tree = ast.parse((package_copy / relative).read_bytes())
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)
+                    and node.value.endswith(".schema.json")
+                ):
+                    required.add(f"schemas/{node.value}")
+                if isinstance(node, ast.ImportFrom):
+                    modules = [node.module]
+                elif isinstance(node, ast.Import):
+                    modules = [alias.name for alias in node.names]
+                else:
+                    continue
+                for module in modules:
+                    assert module
+                    name = module.partition(".")[0]
+                    if name not in sys.stdlib_module_names:
+                        pending.add(f"{name}.py")
+
+        assert detector["_has_payload"](package_copy)
+        # One missing file at a time keeps a separate healthy control and catches a stale consumer list.
+        for relative in sorted(required):
+            original = package_copy / relative
+            hidden = original.rename(original.with_suffix(".missing"))
+            try:
+                assert not detector["_has_payload"](package_copy), relative
+            finally:
+                hidden.rename(original)
 
     def test_validates_without_source_tree_context(self, built_package: Path, tmp_path: Path) -> None:
         """Package validation resolves payload paths from the built copy, run from an unrelated directory.

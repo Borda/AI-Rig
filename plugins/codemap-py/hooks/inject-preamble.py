@@ -43,6 +43,7 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path, PurePath
+from typing import BinaryIO
 
 #: Directory holding this hook, put on ``sys.path`` so the shared ``_hookutil`` helper imports under any loader.
 _HOOKS_DIR = Path(__file__).resolve().parent
@@ -59,9 +60,9 @@ if str(_SRC_DIR) not in sys.path:
 from codemap_py import scanner  # noqa: E402  (resolve from the installed plugin)
 from codemap_py.index_paths import root_key  # noqa: E402
 from codemap_py.scanner.discovery import (  # noqa: E402
+    _comparison_file_hashes,
     _python_subdirs,
     fingerprint_file_hashes,
-    rehash_in_recorded_format,
 )
 from codemap_py.scanner.docs_xrefs import _CONFIG_SCAN_PATTERNS  # noqa: E402
 
@@ -275,7 +276,38 @@ def _json_unescape(raw: str) -> str:
         return raw  # a truncated escape at the peek boundary is still better raw than dropped
 
 
-def header_fields(index_path: Path) -> dict[str, str]:
+def _read_digest_map(handle: BinaryIO, prefix: bytes, *, head: str) -> dict[str, str]:
+    """Read the recorded digest formats, extending the prefix only for exports or visibly mixed hashes."""
+    start = re.search(rb'"file_shas"\s*:\s*\{', prefix)
+    if not start:
+        return {}
+    pair = re.compile(rb'\s*(?:,\s*)?("(?:[^"\\]|\\.)*")\s*:\s*"([0-9a-fA-F]+)"')
+    recorded: dict[str, str] = {}
+    buffer = prefix[start.end() :]
+    while True:
+        pos = 0
+        while match := pair.match(buffer, pos):
+            try:
+                path = json.loads(match.group(1))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return recorded
+            recorded[path] = match.group(2).decode("ascii")
+            pos = match.end()
+        # Git supplies the common checkout format. Exports can mix formats beyond the peek window.
+        if head and all(len(digest) == len(head) for digest in recorded.values()):
+            break
+        # Preserve a split key or digest across chunks. Never decode the modules array.
+        buffer = buffer[pos:].lstrip()
+        if buffer.startswith(b"}") or len(buffer) > 2 * HEADER_PEEK_BYTES:
+            break
+        chunk = handle.read(HEADER_PEEK_BYTES)
+        if not chunk:
+            break
+        buffer += chunk
+    return recorded
+
+
+def header_fields(index_path: Path, *, file_shas: dict[str, str] | None = None, head: str = "") -> dict[str, str]:
     """Return the index identity fields from a bounded prefix read.
 
     Deliberately *not* a ``json.loads`` of the whole file: this runs on every prompt, while
@@ -286,6 +318,8 @@ def header_fields(index_path: Path) -> dict[str, str]:
 
     Args:
         index_path: Path to the codemap index JSON.
+        file_shas: Optional destination for the digest evidence needed for comparison.
+        head: Current Git revision, empty before the first commit or outside Git.
 
     Returns:
         Each known header field mapped to its value, or to ``""`` when absent from the
@@ -293,7 +327,10 @@ def header_fields(index_path: Path) -> dict[str, str]:
     """
     try:
         with index_path.open("rb") as handle:
-            header = handle.read(HEADER_PEEK_BYTES).decode("utf-8", errors="replace")
+            prefix = handle.read(HEADER_PEEK_BYTES)
+            header = prefix.decode("utf-8", errors="replace")
+            if file_shas is not None:
+                file_shas.update(_read_digest_map(handle, prefix, head=head))
     except OSError:
         return dict.fromkeys(_HEADER_FIELD_RES, "")
     fields = {}
@@ -322,7 +359,7 @@ def module_count(index_path: Path, size: int) -> int | str:
     return len(modules) if isinstance(modules, list) else "?"
 
 
-def changed_file_count(root: Path, git_sha: str) -> int | None:
+def changed_file_count(root: Path, git_sha: str, current: dict[str, str] | None = None) -> int | None:
     """Count eligible working-tree differences from the index commit, or report unknown.
 
     This is a consumed-input delta against the recorded commit, not a measured reparse count. Configuration and
@@ -344,7 +381,8 @@ def changed_file_count(root: Path, git_sha: str) -> int | None:
             check=True,
         ).stdout
         exclusions = scanner._load_exclusions(root)
-        current = scanner.get_file_hashes(root, exclusions)
+        if current is None:
+            current = scanner.get_file_hashes(root, exclusions)
         before = {}
         for entry in tree.split("\0"):
             meta, separator, path = entry.partition("\t")
@@ -658,16 +696,13 @@ def main() -> int:
                 return 0
             handle_missing_index(root, project, session_token)
             return 0
-        fields = header_fields(index_path)
+        head = git_output(["rev-parse", "HEAD"], root)
+        recorded: dict[str, str] = {}
+        fields = header_fields(index_path, file_shas=recorded, head=head)
         git_sha = fields["git_sha"]
         same_root = index_matches_root(fields, root)
-        head = git_output(["rev-parse", "HEAD"], root)
         exclusions = scanner._load_exclusions(root)
-        current_hashes = scanner.get_file_hashes(root, exclusions)
-        if not head and git_sha:
-            # Files copied out of their checkout have no commit to compare. The recorded commit id still tells
-            # which digest format the index used, so the source bytes alone decide.
-            current_hashes = rehash_in_recorded_format(root, exclusions, {"": git_sha}, current_hashes)
+        current_hashes = _comparison_file_hashes(root, exclusions, recorded)
         source_fingerprint = fingerprint_file_hashes(current_hashes)
         # Header provenance follows the same bytes the scanner parsed; Git dirtiness alone cannot say whether a
         # working-tree index is fresh. Legacy headers get one automatic refresh to establish this evidence.
@@ -689,7 +724,12 @@ def main() -> int:
                 head,
                 index_path,
                 lambda record: start_refresh(
-                    project, root, cwd, session, lambda: changed_file_count(root, git_sha), record=record
+                    project,
+                    root,
+                    cwd,
+                    session,
+                    lambda: changed_file_count(root, git_sha, current_hashes),
+                    record=record,
                 ),
                 source_fingerprint,
             )
@@ -703,7 +743,7 @@ def main() -> int:
         write_timestamp(session_flag)
         if currency == "stale" and collapse_stale_notice(project, session_token, git_sha, currency, refresh_note):
             return 0
-        sha_label = f" (git: {git_sha[:7]})" if currency == "current" else ""
+        sha_label = f" (git: {git_sha[:7]})" if currency == "current" and git_sha else ""
         emit_preamble(
             f"[codemap] {os.path.relpath(index_path, cwd)} - {module_count(index_path, index_stat.st_size)} modules"
             f" - {currency}{sha_label}{refresh_note} - scanned: {fields['scanned_at'][:10]}\n"

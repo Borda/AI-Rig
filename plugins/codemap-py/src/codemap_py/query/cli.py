@@ -31,6 +31,7 @@ from codemap_py.telemetry import CliInvocation  # noqa: E402
 
 from . import index_io  # noqa: E402
 from .callgraph import (  # noqa: E402
+    _explicit_fixture_names,
     cmd_fn_blast,
     cmd_fn_central,
     cmd_fn_deps,
@@ -708,6 +709,7 @@ def _run_query(argv: Sequence[str], deadline: _deadline.InterruptDeadline | None
     source_identity = index_paths.resolve_index(root=args.root)
     index_io._fingerprint_root = source_identity.root
     index_io._file_shas_cache = None
+    _explicit_fixture_names.cache_clear()
     index_io._exclusions_resolved = False
     index_io._exclusions_cache = None
     index_io._current_sha_resolved = False

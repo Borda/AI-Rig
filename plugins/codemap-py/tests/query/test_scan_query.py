@@ -3569,6 +3569,22 @@ class TestReadCoverageData:
         assert "tests/test_foo.py::test_one" in contexts[1]
 
 
+def _coverage_change(change: str, prior: Path, replacement: Path) -> Path | None:
+    """Prepare a different measurement input with no source edit."""
+    if change == "different-input":
+        return replacement
+    if change == "omitted":
+        return None
+    if change == "missing":
+        prior.unlink()
+    else:
+        replacement.replace(prior)
+        if change == "replaced":
+            later = prior.stat().st_mtime_ns + 2_000_000_000
+            os.utime(prior, ns=(later, later))
+    return prior
+
+
 class TestCoverageScanIntegration:
     """End-to-end: scan-index ``--with-coverage`` attaches per-symbol fields."""
 
@@ -3595,6 +3611,29 @@ class TestCoverageScanIntegration:
         assert foo["coverage_pct"] == 1.0
         assert bar["coverage_pct"] == 0.0
         assert "__coverage_mtime__" in index["file_shas"]
+
+    @pytest.mark.integration
+    @pytest.mark.parametrize("change", ["replaced", "same-timestamp", "different-input", "missing", "omitted"])
+    def test_incremental_coverage_matches_fresh_scan(self, tmp_path, change):
+        """Unchanged Python files receive the current measurements, including removal and same-time replacement."""
+        src = tmp_path / "task.py"
+        src.write_text("def run():\n    return 1\n")
+        prior = tmp_path / ".coverage"
+        _write_synthetic_coverage_file(prior, {str(src): [1]}, {str(src): {1: ["old"]}})
+        before = _graph_mod.scan(tmp_path, coverage_path=prior)
+        assert before["modules"][0]["symbols"][0]["coverage_pct"] == 0.5
+        replacement = tmp_path / ".coverage.next"
+        _write_synthetic_coverage_file(replacement, {str(src): [1, 2]})
+        timestamp = prior.stat().st_mtime_ns
+        os.utime(replacement, ns=(timestamp, timestamp))
+        selected = _coverage_change(change, prior, replacement)
+
+        actual = _graph_mod.incremental_scan(tmp_path, before, coverage_path=selected)
+        expected = _graph_mod.scan(tmp_path, coverage_path=selected)
+
+        assert actual["modules"] == expected["modules"]
+        assert actual["file_shas"] == expected["file_shas"]
+        assert actual["source_fingerprint"] == expected["source_fingerprint"]
 
     def test_without_coverage_flag_no_fields(self, tmp_path, scan_index):
         """Default scan-index (no ``--with-coverage``) leaves coverage_pct absent.

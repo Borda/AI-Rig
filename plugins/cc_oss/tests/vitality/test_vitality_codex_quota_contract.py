@@ -49,7 +49,7 @@ def _reply(incident: str | None) -> str:
     """Return a stopped bridge:review reply whose verdict already carries the quota wording."""
     verdict = "Codex quota exhausted: usage limit reached"
     return json.dumps({"status": "blocked", "verdict": verdict, "findings": [], "files_touched": [], "remaining": [],
-                       "blockers": [verdict], "incident": incident})  # fmt: skip
+                       "run_id": "review-run", "verb": "review", "blockers": [verdict], "incident": incident})  # fmt: skip
 
 
 @pytest.fixture
@@ -88,7 +88,10 @@ class TestStep5QuotaCheck:
     @_skip_no_bash
     def test_quota_incident_writes_the_run_marker(self, tmp_path: Path, review_dir: Path) -> None:
         """A quota-exhausted incident linked from the persisted reply disables Codex for the rest of the run."""
-        _put(tmp_path / "launch" / _INCIDENT, json.dumps({"schema_version": 2, "fault": "quota-exhausted"}))
+        _put(
+            tmp_path / "launch" / _INCIDENT,
+            json.dumps({"run_id": "review-run", "verb": "review", "fault": "quota-exhausted"}),
+        )
         _put(review_dir / "codex-repo-review.json", _reply(_INCIDENT))
 
         result = _run(bash_block_after(_mode("vitality-codex-review.md"), _STEP5_MARKER), tmp_path)
@@ -111,7 +114,7 @@ class TestStep5QuotaCheck:
         self, tmp_path: Path, review_dir: Path, incident: str | None, fault: str
     ) -> None:
         """A peer-authored quota verdict, a rate limit, capacity or an older bridge's fault never stops Codex."""
-        _put(tmp_path / "launch" / _INCIDENT, json.dumps({"fault": fault}))
+        _put(tmp_path / "launch" / _INCIDENT, json.dumps({"run_id": "review-run", "verb": "review", "fault": fault}))
         _put(review_dir / "codex-repo-review.json", _reply(incident))
 
         result = _run(bash_block_after(_mode("vitality-codex-review.md"), _STEP5_MARKER), tmp_path)
@@ -140,7 +143,7 @@ class TestReworkQuotaStop:
         ``stopped-earlier`` starts with the marker an earlier call wrote; ``stopped-this-iteration`` starts without it.
         """
         _put(review_dir / earlier_file, "codex-blocked:quota\n")
-        _put(tmp_path / "launch" / _INCIDENT, json.dumps({"fault": fault}))
+        _put(tmp_path / "launch" / _INCIDENT, json.dumps({"run_id": "review-run", "verb": "review", "fault": fault}))
         _put(review_dir / "codex-iter0.json", _reply(_INCIDENT))
 
         result = _run(bash_block_after(_mode("vitality-adversarial-rework.md"), _REWORK_MARKER), tmp_path)
@@ -152,7 +155,7 @@ class TestReworkQuotaStop:
     @_skip_no_bash
     def test_other_missing_result_stays_timed_out(self, tmp_path: Path, review_dir: Path) -> None:
         """A rate-limited Codex call keeps today's timed-out report and leaves Codex enabled for the next pass."""
-        _put(tmp_path / "launch" / _INCIDENT, json.dumps({"fault": "rate-limited"}))
+        _put(tmp_path / "launch" / _INCIDENT, json.dumps({"run_id": "review-run", "fault": "rate-limited"}))
         _put(review_dir / "codex-iter0.json", _reply(_INCIDENT))
 
         result = _run(bash_block_after(_mode("vitality-adversarial-rework.md"), _REWORK_MARKER), tmp_path)

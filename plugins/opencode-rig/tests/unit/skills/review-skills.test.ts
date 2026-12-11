@@ -108,7 +108,7 @@ describe("review workflow instructions", () => {
     const workflow = section("code-review", "Workflow")
     const fetch = workflow.find((line) => line.includes("refs/pull/<n>/head:refs/rig-review/pr-<n>-<sha12>"))
     expect(
-      ruleSentence(fetch, "For PR preparation, fetch that head into the new dedicated local ref", ["no"]),
+      ruleSentence(fetch, "For an absent ref, fetch that head into the new dedicated local ref", ["no"]),
     ).toContain("git fetch")
     affirmedSentence(fetch, "Verify with `git rev-parse refs/rig-review/pr-<n>-<sha12>` that the fetched SHA matches")
     const start = workflow.find((line) => line.includes('Start `rig_evidence` with `action: "start"`'))

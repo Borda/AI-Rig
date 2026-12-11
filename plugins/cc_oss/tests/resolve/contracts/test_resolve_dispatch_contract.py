@@ -1540,7 +1540,14 @@ def _write_incident(repo: Path, relative: str, fault: str) -> None:
     """Write a bridge incident record with ``fault`` at ``relative`` below ``repo``, as the bridge harness would."""
     path = repo / relative
     path.parent.mkdir(parents=True, exist_ok=True)
-    record = {"schema_version": 2, "fault": fault, "verb": "implement", "workspace_delta": [], "returncode": 1}
+    record = {
+        "schema_version": 2,
+        "run_id": "item",
+        "fault": fault,
+        "verb": "implement",
+        "workspace_delta": [],
+        "returncode": 1,
+    }
     _put(path, json.dumps(record))
 
 
@@ -1604,6 +1611,8 @@ def _blocked_reply(status: str, verdict: str, incident: str | None) -> dict:
         "files_touched": [],
         "remaining": [],
         "blockers": [verdict],
+        "run_id": "item",
+        "verb": "implement",
         "incident": incident,
     }
 

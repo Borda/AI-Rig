@@ -86,6 +86,66 @@ def _wire_research_run(tmp_path: Path) -> _Consumer:
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
+    "wire", [pytest.param(_wire_develop_fix, id="develop"), pytest.param(_wire_research_run, id="research")]
+)
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        pytest.param("raise SystemExit(2)", "unknown", id="no-output"),
+        pytest.param("print('invalid')", "unknown", id="malformed"),
+        pytest.param('print(\'{"status": "invented"}\')', "unknown", id="invalid-status"),
+        pytest.param('print(\'{"status": "stale"}\'); raise SystemExit(1)', "stale", id="stale"),
+        pytest.param('print(\'{"status": "current"}\')', "current", id="fresh"),
+    ],
+)
+def test_gate_replaces_prior_currency(
+    tmp_path: Path, wire: Callable[[Path], _Consumer], answer: str, expected: str
+) -> None:
+    """A missing checker clears the prior session result and only a valid later probe can restore freshness."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (tmp_path / "project.json").write_text("{}", encoding="utf-8")
+    provider = tmp_path / "bin"
+    provider.mkdir()
+    cli = provider / ("codemap-py.cmd" if os.name == "nt" else "codemap-py")
+    cli.touch()
+    cli.chmod(0o700)
+    registry = tmp_path / "plugins/installed_plugins.json"
+    registry.parent.mkdir()
+    registry.write_text(
+        json.dumps({"plugins": {"codemap-py@borda-ai-rig": [{"installPath": str(tmp_path.resolve())}]}}),
+        encoding="utf-8",
+    )
+    env = dict(
+        os.environ,
+        PATH=str(provider),
+        CSID="gate-flow",
+        TMPDIR=str(tmp_path),
+        CLAUDE_CONFIG_DIR=str(tmp_path),
+        CODEMAP_INDEX_DIR=str(tmp_path),
+    )
+    consumer = wire(tmp_path)
+    consumer.currency.write_bytes(b"current\n")
+
+    missing = _run(consumer.command, project, env)
+
+    assert missing.returncode == 0
+    assert "unknown" in missing.stderr
+    assert "missing" in missing.stderr
+    assert consumer.currency.read_bytes() == b"unknown\n"
+    assert consumer.enabled.read_bytes() == b"true\n"
+    (provider / "check-index-currency").write_text(answer, encoding="utf-8")
+
+    later = _run(consumer.command, project, env)
+
+    assert later.returncode == 0
+    assert consumer.enabled.read_bytes() == b"true\n"
+    assert consumer.currency.read_bytes() == f"{expected}\n".encode()
+    assert ("unknown" in later.stderr) == (expected == "unknown")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
     "wire",
     [
         pytest.param(_wire_develop_fix, id="develop-fix"),

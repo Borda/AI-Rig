@@ -58,7 +58,7 @@ IFS= read -r CODEMAP_FORCE_OFF < "${TMPDIR:-/tmp}/resolve-codemap-forced-off-${C
 Codex missing: set `CODEX_AVAILABLE=false` — Steps 3–7 work without it. Step 8 degradation:
 
 - Simple, single-file items → `foundry:sw-engineer`
-- Complex/multi-file → skip with: `⚠ bridge@borda-ai-rig is absent or disabled — skipping item #<id>. Install or enable the bridge and reload plugins.`
+- Complex/multi-file → skip with: `⚠ bridge@borda-ai-rig is absent, stale or disabled — skipping item #<id>. Install or enable the bridge and reload plugins.`
 
 ### Review-handoff auto-detect (when $ARGUMENTS is empty)
 

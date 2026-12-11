@@ -142,8 +142,8 @@ function readStatus(value: string): EnvelopeStatus | undefined {
 function parseFields(lines: readonly string[]): DelegationEnvelope {
   let statusValue: string | undefined
   let statusCount = 0
-  let acceptance = ""
-  let evidence = ""
+  let acceptance: string | undefined
+  let evidence: string | undefined
   const changed: string[] = []
   for (const line of lines) {
     const match = FIELD_LINE.exec(line)
@@ -154,15 +154,17 @@ function parseFields(lines: readonly string[]): DelegationEnvelope {
       statusCount += 1
       statusValue = value
     } else if (field === "acceptance") {
+      if (acceptance !== undefined) return absentEnvelope()
       acceptance = value
     } else if (field === "evidence") {
+      if (evidence !== undefined) return absentEnvelope()
       evidence = value
     } else if (field.startsWith("changed") && value && !NOTHING_CHANGED.test(value)) {
       changed.push(value)
     }
   }
   const status = statusCount === 1 ? readStatus(statusValue ?? "") : undefined
-  return status ? { status, acceptance, evidence, changed, present: true } : absentEnvelope()
+  return status && acceptance && evidence ? { status, acceptance, evidence, changed, present: true } : absentEnvelope()
 }
 
 /** Index of the closing fence for an opening fence, or `-1` when it never closes. */

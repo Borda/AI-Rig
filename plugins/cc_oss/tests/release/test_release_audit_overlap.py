@@ -1852,3 +1852,24 @@ def test_overlap_contract_lines(relative: str, prefix: str, expected: str) -> No
     matches = [line for line in _text(relative).splitlines() if line.startswith(prefix)]
 
     assert any(expected in line for line in matches), matches
+
+
+@_skip_shell_unavailable
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("scan", "missing"),
+    [
+        pytest.param("pip-audit-status: not-installed\ninstall details", 1, id="absent"),
+        pytest.param("scan-target: locked\n1 deps, 0 vulns", 0, id="installed"),
+        pytest.param("scan-skipped: timeout", 0, id="failed"),
+        pytest.param("pip-audit-status: not-installed.md", 0, id="similar-filename"),
+    ],
+)
+def test_audit_prompt_uses_only_the_dependency_section(tmp_path: Path, scan: str, missing: int) -> None:
+    """A marker in earlier repository output cannot override the final dependency scan."""
+    block = _block("templates/audit-checks.md", "PIP_AUDIT_MISSING")
+    signal = next(line for line in block.splitlines() if "PIP_AUDIT_MISSING" in line)
+    output = f"pip-audit-status: not-installed\n## dependency CVE scan:\n{scan}\n--- check: end ---"
+    result = _run(f"AUDIT_OUT='{output}'\n{signal}", tmp_path, tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"PIP_AUDIT_MISSING={missing}"

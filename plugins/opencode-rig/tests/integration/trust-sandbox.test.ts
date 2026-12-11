@@ -514,3 +514,217 @@ function sandboxWorktree(project: Project, root: string): string {
   track(() => rmSync(worktree, { recursive: true, force: true }))
   return worktree
 }
+
+it("binds only matching sandbox checks to a release and supersedes failed checks", async () => {
+  const project = Project.withCommit({ ".gitignore": ".opencode-rig/\n", "src/a.ts": "export const a=1\n" })
+  const harness = await createHarness(project, {
+    execution: "all-sandbox",
+    gates: ["node --version"],
+    sandboxImage: pinned,
+  })
+  const begun = await harness.call("rig_evidence", {
+    action: "start",
+    skill: "rig-release",
+    release_head: project.git("rev-parse", "HEAD"),
+    paths: ["src"],
+  })
+  const output = `.opencode-rig/runs/rig-release/${begun.metadata.run_id}/package-files.txt`
+  project.write(output, "src/a.ts\n")
+  await harness.call("rig_evidence", { action: "record", outputs: [output] })
+  await expect(harness.call("rig_gate", { action: "run" })).rejects.toThrow(/all-sandbox/)
+  const run = { worktree: project.root, argv: ["node", "--version"] }
+  const final = { action: "finalize" }
+  stubEngine(true)
+  await harness.call("rig_sandbox", { ...run, argv: ["node", "--help"] })
+  await harness.call("rig_sandbox", { ...run, image: "other@sha256:" + "c".repeat(64) })
+  await harness.call("rig_sandbox", { ...run, network: true })
+  expect((await harness.call("rig_evidence", final)).metadata.ok).toBe(false)
+  stubEngine(false)
+  await harness.call("rig_sandbox", run)
+  expect((await harness.call("rig_evidence", final)).metadata.ok).toBe(false)
+  stubEngine(true, "process.exit(1)")
+  await harness.call("rig_sandbox", run)
+  expect((await harness.call("rig_evidence", final)).metadata.ok).toBe(false)
+  stubEngine(true)
+  await harness.call("rig_sandbox", run)
+  expect((await harness.call("rig_evidence", final)).metadata.ok).toBe(true)
+})
+
+it("refuses certification when the sandbox copy omits scoped files", async () => {
+  const project = Project.withCommit({ ".env": "private test sample\n" })
+  const harness = await createHarness(project, { execution: "all-sandbox", gates: ["node --version"] })
+  await harness.call("rig_evidence", { action: "start", skill: "rig-optimize", paths: [".env"] })
+  stubEngine(true)
+  const result = await harness.call("rig_sandbox", {
+    worktree: project.root,
+    argv: ["node", "--version"],
+    image: pinned,
+  })
+  expect(result.metadata.disposition).toBe("not-run:setup")
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+})
+
+it("certifies full pre-commit coverage only", async () => {
+  const project = Project.withCommit({ ".pre-commit-config.yaml": "repos: []\n", "src/one": "one", "src/two": "two" })
+  const harness = await createHarness(project, { execution: "all-sandbox", sandboxImage: pinned })
+  await harness.call("rig_evidence", { action: "start", skill: "rig-optimize", paths: ["src"] })
+  await harness.call("rig_evidence", { action: "record", reviewer: "auditor" })
+  stubEngine(true)
+  const argv = ["pre-commit", "run", "--files", "src/one"]
+  await harness.call("rig_sandbox", { worktree: project.root, argv })
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+  await harness.call("rig_sandbox", { worktree: project.root, argv: [...argv, "src/two"] })
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+})
+
+it.skipIf(!process.env.OPENCODE_RIG_TEST_IMAGE)("runs an isolated release gate", async () => {
+  const project = Project.withCommit({
+    ".gitignore": ".opencode-rig/\n",
+    "src/check.js": "if (require('node:fs').existsSync('.git')) process.exit(1)\n",
+  })
+  const harness = await createHarness(project, {
+    execution: "all-sandbox",
+    gates: ["node src/check.js"],
+    sandboxImage: process.env.OPENCODE_RIG_TEST_IMAGE,
+  })
+  const begun = await harness.call("rig_evidence", {
+    action: "start",
+    skill: "rig-release",
+    release_head: project.git("rev-parse", "HEAD"),
+    paths: ["src"],
+  })
+  const output = `.opencode-rig/runs/rig-release/${begun.metadata.run_id}/package-files.txt`
+  project.write(output, "src/check.js\n")
+  await harness.call("rig_evidence", { action: "record", outputs: [output] })
+  const result = await harness.call("rig_sandbox", { worktree: project.root, argv: ["node", "src/check.js"] })
+  expect(result.metadata.disposition, result.content).toBe("ran-passed")
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+})
+
+it("does not certify sandbox checks after the copied source was rewritten", async () => {
+  const project = Project.withCommit()
+  const harness = await createHarness(project, {
+    execution: "all-sandbox",
+    gates: ["node --version"],
+    sandboxImage: pinned,
+  })
+  await harness.call("rig_evidence", { action: "start", skill: "rig-optimize", paths: ["src"] })
+  await harness.call("rig_evidence", { action: "record", reviewer: "auditor" })
+  stubEngine(true, "process.exit(0)", (args) => {
+    const mount = args[args.indexOf("-v") + 1]!.replace(/:\/work$/, "")
+    writeFileSync(join(mount, "src/a.ts"), "rewritten")
+  })
+  await harness.call("rig_sandbox", { worktree: project.root, argv: ["node", "--version"] })
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+})
+
+it("keeps a partial host pre-commit receipt without certifying the entire scope", async () => {
+  const project = Project.withCommit({ ".pre-commit-config.yaml": "repos: []\n", "src/one": "one", "src/two": "two" })
+  const harness = await createHarness(project)
+  await harness.call("rig_evidence", { action: "start", skill: "rig-optimize", paths: ["src"] })
+  await harness.call("rig_evidence", { action: "record", reviewer: "auditor" })
+  vi.mocked(spawn).mockImplementation((program, args, options) =>
+    program === "pre-commit"
+      ? actualProcess.spawn(process.execPath, ["-e", "process.exit(0)"], options)
+      : actualProcess.spawn(program, args, options),
+  )
+  await harness.call("rig_gate", { action: "run", files: ["src/one"] })
+  const partial = JSON.parse((await harness.call("rig_evidence", { action: "inspect" })).content)
+  expect(partial.gates[0].status).toBe("passed")
+  expect(partial.gates[0].source_digest).toBeUndefined()
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+  await harness.call("rig_gate", { action: "run" })
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+})
+
+it("credits each sandbox execution to one configured gate", async () => {
+  const project = Project.withCommit()
+  const harness = await createHarness(project, {
+    execution: "all-sandbox",
+    gates: ["node --version", "node --version"],
+    sandboxImage: pinned,
+  })
+  await harness.call("rig_evidence", { action: "start", skill: "rig-optimize", paths: ["src"] })
+  await harness.call("rig_evidence", { action: "record", reviewer: "auditor" })
+  stubEngine(true)
+  const check = { worktree: project.root, argv: ["node", "--version"] }
+  await harness.call("rig_sandbox", check)
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+  await harness.call("rig_sandbox", check)
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+})
+
+it("requires a new sandbox check if a Makefile recipe changes", async () => {
+  const project = Project.withCommit({ Makefile: "test:\n\tnode --version\n", "src/one": "one" })
+  const harness = await createHarness(project, { execution: "all-sandbox", sandboxImage: pinned })
+  await harness.call("rig_evidence", { action: "start", skill: "rig-optimize", paths: ["src"] })
+  await harness.call("rig_evidence", { action: "record", reviewer: "auditor" })
+  stubEngine(true)
+  const check = { worktree: project.root, argv: ["make", "test"] }
+  await harness.call("rig_sandbox", check)
+  project.write("Makefile", "test:\n\tnode --help\n")
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+  await harness.call("rig_sandbox", check)
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+})
+
+it("certifies a matching commit checkout under all-sandbox", async () => {
+  const project = Project.withCommit()
+  const harness = await createHarness(project, {
+    execution: "all-sandbox",
+    sandboxImage: pinned,
+    gates: ["node --version"],
+  })
+  await harness.call("rig_evidence", { action: "start", skill: "rig-optimize", commit: "HEAD" })
+  await harness.call("rig_evidence", { action: "record", reviewer: "auditor" })
+  stubEngine(true)
+  await harness.call("rig_sandbox", { worktree: project.root, argv: ["node", "--version"] })
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+})
+
+it.each([{ paths: ["src"] }, { paths: ["src", "Makefile"] }])(
+  "checks target bytes of an internal recipe link before and after the sandbox check: $paths",
+  async ({ paths }) => {
+    const project = Project.withCommit({ "src/a.ts": "valid", "build.mk": "test:\n\tnode --version\n" })
+    symlinkSync("build.mk", project.path("Makefile"), "file")
+    const harness = await createHarness(project, { execution: "all-sandbox", sandboxImage: pinned })
+    await harness.call("rig_evidence", { action: "start", skill: "rig-optimize", paths })
+    await harness.call("rig_evidence", { action: "record", reviewer: "auditor" })
+    const check = { worktree: project.root, argv: ["make", "test"] }
+    stubEngine(true, "process.exit(0)", (args) => {
+      const mount = args[args.indexOf("-v") + 1]!.replace(/:\/work$/, "")
+      writeFileSync(join(mount, "build.mk"), "test:\n\tfalse\n")
+    })
+    const outcome = await harness.call("rig_sandbox", check)
+    expect(outcome.metadata.disposition, outcome.content).toBe("ran-failed")
+    expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+    stubEngine(true)
+    expect((await harness.call("rig_sandbox", check)).metadata.disposition).toBe("ran-passed")
+    expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+  },
+)
+
+it("supersedes a sandbox pass after a failed rerun leaves a dirty checkout", async () => {
+  const project = Project.withCommit()
+  const original = project.read("src/a.ts")
+  const harness = await createHarness(project, {
+    execution: "all-sandbox",
+    sandboxImage: pinned,
+    gates: ["node --version"],
+  })
+  await harness.call("rig_evidence", { action: "start", skill: "rig-optimize", commit: "HEAD" })
+  await harness.call("rig_evidence", { action: "record", reviewer: "auditor" })
+  stubEngine(true)
+  const check = { worktree: project.root, argv: ["node", "--version"] }
+  await harness.call("rig_sandbox", check)
+  stubEngine(true, "process.exit(1)", () => project.write("src/a.ts", "dirty"))
+  await expect(harness.call("rig_sandbox", check)).rejects.toThrow(/commit/)
+  project.write("src/a.ts", original)
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(false)
+  const run = JSON.parse((await harness.call("rig_evidence", { action: "inspect" })).content)
+  expect(run.gates[1]).toMatchObject({ status: "failed", exit_code: 1 })
+  expect(run.gates[1].source_digest).toBeUndefined()
+  stubEngine(true)
+  await harness.call("rig_sandbox", check)
+  expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+})

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.39.2
+
+- Fortify and retro select the latest completed run from its completion time or state file, so unrelated notes no longer change the selection.
+- Missing or invalid Codemap checker results now report unknown freshness with a reason while keeping a usable index available.
+- Bridge availability follows the active Claude profile and project settings. A registered install reports `stale` if its path, dispatch skill, launcher, Python dependency or schema is missing. Incomplete cache entries no longer enable dispatch.
+
 ## 0.39.1
 
 - `/research:fortify`, `plan`, `retro`, `run` and `sweep` no longer stop mid-run on macOS: Claude Code refused to run their shell blocks on bash 3.2, and the workaround then asked for permission.

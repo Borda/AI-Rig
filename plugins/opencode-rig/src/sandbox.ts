@@ -13,6 +13,10 @@ import { createHash, randomUUID } from "node:crypto"
 import { closeSync, cpSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, isAbsolute, join, resolve } from "node:path"
+import { isDeepStrictEqual } from "node:util"
+import { gateDefinitions } from "./gates.ts"
+import { verifyCopiedScope } from "./evidence.ts"
+import type { ScopeRecord } from "./run.ts"
 import { redact } from "./journal.ts"
 import { resolveHead } from "./trust.ts"
 import { ensureDir } from "./util/fsx.ts"
@@ -42,6 +46,9 @@ export interface SandboxRequest {
   readonly source?: SourceIdentity
   /** Use the commit snapshot for a target authorized as a review worktree. */
   readonly review?: boolean
+  /** A gate must see the actual scoped bytes, including any omissions by the copy filter. */
+  readonly scope?: ScopeRecord
+  readonly definitions?: ReturnType<typeof gateDefinitions>
 }
 
 /**
@@ -328,6 +335,13 @@ export function runInSandbox(request: SandboxRequest): Promise<SandboxOutcome> {
   return prepareContainer({ ...request, runtime, timeoutMs }, started)
 }
 
+/** Git records link text in scope, while gate runners consume the target bytes of definition files. */
+function verifySandboxInputs(directory: string, scope: ScopeRecord, definitions: SandboxRequest["definitions"]): void {
+  verifyCopiedScope(directory, scope)
+  if (definitions && !isDeepStrictEqual(gateDefinitions(directory), definitions))
+    throw new SandboxError("sandbox gate definitions do not match the authorized checkout")
+}
+
 /** Prepare the isolated mount and log before passing control to the container runner. */
 function prepareContainer(
   request: SandboxRequest & { runtime: SandboxRuntime },
@@ -350,6 +364,7 @@ function prepareContainer(
       archiveReviewCommit(request.worktree, commit, sandboxRoot, workDirectory)
     } else copyWorktree(request.worktree, workDirectory)
     if (request.source) assertAuthorizedSource(request.worktree, request.source)
+    if (request.scope) verifySandboxInputs(workDirectory, request.scope, request.definitions)
     const logDirectory = ensureDir(resolve(request.logDirectory))
     const logPath = join(logDirectory, `sandbox-${randomUUID().slice(0, 8)}.log`)
     descriptor = openSync(logPath, "wx", 0o600)
@@ -404,7 +419,19 @@ function runContainer(
       finished = true
       clearTimeout(timer)
       clearTimeout(cutoff)
-      const { disposition, status, reason } = containerResult(code, signal, timedOut, launchError)
+      let result = containerResult(code, signal, timedOut, launchError)
+      if (result.status === "passed" && request.scope) {
+        try {
+          verifySandboxInputs(workDirectory, request.scope, request.definitions)
+        } catch (error) {
+          result = {
+            disposition: "ran-failed",
+            status: "failed",
+            reason: "sandbox scope changed during verification: " + redact(String(error)),
+          }
+        }
+      }
+      const { disposition, status, reason } = result
       const outcome: SandboxOutcome = {
         ...executionContext(request),
         runtime,

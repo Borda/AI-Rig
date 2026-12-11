@@ -1881,3 +1881,21 @@ class TestPrDiffProvenance:
         assert plain.returncode == 0
         assert pr_diff.returncode != 0
         assert b"trailing whitespace" in pr_diff.stdout + pr_diff.stderr
+
+
+@pytest.mark.parametrize(
+    ("path", "data"),
+    [pytest.param("metadata/icon.txt", False, id="ordinary"), pytest.param("data/icon.txt", True, id="boundary")],
+)
+def test_untracked_risk_and_data_components(tmp_path: Path, path: str, data: bool) -> None:
+    """Treat uncaptured sizes conservatively without matching data inside unrelated names."""
+    routing = load_module("routing_components", ROUTING_HELPER)
+    (tmp_path / "untracked.txt").write_text(path + "\n", encoding="utf-8")
+    tier, evidence, signals = routing.derive_mechanical_risk(tmp_path)
+    assert tier == "BROAD"
+    assert "unknown_size_rows=1" in evidence
+    assert ("axis_data_steward" in signals) is data
+    (tmp_path / "untracked.txt").write_text("", encoding="utf-8")
+    (tmp_path / "files.txt").write_text("app/package.json\n", encoding="utf-8")
+    (tmp_path / "numstat.txt").write_text("1\t0\tapp/package.json\n", encoding="utf-8")
+    assert routing.derive_mechanical_risk(tmp_path)[0] == "BROAD"

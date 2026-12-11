@@ -3,7 +3,7 @@
 
 Verifies tool availability (bridge@borda-ai-rig optional, gh required), authentication,
 and remote state. Fetches origin without changing the current branch. Caches positive
-results under ``.temp/state/preflight/`` with a 4-hour TTL so repeat
+remote checks under ``.temp/state/preflight/`` with a 4-hour TTL so repeat
 invocations short-circuit.
 
 Output:
@@ -115,33 +115,18 @@ def _preflight_pass(name: str, state_dir: Path | None = None) -> None:
 
 
 def _check_bridge() -> bool:
-    """Check the optional bridge@borda-ai-rig plugin and report status on stderr.
-
-    Cache key is "bridge", not "codex": the previous build cached "codex" to mean the
-    retired Codex rescue plugin, and reusing that key would let a pre-migration entry
-    answer a question about a different plugin for the rest of its TTL.
-
-    Returns:
-        ``True`` when the bridge plugin is installed and enabled (or cached as such).
-    """
-    codex_available = False
-    if _preflight_ok("bridge"):
-        codex_available = True
-        print(f"{check_bridge.TARGET_SELECTOR}: ok (cached)", file=sys.stderr)
-    else:
-        status = check_bridge.bridge_status(Path.home(), Path("."))
-        if status == "available":
-            _preflight_pass("bridge")
-            codex_available = True
-            print(f"{check_bridge.TARGET_SELECTOR}: ok (installed and enabled)", file=sys.stderr)
-        else:
-            print(
-                f"{check_bridge.TARGET_SELECTOR}: {status} — complex multi-file action items"
-                " will be skipped; simple items implemented via foundry:sw-engineer"
-                " (see Step 8 degradation)",
-                file=sys.stderr,
-            )
-    return codex_available
+    """Read the active Bridge install and opt-outs on every run, since project markers survive profile changes."""
+    status = check_bridge.bridge_status(Path.home(), Path("."))
+    if status == "available":
+        print(f"{check_bridge.TARGET_SELECTOR}: ok (installed and enabled)", file=sys.stderr)
+        return True
+    print(
+        f"{check_bridge.TARGET_SELECTOR}: {status} — complex multi-file action items"
+        " will be skipped; simple items implemented via foundry:sw-engineer"
+        " (see Step 8 degradation)",
+        file=sys.stderr,
+    )
+    return False
 
 
 def _check_gh() -> int | None:

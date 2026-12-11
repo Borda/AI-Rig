@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import sys
 from collections import deque
+from functools import cache
 from pathlib import Path
 
 # Transitional seam: exclusion rules live in codemap_py.scanner, but this
@@ -17,9 +19,12 @@ from pathlib import Path
 _BIN = Path(__file__).resolve().parents[3] / "bin"
 if str(_BIN) not in sys.path:
     sys.path.insert(0, str(_BIN))
+from codemap_py import query_state as state  # noqa: E402
 from codemap_py.call_inference import INFERRED_KEY  # noqa: E402
+from codemap_py.scanner import _is_pytest_fixture_decorator, discovery  # noqa: E402
 from codemap_py.schema import MOCK_PATCHES_MIN_VER, VALID_CALL_RESOLUTIONS  # noqa: E402
 
+from . import index_io  # noqa: E402
 from .coverage import _CALL_GRAPH_NOT_COVERED, _cmd_coverage  # noqa: E402
 from .errors import _exit_symbol_not_found, _exit_target_not_found  # noqa: E402
 from .index_io import (  # noqa: E402
@@ -33,7 +38,7 @@ from .index_io import (  # noqa: E402
     _SymbolTarget,
     build_module_map,
 )
-from .output import _print, _pytest_command  # noqa: E402
+from .output import _collectible_test, _print, _pytest_command  # noqa: E402
 
 #: Method suffix whose static callers the scanner records on the owning class: ``Foo()`` is an edge to ``mod::Foo``.
 _INIT_SUFFIX = ".__init__"
@@ -541,17 +546,18 @@ def cmd_fn_blast(index: dict, qname: str) -> None:
     _print(json.dumps(payload))
 
 
-def _test_impact_via_function_call(index: dict, qname: str) -> tuple[set[str], set[str], bool, bool]:
-    """BFS the reverse call graph from *qname*; return test files, test modules, and the walk's two flags.
+def _test_impact_via_function_call(
+    index: dict, qname: str
+) -> tuple[set[str], set[str], bool, bool, dict[str, set[str]]]:
+    """BFS the reverse call graph from *qname*; retain the identities of any affected fixtures.
 
     Args:
         index: parsed codemap index dict (must be v3+ with call graph).
         qname: ``module::symbol`` whose callers are traced transitively.
 
     Returns:
-        ``(test_files, test_modules, merged, has_callers)``: ``merged`` is the constructor-merge flag, and
-        ``has_callers`` is whether the walk reached any caller at all, test or not. Zero test files is not zero callers,
-        so only ``has_callers`` decides whether the zero-caller method hint applies.
+        ``(test_files, test_modules, merged, has_callers, fixtures_by_module)``. The constructor merge and
+        zero-caller method hint depend on the call walk alone, independent of fixture injection.
     """
     _require_call_graph(index)
     sym_map = _get_symbol_map(index)
@@ -560,15 +566,22 @@ def _test_impact_via_function_call(index: dict, qname: str) -> tuple[set[str], s
     reached, merged = _reverse_call_walk(_get_rev_graph(index), sym_map, qname)
     test_files: set[str] = set()
     test_mods: set[str] = set()
-    for caller, _depth in reached:
+    fixtures: dict[str, set[str]] = {}
+    # Pytest injects the requested fixture itself, so no static caller is required.
+    for caller, depth in [(qname, 0), *reached]:
         entry = sym_map.get(caller)
         if not entry or not entry[0].get("is_test"):
+            continue
+        name = caller.partition("::")[2]
+        if any(fix["name"] == name for fix in entry[0].get("fixture_exports", [])):
+            fixtures.setdefault(entry[0]["name"], set()).add(name)
+        elif depth == 0:
             continue
         if p := entry[0].get("path", ""):
             test_files.add(p)
         if n := entry[0].get("name", ""):
             test_mods.add(n)
-    return test_files, test_mods, merged, bool(reached)
+    return test_files, test_mods, merged, bool(reached), fixtures
 
 
 def _test_impact_function_target(index: dict, qname: str, module_map: dict) -> _SymbolTarget | None:
@@ -653,6 +666,122 @@ def _test_impact_via_mocks(index: dict, qname: str) -> tuple[set[str], set[str]]
     return test_files, test_mods
 
 
+def _requires_explicit_request(decorator: ast.expr) -> bool:
+    """Only rule out implicit activation when fixture options are statically known."""
+    if not isinstance(decorator, ast.Call):
+        return True
+    return all(
+        option.arg is not None
+        and (option.arg != "autouse" or (isinstance(option.value, ast.Constant) and option.value.value is False))
+        for option in decorator.keywords
+    )
+
+
+@cache
+def _explicit_fixture_names(root: Path | None, relative: str) -> frozenset[str]:
+    """Verify fixture decorators once per provider in the selected checkout, including for carried indexes."""
+    if root is None or not index_io._safe_module_path(relative):
+        return frozenset()
+    try:
+        # Never follow a redirected provider or parse an unbounded file supplied by an index.
+        path = root / relative
+        if path.resolve(strict=True) != path or not path.is_relative_to(root) or not path.is_file():
+            return frozenset()
+        with path.open("rb") as handle:
+            source = handle.read(discovery._MAX_FILE_SIZE_BYTES + 1)
+        if len(source) > discovery._MAX_FILE_SIZE_BYTES:
+            return frozenset()
+        tree = ast.parse(source.decode("utf-8"), filename=relative)
+    except (OSError, RuntimeError, SyntaxError, ValueError):
+        return frozenset()
+    return frozenset(
+        node.name
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for decorator in node.decorator_list
+        if _is_pytest_fixture_decorator(decorator)[0] and _requires_explicit_request(decorator)
+    )
+
+
+def _fixture_consumers(modules: dict) -> dict[tuple[str, str], set[tuple[str, str]]]:
+    """Map each provider and fixture to consuming test modules and dependent fixtures."""
+    consumers: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    for name, module in modules.items():
+        exports = module.get("fixture_exports", [])
+        local = {fix["name"] for fix in exports}
+        for use in module.get("fixture_uses", []):
+            param = use["name"]
+            provider = name if param in local else use.get("defined_in")
+            if not isinstance(provider, str):
+                continue
+            users = consumers.setdefault((provider, param), set())
+            if _collectible_test(module["path"]):
+                users.add((name, ""))
+            else:
+                users.update((name, fix["name"]) for fix in exports if param in fix.get("params", []))
+    return consumers
+
+
+def _resolve_test_support(
+    index: dict, files: set[str], names: set[str], fixtures: dict[str, set[str]] | None = None
+) -> bool:
+    """Replace support paths with runnable importers and fixture consumers, flagging any unresolved branch."""
+    support = {path for path in files if not _collectible_test(path)}
+    if not support:
+        return False
+
+    # A module-wide query includes every export. A symbol query follows only the affected fixtures.
+    # An empty fixture name denotes an ordinary module dependency, including helper imports.
+    modules = build_module_map(index)
+    importers = _get_rev_import_graph(index)
+    consumers = _fixture_consumers(modules)
+    pending = [(name, "") for name in names if modules.get(name, {}).get("path") in support]
+    files.difference_update(support)
+    names.difference_update(name for name, _ in pending)
+    seen: set[tuple[str, str]] = set()
+    parents: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    resolved: set[tuple[str, str]] = set()
+    while pending:
+        node = pending.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        provider, fixture = node
+        if fixture:
+            users = consumers.get(node, set())
+        else:
+            affected = (fixtures or {}).get(provider)
+            exports = affected or {fix["name"] for fix in modules[provider].get("fixture_exports", [])}
+            users = {(provider, export) for export in exports}
+            users.update((name, "") for name in importers.get(provider, []) if modules[name].get("is_test"))
+        for name, dependency in users:
+            path = modules[name]["path"]
+            if _collectible_test(path):
+                files.add(path)
+                names.add(name)
+                resolved.add(node)
+            else:
+                parents.setdefault((name, dependency), set()).add(node)
+                pending.append((name, dependency))
+
+    # Only a path ending in a runnable test resolves a support node. Propagate that proof backwards
+    # so a disconnected cycle cannot borrow evidence from a resolved sibling.
+    pending = list(resolved)
+    while pending:
+        for parent in parents.get(pending.pop(), set()) - resolved:
+            resolved.add(parent)
+            pending.append(parent)
+    if not seen or seen != resolved:
+        return True
+    # The index records only explicit requests. Even a traced user cannot account for every
+    # test reached through autouse, so keep known targets and flag that selection as incomplete.
+    root = None if state._root_mismatch else index_io._fingerprint_root
+    return any(
+        fixture and fixture not in _explicit_fixture_names(root, modules[provider]["path"])
+        for provider, fixture in seen
+    )
+
+
 def cmd_test_impact(index: dict, qname: str, include_mocks: bool = True) -> None:
     """Which tests are affected by changing *qname*?
 
@@ -687,20 +816,35 @@ def cmd_test_impact(index: dict, qname: str, include_mocks: bool = True) -> None
     target = _test_impact_function_target(index, qname, module_map)
     merged = False
     hint = None
+    fixtures = None
     if target is not None:
         qname = target.qname
-        test_files_via_call, test_mods_via_call, merged, has_callers = _test_impact_via_function_call(index, qname)
+        test_files_via_call, test_mods_via_call, merged, has_callers, fixtures = _test_impact_via_function_call(
+            index, qname
+        )
         # No static caller at all, not merely no test caller: a test reaching the method through an instance
         # (`obj.method()`) is invisible to this walk, so "0 tests" there is unresolved, not proof of no coverage.
         hint = None if has_callers else _zero_caller_hint(_get_symbol_map(index), qname)
     else:
         test_files_via_call, test_mods_via_call = _test_impact_via_module_import(index, module_map, qname)
+        # Support files need dependency resolution too. A direct module query reports its callers,
+        # while whole-change selection separately includes every changed test module.
+        path = module_map[qname].get("path", "")
+        if (
+            path
+            and not _collectible_test(path)
+            and (module_map[qname].get("is_test") or Path(path).name == "conftest.py")
+        ):
+            test_files_via_call.add(path)
+            test_mods_via_call.add(qname)
 
     test_files_via_mock: set[str] = set()
     test_mods_via_mock: set[str] = set()
     if include_mocks:
         test_files_via_mock, test_mods_via_mock = _test_impact_via_mocks(index, qname)
 
+    unresolved = _resolve_test_support(index, test_files_via_call, test_mods_via_call, fixtures)
+    unresolved_mocks = _resolve_test_support(index, test_files_via_mock, test_mods_via_mock)
     all_files = sorted(test_files_via_call | test_files_via_mock)
     all_mods = sorted(test_mods_via_call | test_mods_via_mock)
     pytest_cmd = _pytest_command(all_files)
@@ -725,6 +869,7 @@ def cmd_test_impact(index: dict, qname: str, include_mocks: bool = True) -> None
         query_target=qname,
         method=method,
         scope="test-impact",
+        unresolved_fixtures=unresolved or unresolved_mocks,
         answer_hint=hint is not None,
         not_covered=_call_graph_not_covered(merged),
         hint=f'grep -rn "{short_name}" tests/ to find hook-based test deps not in static graph',

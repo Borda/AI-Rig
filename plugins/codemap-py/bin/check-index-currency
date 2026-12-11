@@ -54,9 +54,8 @@ if _BIN not in sys.path:
 
 from codemap_py import index_paths, rwgate  # noqa: E402  (needs the sys.path insert above)
 from codemap_py.scanner.discovery import (  # noqa: E402
+    _comparison_file_hashes,
     fingerprint_file_hashes,
-    get_file_hashes,
-    rehash_in_recorded_format,
 )
 from codemap_py.scanner.exclusions import _load_exclusions  # noqa: E402
 from smoke_test_index import _is_user_owned, _validate_index_path  # noqa: E402
@@ -548,9 +547,7 @@ def _source_fingerprint_result(index: dict, root: Path) -> tuple[dict, int]:
     """Compare all scanner inputs after releasing the index lease, retaining explicit hashing-failure diagnostics."""
     try:
         exclusions = _load_exclusions(root)
-        current_shas = rehash_in_recorded_format(
-            root, exclusions, index.get("file_shas", {}), get_file_hashes(root, exclusions)
-        )
+        current_shas = _comparison_file_hashes(root, exclusions, index.get("file_shas", {}))
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         return _result("stale", f"source fingerprints unavailable: {type(exc).__name__}: {exc}")
     if fingerprint_file_hashes(current_shas) == index["source_fingerprint"]:

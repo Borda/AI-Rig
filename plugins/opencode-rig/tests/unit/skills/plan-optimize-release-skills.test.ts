@@ -258,22 +258,24 @@ describe("release evidence", () => {
     const run_id = started.metadata.run_id
     const gate = await harness.call("rig_gate", { action: "run", run_id })
     expect(gate.content).toContain("All recorded gates passed")
-    project.write(".opencode-rig/package-files.txt", "package.json\n")
+    const fileList = ".opencode-rig/runs/rig-release/" + run_id + "/package-files.txt"
+    project.write(fileList, "package.json\n")
     await harness.call("rig_evidence", {
       action: "record",
       run_id,
-      outputs: [".opencode-rig/package-files.txt"],
+      outputs: [fileList],
     })
     const finalized = await harness.call("rig_evidence", { action: "finalize", run_id })
     expect(finalized.metadata.ok).toBe(true)
     const run = JSON.parse((await harness.call("rig_evidence", { action: "inspect", run_id })).content)
     expect(run.status).toBe("completed")
     expect(run.gates).toMatchObject([{ status: "passed", exit_code: 0 }])
-    expect(run.outputs).toEqual([{ path: ".opencode-rig/package-files.txt", sha256: sha256("package.json\n") }])
+    expect(run.outputs).toEqual([{ path: fileList, sha256: sha256("package.json\n") }])
   })
 
   it("finalizes with detected correctness gates and a directly recorded package dry-run", async () => {
     const verify = section("rig-release", "Workflow").find((line) => line.includes("**Verify the package.**"))
+    expect(verify).toContain("Under `all-sandbox`, run the package command only through `rig_sandbox`")
     expect(verify).toContain("prefer it")
     expect(verify).toContain("otherwise run `npm pack --dry-run` (or the project equivalent) directly")
     expect(verify).toContain("lint, format, typecheck, and test")

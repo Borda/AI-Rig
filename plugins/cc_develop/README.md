@@ -795,20 +795,26 @@ ______________________________________________________________________
 
 ### Dependencies by capability
 
-| Dependency            | Required    | Unlocks                                                                                                                                                                                                                                            |
-| --------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `foundry` plugin      | recommended | Named specialist agents. Without it, agent-router falls back to `general-purpose` with role-description prompts; develop's own quality-stack files still load.                                                                                     |
-| `oss` plugin          | optional    | `/oss:review <PR#>` for contributor-facing GitHub PR review; `/develop:review <PR#>` offers it when oss is installed. Local review ships its own severity checklist and never needs `oss`.                                                         |
-| `bridge@borda-ai-rig` | optional    | Read-only adversarial pre-pass and bounded mechanical follow-up when installed and enabled; skipped with an explicit status when absent, disabled, or out of credits (rest of the run, also when a challenger's own Codex cross-check reports it). |
-| `codemap-py`          | optional    | Structural context such as callers, imports, test impact, and blast radius. Auto mode uses an available index; absent/stale indexes follow the Codemap gate, and `--no-codemap` disables it.                                                       |
-| `gh` CLI              | optional    | Fetches issue bodies for numeric issue arguments and GitHub Actions logs for `/develop:debug --ci-run`; required only for those paths.                                                                                                             |
+| Dependency            | Required    | Unlocks                                                                                                                                                                                                                                                   |
+| --------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `foundry` plugin      | recommended | Named specialist agents. Without it, agent-router falls back to `general-purpose` with role-description prompts; develop's own quality-stack files still load.                                                                                            |
+| `oss` plugin          | optional    | `/oss:review <PR#>` for contributor-facing GitHub PR review; `/develop:review <PR#>` offers it when oss is installed. Local review ships its own severity checklist and never needs `oss`.                                                                |
+| `bridge@borda-ai-rig` | optional    | Read-only adversarial pre-pass and bounded mechanical follow-up when installed and enabled; skipped with an explicit status when absent, stale, disabled, or out of credits (rest of the run, also when a challenger's own Codex cross-check reports it). |
+| `codemap-py`          | optional    | Structural context such as callers, imports, test impact, and blast radius. Auto mode uses an available index; absent/stale indexes follow the Codemap gate, and `--no-codemap` disables it.                                                              |
+| `gh` CLI              | optional    | Fetches issue bodies for numeric issue arguments and GitHub Actions logs for `/develop:debug --ci-run`; required only for those paths.                                                                                                                    |
 
 ```text
 ! BREAKING — `--semble` is gone from `/develop:plan`, `/develop:feature`, `/develop:fix`, `/develop:refactor`, and `/develop:review`, and the `semble` MCP server is no longer a dependency of any develop skill. Passing the flag now trips the unknown-flag prompt instead of enabling a semantic-search preflight. Measured on the blast-radius benchmark, the semble arm lost to both the plain and codemap arms on cost, input tokens, and recall.
 Fix: drop `--semble` from saved invocations; Codemap-py auto mode (below) supplies the structural context the preflight used to add.
 ```
 
+Bridge checks use the active `CLAUDE_CONFIG_DIR` (default `~/.claude`) and respect project overrides. A registered install missing its manifest, launcher or a required skill (review, implement or advise) reports `stale` and cannot dispatch.
+
+The optional Codex pre-pass sizes tracked changes together with non-ignored new files in scope. Large reviews partition new files separately because a Git diff against HEAD omits them. Unknown line counts stay visible. An explicitly tracked-only review keeps its narrower scope.
+
 ### Codemap-py behavior
+
+A missing, timed-out or invalid registered checker leaves freshness `unknown`. Report the reason and continue when the CLI and index are usable, even in strict mode. Only a verified `current` verdict establishes freshness.
 
 In auto mode, Codemap-py prepares a missing or stale project index under the active provider contract; no flag is needed. Explicit confirm-first, frozen and skip preferences remain controlling. Each gate persists its result before later consumers reload it, including stale continuation without query-time refresh.
 

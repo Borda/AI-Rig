@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.59.0
+
+- Explicit test selection stays within the requested paths. Automatic selection checks provider coverage and honors project collection paths and exclusions in relative and absolute form, including pytest option overrides and checkout paths containing brackets. Project hook tests in dot-directories remain eligible unless excluded. Git filenames survive quoting, ignored build copies stay out of pytest and serial runs respect xdist options and hooks.
+- A clean reinstall stops on failed removal. An absent plugin needs confirmation from the installed list. Local cleanup remains available when the Codex CLI is missing.
+- Review routing treats unknown change sizes conservatively, recognizes nested dependency manifests and distinguishes data paths from unrelated names. Routing guidance explains how to record each requested adviser.
+- Calibration checks version continuity across submitted commits and all reachable fixture changes on rewritten pushes, even when the previous tip is unavailable. It rejects missing role headings even when the heading text appears in prose.
+- PR remediation handovers identify the incoming Code Review, distinguish its recommendation and checks from local fixes and final review, and explain what remains when publication stops.
+- Remediation captures Python impact at the verified checkout. The executable example no longer adds queries to project telemetry.
+- Use `check-draft` to catch missing handoff sections, branches and unassigned actions before promotion and `--rerun-reason` to explain repeated gates. Recovery checks ownership before updating a retained run.
+- Gate evidence checks now ship in a separate module so the artifact validator fits the repository’s 256 KiB file limit. Existing commands and validation rules stay the same.
+
 ## 0.58.1
 
 - The shared untrusted-code guard's built-in documentation now says that Claude's `/oss:resolve` runs its final lint and QA step without a sandbox; what Codex Rig itself runs, and when it asks, is unchanged.

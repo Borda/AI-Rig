@@ -30,6 +30,7 @@ import math
 import os
 import stat
 import statistics
+import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -146,11 +147,19 @@ def _artifact(
     return None
 
 
-def _attempts(workspace: Path, row: dict, line: int, diagnostics: list[dict]) -> tuple[list[dict], dict]:
-    """Prefer explicit attempt telemetry, otherwise reconstruct direct legacy incident chains."""
+def _attempts(workspace: Path, row: dict, line: int, diagnostics: list[dict]) -> tuple[list[dict], dict, bool]:
+    """Prefer explicit attempt telemetry and report whether matching detailed evidence survived."""
+    before = len(diagnostics)
     report = _artifact(workspace, row.get("report_path"), line, diagnostics)
+    if len(diagnostics) > before and diagnostics[-1]["code"] == "missing_linked_artifact":
+        # A health timestamp can suggest age expiry but is not a deletion receipt.
+        old = _number(row.get("ts")) and row["ts"] < time.time() - 30 * 86400
+        diagnostics[-1]["code"] = "report_likely_expired" if old else "missing_recent_report"
     telemetry = (report or {}).get("telemetry", row.get("telemetry"))
-    if report is not None and any(report.get(key, row.get(key)) != row.get(key) for key in ("run_id", "direction")):
+    if report is not None and (
+        any(report.get(key, row.get(key)) != row.get(key) for key in ("run_id", "direction"))
+        or any(report[key] != row[key] for key in ("verb", "status") if key in report and key in row)
+    ):
         _diagnostic(diagnostics, workspace, line, "linked_identity_mismatch")
         report = None
         telemetry = row.get("telemetry")
@@ -165,7 +174,9 @@ def _attempts(workspace: Path, row: dict, line: int, diagnostics: list[dict]) ->
         incident = _artifact(workspace, reference, line, diagnostics, versions=(1, 2))
         if incident is None:
             break
-        if any(incident.get(key, row.get(key)) != row.get(key) for key in ("run_id", "direction")):
+        if any(incident.get(key, row.get(key)) != row.get(key) for key in ("run_id", "direction")) or (
+            "verb" in incident and "verb" in row and incident["verb"] != row["verb"]
+        ):
             _diagnostic(diagnostics, workspace, line, "linked_identity_mismatch")
             break
         incidents.append(incident)
@@ -198,10 +209,14 @@ def _attempts(workspace: Path, row: dict, line: int, diagnostics: list[dict]) ->
     if isinstance(telemetry, dict) and isinstance(telemetry.get("attempts"), list):
         attempts = telemetry["attempts"]
         if len(attempts) <= MAX_CHAIN and all(isinstance(attempt, dict) for attempt in attempts):
-            return [
-                {**attempt, "usage_complete": False} if telemetry.get("usage_complete") is False else attempt
-                for attempt in attempts
-            ], telemetry
+            return (
+                [
+                    {**attempt, "usage_complete": False} if telemetry.get("usage_complete") is False else attempt
+                    for attempt in attempts
+                ],
+                telemetry,
+                report is not None,
+            )
     # Matching explicit transcript coordinates identify the terminal incident; timestamps never establish identity.
     transcript = row.get("transcript_path")
     attempts = [row]
@@ -209,7 +224,7 @@ def _attempts(workspace: Path, row: dict, line: int, diagnostics: list[dict]) ->
         if isinstance(transcript, str) and incident.get("transcript_path") == transcript:
             continue
         attempts.append(incident)
-    return attempts, {}
+    return attempts, {}, report is not None
 
 
 def _group(direction: str, version: str, requested: str, model: str) -> dict:
@@ -293,6 +308,8 @@ def _account(group: dict, attempt: dict, workspace: Path, line: int, diagnostics
 _EXPECTED_ROW_FIELDS = ("elapsed_seconds", "started_at", "task_bytes", "response_bytes")
 #: Fields each executed attempt records in current rows.
 _EXPECTED_ATTEMPT_FIELDS = ("started_at", "ended_at", "returncode", "stdout_bytes", "stderr_bytes")
+#: Accepted applied levels in retained evidence. Offline reads must not import the peer launcher.
+_RECORDED_EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
 
 
 def _call_record(workspace: Path, row: dict, attempts: list[dict], telemetry: dict, observed: set[str]) -> dict:
@@ -302,10 +319,23 @@ def _call_record(workspace: Path, row: dict, attempts: list[dict], telemetry: di
     if not isinstance(version, str):
         missing.append("plugin_version")
     unknown = []
+    # Legacy rows describe the final attempt, and their incident fallback is not ordered first to last.
+    first = attempts[0] if attempts and telemetry else {}
+    effort = first.get("effort")
+    if type(first.get("attempt")) is not int or first["attempt"] != 1 or effort not in _RECORDED_EFFORTS:
+        effort = None
+        if attempts:
+            unknown.append("first_attempt_effort")
     if attempts and not observed:
         # Codex CLI 0.167.1 emits no model name in its JSON stream, and observed names come only from provider metadata.
         (unknown if row.get("direction") == "claude_to_codex" else missing).append("observed_models")
+    exported = []
     for index, attempt in enumerate(attempts, 1):
+        fields = (*_EXPECTED_ATTEMPT_FIELDS, "attempt", "duration_seconds", "status", "tokens", "cost")
+        entry = {key: attempt[key] for key in fields if key in attempt}
+        if telemetry and attempt.get("effort") in _RECORDED_EFFORTS:
+            entry["effort"] = attempt["effort"]
+        exported.append(entry)
         missing += [f"attempt_{index}.{field}" for field in _EXPECTED_ATTEMPT_FIELDS if field not in attempt]
         if not (isinstance(attempt.get("tokens"), dict) and attempt["tokens"]):
             missing.append(f"attempt_{index}.tokens")
@@ -318,6 +348,7 @@ def _call_record(workspace: Path, row: dict, attempts: list[dict], telemetry: di
         "verb": row.get("verb"),
         "status": row.get("status"),
         "requested_model": row.get("model"),
+        "first_attempt_effort": effort,
         "observed_models": sorted(observed),
         "plugin_version": version if isinstance(version, str) else None,
         "started_at": row.get("started_at"),
@@ -328,14 +359,7 @@ def _call_record(workspace: Path, row: dict, attempts: list[dict], telemetry: di
         "job_id": row.get("job_id"),
         "report_path": row.get("report_path"),
         "transcript_path": row.get("transcript_path"),
-        "attempts": [
-            {
-                key: attempt.get(key)
-                for key in (*_EXPECTED_ATTEMPT_FIELDS, "attempt", "duration_seconds", "status", "tokens", "cost")
-                if key in attempt
-            }
-            for attempt in attempts
-        ],
+        "attempts": exported,
         "missing": missing,
         "unknown": unknown,
     }
@@ -370,16 +394,30 @@ def summarize(workspaces: list[Path], *, include_calls: bool = False) -> dict:
                     )
             except (OSError, ValueError):
                 diagnostics.append({"workspace": str(workspace), "source": source, "row": 0, "code": "unsafe_health"})
-        if sources:
-            diagnostics.append(
-                {"workspace": str(workspace), "source": "health.jsonl", "row": 0, "code": "retained_history_only"}
-            )
+        if not sources:
+            continue
+        coverage = {"workspace": str(workspace), "source": "health.jsonl", "row": 0, "code": "retained_history_only"}
+        diagnostics.append(coverage)
+        retained = unavailable = 0
+        missing: list[tuple[int, dict]] = []
         for source, data in sources:
             for line, encoded in enumerate(data.splitlines(), 1):
                 first_diagnostic = len(diagnostics)
-                _summarize_row(workspace, source, line, encoded, seen_rows, groups, diagnostics, calls)
+                available = _summarize_row(workspace, source, line, encoded, seen_rows, groups, diagnostics, calls)
+                retained += available is True
+                unavailable += available is False
                 for diagnostic in diagnostics[first_diagnostic:]:
                     diagnostic["source"] = source
+                    if diagnostic["code"] in {"missing_recent_report", "report_likely_expired"}:
+                        missing.append((retained + unavailable, diagnostic))
+        # Count only accepted, deduplicated calls across the rotated and current segments. Like the age rule,
+        # ledger order approximates the artifact modification times used by bridge_call._expired_artifacts.
+        expired = 0
+        for position, diagnostic in missing:
+            if retained + unavailable - position >= 200:
+                diagnostic["code"] = "report_likely_expired"
+            expired += diagnostic["code"] == "report_likely_expired"
+        coverage.update(reports_retained=retained, reports_unavailable=unavailable, reports_likely_expired=expired)
     for group in groups.values():
         measurements = sorted(group.pop("_elapsed_measurements"))
         group["latency_median_seconds"] = statistics.median(measurements) if measurements else None
@@ -404,12 +442,12 @@ def _summarize_row(
     groups: dict,
     diagnostics: list[dict],
     calls: list[dict] | None = None,
-) -> None:
-    """Account one source row, rejecting conflicting identities across rotated ledgers."""
+) -> bool | None:
+    """Return matching report availability for accepted rows and None for discarded rows."""
     if line > MAX_ROWS:
         if line == MAX_ROWS + 1:
             _diagnostic(diagnostics, workspace, line, "row_limit")
-        return
+        return None
     try:
         if len(encoded) > MAX_ROW_BYTES:
             raise ValueError("row size bound")
@@ -418,19 +456,19 @@ def _summarize_row(
             raise ValueError("object required")
     except (ValueError, UnicodeError, RecursionError):
         _diagnostic(diagnostics, workspace, line, "malformed_row")
-        return
+        return None
     version = row.get("schema_version", 1)
     if not isinstance(version, int) or isinstance(version, bool) or version != 1:
         _diagnostic(diagnostics, workspace, line, "unsupported_health_schema")
-        return
+        return None
     identity = row.get("run_id")
     if isinstance(identity, str) and identity in seen_rows:
         code = "duplicate_row" if row == seen_rows[identity] else "conflicting_duplicate_run"
         _diagnostic(diagnostics, workspace, line, code)
-        return
+        return None
     if isinstance(identity, str):
         seen_rows[identity] = row
-    attempts, telemetry = _attempts(workspace, row, line, diagnostics)
+    attempts, telemetry, available = _attempts(workspace, row, line, diagnostics)
     observed = telemetry.get("observed_models", [])
     observed = set(observed) if isinstance(observed, list) and all(isinstance(x, str) for x in observed) else set()
     for attempt in attempts:
@@ -461,6 +499,7 @@ def _summarize_row(
         _account(group, attempt, workspace, line, diagnostics)
     if calls is not None:
         calls.append(_call_record(workspace, row, attempts, telemetry, observed))
+    return available
 
 
 def main(argv: list[str] | None = None) -> int:

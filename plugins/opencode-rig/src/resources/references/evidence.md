@@ -24,8 +24,9 @@ Model recall is never evidence. "Obvious" and "well-known" are not evidence.
 - The plan artifact bound to a run carries the scope verdict table and its `revision`; the owned paths and the `in-scope` rows reconcile both ways.
 - If a run's changed paths leave that table's `in-scope` rows, stop and report without finalizing; refresh only after the user approves a plan revision.
 - Finalization fails on source drift and on the owning skill's required evidence; see each skill's Finalize step.
+- Run every applicable command against the current source. A selective rerun replaces the result for that ID, and a file-based check needs the complete scoped list in inventory order to count. Under `all-sandbox`, run each check through `rig_sandbox` on the active run’s project root, using the configured pinned image and network off. Supply the exact literal arguments, or `["sh","-c","<configured command>"]` for shell expressions.
 - Report failed gates and skipped coverage in the final answer, even when everything else passed.
-- When no configured gate exists, or a documentation-only `code-remediate` scope leaves only test-suite gates, pass `gate_exemption` with its reason and manual substitute to `rig_evidence` at `action: "start"`; execute and record that substitute before finalization.
+- When no configured gate exists, or a documentation-only `code-remediate` scope leaves only test-suite gates, pass `gate_exemption` with its reason and manual substitute to `rig_evidence` at `action: "start"`; execute and record that substitute before finalization. Use `rig_evidence` with `action: "record"` and `decision: "Manual check passed: <evidence>"` or `"Manual check failed: <evidence>"` on the current bytes.
 
 ## Role dispatch
 

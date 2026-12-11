@@ -168,6 +168,10 @@ it("requires a final independent challenge for a frozen plan", async () => {
     plan_path: ".opencode-rig/plan.md",
     gate_exemption: "No configured gate; manually inspected the result.",
   })
+  await harness.call("rig_evidence", {
+    action: "record",
+    decision: "Manual check passed: verified the implementation.",
+  })
   const without = await harness.call("rig_evidence", { action: "finalize" })
   expect(without.metadata.ok).toBe(false)
   expect(without.content).toContain("final challenge")
@@ -196,6 +200,7 @@ it("requires disposition of omitted source findings before remediation can compl
     findings: [{ ...sourceFinding("F-1"), status: "fixed", disposition: "Corrected and checked" }],
   })
   await harness.call("rig_evidence", { action: "record", reviewer: "independent-reviewer" })
+  await harness.call("rig_evidence", { action: "record", decision: "Manual check passed: inspected both findings." })
   const incomplete = await harness.call("rig_evidence", { action: "finalize" })
   expect(incomplete.metadata.ok).toBe(false)
   expect(incomplete.content).toContain("F-2")
@@ -455,4 +460,117 @@ it("does not merge a findings inventory that describes different bytes", async (
   await harness.call("rig_findings", { action: "write", run_id: runId, reviewer: "challenger", findings: [] })
   const read = JSON.parse((await harness.call("rig_findings", { action: "read", run_id: runId })).content)
   expect(read.findings).toEqual([])
+})
+
+it.each([true, false])("retains severe IDs across refresh and restart with a started loop: %s", async (startedLoop) => {
+  const project = Project.withCommit()
+  const options = { gates: ["node --version"] }
+  const harness = await createHarness(project, options)
+  const plan_run_id = await reviewedPlan(project, harness)
+  const started = await harness.call("rig_evidence", {
+    action: "start",
+    skill: "rig-implement",
+    paths: ["src"],
+    plan_run_id,
+    plan_path: ".opencode-rig/plan.md",
+  })
+  const run_id = started.metadata.run_id
+  const reviewer = "challenger"
+  const challenge = { action: "write", run_id, reviewer }
+  const severe = { ...sourceFinding("F-1"), severity: "high" }
+  await harness.call("rig_findings", { ...challenge, findings: [severe] })
+  const baseline = {
+    action: "start",
+    run_id,
+    reviewer,
+    findings: [{ signature: "F-1", severity: "high", status: "open", ...openEntries("F-1") }],
+  }
+  if (startedLoop) await harness.call("rig_loop", baseline)
+  project.write("src/a.ts", "export const a = 2\n")
+  await harness.call("rig_evidence", { action: "refresh", message: "fixed after challenge", run_id })
+  const resumed = await createHarness(project, options)
+  await resumed.call("rig_gate", { action: "run", run_id })
+  await resumed.call("rig_findings", { ...challenge, findings: [] })
+  const final = { action: "finalize", run_id }
+  expect((await resumed.call("rig_evidence", final)).content).toContain("F-1")
+  if (!startedLoop) await resumed.call("rig_loop", baseline)
+  await resumed.call("rig_loop", {
+    ...baseline,
+    action: "append",
+    findings: [{ ...baseline.findings[0], status: "fixed" }],
+  })
+  await resumed.call("rig_loop", { ...final, stop_reason: "converged", reviewer })
+  expect((await resumed.call("rig_evidence", final)).metadata.ok).toBe(true)
+})
+
+it.each([
+  [" ", ["src"]],
+  ["auditor", ["src", " "]],
+] as const)("refuses blank review evidence for %j", async (reviewer, coverage) => {
+  const harness = await createHarness(Project.withCommit())
+  await harness.call("rig_evidence", { action: "start", skill: "code-review", paths: ["src"] })
+  await expect(
+    harness.call("rig_findings", { action: "write", reviewer, coverage, axes: ["correctness"], findings: [] }),
+  ).rejects.toThrow(/reviewer|coverage/)
+})
+
+/** Complete the review required before a documentation remediation can start. */
+async function reviewedDocs(command?: string) {
+  const project = Project.withCommit({
+    "README.md": "# Sample\n",
+    "package.json": '{"scripts":{"test":"node --version"}}',
+  })
+  const harness = await createHarness(project, { gates: command ? [command] : [] })
+  await harness.call("rig_evidence", { action: "start", skill: "code-review", paths: ["README.md"] })
+  await harness.call("rig_findings", {
+    action: "write",
+    reviewer: "auditor",
+    coverage: ["README.md"],
+    axes: ["correctness"],
+    findings: [],
+  })
+  const source_run_id = (await harness.call("rig_evidence", { action: "finalize" })).metadata.run_id
+  return { harness, source_run_id }
+}
+
+it.each([undefined, "pytest -q", "python -m pytest -q tests", "vitest run --coverage"])(
+  "admits a recorded docs check for test-only projects on a documentation remediation: %s",
+  async (command) => {
+    const { harness, source_run_id } = await reviewedDocs(command)
+    await harness.call("rig_evidence", {
+      action: "start",
+      skill: "code-remediate",
+      source_run_id,
+      paths: ["README.md"],
+      gate_exemption: "Only tests detected. Inspect links.",
+    })
+    await harness.call("rig_findings", { action: "write", source_run_id, findings: [] })
+    await harness.call("rig_evidence", {
+      action: "record",
+      reviewer: "auditor",
+      decision: "Manual check passed: every link resolves",
+    })
+    expect((await harness.call("rig_evidence", { action: "finalize" })).metadata.ok).toBe(true)
+  },
+)
+
+it.each([
+  "pytest -q && npm run lint",
+  "make test lint",
+  "pytest --help",
+  "pytest -q\nnode --version",
+  "pytest --coverage",
+  "vitest run --strict-markers",
+  "pytest tests/../docs",
+])("keeps an unmodeled command required for docs: %s", async (command) => {
+  const { harness, source_run_id } = await reviewedDocs(command)
+  await expect(
+    harness.call("rig_evidence", {
+      action: "start",
+      skill: "code-remediate",
+      source_run_id,
+      paths: ["README.md"],
+      gate_exemption: "Inspect links",
+    }),
+  ).rejects.toThrow(/cannot replace applicable/)
 })

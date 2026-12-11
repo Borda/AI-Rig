@@ -754,14 +754,12 @@ Make minimal change to fix root cause:
    ````bash
    # timeout: 6000
    export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-   _CR=$'\r'
    IFS= read -r DIAG_FILE < "${TMPDIR:-/tmp}/dev-fix-diag-file-${CSID}" 2>/dev/null || DIAG_FILE="";  # reload — bash resets between calls
    REUSED_PYTEST_CMD=""
    if [ -n "$DIAG_FILE" ] && [ ! -f "$DIAG_FILE" ]; then echo "! diagnosis file unavailable — select tests live"; fi
    if [ -n "$DIAG_FILE" ] && grep -q '^## Test Impact (codemap-py)' "$DIAG_FILE" 2>/dev/null; then
        # extract the fenced JSON block that follows the marker heading
        _TI_JSON=$(awk '/^## Test Impact \(codemap-py\)/{f=1} f&&/^```json/{g=1;next} f&&/^```/{g=0} g' "$DIAG_FILE")
-       _HANDOFF_AT=$(grep -m1 'index_scanned_at:' "$DIAG_FILE" | sed 's/.*index_scanned_at:[[:space:]]*//'); _HANDOFF_AT=${_HANDOFF_AT%$_CR}
        _ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$PWD"
        PROJ=$(basename "$_ROOT")   # raw basename — scanner writes it verbatim, never sanitized
        _LIVE_AT=$(grep -o '"scanned_at"[[:space:]]*:[[:space:]]*"[^"]*"' "${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}/${PROJ}.json" 2>/dev/null | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
@@ -769,9 +767,19 @@ Make minimal change to fix root cause:
        _TI_SCOPE_OK=0
        if _TRACKED=$(git diff --name-only HEAD) && _UNTRACKED=$(git ls-files --others --exclude-standard); then
            _CHANGED_FILES=$(printf '%s\n' "$_TRACKED" "$_UNTRACKED")
-           _TI_SCOPE_OK=$(TI_JSON="$_TI_JSON" CHANGED_FILES="$_CHANGED_FILES" python -c 'import json, os, re; data = json.loads(os.environ["TI_JSON"]); module = data.get("qname", ""); changed = set(os.environ["CHANGED_FILES"].splitlines()) - {""}; valid = isinstance(module, str) and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", module); stem = module.replace(".", "/") if valid else ""; covered = {prefix + stem + suffix for prefix in ("", "src/", "lib/") for suffix in (".py", "/__init__.py")}; print(int(bool(valid and changed and changed <= covered and data.get("index", {}).get("stale") is False)))' 2>/dev/null) || _TI_SCOPE_OK=0
+           # Read the original bytes before text filters can discard a damaged carriage return.
+           TI_JSON="$_TI_JSON" CHANGED_FILES="$_CHANGED_FILES" python -c 'import json, os, re, sys; from pathlib import Path; \
+               stamps = re.findall(rb"^- index_scanned_at: (.*)\n", Path(sys.argv[1]).read_bytes(), re.M); \
+               live = sys.argv[2].encode(); \
+               fresh = live and stamps in ([live], [live + b"\r"]); \
+               data = json.loads(os.environ["TI_JSON"]); module = data.get("qname", ""); \
+               changed = set(os.environ["CHANGED_FILES"].splitlines()) - {""}; \
+               valid = isinstance(module, str) and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", module); \
+               stem = module.replace(".", "/") if valid else ""; \
+               covered = {prefix + stem + suffix for prefix in ("", "src/", "lib/") for suffix in (".py", "/__init__.py")}; \
+               sys.exit(not (fresh and valid and changed and changed <= covered and data.get("index", {}).get("stale") is False))' "$DIAG_FILE" "$_LIVE_AT" 2>/dev/null && _TI_SCOPE_OK=1
        fi
-       if [ "$_TI_STALE" -eq 0 ] && [ "$_TI_SCOPE_OK" = 1 ] && [ -n "$_HANDOFF_AT" ] && [ "$_HANDOFF_AT" = "$_LIVE_AT" ]; then
+       if [ "$_TI_STALE" -eq 0 ] && [ "$_TI_SCOPE_OK" = 1 ]; then
            REUSED_PYTEST_CMD=$(printf '%s' "$_TI_JSON" | grep -o '"pytest_cmd"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')
            echo "→ reusing test-impact from diagnosis handoff (index unchanged): $REUSED_PYTEST_CMD"
        else

@@ -400,34 +400,36 @@ class TestExclusionAwareStaleness:
         assert data["index"]["stale"] is False
         assert data["index"]["query_complete"] is True
 
-    @pytest.mark.parametrize(
-        ("edit", "stale"), [pytest.param(False, False, id="unchanged"), pytest.param(True, True, id="edited")]
-    )
-    def test_checkout_index_in_copy_without_repository(self, tmp_path, scan_index, scan_query, edit, stale):
-        """An index built in a Git checkout stays fresh in a copy without ``.git``, and still notices a real edit.
-
-        Scenario: the checkout records blob digests while the copy has no repository, so a format-blind comparison
-        called every unchanged file modified.
-        """
-        root = tmp_path / "checkout" / "project"
-        root.mkdir(parents=True)
-        init_repo(root)
-        (root / "leaf.py").write_text("X = 1\n")
-        (root / "user.py").write_text("import leaf\n")
-        _commit_all(root, "project")
-        run_scan(scan_index, root)
-        copy = tmp_path / "export" / "project"
+    @pytest.mark.integration
+    def test_foreign_copy_requires_scan_at_destination(self, git_project, tmp_path, scan_index, scan_query):
+        """Matching digests leave an untouched foreign index incomplete until a destination rebuild."""
+        root, _ = git_project
+        copy = tmp_path / "export" / root.name
         shutil.copytree(root, copy, ignore=shutil.ignore_patterns(".git"))
         index_path = index_path_for(copy)
-        index = json.loads(index_path.read_text(encoding="utf-8"))
-        index_path.write_text(json.dumps({**index, "scan_root": str(copy.resolve())}), encoding="utf-8")
-        if edit:
-            (copy / "user.py").write_text("import leaf\n\nY = leaf.X\n")
+        foreign = run_query(scan_query, copy, index_path, "--no-heal", "rdeps", "leaf")["index"]
+        assert foreign["stale"] is False
+        assert foreign["root_mismatch"] is True
+        assert foreign["query_complete"] is False
 
-        data = run_query(scan_query, copy, index_path, "--no-heal", "rdeps", "leaf")
+        run_scan(scan_index, copy)
+        rebuilt = run_query(scan_query, copy, index_path, "--no-heal", "rdeps", "leaf")["index"]
+        assert rebuilt["root_mismatch"] is False
+        assert rebuilt["query_complete"] is True
 
-        assert data["index"]["stale"] is stale
-        assert data["index"]["query_complete"] is not stale
+    @pytest.mark.integration
+    def test_same_root_without_git_detects_edit(self, git_project, tmp_path, scan_query):
+        """Removing Git metadata in place preserves identity while content changes still invalidate the index."""
+        root, index_path = git_project
+        (root / ".git").rename(tmp_path / "history")
+        current = run_query(scan_query, root, index_path, "--no-heal", "rdeps", "leaf")["index"]
+        assert current["stale"] is False
+        assert current["query_complete"] is True
+
+        (root / "leaf.py").write_text("X = 12\n")
+        edited = run_query(scan_query, root, index_path, "--no-heal", "rdeps", "leaf")["index"]
+        assert edited["stale"] is True
+        assert edited["query_complete"] is False
 
 
 class TestUntrackedCompleteness:

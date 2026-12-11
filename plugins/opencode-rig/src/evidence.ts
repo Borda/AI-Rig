@@ -10,7 +10,8 @@
 import { isUtf8 } from "node:buffer"
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
-import { scopeDigest, sha256, sha256Path, type ScopeEntry } from "./digest.ts"
+import { comparePaths, scopeDigest, sha256, sha256Path, type ScopeEntry } from "./digest.ts"
+import type { RigPaths } from "./paths.ts"
 import type { ScopeRecord } from "./run.ts"
 import { runGit } from "./util/git.ts"
 
@@ -63,18 +64,30 @@ function normalizePaths(cwd: string, paths: readonly string[]): string[] {
   return paths.map((path) => relative(resolve(cwd), resolveScopePath(cwd, path)).split(sep).join("/") || ".")
 }
 
-function hashFile(cwd: string, path: string): { status: string; sha256: string } | undefined {
+/** Hash Git link text except for untracked files, whose inventory records the resolved bytes. */
+function hashFile(cwd: string, path: string, untracked = false): { status: string; sha256: string } | undefined {
   const absolute = resolveScopePath(cwd, path)
   if (!existsSync(absolute)) return undefined
-  if (lstatSync(absolute).isSymbolicLink()) {
-    return { status: "M", sha256: sha256(readlinkSync(absolute, { encoding: "buffer" })) }
+  if (!untracked && lstatSync(absolute).isSymbolicLink()) {
+    return { status: "", sha256: sha256(readlinkSync(absolute, { encoding: "buffer" })) }
   }
   const stat = statSync(absolute)
   if (stat.isDirectory()) return undefined
   // Opening a FIFO or device blocks or reads forever; a scope path must be a
   // regular file, so fail closed instead of hashing it.
   if (!stat.isFile()) throw new Error(`scope path is not a regular file: ${path}`)
-  return { status: "M", sha256: sha256Path(absolute) }
+  return { status: "", sha256: sha256Path(absolute) }
+}
+
+/** Compare execution bytes to scoped evidence without relying on Git metadata inside the copy. */
+export function verifyCopiedScope(directory: string, scope: ScopeRecord): void {
+  for (const entry of scope.entries) {
+    const path = resolveScopePath(directory, entry.path)
+    const valid = entry.status.includes("D")
+      ? !lstatSync(path, { throwIfNoEntry: false })
+      : hashFile(directory, entry.path, entry.status === "??")?.sha256 === entry.sha256
+    if (!valid) throw new Error("execution copy does not match scoped source: " + entry.path)
+  }
 }
 
 /** Read one small Git registration line from a regular file. */
@@ -268,7 +281,7 @@ function mergeEntries(...groups: ScopeEntry[][]): ScopeEntry[] {
   for (const group of groups) {
     for (const entry of group) byPath.set(entry.path, entry)
   }
-  return [...byPath.values()].sort((left, right) => left.path.localeCompare(right.path))
+  return [...byPath.values()].sort(comparePaths)
 }
 
 /** List what differs between `base` and the working tree, the same net change the reviewers' patch shows. */
@@ -427,12 +440,13 @@ export function collectScope(cwd: string, paths: readonly string[] = [], base?: 
         working.filter((entry) => entry.status === "??"),
       )
     : working
-  const entries = mergeEntries(changed, collectExplicit(cwd, normalizedPaths, changed, renameOrigins))
+  // Inventory membership says nothing about Git state. Keep porcelain's status on overlaps.
+  const entries = mergeEntries(collectExplicit(cwd, normalizedPaths, changed, renameOrigins), changed)
   return {
     base: scopeBase(cwd),
     ...(base ? { base_commit: base } : {}),
     paths: normalizedPaths,
-    dirty: entries.length > 0,
+    dirty: working.length > 0,
     entries,
     digest: scopeDigest(entries),
   }
@@ -524,8 +538,8 @@ export function collectCommitScope(
     commit: oid,
     ...(baseCommit ? { base_commit: baseCommit } : {}),
     paths: normalizedPaths,
-    dirty: entries.length > 0,
-    entries,
+    dirty: false,
+    entries: entries.sort(comparePaths),
     digest: scopeDigest(entries),
   }
 }
@@ -538,6 +552,22 @@ export function refreshScope(cwd: string, scope: ScopeRecord): ScopeRecord {
   if (scope.commit) return collectCommitScope(cwd, scope.commit, scope.paths, scope.base_commit)
   const next = collectScope(cwd, scope.paths, scope.base_commit)
   return { ...next, base: scope.base, ...(scope.base_ref ? { base_ref: scope.base_ref } : {}) }
+}
+
+/** Host execution reads the checkout, even when review evidence comes from immutable Git objects. */
+export function assertExecutionCheckout(paths: RigPaths, scope: ScopeRecord): void {
+  if (!scope.commit) return
+  const cwd = paths.projectRoot
+  // Journals and logs are expected untracked outputs. Other untracked files can replace a gate definition.
+  const artifacts = "?? " + relative(cwd, paths.artifactRoot).split(sep).join("/") + "/"
+  const status = git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+  if (
+    scopeBase(cwd) !== scope.commit ||
+    status === undefined ||
+    status.split("\0").some((row) => row && !row.startsWith(artifacts))
+  )
+    throw new Error("gate execution requires the recorded commit checked out with clean source")
+  verifyCopiedScope(cwd, scope)
 }
 
 /**

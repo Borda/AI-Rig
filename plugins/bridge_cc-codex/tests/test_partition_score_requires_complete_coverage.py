@@ -25,14 +25,34 @@ def split(tmp_path: Path) -> Path:
     shutil.copyfile(_PLUGIN / "bin" / "bridge_call.py", bin_dir / "bridge_call_runtime.py")
     envelope = {
         "status": "complete",
+        "verdict": "Reviewed.",
+        "findings": [],
+        "remaining": [],
+        "blockers": [],
+        "files_touched": [],
+        "model": "test-model",
+        "effort": "medium",
+        "effort_substituted": None,
+        "duration_seconds": 1.0,
+        "depth": 0,
+        "verb": "review",
+        "direction": "claude_to_codex",
+        "session_id": None,
+        "transcript_path": ".temp/bridge/raw.txt",
+        "incident": None,
+        "tokens": {},
+        "cost": None,
         "confidence": 0.9,
         "confidence_gaps": ["(-0.10) no runtime check"],
         "confidence_null_reason": None,
     }
     (bin_dir / "bridge_call.py").write_text(
-        f"if __name__ == '__main__':\n    print({json.dumps(envelope)!r})\n"
+        "if __name__ == '__main__':\n    import json, sys\n"
+        f"    envelope = {envelope!r}\n"
+        "    envelope['run_id'] = sys.argv[sys.argv.index('--run-id') + 1]\n"
+        "    print(json.dumps(envelope))\n"
         "else:\n    from bridge_call_runtime import (\n"
-        "        CONFIDENCE_FIELDS, FINAL_STATUSES, ConfidenceNullReason, _GAP_LINE,\n"
+        "        ConfidenceNullReason, _GAP_LINE, read_stored_envelope,\n"
         "        exact_number, require_within, unscored_scope_gap, validate_confidence_fields,\n    )\n",
         encoding="utf-8",
     )

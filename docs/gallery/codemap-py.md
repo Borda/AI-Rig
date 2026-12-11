@@ -1,10 +1,18 @@
 # codemap-py gallery: structural questions on Flask 3.1.0
 
-<!-- gallery-record: codemap-py 0.46.3 -->
+How well does `codemap-py` answer structural questions about Flask 3.1.0 compared with text search? We ran both tools against the same source tree.
 
-This page records one real run of `codemap-py` against a public repository anyone can clone, Flask at tag 3.1.0. It shows the exact commands, the real output, the wall time measured for each command, and the same question asked with plain text search (`rg`), run for real. Where text search was as good or better, the page says so.
+## Rerun with codemap-py 0.47.0
 
-## Run record
+<!-- gallery-record: codemap-py 0.47.0 -->
+
+On 2026-12-11 UTC, we rebuilt the index from the same Flask commit with CPython 3.12.16 and repeated all eight queries and twelve `rg` searches. All 83 Python files indexed without degradation. Seven query answers matched the fields shown below. [Question 4](#a-module-on-the-packages-import-spine) changed.
+
+`test-impact flask.json.tag` now lists 27 test files and leaves all 18 support files out of `pytest_cmd`. The selection still spans the whole suite. The index reports `query_complete: false` and `completeness_reason: unresolved_fixtures`. Check autouse fixtures and collection hooks before choosing a smaller set. No Flask code ran.
+
+## Original benchmark with codemap-py 0.46.3
+
+The output excerpts, sizes and timings below come from the original run.
 
 | Field                | Value                                                                                                                                                                                                                           |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -567,6 +575,8 @@ Same file, so a tie. The four `load_app` callers missed in the third question ar
 $ codemap-py query --compact test-impact flask.json.tag
 ```
 
+In 0.46.3, the command included support files. [The 0.47.0 rerun](#rerun-with-codemap-py-0470) excluded them.
+
 Trimmed: 3 of 45 `test_files` shown, `test_modules` and most of `pytest_cmd` omitted.
 
 ```text
@@ -700,8 +710,8 @@ Verdict: a tie on the function, and no useful selection from either tool on the 
 
 codemap-py did better on two things in this run. It answered the first question correctly even where the naive search missed 12 of 17 importers. And it returned function-level callers and multi-level walks in one command, with no definitions, comments or docstrings mixed in.
 
-## Issues observed (reported, not fixed)
+## Issues observed in 0.46.3
 
-- **`test-impact` on a module emits non-test files in `pytest_cmd`.** The command for `flask.json.tag` names 18 entries that are not `test_*.py` files, among them a fixture that raises `ImportError` on import. The skill documentation calls the command ready to run, but the same mechanism stopped a synthetic run at collection. The Flask command was not executed.
+- **Fixed in the 0.47.0 rerun.** The original `pytest_cmd` for `flask.json.tag` named 18 entries that are not `test_*.py` files, among them a fixture that raises `ImportError` on import. The skill documentation calls the command ready to run, but the same mechanism stopped a synthetic run at collection. The Flask command was not executed.
 - **Search hints use a spelling call sites never contain.** For a method target, the `hint` in the `index` block searches the class-qualified name (`ScriptInfo.load_app`, `SecureCookieSessionInterface.get_signing_serializer`). Run with `grep` in the clone, it matched no source file. For a module target it searches the last name segment (`tag`), which matched 14 lines under `tests/`.
 - **A partial caller list carries no usable cue.** Missing callers whose receiver comes from a return value or an attribute is a documented limit. But when some callers are found, the answer still says `query_complete: true` and offers only the hint above. The documented zero-caller hint does not fire, because the count is not zero.

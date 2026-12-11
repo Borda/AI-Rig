@@ -220,7 +220,7 @@ describe("review scope boundaries", () => {
     expect(input).toContain("scopes every change from the merge base to that head")
   })
 
-  it("aborts on an existing dedicated ref before a non-forcing PR fetch", () => {
+  it("requires verified ownership for ref reuse and absence for a non-forcing PR fetch", () => {
     const workflow = section("code-review", "Workflow")
     const check = workflow.findIndex((line) =>
       line.includes("git show-ref --verify --quiet refs/rig-review/pr-<n>-<sha12>"),
@@ -236,12 +236,14 @@ describe("review scope boundaries", () => {
       workflow[check],
       "For PR mode, check `git show-ref --verify --quiet refs/rig-review/pr-<n>-<sha12>`",
     )
-    expect(probe).toContain("abort if it exists (exit 0)")
-    expect(probe).toContain("proceed only on the absent-ref result (exit 1)")
+    expect(probe).toContain(
+      "use an existing ref (exit 0) only through `rig_review_prepare` with its verified fetch receipt",
+    )
+    expect(probe).toContain("fetch only on the absent-ref result (exit 1)")
     affirmedSentence(workflow[check], "Stop on any other error")
     const nonForcing = ruleSentence(
       workflow[fetch],
-      "For PR preparation, fetch that head into the new dedicated local ref",
+      "For an absent ref, fetch that head into the new dedicated local ref",
       ["no"],
     )
     expect(nonForcing).toContain("(no `+`)")

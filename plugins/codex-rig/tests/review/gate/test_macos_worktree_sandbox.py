@@ -184,6 +184,8 @@ def native_probe_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tupl
         json.dumps({"tracked_inventory": binding}),
     ]
     monkeypatch.syspath_prepend(str(SHARED))
+    # An installed gate reporter may have imported a different payload before pytest collection.
+    monkeypatch.delitem(sys.modules, "run_targeted_pytest", raising=False)
     runner = load_module_scoped("native_probe_gate_runner", SHARED / "run_gates.py", monkeypatch)
     macos = mock.Mock(
         wraps=sys, platform="darwin", prefix=str(framework), base_prefix=str(framework), version_info=sys.version_info

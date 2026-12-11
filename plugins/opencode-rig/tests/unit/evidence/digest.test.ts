@@ -50,3 +50,10 @@ describe("isDigest", () => {
     expect(isDigest(42)).toBe(false)
   })
 })
+
+it("orders distinct Unicode spellings without locale-dependent ties", () => {
+  const entries = ["é", "e\u0301", "z", "A"].map((path) => ({ path, status: "M", sha256: sha256(path) }))
+  const expected = sha256(["A", "e\u0301", "z", "é"].map((path) => `M\t${path}\t${sha256(path)}`).join("\n"))
+  expect(scopeDigest(entries)).toBe(expected)
+  expect(scopeDigest(entries.reverse())).toBe(expected)
+})

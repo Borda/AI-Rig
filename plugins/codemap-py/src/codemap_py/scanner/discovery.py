@@ -24,7 +24,7 @@ from .exclusions import (
 )
 
 #: Matches posix paths that denote test code (tests directories, test_*.py, *_test.py, conftest.py).
-_TEST_PATH_RE = re.compile(r"(^|/)tests?/|/test_[^/]+\.py$|/[^/]+_test\.py$|/conftest\.py$")
+_TEST_PATH_RE = re.compile(r"(^|/)(?:tests?/|test_[^/]*\.py$|[^/]*_test\.py$|conftest\.py$)")
 
 
 #: Matches posix paths that sit under a doc or docs directory.
@@ -187,7 +187,9 @@ def get_git_sha(root: Path) -> str | None:
         return None
 
 
-def _working_tree_file_hashes(root: Path, exclusions: Exclusions, algorithm: str, *, git_blob: bool) -> dict[str, str]:
+def _working_tree_file_hashes(
+    root: Path, exclusions: Exclusions, algorithm: str, *, git_blob: bool, recorded: dict[str, str] | None = None
+) -> dict[str, str]:
     """Hash the actual source and documentation bytes the scanner discovers.
 
     Read failures propagate rather than publishing an incomplete map that looks like deleted files. Git blob headers
@@ -201,12 +203,23 @@ def _working_tree_file_hashes(root: Path, exclusions: Exclusions, algorithm: str
     ignore_file = root / ".codemapignore"
     if not ignore_file.is_symlink() and ignore_file.exists():
         config_files.add(ignore_file)
+    # The prompt can see only a bounded sample. A scanner-produced map has one format throughout,
+    # while readers of mixed historical maps choose the recorded format for each individual path.
+    recorded = recorded or {}
+    default_format = (algorithm, git_blob)
+    if recorded:
+        sizes = {
+            len(value) for key, value in recorded.items() if key != "__coverage_mtime__" and isinstance(value, str)
+        }
+        if len(sizes) == 1:
+            default_format = _DIGEST_FORMATS.get(sizes.pop(), default_format)
     hashes: dict[str, str] = {}
     for path in sorted({*py_files, *rst_files, *md_files, *config_files}):
         rel = path.relative_to(root).as_posix()
-        digest = hashlib.new(algorithm, usedforsecurity=False)
+        digest_name, blob = _DIGEST_FORMATS.get(len(str(recorded.get(rel, ""))), default_format)
+        digest = hashlib.new(digest_name, usedforsecurity=False)
         with path.open("rb") as handle:
-            if git_blob:
+            if blob:
                 digest.update(f"blob {os.fstat(handle.fileno()).st_size}\0".encode("ascii"))
             while chunk := handle.read(1024 * 1024):
                 digest.update(chunk)
@@ -214,7 +227,7 @@ def _working_tree_file_hashes(root: Path, exclusions: Exclusions, algorithm: str
     return hashes
 
 
-def _git_file_hashes(root: Path, exclusions: Exclusions) -> dict[str, str]:
+def _git_file_hashes(root: Path, exclusions: Exclusions, recorded: dict[str, str] | None = None) -> dict[str, str]:
     """Return Git-compatible blob hashes of discovered working-tree source/doc bytes."""
     algorithm = subprocess.check_output(
         ["git", "rev-parse", "--show-object-format"],  # noqa: S607 - explicit argv, Git intentionally resolved via PATH
@@ -225,12 +238,12 @@ def _git_file_hashes(root: Path, exclusions: Exclusions) -> dict[str, str]:
     ).strip()
     if algorithm not in {"sha1", "sha256"}:
         raise ValueError(f"Unsupported Git object format: {algorithm!r}")
-    return _working_tree_file_hashes(root, exclusions, algorithm, git_blob=True)
+    return _working_tree_file_hashes(root, exclusions, algorithm, git_blob=True, recorded=recorded)
 
 
-def _md5_file_hashes(root: Path, exclusions: Exclusions) -> dict[str, str]:
+def _md5_file_hashes(root: Path, exclusions: Exclusions, recorded: dict[str, str] | None = None) -> dict[str, str]:
     """Keep legacy non-Git digests while hashing the same discovered working-tree inputs."""
-    return _working_tree_file_hashes(root, exclusions, "md5", git_blob=False)
+    return _working_tree_file_hashes(root, exclusions, "md5", git_blob=False, recorded=recorded)
 
 
 def get_file_hashes(root: Path, exclusions: Exclusions | None = None) -> dict[str, str]:
@@ -240,43 +253,23 @@ def get_file_hashes(root: Path, exclusions: Exclusions | None = None) -> dict[st
     successful empty discovery. Repository probe or file-read failures propagate so callers cannot mistake them for
     freshness or delete valid indexed nodes on incomplete evidence.
     """
+    return _comparison_file_hashes(root, exclusions or Exclusions(frozenset(), (), {}), {})
+
+
+def _comparison_file_hashes(root: Path, exclusions: Exclusions, recorded: dict[str, str]) -> dict[str, str]:
+    """Hash each discovered input once in its recorded format, retaining repository and read failure diagnostics."""
     if not root.is_dir():
         raise FileNotFoundError(f"Source root is not a directory: {root}")
-    exclusions = exclusions or Exclusions(frozenset(), (), {})
     try:
-        return _git_file_hashes(root, exclusions)
+        return _git_file_hashes(root, exclusions, recorded)
     except (subprocess.CalledProcessError, FileNotFoundError):
         if any((parent / ".git").exists() for parent in (root, *root.parents)):
             raise
-        return _md5_file_hashes(root, exclusions)
+        return _md5_file_hashes(root, exclusions, recorded)
 
 
 #: Hex digest length to ``(algorithm, git_blob)``: the three formats :func:`get_file_hashes` can record.
 _DIGEST_FORMATS = {32: ("md5", False), 40: ("sha1", True), 64: ("sha256", True)}
-
-
-def rehash_in_recorded_format(
-    root: Path, exclusions: Exclusions, recorded: dict[str, str], current: dict[str, str]
-) -> dict[str, str]:
-    """Return current hashes in the format an index recorded, so the two can be compared.
-
-    An index built in a Git checkout records blob digests. The same files without ``.git`` (a source export, a copied
-    tree) hash as MD5, which made every unchanged file look modified. ``current`` is returned as is when the formats
-    already agree, or when the recorded format is empty, mixed or unknown. Read failures propagate.
-
-    Examples:
-        >>> no_exclusions = Exclusions(frozenset(), (), {})
-        >>> rehash_in_recorded_format(Path("."), no_exclusions, {"a.py": "0" * 32}, {"a.py": "1" * 32})
-        {'a.py': '11111111111111111111111111111111'}
-    """
-    recorded_sizes = {len(str(digest)) for path, digest in recorded.items() if path != "__coverage_mtime__"}
-    if len(recorded_sizes) != 1 or recorded_sizes == {len(digest) for digest in current.values()}:
-        return current
-    digest_format = _DIGEST_FORMATS.get(recorded_sizes.pop())
-    if digest_format is None:
-        return current
-    algorithm, git_blob = digest_format
-    return _working_tree_file_hashes(root, exclusions, algorithm, git_blob=git_blob)
 
 
 def fingerprint_file_hashes(file_hashes: dict[str, str]) -> str:

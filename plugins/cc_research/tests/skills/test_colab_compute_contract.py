@@ -512,7 +512,7 @@ def test_run_and_judge_pass_identical_program_inputs(config: dict, tmp_path: Pat
     state_dir.mkdir(parents=True)
     state = {"config": {"compute": "local", "accelerator": "none", "colab_hw": None, **config}, "flags": {}}
     (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
-    (tmp_path / "research-run-id-resolver-run").write_text("colab-run\n", encoding="utf-8")
+    (tmp_path / "research-run-id-resolver-run").write_text("colab-run\n", encoding="utf-8", newline="\n")
     run_capture, judge_capture = tmp_path / "run-calls", tmp_path / "judge-calls"
     run_done = _stubbed(_resolver_block("run"), tmp_path, run_capture)
     _write_judge_input(tmp_path, "resolver-run", config)
@@ -616,7 +616,7 @@ def test_run_acts_on_config_verdict_before_resolving(tmp_path: Path, verdict: st
     state_dir = tmp_path / ".experiments" / "state" / "colab-run"
     state_dir.mkdir(parents=True)
     (state_dir / "state.json").write_text('{"config":{"accelerator":"tpu"},"flags":{}}', encoding="utf-8")
-    (tmp_path / "research-run-id-resolver-run").write_text("colab-run\n", encoding="utf-8")
+    (tmp_path / "research-run-id-resolver-run").write_text("colab-run\n", encoding="utf-8", newline="\n")
     capture = tmp_path / "calls"
     done = _stubbed(_resolver_block("run"), tmp_path, capture, CONFIG_VERDICT=verdict, CONFIG_STATUS=status)
     calls = capture.read_text(encoding="utf-8").splitlines()

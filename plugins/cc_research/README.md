@@ -478,6 +478,8 @@ Reviewer Q&A: generated only when --venue was supplied
 
 ### `/research:retro`
 
+Automatic selection ranks completed and goal-achieved runs by timezone-aware `completed_at`, falling back to the `state.json` modification time when the stamp is missing or invalid. The greatest run ID in lexical order wins ties. Adding notes to a run directory never changes its rank. Both `/research:retro` and `/research:fortify` honor explicit run IDs.
+
 #### Retrospective statistics and next-hypothesis queue
 
 Reads a completed run's JSONL and diary without changing code or experiment state. It computes a one-sided one-sample Wilcoxon comparison of kept iterations against the baseline when at least six kept iterations and `scipy` are available; otherwise it reports descriptive statistics.
@@ -730,6 +732,8 @@ Optional integrations are capability-gated:
 
 - `foundry` (requires `foundry` plugin) supplies software, performance, architecture, and web-research agents. Most skills fall back to `general-purpose` role prompts when it is absent; Kaggle stops.
 - `codemap-py` (requires `codemap-py` plugin) supplies structural context to `run` and `verify` when enabled and indexed. `--no-codemap` opts out; `--codemap` makes a usable index mandatory. Missing or stale-index preparation follows the provider contract automatically by default; explicit `LAZY_CODEMAP` confirm-first and `SCAN_NO_AUTOBUILD=1` frozen preferences remain controlling.
+- A missing, timed-out or invalid registered checker leaves freshness `unknown`. Report the reason and continue when the CLI and index are usable, even in strict mode. Only a verified `current` verdict establishes freshness.
+- Bridge checks use the active `CLAUDE_CONFIG_DIR` (default `~/.claude`) and respect project overrides. A registered install missing its manifest, launcher or a required skill (review, implement or advise) reports `stale` and cannot dispatch.
 - `bridge@borda-ai-rig` enables `/research:run --codex`; it is never silently substituted when requested.
 - The `colab-session` plugin, `uv` and a one-time Colab sign-in (see [Colab setup](#colab-setup)) enable `--colab` for `run` and `sweep`.
 - `scipy` enables Wilcoxon significance in `retro`; without it, the report uses descriptive statistics.

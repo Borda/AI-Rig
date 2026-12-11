@@ -232,6 +232,35 @@ def _pr8_like(tmp_path: Path) -> Path:
     return report
 
 
+@pytest.mark.parametrize(
+    ("assigned", "pending"),
+    [
+        pytest.param(("qa", "qa", "qa", "qa", "qa", "qa"), (), id="six-verified"),
+        pytest.param(("qa", "qa", "qa", "qa", "qa", "qa"), ("qa",), id="seventh-pending"),
+        pytest.param(("qa", "qa", "perf", "arch"), ("docs",), id="four-origin-types"),
+        pytest.param(("qa", "qa", "arch"), ("perf", "perf"), id="failed-pair"),
+    ],
+)
+def test_pending_verification_prevents_complete_publication(
+    tmp_path: Path, assigned: tuple[str, ...], pending: tuple[str, ...]
+) -> None:
+    """All required IDs need one disposition and only independently resolved claims allow complete readiness."""
+    step = (_PLUGIN / "skills/review/modes/post-agent.md").read_text(encoding="utf-8").splitlines()
+    assert any("max 3 verifier agents total" in line and "same origin type" in line for line in step)
+    assert any("exactly one independent outcome" in line and "failed verifier" in line for line in step)
+    assert any("disposition: null" in line and "readiness: incomplete" in line for line in step)
+    report = _publication(tmp_path)
+    data = _read_envelope(tmp_path)
+    resolved_ids = [f"{origin}-{index}" for index, origin in enumerate(assigned)]
+    open_ids = [f"{origin}-{index}" for index, origin in enumerate(pending, len(assigned))]
+    data["candidates"] = [_named_candidate(cid, "REFUTED") for cid in resolved_ids]
+    data["candidates"].extend(_named_candidate(cid, None) for cid in open_ids)
+    data["open_concerns"] = [concern(cid) for cid in open_ids]
+    _save_envelope(tmp_path, data)
+
+    assert bool(frr.gate_line(report)) == (not pending)
+
+
 # --- mutations of a published envelope (also used as parametrized damage) ----------------------------------------
 
 

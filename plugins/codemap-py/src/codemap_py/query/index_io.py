@@ -17,7 +17,7 @@ from typing import NamedTuple
 from codemap_py import index_paths, rwgate
 from codemap_py import query_state as state
 from codemap_py.scanner import INDEXED_PATHSPEC
-from codemap_py.scanner.discovery import get_file_hashes, rehash_in_recorded_format
+from codemap_py.scanner.discovery import _comparison_file_hashes
 
 # Transitional seam: exclusion rules live in codemap_py.scanner, but this
 # module still reaches them through the old bare-name ``_exclusions`` import
@@ -633,26 +633,26 @@ def _warn_staleness_undetermined(exc: BaseException) -> None:
     )
 
 
-def _resolve_current_file_shas() -> _FileShas:
+def _resolve_current_file_shas(recorded: dict[str, str] | None = None) -> _FileShas:
     """Read scanner-owned working-tree fingerprints once, retaining failure honesty."""
     root = _fingerprint_root or _get_git_root_cached()
     if root is None:
         return _FileShas({}, _SHAS_NO_REPO)
     try:
-        return _FileShas(get_file_hashes(root, _load_exclusions(root)), _SHAS_OK)
+        return _FileShas(_comparison_file_hashes(root, _load_exclusions(root), recorded or {}), _SHAS_OK)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         _warn_staleness_undetermined(exc)
         return _FileShas({}, _SHAS_GIT_ERROR)
 
 
-def _current_file_shas() -> _FileShas:
+def _current_file_shas(recorded: dict[str, str] | None = None) -> _FileShas:
     """Share one source snapshot between the heal decision and coverage diagnostics.
 
     The snapshot is invalidated after a successful writer so subsequent freshness reports inspect current bytes.
     """
     global _file_shas_cache
     if _file_shas_cache is None:
-        _file_shas_cache = _resolve_current_file_shas()
+        _file_shas_cache = _resolve_current_file_shas(recorded)
     return _file_shas_cache
 
 
@@ -705,25 +705,14 @@ def _changed_py_files(index: dict) -> list[str] | None:
     A successful empty discovery detects deletion of the last indexed file. The coverage stamp is annotation metadata,
     deliberately outside source freshness; additions count once toward the bounded self-heal limit.
 
-    The shared snapshot is re-read in the index's own digest format when the two differ, so an index built in a Git
-    checkout stays comparable after its files are copied somewhere without ``.git``.
+    Choose digest formats before opening files, including for Git indexes retained after metadata loss.
     """
-    global _file_shas_cache
     stored_shas = index.get("file_shas")
     if not isinstance(stored_shas, dict):
         return None
-    current = _current_file_shas()
+    current = _current_file_shas(stored_shas)
     if current.status != _SHAS_OK:
         return None
-    root = _fingerprint_root or _get_git_root_cached()
-    if root is not None:
-        try:
-            comparable = rehash_in_recorded_format(root, _load_exclusions(root), stored_shas, current.shas)
-        except OSError as exc:
-            _warn_staleness_undetermined(exc)
-            _file_shas_cache = _FileShas({}, _SHAS_GIT_ERROR)
-            return None
-        current = _file_shas_cache = _FileShas(comparable, _SHAS_OK)
     paths = (stored_shas.keys() | current.shas.keys()) - {"__coverage_mtime__"}
     return sorted(path for path in paths if stored_shas.get(path) != current.shas.get(path))
 

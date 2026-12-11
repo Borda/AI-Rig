@@ -491,7 +491,8 @@ def test_reader_waits_for_current_gate_publication(local_gates):
 def test_reader_rechecks_publication_after_validating_gate_files(local_gates, monkeypatch, change, error):
     """A reader spanning the start or completion of publication cannot return its earlier receipt."""
     output, gates = local_gates
-    validate = VALIDATOR._validate_gate_evidence
+    owner = sys.modules[VALIDATOR._validate_gates.__module__]
+    validate = owner._validate_gate_evidence
 
     def publication_between_reads(*args, **kwargs):
         """Make a publisher transition after the reader has checked the retained evidence."""
@@ -503,7 +504,7 @@ def test_reader_rechecks_publication_after_validating_gate_files(local_gates, mo
             _write_json(replacement, gates)
             replacement.replace(output / "gates.json")
 
-    monkeypatch.setattr(VALIDATOR, "_validate_gate_evidence", publication_between_reads)
+    monkeypatch.setattr(owner, "_validate_gate_evidence", publication_between_reads)
     with pytest.raises(SystemExit, match=error):
         VALIDATOR._validate_gates(output)
 

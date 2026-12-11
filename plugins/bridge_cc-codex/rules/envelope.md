@@ -12,14 +12,16 @@
 
 > The harness owns final timeout and refusal outcomes, model and effective effort, an optional effort substitution record, cost and token counters, `duration_seconds`, `depth`, `run_id`, incident and session references, transcript path, verb, direction, the derived `confidence`, and `confidence_null_reason`. Public envelope status may additionally be `timeout` or `refused`. Caller receives decision-critical fields and metadata; verbose detail remains opt-in through the referenced artifact.
 
-> A timeout or a recursion refusal has no model core to merge. Harness constructs the required verdict and empty lists itself, places the concrete cause in `blockers`, and validates the full result before returning it.
+> A timeout or a recursion refusal has no model core to merge. The harness supplies the required verdict, places the cause in `blockers` and validates the full result before delivery. A write timeout includes parent recovery in `remaining`.
 
 > Only a Codex child stopped by `output-limit` may have optional harness-owned `partial_output`: an unverified fragment of the last complete `item.completed` agent message, limited to 4 KiB of UTF-8 without splitting a character.
 >
 > - It is also stored in the incident; it is absent when no message was seen and for Claude children.
-> - Status remains `blocked`, incident fault remains `output-limit`, and findings remain empty.
+> - Status remains `blocked`, incident fault remains `output-limit`, and the fragment supplies no findings. Independent harness warnings can still appear.
 > - Label the fragment unverified and use it only to scope a split follow-up, never as findings or a verdict.
 > - Older results without this optional field remain valid; neither envelope schema has an integer version.
+
+> A failed turn loses its candidate answer. Recovery needs a new valid message. A confirmed partial load of project instructions adds a sanitized warning to `findings`, including for successful calls and split scopes. Preserve it until the parent checks the omitted rules. A combined-size notice alone is informational.
 
 ## Provider stops
 

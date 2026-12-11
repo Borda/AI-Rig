@@ -58,7 +58,7 @@ Exit 0 → print the summary lines (incl. `cost:`) as reply text before any spaw
 - New claim matching a carried candidate (same file + claim) → not new; carried record stands, add nothing.
 - New candidate ids never reuse any prior id.
 - Every re-validated or new candidate binds `revision`, and each check's `revision`, to plan `head_sha` — the new `head-sha.txt` string.
-- Independent verifiers only for critical/blocking among these; cap 3 as normal.
+- Independent verifiers only for critical/blocking among these; apply `post-agent.md` Step 4’s total cap of three, same-type pairing and pending outcomes for overflow or failure.
 - `cross-validation.md` holds only these candidates plus the re-run roles' assessments.
 
 ## Step 5

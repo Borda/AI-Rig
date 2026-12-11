@@ -392,7 +392,7 @@ Every other gap stays `(-0.00)`: small samples, truncation, data inconsistencies
 - **Package registry 404**: skip sub-signal C silently — not all repos publish to PyPI/npm
 - **Axis independence**: failure of one axis (API unavailable, access denied, computing) → ⚪ row in scorecard, continue with remaining axes; never block report on single axis failure
 - **Codex independent review (Step 5)**: runs before adversarial review — codex assesses raw data independently, not main report; produces parallel scorecard and divergence notes; aggregate health score = mean(main, codex); when CODEX_AVAILABLE=0, note "codex unavailable — single-pass analysis only" in report section
-- **bridge availability check**: `bin/check_bridge.py --status` — run before spawn; only `available` qualifies, `disabled` and `absent` both mean no bridge, and never assume the bridge is present
+- **bridge availability check**: `bin/check_bridge.py --status` — run before spawn; only `available` qualifies, `disabled`, `stale` and `absent` all mean no bridge, and never assume the bridge is present
 - **Health Score footer row**: Score column shows weighted %; Weight column shows "100%"; Status/Key Signal/Risk left blank
 - **Rework loop exit conditions**: exits when `$REWORK_VERDICT = "pass"` OR `$REWORK_ITER >= $REWORK_MAX`; always exits after 2 iterations max regardless of verdict
 - **SCORES_FILE**: assembled in Step 3 by orchestrator from 3 partial files — not written by gh-scraper; gh-scraper prompt in Step 1 does NOT include SCORES_FILE

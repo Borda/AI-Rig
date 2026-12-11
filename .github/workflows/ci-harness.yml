@@ -47,8 +47,12 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: 🤖 Run offline Codex harness
+        env:
+          # A rewritten tip may no longer be fetched. The zero base checks every reachable fixture transition.
+          CODEX_RIG_CALIBRATION_BASE: ${{ github.event.pull_request.base.sha || (github.event.forced && '0000000000000000000000000000000000000000') || github.event.before || '' }}
         run: .github/codex-harness.sh
 
       - name: ⬆️ Upload Codex harness results

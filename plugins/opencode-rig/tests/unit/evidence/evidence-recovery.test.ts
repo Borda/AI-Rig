@@ -23,8 +23,8 @@ it.each(["repository", "plain-directory"])("skips external and dangling symlinks
   symlinkSync(external.root, project.path("src/links/external"), "junction")
   symlinkSync(external.path("missing"), project.path("src/links/dangling"), "junction")
   expect(collectScope(project.root, ["src"]).entries).toEqual([
-    { path: "src/a.ts", status: "M", sha256: sha256("a") },
-    { path: "src/links/keep", status: "M", sha256: sha256("keep") },
+    { path: "src/a.ts", status: "", sha256: sha256("a") },
+    { path: "src/links/keep", status: "", sha256: sha256("keep") },
   ])
 })
 

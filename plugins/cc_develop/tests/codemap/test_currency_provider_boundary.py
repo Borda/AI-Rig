@@ -14,7 +14,8 @@ def _checker(path: Path, status: str, marker: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
-        f"print({json.dumps({'status': status, 'reason': 'provider verdict'})!r})\n",
+        f"print({json.dumps({'status': status, 'reason': 'provider verdict'})!r})\n"
+        f"raise SystemExit({int(status == 'stale')})\n",
         encoding="utf-8",
     )
 
@@ -32,7 +33,7 @@ def test_path_checker_is_never_executed(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setenv("CSID", "provider")
     resolver._record_currency("currency", tmp_path / "index.json")
     assert not marker.exists()
-    assert (tmp_path / "currency-provider").read_text() == "current\n"
+    assert (tmp_path / "currency-provider").read_text() == "unknown\n"
 
 
 def test_registered_provider_checker_is_executed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -70,4 +71,4 @@ def test_relative_install_record_cannot_execute_from_cwd(tmp_path: Path, monkeyp
     monkeypatch.setenv("CSID", "relative")
     resolver._record_currency("currency", tmp_path / "index.json")
     assert not marker.exists()
-    assert (tmp_path / "currency-relative").read_text() == "current\n"
+    assert (tmp_path / "currency-relative").read_text() == "unknown\n"

@@ -32,6 +32,7 @@ from codemap_py.call_inference import infer_call_edges
 from codemap_py.scanner import (
     _GLOB_META_RE,
     _STDLIB_MODULES,
+    _TEST_PATH_RE,
     Exclusions,
     _collect_module_aliases,
     _effective_src_root,
@@ -359,11 +360,8 @@ def _attach_coverage(modules: list[dict], root: Path, coverage_data: dict[str, d
 def _maybe_stamp_coverage_mtime(file_shas: dict[str, str], coverage_path: Path | None) -> None:
     """Add a synthetic ``__coverage_mtime__`` entry to *file_shas* keyed by the coverage file's mtime.
 
-    Re-running tests overwrites ``.coverage`` without changing any Python source
-    file. Without this stamp, incremental scans would skip rebuilding coverage
-    annotations because ``file_shas`` would compare equal to the prior run.
-    The stamp invalidates the prior index when the coverage file changes; it is
-    cheap and easy to detect at staleness check time.
+    The stamp records that annotations may need clearing when the next scan omits a coverage input.
+    Replacements can retain the same timestamp, so a supplied database is always read again.
 
     No-op when *coverage_path* is None or the file is unreadable.
 
@@ -1516,6 +1514,18 @@ def scan(root: Path, coverage_path: Path | None = None) -> dict:
     return index
 
 
+def _refresh_coverage(modules: list[dict], root: Path, coverage_path: Path | None) -> None:
+    """Replace all annotations, including measurements absent from the new input."""
+    for module in modules:
+        for symbol in module.get("symbols", []):
+            symbol.pop("coverage_pct", None)
+            symbol.pop("covered_by", None)
+    if coverage_path is not None:
+        coverage_data = _read_coverage_data(coverage_path)
+        if coverage_data is not None:
+            _attach_coverage(modules, root, coverage_data)
+
+
 def _attach_whole_index_phases(
     modules: list[dict],
     root: Path,
@@ -1531,8 +1541,7 @@ def _attach_whole_index_phases(
     Args:
         modules: complete module list, annotated in place.
         root: project root the modules were scanned from.
-        coverage_path: optional ``.coverage`` file; ``None`` skips coverage annotation,
-            leaving any annotations carried over from a previous index untouched.
+        coverage_path: optional measurement input replacing prior annotations.
         reuse: carried per-file results an incremental scan may keep (see :func:`_attach_per_file_phases`);
             ``None`` recomputes every file.
 
@@ -1542,12 +1551,8 @@ def _attach_whole_index_phases(
     _attach_per_file_phases(modules, root, reuse)
     subprocess_rdep_count = _build_subprocess_rdep_count(modules)
     fixture_rdep_count = _build_fixture_rdep_count(modules)
-    # Failures inside _read_coverage_data produce a stderr warning and a None return —
-    # the rest of the index still builds.
-    if coverage_path is not None:
-        coverage_data = _read_coverage_data(coverage_path)
-        if coverage_data is not None:
-            _attach_coverage(modules, root, coverage_data)
+    if coverage_path is not None or reuse is not None:
+        _refresh_coverage(modules, root, coverage_path)
     return subprocess_rdep_count, fixture_rdep_count
 
 
@@ -1590,9 +1595,7 @@ def incremental_scan(root: Path, old_index: dict, coverage_path: Path | None = N
     Args:
         root: project root path.
         old_index: previously written index dict loaded from disk.
-        coverage_path: optional path to a ``.coverage`` SQLite file. When
-            provided, the coverage stamp is compared so re-running tests alone
-            forces re-annotation even when no source file changed (v5.4).
+        coverage_path: current measurements, reread even if the timestamp matches. Omitting clears old annotations.
     """
     # Rebuild legacy absolute coordinates together, including mock sites in otherwise unchanged modules.
     src_ctx = _resolve_src_roots(root)
@@ -1608,14 +1611,21 @@ def incremental_scan(root: Path, old_index: dict, coverage_path: Path | None = N
     _maybe_stamp_coverage_mtime(current_shas, coverage_path)
     stored_shas: dict[str, str] = old_index.get("file_shas", {})
 
-    # Coverage stamp differences live alongside file hashes; treat them like any other key for invalidation.
-    changed = {p for p in current_shas if stored_shas.get(p) != current_shas[p]}
-    deleted = {p for p in stored_shas if p not in current_shas}
-    # The synthetic coverage stamp is not a source file; do not feed it into the parse loop below.
-    changed.discard("__coverage_mtime__")
-    deleted.discard("__coverage_mtime__")
+    # Source parsing is independent of coverage, including replacement with an identical timestamp.
+    changed = {p for p, sha in current_shas.items() if stored_shas.get(p) != sha} - {"__coverage_mtime__"}
+    deleted = stored_shas.keys() - current_shas.keys() - {"__coverage_mtime__"}
 
     stored_modules = old_index.get("modules", [])
+    # Classification controls mock and fixture extraction as well as metrics. Reparse stale entries
+    # even with identical bytes so an older index acquires all test-only evidence together.
+    changed.update(
+        module["path"]
+        for module in stored_modules
+        if isinstance(module, dict)
+        and module.get("status") == "ok"
+        and isinstance(module.get("path"), str)
+        and module.get("is_test") != bool(_TEST_PATH_RE.search(module["path"]))
+    )
     legacy_non_python = {
         module.get("path")
         for module in stored_modules
@@ -1624,12 +1634,20 @@ def incremental_scan(root: Path, old_index: dict, coverage_path: Path | None = N
         and not module["path"].endswith((".py", ".pyi"))
     }
     if not changed and not deleted and not legacy_non_python:
-        print("[codemap] Index already up to date.", file=sys.stderr)
+        if coverage_path is not None or "__coverage_mtime__" in stored_shas:
+            _refresh_coverage(stored_modules, root, coverage_path)
+        else:
+            print("[codemap] Index already up to date.", file=sys.stderr)
         # Re-stamp the commit the unchanged content was verified against. Returning the old ``git_sha`` after a commit
         # that left every staged indexed blob unchanged kept the index "behind HEAD" for the prompt hook,
         # check-index-currency and the integration audit, so each prompt spawned another no-op refresh until the next
         # staged edit. ``scanned_at`` stays: the content itself was parsed then.
-        return {**old_index, "git_sha": get_git_sha(root), "source_fingerprint": fingerprint_file_hashes(current_shas)}
+        return {
+            **old_index,
+            "file_shas": current_shas,
+            "git_sha": get_git_sha(root),
+            "source_fingerprint": fingerprint_file_hashes(current_shas),
+        }
 
     # Freshness tracks documentation too, but only Python sources belong in the module graph.
     # Filtering the carried index also repairs indexes produced by the former parse-all path.
@@ -1642,10 +1660,7 @@ def incremental_scan(root: Path, old_index: dict, coverage_path: Path | None = N
     # Suppressed stubs and colliding modules are absent from the carried graph. Reconsider their still-discovered
     # inputs when rebuilding, so deleting a winner restores the unchanged candidate just as a full scan would.
     changed.update(source_paths - modules_by_path.keys())
-    for path in sorted(legacy_non_python):
-        print(f"[codemap]   - removed non-Python module {path}", file=sys.stderr)
-
-    for path in sorted(deleted):
+    for path in sorted(deleted | legacy_non_python):
         modules_by_path.pop(path, None)
         print(f"[codemap]   - removed {path}", file=sys.stderr)
 
@@ -1662,10 +1677,9 @@ def incremental_scan(root: Path, old_index: dict, coverage_path: Path | None = N
         modules_by_path[entry["path"]] = entry
         print(f"[codemap]   {action} {rel_path_str}", file=sys.stderr)
 
-    src_root_rels = src_ctx.dedup_rels(root)
     modules, shadowed_stubs, casefold_collisions = _resolve_stub_shadowing(list(modules_by_path.values()))
+    src_root_rels = src_ctx.dedup_rels(root)
     modules, collisions = _dedup_modules(modules, src_root_rels)
-    excluded_roots = _build_excluded_roots(exclusions, {})
     # v5.1: re-collect conftest.py aliases from disk (cheap full sweep — every
     # conftest can affect rdep_count, so per-file invalidation is unsafe).
     conftest_paths = [root / m["path"] for m in modules if m.get("path", "").endswith("conftest.py")]
@@ -1683,8 +1697,7 @@ def incremental_scan(root: Path, old_index: dict, coverage_path: Path | None = N
     sphinx_xref_count = _build_sphinx_xref_count(modules, doc_xrefs)
     # Rebuild the whole-index phases over the merged module set: subprocess caller
     # resolution and conftest fixture visibility are project-wide, so per-file
-    # invalidation cannot preserve them. Coverage is skipped silently without a
-    # coverage file so annotations carried over via {**old_index, ...} survive.
+    # invalidation cannot preserve them.
     subprocess_rdep_count, fixture_rdep_count = _attach_whole_index_phases(
         modules, root, coverage_path, _carried_phase_reuse(old_index, stored_modules, root)
     )
@@ -1709,7 +1722,7 @@ def incremental_scan(root: Path, old_index: dict, coverage_path: Path | None = N
         "symbol_alias_limitations": symbol_alias_limitations,
         "subprocess_rdep_count": subprocess_rdep_count,
         "fixture_rdep_count": fixture_rdep_count,
-        "excluded_roots": excluded_roots,
+        "excluded_roots": _build_excluded_roots(exclusions, {}),
         "collisions": collisions,
     }
     _apply_stub_keys(index, shadowed_stubs, casefold_collisions)

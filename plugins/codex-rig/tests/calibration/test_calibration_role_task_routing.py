@@ -255,3 +255,20 @@ def test_skill_schema_rejects_obligation_removed_from_references(
     assert "skill-schema-all" in run.checks_failed
     assert "missing:" in leaks
     assert "code-remediate/SKILL.md" in leaks.replace("\\", "/")
+
+
+def test_demoted_heading_is_not_a_role_section(runner: ModuleType, tmp_path: Path) -> None:
+    """A heading demoted to prose or retained only in a fenced example cannot satisfy the contract."""
+    copied_roles = tmp_path / "roles"
+    shutil.copytree(PLUGIN_ROOT / "roles", copied_roles)
+    card = copied_roles / "curator/ROLE.md"
+    card.write_text(
+        card.read_text(encoding="utf-8").replace(
+            "## Evidence ownership", "Evidence ownership\n\n```md\n## Evidence ownership\n```"
+        ),
+        encoding="utf-8",
+    )
+    run = runner.CalibrationRun(paths=runner.Paths.create("plugin", tmp_path))
+    run.paths.roles_dir = copied_roles
+    runner.check_agents(run)
+    assert "native-agent-contract" in run.checks_failed

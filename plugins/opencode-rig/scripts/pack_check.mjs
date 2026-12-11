@@ -9,11 +9,14 @@
 
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { createRequire } from "node:module"
+import { dirname, posix, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 // The CLI's own list of global-block references, so the tarball check cannot drift from what setup reads.
 import { GLOBAL_INSTRUCTION_FILES } from "../bin/opencode-rig.mjs"
 
+// Pre-commit supplies hook dependencies through NODE_PATH, which ESM imports ignore.
+const ts = createRequire(import.meta.url)("typescript")
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const rig = JSON.parse(readFileSync(resolve(ROOT, "rig.json"), "utf8"))
 
@@ -75,8 +78,20 @@ function pack() {
 function check() {
   const files = new Set(pack())
   const problems = []
+  const required = new Set(REQUIRED)
+  // Scan every packed module, including transitive dependencies and dynamic literal imports.
+  for (const path of files) {
+    if (!/\.(?:ts|mjs|md)$/.test(path) || (path.endsWith(".md") && !path.startsWith("src/resources/"))) continue
+    const text = readFileSync(resolve(ROOT, path), "utf8")
+    const references = path.endsWith(".md")
+      ? [...text.matchAll(/\]\((\.[^)#]+)(?:#[^)]*)?\)/g)].map((match) => match[1])
+      : ts.preProcessFile(text, true, true).importedFiles.map((entry) => entry.fileName)
+    for (const target of references) {
+      if (target.startsWith(".")) required.add(posix.join(posix.dirname(path), target))
+    }
+  }
 
-  for (const path of REQUIRED) {
+  for (const path of required) {
     if (!files.has(path)) problems.push(`missing from tarball: ${path}`)
   }
   for (const path of files) {

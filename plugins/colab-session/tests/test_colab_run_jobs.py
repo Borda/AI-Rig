@@ -196,11 +196,14 @@ class TestSync:
         assert (synced.code, outstanding) == (0, None)
         assert (fresh.code, fresh.value("JOB") != killed.value("JOB")) == (0, True)
 
-    def test_env_file_uploaded_to_private_path(self, harness: Harness) -> None:
+    @pytest.mark.parametrize(
+        "data", [pytest.param(b"TOKEN=abcdefghijkl\n", id="lf"), pytest.param(b"TOKEN=abcdefghijkl\r\n", id="crlf")]
+    )
+    def test_env_file_uploaded_to_private_path(self, harness: Harness, data: bytes) -> None:
         """The env file goes to the secrets directory on the VM, never into the deployed tree or a command."""
-        (harness.repo / ".env.colab").write_text("TOKEN=abcdefghijkl\n", encoding="utf-8")
+        (harness.repo / ".env.colab").write_bytes(data)
         harness.ready("--env-file", ".env.colab")
-        assert harness.fake.remote["/content/airig/secrets/demo.env"] == b"TOKEN=abcdefghijkl\n"
+        assert harness.fake.remote["/content/airig/secrets/demo.env"] == data
         assert "abcdefghijkl" not in harness.fake.argv_text()
 
     def test_failed_deploy_keeps_previous_env_file(self, harness: Harness) -> None:

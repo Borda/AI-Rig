@@ -40,7 +40,7 @@ _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from codemap_py.query.output import _pytest_command  # noqa: E402
+from codemap_py.query.output import _collectible_test, _pytest_command  # noqa: E402
 
 
 def batch_targets(payload: dict) -> list[str]:
@@ -117,7 +117,12 @@ def union_summary(diff: dict, targets: list[str], batch: dict) -> dict:
     entries = batch.get("batch")
     if not isinstance(entries, list) or len(entries) != len(targets):
         raise ValueError(f"batch returned missing results: {batch.get('error', 'item count mismatch')}")
-    files: set[str] = set()
+    # The mock-excluding batch contains callers only. Preserve changed test files even without callers.
+    files = {
+        path
+        for module in diff["changed_modules"]
+        if isinstance(path := module.get("path"), str) and _collectible_test(path)
+    }
     caveats: list[dict] = []
     for target, entry in zip(targets, entries):
         result = entry.get("result") or {}
