@@ -813,6 +813,32 @@ class TestInjectPreambleCurrency:
         assert result.stdout == ""
 
     @pytest.mark.parametrize(
+        ("edit", "currency"),
+        [pytest.param(False, "current", id="unchanged"), pytest.param(True, "stale", id="edited")],
+    )
+    def test_checkout_index_in_copy_without_repository(
+        self, tmp_path: Path, plugin_root: Path, hook_tmp: Path, edit: bool, currency: str
+    ) -> None:
+        """An index recorded in a checkout is current in a copy without ``.git`` until a source file changes."""
+        repo = tmp_path / "checkout" / "proj"
+        _init_repo(repo)
+        (repo / "module.py").write_text("X = 1\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "add module")
+        idx_dir = tmp_path / "idx"
+        index_path = _write_index(idx_dir, repo, git_sha=_git_head(repo))
+        copy = tmp_path / "export" / "proj"
+        shutil.copytree(repo, copy, ignore=shutil.ignore_patterns(".git"))
+        index_path.write_text(json.dumps({**json.loads(index_path.read_text()), "scan_root": str(copy.resolve())}))
+        if edit:
+            (copy / "module.py").write_text("X = 2\n")
+
+        result = _run_inject(copy, idx_dir, plugin_root, hook_tmp, cwd=copy)
+
+        assert result.returncode == 0, result.stderr
+        assert f" - {currency}" in result.stdout
+
+    @pytest.mark.parametrize(
         ("path", "subdir"),
         [
             pytest.param("api.pyi", "", id="stub"),

@@ -559,6 +559,15 @@ repos:
         entry: python3 scripts/check_changelog_todo.py
         files: ^plugins/[^/]+/CHANGELOG\.md$
 
+      - id: check-gallery-versions
+        name: "🖼️ gallery pages vs plugin versions (warns only)"
+        language: system
+        entry: python3 scripts/check_gallery_versions.py
+        pass_filenames: false
+        # always_run: a plugin bump touches no gallery file, yet it is what makes a page stale. verbose: a warning on a passing hook is otherwise hidden.
+        always_run: true
+        verbose: true
+
       - id: check-codex-roster
         name: "🧾 Codex Rig roster, calibration and route-table parity"
         language: system

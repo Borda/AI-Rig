@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.1
+
+- The README opens with a quick start for a first Claude Code to Codex call, states the minimum CLI versions (Claude Code 2.1.227, Codex 0.148.0), and says that forward calls work without the Codex plugin although `/bridge:setup` still proposes installing it.
+
 ## 0.19.0
 
 - Larger and longer command-line calls: task text up to 64 KiB (was 16 KiB), and `implement` accepts `--timeout-seconds` up to 1200 (was 700). Split and partition reviews pack to the same 64 KiB, and a plan file may be 1156 KiB as written, so three full scopes fit however the JSON escapes them. MCP calls keep 16 KiB, 700 seconds for `implement` and 350 for `advise` and `review`.

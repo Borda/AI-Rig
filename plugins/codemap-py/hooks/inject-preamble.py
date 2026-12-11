@@ -58,7 +58,11 @@ if str(_SRC_DIR) not in sys.path:
 
 from codemap_py import scanner  # noqa: E402  (resolve from the installed plugin)
 from codemap_py.index_paths import root_key  # noqa: E402
-from codemap_py.scanner.discovery import _python_subdirs, fingerprint_file_hashes  # noqa: E402
+from codemap_py.scanner.discovery import (  # noqa: E402
+    _python_subdirs,
+    fingerprint_file_hashes,
+    rehash_in_recorded_format,
+)
 from codemap_py.scanner.docs_xrefs import _CONFIG_SCAN_PATTERNS  # noqa: E402
 
 #: Largest index file, in bytes, the hook fully parses to count modules; a larger index reports a placeholder instead.
@@ -658,12 +662,18 @@ def main() -> int:
         git_sha = fields["git_sha"]
         same_root = index_matches_root(fields, root)
         head = git_output(["rev-parse", "HEAD"], root)
-        source_fingerprint = fingerprint_file_hashes(scanner.get_file_hashes(root, scanner._load_exclusions(root)))
+        exclusions = scanner._load_exclusions(root)
+        current_hashes = scanner.get_file_hashes(root, exclusions)
+        if not head and git_sha:
+            # Files copied out of their checkout have no commit to compare. The recorded commit id still tells
+            # which digest format the index used, so the source bytes alone decide.
+            current_hashes = rehash_in_recorded_format(root, exclusions, {"": git_sha}, current_hashes)
+        source_fingerprint = fingerprint_file_hashes(current_hashes)
         # Header provenance follows the same bytes the scanner parsed; Git dirtiness alone cannot say whether a
         # working-tree index is fresh. Legacy headers get one automatic refresh to establish this evidence.
         currency = (
             "current"
-            if same_root and source_fingerprint == fields["source_fingerprint"] and head == git_sha
+            if same_root and source_fingerprint == fields["source_fingerprint"] and head in ("", git_sha)
             else "stale"
         )
         refresh_note = ""

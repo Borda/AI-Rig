@@ -980,6 +980,23 @@ class TestProviderParityTaskIntegration:
         assert evidence["codemap_query_succeeded"] == 1
         assert evidence["codemap_compact_success"] is True
 
+    @pytest.mark.parametrize(
+        ("result", "expected"),
+        [
+            pytest.param('{"modules": []}\n⚠ codemap index stale — 888 file(s) changed', True, id="notice-after"),
+            pytest.param('codemap: self-healed index.\n{"modules": []}', True, id="notice-before"),
+            pytest.param('{"modules": []}\nunrelated output', False, id="foreign-text"),
+            pytest.param('⚠ codemap index stale\n{"error": "no index"}', False, id="error-payload"),
+        ],
+    )
+    def test_codemap_evidence_ignores_only_query_notices(
+        self, script_run_agentic: Any, result: str, expected: bool
+    ) -> None:
+        """A stderr notice merged into the Bash result keeps strict credit; foreign text and error payloads do not."""
+        events = _bash_query_events("codemap-py query --compact rdeps package", result)
+
+        assert script_run_agentic._claude_codemap_evidence(events)["codemap_compact_success"] is expected
+
     @_DIAGNOSTIC_EVENT_TYPES
     @_DIAGNOSTIC_MESSAGES
     def test_mixed_native_events_preserve_codemap_query_evidence(

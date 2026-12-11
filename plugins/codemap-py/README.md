@@ -80,6 +80,8 @@ python plugins/codemap-py/scripts/codemap_py_entry.py doctor --json
 - **Windows uses this Python entrypoint directly** — `bin/codemap-py` is a `#!/bin/sh` launcher and does not execute there; `bin/codemap-py.cmd` is the installed-package equivalent. macOS and Linux may use either form.
 - Codex does not add the plugin's `bin/` directory to PATH; use the `$codemap-py:*` skills or resolve the installed plugin root as their runtime instructions describe.
 
+See a real run on Flask 3.1.0, timed and compared with plain text search: [codemap-py gallery](../../docs/gallery/codemap-py.md).
+
 <a id="-what-it-solves"></a>
 
 ## 🎯 What it solves

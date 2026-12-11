@@ -48,9 +48,10 @@ from _bench_common.provider_parity_contracts import (
     deterministic_arm_order,
     treatment_adherence,
 )
+from _bench_common.run_details import observed_identity, source_state
 from rich.text import Text as _Text
 
-from _bench_claude.agentic.config import LEGACY_EXPERIMENT_REVISION, _console
+from _bench_claude.agentic.config import LEGACY_EXPERIMENT_REVISION, REPO_ROOT, _console
 from _bench_claude.agentic.discovery import _unique_path, check_semble_mcp, find_index
 from _bench_claude.agentic.ground_truth import GroundTruth
 from _bench_claude.agentic.models import BenchmarkRun, QualityScore, Task, ToolCounts, parity_arm_identity
@@ -484,6 +485,8 @@ class Benchmark:
             ):
                 d.pop(key, None)
             serialised.append(d)
+        if "run_details" in metadata:
+            metadata["run_details"].update(observed_identity(r.raw_events for r in self.results))
         payload = {"metadata": metadata, "results": serialised}
         out = self.output_path
         fd, tmp_name = tempfile.mkstemp(dir=str(out.parent), prefix=f".{out.name}.", suffix=".tmp")
@@ -822,6 +825,12 @@ def main(
         "task_count": len(all_tasks),
         "repeat": repeat,
         "scope": scope if canonical_requested else None,
+        "run_details": {
+            "requested_model_ids": dict(models_to_run),
+            "arms": list(arms),
+            "repetitions": repeat,
+            **source_state(REPO_ROOT),
+        },
     }
 
     # ── Construct benchmark and show ground truth info ────────────────────

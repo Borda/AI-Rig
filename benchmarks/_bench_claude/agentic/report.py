@@ -13,6 +13,7 @@ from _bench_common.agentic_contracts import AGENTIC_ARMS, AgenticOracle, AnswerS
 from _bench_common.agentic_reporting import cell_passes, cell_quality, summary_lines
 from _bench_common.claude_transport import MODELS
 from _bench_common.presentation import fmt_time, fmt_tok
+from _bench_common.run_details import detail_lines
 
 # Stage plumbing lives in a private module so this runner stays under the suite's 250 KB maintenance limit.
 # Every name it defines is re-exported here, including ones this file no longer calls itself: callers and tests
@@ -128,6 +129,7 @@ class Report:
                 f"**Index**: {self.metadata.get('index', 'n/a')}  ",
                 f"**Tasks**: {len(self.task_ids)}  ",
                 f"**Repeat runs**: {repeat}  ",
+                *detail_lines(self.metadata.get("run_details") or {}),
                 "",
                 "## Canonical graded quality summary",
                 "",

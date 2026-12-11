@@ -380,7 +380,7 @@ python benchmarks/run-claude-agentic.py "$REPO" --run-all --report
 
   These are separate provider studies with shared task, prompt, oracle, and scorer contracts.
 
-- **Model tiers** (`MODELS` map in each runner): `haiku` → `claude-haiku-4-5`, `sonnet` → `claude-sonnet-5`, `opus` → `claude-opus-5`.
+- **Model tiers** (`MODELS` map in each runner): `haiku` → `claude-haiku-5-5`, `sonnet` → `claude-sonnet-5-5`, `opus` → `claude-opus-5-5`. Claude runs started before 2026-12-10 20:45 CET used `claude-haiku-4-5`, `claude-sonnet-5` and `claude-opus-5`; never pool the two generations. Agentic result files state the requested and provider-reported model ids, Claude Code version, Codemap version and source state under `metadata.run_details`, and the report repeats them.
 
 - **Agentic arms**: canonical runs use `A_plain`, `B_auto`, and `C_strict`. Legacy Claude `semble` / `combined` arms remain explicit historical compatibility paths and need the semble MCP configured.
 

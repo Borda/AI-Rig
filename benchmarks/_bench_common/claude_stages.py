@@ -564,9 +564,16 @@ def _native_tool_result_succeeded(block: Mapping[str, Any], result_text: str) ->
 
 
 def _compact_query_result_succeeded(result_text: str) -> bool:
-    """Return whether a completed compact query emitted one parseable native JSON payload."""
+    """Return whether a completed compact query emitted one parseable native JSON payload.
+
+    Claude's Bash result merges stderr into stdout, so the query's own ``⚠ codemap`` or ``codemap:`` notices can
+    surround the payload. Only those notice lines are ignored; any other extra text still fails.
+    """
+    payload_text = "\n".join(
+        line for line in result_text.splitlines() if not line.startswith(("⚠ codemap", "codemap: "))
+    )
     try:
-        payload = json.loads(result_text)
+        payload = json.loads(payload_text)
     except json.JSONDecodeError:
         return False
     return isinstance(payload, list) or (isinstance(payload, dict) and "error" not in payload)

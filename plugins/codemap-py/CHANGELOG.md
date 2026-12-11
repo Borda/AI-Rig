@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.46.5
+
+- An index built in a Git checkout is no longer reported stale when its files are copied somewhere without `.git`, such as a source export: unchanged files compare as unchanged, and real edits are still detected.
+
 ## 0.46.4
 
 - `/codemap-py:rename-refs` and `scan-codebase` no longer stop mid-run on macOS: Claude Code refused to run their shell blocks on bash 3.2, and the workaround then asked for permission.

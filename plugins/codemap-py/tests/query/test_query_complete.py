@@ -17,6 +17,7 @@ The heal tests need a real git repo because the staleness diff is git-blob based
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -398,6 +399,35 @@ class TestExclusionAwareStaleness:
 
         assert data["index"]["stale"] is False
         assert data["index"]["query_complete"] is True
+
+    @pytest.mark.parametrize(
+        ("edit", "stale"), [pytest.param(False, False, id="unchanged"), pytest.param(True, True, id="edited")]
+    )
+    def test_checkout_index_in_copy_without_repository(self, tmp_path, scan_index, scan_query, edit, stale):
+        """An index built in a Git checkout stays fresh in a copy without ``.git``, and still notices a real edit.
+
+        Scenario: the checkout records blob digests while the copy has no repository, so a format-blind comparison
+        called every unchanged file modified.
+        """
+        root = tmp_path / "checkout" / "project"
+        root.mkdir(parents=True)
+        init_repo(root)
+        (root / "leaf.py").write_text("X = 1\n")
+        (root / "user.py").write_text("import leaf\n")
+        _commit_all(root, "project")
+        run_scan(scan_index, root)
+        copy = tmp_path / "export" / "project"
+        shutil.copytree(root, copy, ignore=shutil.ignore_patterns(".git"))
+        index_path = index_path_for(copy)
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        index_path.write_text(json.dumps({**index, "scan_root": str(copy.resolve())}), encoding="utf-8")
+        if edit:
+            (copy / "user.py").write_text("import leaf\n\nY = leaf.X\n")
+
+        data = run_query(scan_query, copy, index_path, "--no-heal", "rdeps", "leaf")
+
+        assert data["index"]["stale"] is stale
+        assert data["index"]["query_complete"] is not stale
 
 
 class TestUntrackedCompleteness:

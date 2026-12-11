@@ -17,9 +17,9 @@ except ImportError:  # loaded standalone by file path; the benchmarks dir is on 
 
 #: Short tier name → concrete model id, shared by the agentic and real-codebase runners.
 MODELS: dict[str, str] = {
-    "haiku": "claude-haiku-4-5",
-    "sonnet": "claude-sonnet-5",
-    "opus": "claude-opus-5",
+    "haiku": "claude-haiku-5-5",
+    "sonnet": "claude-sonnet-5-5",
+    "opus": "claude-opus-5-5",
 }
 
 #: Per-model wall-clock timeout (seconds). Opus needs more time for complex reasoning.

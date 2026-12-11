@@ -251,6 +251,34 @@ def get_file_hashes(root: Path, exclusions: Exclusions | None = None) -> dict[st
         return _md5_file_hashes(root, exclusions)
 
 
+#: Hex digest length to ``(algorithm, git_blob)``: the three formats :func:`get_file_hashes` can record.
+_DIGEST_FORMATS = {32: ("md5", False), 40: ("sha1", True), 64: ("sha256", True)}
+
+
+def rehash_in_recorded_format(
+    root: Path, exclusions: Exclusions, recorded: dict[str, str], current: dict[str, str]
+) -> dict[str, str]:
+    """Return current hashes in the format an index recorded, so the two can be compared.
+
+    An index built in a Git checkout records blob digests. The same files without ``.git`` (a source export, a copied
+    tree) hash as MD5, which made every unchanged file look modified. ``current`` is returned as is when the formats
+    already agree, or when the recorded format is empty, mixed or unknown. Read failures propagate.
+
+    Examples:
+        >>> no_exclusions = Exclusions(frozenset(), (), {})
+        >>> rehash_in_recorded_format(Path("."), no_exclusions, {"a.py": "0" * 32}, {"a.py": "1" * 32})
+        {'a.py': '11111111111111111111111111111111'}
+    """
+    recorded_sizes = {len(str(digest)) for path, digest in recorded.items() if path != "__coverage_mtime__"}
+    if len(recorded_sizes) != 1 or recorded_sizes == {len(digest) for digest in current.values()}:
+        return current
+    digest_format = _DIGEST_FORMATS.get(recorded_sizes.pop())
+    if digest_format is None:
+        return current
+    algorithm, git_blob = digest_format
+    return _working_tree_file_hashes(root, exclusions, algorithm, git_blob=git_blob)
+
+
 def fingerprint_file_hashes(file_hashes: dict[str, str]) -> str:
     """Summarize source hashes and scanner schema for inexpensive published-header freshness checks.
 

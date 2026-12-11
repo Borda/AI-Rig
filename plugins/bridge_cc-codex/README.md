@@ -8,6 +8,30 @@ The bridge is useful with either host integration installed and has no dependenc
 
 > Claude- and Codex-side setup skills provide an approval-bound lifecycle for safe configuration and repair while retaining full caller-input, workspace/session authority, recursion, asynchronous lifecycle, envelope/transcript, and approval boundaries.
 
+<a id="-quick-start"></a>
+
+## ⏱️ Quick start: ask Codex from Claude Code
+
+You need the Claude Code CLI 2.1.227 or newer, the Codex CLI 0.148.0 or newer, and Python 3.10 or newer. `/bridge:setup` refuses older CLI versions. In a terminal:
+
+```bash
+claude --version                              # 2.1.227 or newer
+codex --version                               # 0.148.0 or newer
+codex login                                   # sign in to Codex
+claude plugin marketplace add Borda/AI-Rig
+claude plugin install bridge@borda-ai-rig
+cd path/to/your/project
+claude                                        # a fresh session loads the plugin
+```
+
+Then, inside Claude Code, approve the bridge command if asked:
+
+```text
+/bridge:advise "What does this project do? Name the files you read."
+```
+
+The reply is a [compact result](#-what-it-provides) with `status`, `verdict` and `findings`. The call sends your question and project context to Codex under your account; see [privacy and security boundaries](#-privacy-and-security-boundaries). Sample real results: [review](../../docs/gallery/bridge-review.md) and [advise](../../docs/gallery/bridge-advise.md).
+
 ## 🚀 After installation
 
 1. Run `$bridge:setup` in Codex to configure [Claude provider consent](rules/provider-consent.md) once.
@@ -40,6 +64,7 @@ ______________________________________________________________________
 <details markdown="1">
 <summary><strong>📋 Contents</strong></summary>
 
+- [Quick start](#-quick-start)
 - [What it provides](#-what-it-provides)
 - [Requirements](#-requirements)
 - [Set up the bridge](#-set-up-the-bridge)
@@ -203,7 +228,7 @@ MCP is complementary to the bridge as a whole but mandatory for the Codex → Cl
 - **Claude Code → Codex** launches `codex exec` directly and does not need MCP.
 - **Codex → Claude Code** must use the packaged MCP server: a `claude --print` process started from a sandboxed Codex model turn cannot rely on the normal Claude authentication context, while the Codex host launches the MCP server outside that model sandbox.
 
-If you install only the Claude Code half to call Codex, MCP is not required. If you install only the Codex half or want the complete bidirectional bridge, the `.codex-mcp.json` declaration and `bin/bridge_mcp.py` are required transport components, not optional enhancements. The MCP boundary provides the three request tools plus read-only status and native workspace binding tools and prevents model-controlled workspace, background, or session selection.
+If you install only the Claude Code half to call Codex, MCP is not required, and the calls do not need the Codex plugin. `/bridge:setup` still reports a missing Codex plugin as pending configuration, proposes `codex plugin add bridge@borda-ai-rig --json`, and blocks its live verification until that plugin is installed and enabled. If you install only the Codex half or want the complete bidirectional bridge, the `.codex-mcp.json` declaration and `bin/bridge_mcp.py` are required transport components, not optional enhancements. The MCP boundary provides the three request tools plus read-only status and native workspace binding tools and prevents model-controlled workspace, background, or session selection.
 
 **Architecture — animated diagrams of both hosts and their own engines, MCP surface, setup lifecycle, permissions, workspace binding and the request lifecycle**
 

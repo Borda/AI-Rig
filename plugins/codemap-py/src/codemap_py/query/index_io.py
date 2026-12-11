@@ -17,7 +17,7 @@ from typing import NamedTuple
 from codemap_py import index_paths, rwgate
 from codemap_py import query_state as state
 from codemap_py.scanner import INDEXED_PATHSPEC
-from codemap_py.scanner.discovery import get_file_hashes
+from codemap_py.scanner.discovery import get_file_hashes, rehash_in_recorded_format
 
 # Transitional seam: exclusion rules live in codemap_py.scanner, but this
 # module still reaches them through the old bare-name ``_exclusions`` import
@@ -704,13 +704,26 @@ def _changed_py_files(index: dict) -> list[str] | None:
 
     A successful empty discovery detects deletion of the last indexed file. The coverage stamp is annotation metadata,
     deliberately outside source freshness; additions count once toward the bounded self-heal limit.
+
+    The shared snapshot is re-read in the index's own digest format when the two differ, so an index built in a Git
+    checkout stays comparable after its files are copied somewhere without ``.git``.
     """
+    global _file_shas_cache
     stored_shas = index.get("file_shas")
     if not isinstance(stored_shas, dict):
         return None
     current = _current_file_shas()
     if current.status != _SHAS_OK:
         return None
+    root = _fingerprint_root or _get_git_root_cached()
+    if root is not None:
+        try:
+            comparable = rehash_in_recorded_format(root, _load_exclusions(root), stored_shas, current.shas)
+        except OSError as exc:
+            _warn_staleness_undetermined(exc)
+            _file_shas_cache = _FileShas({}, _SHAS_GIT_ERROR)
+            return None
+        current = _file_shas_cache = _FileShas(comparable, _SHAS_OK)
     paths = (stored_shas.keys() | current.shas.keys()) - {"__coverage_mtime__"}
     return sorted(path for path in paths if stored_shas.get(path) != current.shas.get(path))
 
