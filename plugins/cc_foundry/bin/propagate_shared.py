@@ -116,6 +116,14 @@ MANIFEST: list[dict[str, object]] = [
         ],
     },
     {
+        # Strips BiDi and control characters from external text bound for reports and fences untrusted content;
+        # oss analyse cleans its saved thread report with it, and a plugin may be installed alone.
+        "canonical": "plugins/cc_foundry/bin/untrusted_wrap.py",
+        "copies": [
+            "plugins/cc_oss/bin/untrusted_wrap.py",
+        ],
+    },
+    {
         # Contributor-code scan, approval binding and contained runner: the oss review and resolve gates run PR code
         # through it, and a plugin may be installed alone, so the copy ships with each plugin that needs it.
         "canonical": "plugins/codex-rig/shared/untrusted_code_guard.py",

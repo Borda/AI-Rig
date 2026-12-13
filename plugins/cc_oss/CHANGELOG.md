@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.75.2
+
+- `/oss:analyse` thread reports are now cleaned of BiDi, zero-width and control characters right after they are saved, so an external title or path can no longer carry display-spoofing text into a report people may republish.
+
 ## 0.75.1
 
 - Release audit and prepare run an installed `pip-audit` automatically, including when its launcher is outside the shell search path. Only the dependency scan’s missing-tool signal triggers the install-or-skip question. Scan failures remain visible.

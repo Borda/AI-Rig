@@ -4123,6 +4123,6 @@
       "src": "skills/debug/SKILL.md:380"
     }
   },
-  "plugin": "cc_develop@0.58.1",
+  "plugin": "cc_develop@0.58.2",
   "schema": 2
 }

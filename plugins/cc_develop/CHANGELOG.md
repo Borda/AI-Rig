@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.58.2
+
+- The security review brief now tells reviewers that a missing auth or validation check seen in one function body is only a lead: it becomes a finding after callers, entry points, decorators and middleware show no upstream check, which cuts false positives.
+
 ## 0.58.1
 
 - `/develop:fix` now selects tests again when a diagnosis timestamp contains stray carriage returns. Valid LF and CRLF handoffs still reuse the earlier selection.

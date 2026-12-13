@@ -1399,7 +1399,8 @@ _skip_node_or_git_unavailable = pytest.mark.skipif(
 def _checkout_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Build one git checkout with a single commit; cases copy it.
 
-    No ``GIT_*`` variable steers git.
+    No ``GIT_*`` variable steers git. Dropping them also drops the suite-wide maintenance guard, so each call turns
+    background maintenance off itself: its lock file vanishes from ``.git/objects`` while a case copies the template.
     """
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     template = tmp_path_factory.mktemp("template") / "repo"
@@ -1408,7 +1409,8 @@ def _checkout_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         ["init", "-b", "main"],
         ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "i"],
     ):
-        subprocess.run(["git", *args], cwd=template, check=True, capture_output=True, timeout=30, env=env)
+        command = ["git", "-c", "maintenance.auto=false", *args]
+        subprocess.run(command, cwd=template, check=True, capture_output=True, timeout=30, env=env)
     return template
 
 

@@ -79,7 +79,9 @@ BUDGETS = (
     # before planning, editing, or external dispatch; activity-triggered rules arrive after those decisions.
     # Raised by 175 bytes: a release PR body must not get a second AI Rig note, and the body is drafted from the
     # eager footer rule before any lazily loaded rule arrives.
-    Budget("plugins/cc_foundry/rules", 62752, kind="eager-rules"),
+    # Raised by 334 bytes: stripping BiDi and control characters from external metadata must apply wherever a
+    # report is drafted, and no lazily loaded rule is guaranteed to arrive before the title is copied.
+    Budget("plugins/cc_foundry/rules", 63086, kind="eager-rules"),
     # Byte ratchet for the Codex query skill, which is re-sent on every invocation. The bound is
     # re-baselined only when mandatory content lands, never to make a red check green:
     #   2500 -> 3600: four required disclosures the previous bound predates — the resolved

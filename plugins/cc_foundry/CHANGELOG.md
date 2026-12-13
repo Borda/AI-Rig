@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.91.3
+
+- The untrusted-content rule now requires stripping BiDi controls, zero-width and other control characters from titles, subjects, paths and branch names copied from ingested content into human-read output, so display-spoofed text no longer reaches reports. New `bin/untrusted_wrap.py` does both deterministically: `line` sanitises one-line metadata, `strip FILE` cleans a saved report in place, `wrap` fences multi-line content with a random token and neutralises closing-marker lookalikes regardless of case, spacing or numeric character references. `line` and `wrap` write UTF-8 with LF line endings on every system, Windows included.
+
 ## 0.91.2
 
 - A release pull request body built from an `/oss:release` draft now carries **one** AI Rig footer: its `Drafted by /oss:release` line counts as the footer, so the `Built with AI help` note is no longer added under it.

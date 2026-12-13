@@ -424,6 +424,16 @@ python -I "$PLUGIN_ROOT/bin/build_analyse_paths.py" --mode report-file --clean-a
 
 Write full report to `$REPORT_FILE` (the path echoed above, `.reports/analyse/thread/output-analyse-thread-<repo-slug>-<N>-<date>.md`) using Write tool — **do not print full analysis to terminal**.
 
+Right after the Write, strip display-altering characters from the saved report: external titles, paths and commit subjects reach it outside any fence, so BiDi, zero-width and control characters must go before anyone reads or republishes it. Run this block as written:
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r REPORT_FILE < "${TMPDIR:-/tmp}/analyse-report-file-${CSID}" 2>/dev/null || REPORT_FILE=""
+[ -n "$REPORT_FILE" ] || { echo "⚠ no report path — display-character strip skipped"; exit 0; }
+python -I "$PLUGIN_ROOT/bin/untrusted_wrap.py" strip "$REPORT_FILE"  # timeout: 10000
+```
+
 **Hook-enforced**: on `Stop`, `hooks/enforce-analyse-header.js` requires the matching full header table in the final reply after the answer once `$REPORT_FILE` exists; the write must therefore produce the report. Build the delivery block below, never print it earlier.
 
 <!-- policy-sibling: plugins/cc_oss/skills/analyse/modes/vitality.md (Step 7: same enforce-analyse-header.js Stop-check paragraph) -->

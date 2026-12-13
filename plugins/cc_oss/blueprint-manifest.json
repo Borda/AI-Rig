@@ -670,6 +670,10 @@
       "kind": "command",
       "src": "skills/review/modes/reply.md:42"
     },
+    "0fb6a92dacb3399ba3efbbeba9be6e18dec76d2cf398a7b7002403f2f6df49fd": {
+      "kind": "command",
+      "src": "skills/analyse/modes/thread.md:429"
+    },
     "1023aca54b70188183942b36b282e6392f67f16c54562b6f66444793dc9293e9": {
       "kind": "command",
       "src": "skills/resolve/modes/item-selection.md:359"
@@ -9721,6 +9725,11 @@
       "kind": "command",
       "src": "skills/resolve/modes/report-intake.md:115"
     },
+    "f2af411be40029eef24b09f4dfb4deb04d1555086503049e32b09480d7016488": {
+      "kind": "block",
+      "src": "skills/analyse/modes/thread.md:429",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REPORT_FILE < \"${TMPDIR:-/tmp}/analyse-report-file-${CSID}\" 2>/dev/null || REPORT_FILE=\"\"\n[ -n \"$REPORT_FILE\" ] || { echo \"\u26a0 no report path \u2014 display-character strip skipped\"; exit 0; }\npython -I \"$PLUGIN_ROOT/bin/untrusted_wrap.py\" strip \"$REPORT_FILE\""
+    },
     "f2eeecabd1b86000a1a7e68193001917b6908deb4af40b2a6f7e9c5e242dd545": {
       "kind": "command",
       "src": "skills/review/modes/fill-gaps.md:72"
@@ -10288,6 +10297,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/changelog-contributors.md\""
     }
   },
-  "plugin": "cc_oss@0.75.1",
+  "plugin": "cc_oss@0.75.2",
   "schema": 2
 }
