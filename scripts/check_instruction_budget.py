@@ -77,7 +77,9 @@ BUDGETS = (
     # including early handoffs, so a lazily loaded rule cannot prevent status-score substitution.
     # Raised by 581 net bytes: proportional implementation and controlled-first validation must be known
     # before planning, editing, or external dispatch; activity-triggered rules arrive after those decisions.
-    Budget("plugins/cc_foundry/rules", 62577, kind="eager-rules"),
+    # Raised by 175 bytes: a release PR body must not get a second AI Rig note, and the body is drafted from the
+    # eager footer rule before any lazily loaded rule arrives.
+    Budget("plugins/cc_foundry/rules", 62752, kind="eager-rules"),
     # Byte ratchet for the Codex query skill, which is re-sent on every invocation. The bound is
     # re-baselined only when mandatory content lands, never to make a red check green:
     #   2500 -> 3600: four required disclosures the previous bound predates — the resolved

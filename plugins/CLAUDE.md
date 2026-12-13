@@ -248,7 +248,7 @@ A multi-agent or multi-gate skill may ship one animated SVG diagram of its runs,
 
 Apply the repository Version Continuity rule to serialized artifact schemas separately from this plugin SemVer gate; compare each schema family with its own committed `HEAD` baseline before handoff.
 
-> **Commit gate:** Any `plugins/<name>/` **non-test** file in `git diff HEAD` requires the pre-bump checklist (`AUTHORING.md` §Versioning) before `git add`.
+> **Commit gate:** A version bump is only for a **user-facing functional or behaviour change**. A commit that lands one in `plugins/<name>/` requires the pre-bump checklist (`AUTHORING.md` §Versioning) before `git add`; any other change (diagrams and other SVG files, docs, tests, internal restructuring) gets no bump and no changelog entry.
 >
 > All changed files under `tests/` → no bump, skip entirely. When a shipped test requires regenerated package-manifest hashes, that generated manifest is supporting test metadata: validate it but do not bump the version or update the changelog. Each touched plugin bumps independently.
 >
@@ -260,7 +260,7 @@ Apply the repository Version Continuity rule to serialized artifact schemas sepa
 >
 > **Changelog shape: a plain list.** Every line of a section is a `- ` entry or a sub-entry of one; no free paragraph before, between or after entries, and no blank lines between items. One entry per topic: a few related sentences saying what changed and its user-visible impact, compact but complete. Sub-bullets only enumerate parallel items. No rationale, implementation mechanics or long example lists; compress, never drop a change. Match the released sections below. mdformat (the save hook and pre-commit) turns the whole list loose when any item has a blank line and re-adds every blank you remove one edit at a time, so delete them all in one write and confirm the section has none.
 >
-> **Versions are decided at commit time.** While editing, a plugin's manifests keep their `HEAD` version. The commit step runs the pre-bump checklist, writes the single bump to every shipped manifest and renames that plugin's `## Unreleased` changelog heading to `## <version>` in the same commit, so the heading equals every shipped manifest. An entry-exempt change has no `## Unreleased` section: there is no heading to rename and the bump alone lands. When the version is determined, also consolidate that version's changelog entries in the same step: apply the grouping rule below (one entry per topic, same-topic entries adjacent and merged, reverted changes dropped, most user-visible first) before the heading is renamed.
+> **Versions are decided at commit time.** While editing, a plugin's manifests keep their `HEAD` version. The commit step runs the pre-bump checklist, writes the single bump to every shipped manifest and renames that plugin's `## Unreleased` changelog heading to `## <version>` in the same commit, so the heading equals every shipped manifest. An entry-exempt change has no `## Unreleased` section: there is no heading to rename and no bump. When the version is determined, also consolidate that version's changelog entries in the same step: apply the grouping rule below (one entry per topic, same-topic entries adjacent and merged, reverted changes dropped, most user-visible first) before the heading is renamed.
 >
 > **Changelog: continuous refinement under `## Unreleased`.** Edit the changelog as you work, not at commit time. When a change is notable (user-visible behaviour, contract, permission, flag or default), add an entry for it or update the existing entry for that topic in the top `## Unreleased` section, creating it above the newest released heading when missing. Refine an entry instead of appending a second one when the same topic changes again, and drop it when the change is reverted. A heading that exists in `HEAD`'s changelog is released history: never add or reword a bullet there; a change that needs one is a new entry in `## Unreleased`. When amending a commit that already flipped its heading, the baseline is that commit's parent and its own heading is the pending section.
 >
@@ -272,9 +272,9 @@ Per-plugin version in `.claude-plugin/plugin.json`, space `0.X.Y`:
 
 | Change type | Bump |
 | -- | -- |
-| Fix, wording, refactor, cleanup, or restoring behaviour to original design intent | `Y` |
+| User-facing fix, refinement, or restoring behaviour to original design intent | `Y` |
 | New capability, new agent/skill, new designed behaviour (not intended before) | `X` |
-| Test-only changes (adding/editing `tests/*.py` or `tests/*_sh.py`, no source file changes) | none — skip |
+| No user-facing functional or behaviour change: SVG diagrams, docs, tests, internal refactor or cleanup | none — skip |
 
 > **npm plugin exception:** OpenCode Rig ships no `.claude-plugin` or `.codex-plugin` manifest. Its version authority is `plugins/opencode-rig/package.json`, mirrored by `rig.json`, `src/version.ts`, and the README `Current version:` marker. Apply the same bump table to `package.json` from its own `HEAD` baseline, then run `node plugins/opencode-rig/scripts/sync_version.mjs --write` so all four sources move together; `--check` is the gate.
 
@@ -282,8 +282,8 @@ Per-plugin version in `.claude-plugin/plugin.json`, space `0.X.Y`:
 >
 > - Yes + it didn't → `Y` (fix).
 > - No, new intent → `X` (feature).
-> - Internal restructuring always `Y`, regardless of size or visibility.
-> - Classify from the plugin's `## Unreleased` changelog section, the running record of its notable changes, not from a fresh diff read: an entry describing a new capability, agent, skill or designed behaviour → `X`; only fix, wording or refinement entries → `Y`; a non-test change with no `## Unreleased` section → `Y`. Only entries for changes this commit lands count. A change that deserves an entry but has none is a changelog defect: add the entry, then classify. The commit step reads file names only (`git diff HEAD --name-only`), never the full diff.
+> - Internal restructuring with unchanged behaviour → no bump, regardless of size.
+> - Classify from the plugin's `## Unreleased` changelog section, the running record of its notable changes, not from a fresh diff read: an entry describing a new capability, agent, skill or designed behaviour → `X`; only fix, wording or refinement entries → `Y`; no `## Unreleased` section → no bump. Only entries for changes this commit lands count. A change that deserves an entry but has none is a changelog defect: add the entry, then classify. The commit step reads file names only (`git diff HEAD --name-only`), never the full diff.
 > - Bump once per commit at the highest-magnitude entry: both `Y`- and `X`-class changes → bump `X` only, reset `Y` to `0`.
 > - Read baseline via `git show HEAD:<plugin-path>/.claude-plugin/plugin.json | grep version`, never from disk. If on-disk differs from HEAD, still calculate the bump from HEAD: an on-disk value equal to the result already landed **for this pending commit** (do not bump again), any other value is reset to the result.
 > - Scope is the commit, never the session: splitting one session's work into N commits means N bumps for every plugin each commit touches, each derived from the preceding commit.

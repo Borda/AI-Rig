@@ -1,113 +1,188 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 820" width="920" height="820" role="img" aria-labelledby="t d"><title id="t">rig-challenge</title><desc id="d">rig-challenge workflow — frozen baseline, independent challenger, validated findings; a horizontal convergence loop of fix, fresh re-assessment, scored append and trend decision; gates even with zero findings; finalize with stop reason and evidence. Content-tight cards.</desc><style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 808" width="960" height="808" role="img" aria-labelledby="t d"><title id="t">rig-challenge</title><desc id="d">rig-challenge workflow — frozen baseline, independent challenger, validated findings; a convergence loop of fix, fresh re-assessment, scored append and trend decision; gates even with zero findings; finalize with stop reason and evidence.</desc><style>
 text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
+.fi{animation:fi .7s ease-out both;animation-delay:var(--d,0s)}
+@keyframes fi{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .dash{animation:dash 1.1s linear infinite}
-@keyframes dash{to{stroke-dashoffset:-26}}
-@media (prefers-reduced-motion:reduce){.dash{animation:none}}
-</style><defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="2.5" stdDeviation="3.2" flood-color="#5b66b3" flood-opacity=".14"/></filter><pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#dde0f4"/></pattern><marker id="ar-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#5b66b3"/></marker><marker id="ar-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#7a5ae0"/></marker><marker id="ar-ask" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#d6284a"/></marker><marker id="ar-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#2f9e73"/></marker></defs>
-<rect width="920" height="820" fill="#f8f9ff"/><rect width="920" height="820" fill="url(#grid)"/>
-<text x="40" y="44" font-size="26" fill="#1c2150" font-weight="700">rig-challenge</text>
-<text x="40" y="66" font-size="13" fill="#6b72a8">Bounded adversarial convergence — independent challenger, validated findings, scored rounds, explicit stop</text>
-<g><polygon points="40,88 46,85 52,88 46,91" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="40,88 46,91 46,95 40,92" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="46,91 52,88 52,92 46,95" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/></g>
-<text x="58" y="92" font-size="10.5" fill="#454d87">agent spawn</text>
-<g><path d="M 141.0827,84 L 147.0827,93 L 159.0827,93 L 165.0827,84 L 165.0827,88 L 159.0827,97 L 147.0827,97 L 141.0827,88 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="165.0827,84 159.0827,92 147.0827,92 141.0827,84 147.0827,76 159.0827,76" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M 149.0827,84 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
-<text x="173.0827" y="92" font-size="10.5" fill="#454d87">gate</text>
-<circle cx="224.93507" cy="88" r="9" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.4"/><path d="M 220.43507,88 l3.2,3.2 l6,-6.4" fill="none" stroke="#2f9e73" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="239.93507" y="92" font-size="10.5" fill="#454d87">join</text>
-<line x1="278.78547" y1="88" x2="302.78547" y2="88" stroke="#5b66b3" stroke-width="2.2"/>
-<text x="310.78547" y="92" font-size="10.5" fill="#454d87">flow</text>
-<line x1="353.84846999999996" y1="88" x2="377.84846999999996" y2="88" stroke="#7a5ae0" stroke-width="2.2" stroke-dasharray="5 4"/>
-<text x="385.84846999999996" y="92" font-size="10.5" fill="#454d87">↺ loop</text>
-<line x1="439.23233999999997" y1="88" x2="463.23233999999997" y2="88" stroke="#d6284a" stroke-width="2.2"/>
-<text x="471.23233999999997" y="92" font-size="10.5" fill="#454d87">stop / blocked</text>
-<rect x="40" y="100" width="568" height="24" rx="7" fill="#e1f4ef" stroke="#17766e" stroke-width="1.2"/>
-<text x="56" y="116" font-size="12" fill="#145e55" font-weight="600">The parent never challenges its own work; every round is scored from independent findings.</text>
-<text x="760" y="92" font-size="10.5" fill="#6b72a8">one round = one pass</text>
-<rect x="40" y="130" width="5" height="15" rx="2.5" fill="#6670b8"/>
-<text x="52" y="142" font-size="11" fill="#6670b8" font-weight="700" letter-spacing="1.1">BASELINE — FREEZE SOURCE AND CRITERIA</text>
-<line x1="374" y1="138" x2="880" y2="138" stroke="#c8ccf2" stroke-width="1"/>
-<g>
-<rect x="40" y="156" width="293" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="157" width="5.5" height="76" rx="2.75" fill="#6670b8"/>
-<text x="56" y="173" font-size="10.5" fill="#4b559f" font-weight="700" letter-spacing="0.6">BASELINE · ROUND 0</text>
-<text x="56" y="191" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_gate detect</tspan> · no gate → recorded exemption</text>
-<text x="56" y="207" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_evidence start</tspan> · exact source paths</text>
-<text x="56" y="223" font-size="12" fill="#363d75" text-anchor="start">record criteria · <tspan font-style="italic">baseline W0 from round 1</tspan></text></g>
-<g>
-<rect x="500" y="156" width="339" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="500" y="157" width="5.5" height="76" rx="2.75" fill="#7a5ae0"/>
-<text x="516" y="173" font-size="10.5" fill="#6a46d1" font-weight="700" letter-spacing="0.6">ROUND 1 · INDEPENDENT CHALLENGER</text>
-<text x="516" y="191" font-size="12" fill="#363d75" text-anchor="start">returns <tspan font-weight="700" fill="#1c2150">invariant · counterexample · severity · file</tspan></text>
-<text x="516" y="207" font-size="12" fill="#363d75" text-anchor="start">correctness covers logic + control flow</text>
-<text x="516" y="223" font-size="12" fill="#363d75" text-anchor="start">native subagent · else <tspan font-weight="700" fill="#1c2150">rig_dispatch</tspan></text>
-<g><polygon points="809.3161704,172 815.9161704,168.5 822.5161704000001,172 815.9161704,175.5" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="809.3161704,172 815.9161704,175.5 815.9161704,179.6 809.3161704,176.1" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="815.9161704,175.5 822.5161704000001,172 822.5161704000001,176.1 815.9161704,179.6" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/></g></g>
-<g><rect x="500" y="241" width="194" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="509" y="253.5" font-size="10.5" fill="#6b72a8" font-weight="400">parent never counts its own analysis</text></g>
-<path d="M 333,195 L 500,195" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
-<g><rect x="380" y="186" width="101" height="17" rx="8.5" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/><text x="389" y="198.5" font-size="10.5" fill="#4b559f" font-weight="700">source + criteria</text></g>
-<path d="M 680,258 L 680,276" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
-<g>
-<rect x="500" y="276" width="252" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="500" y="277" width="5.5" height="76" rx="2.75" fill="#6670b8"/>
-<text x="516" y="293" font-size="10.5" fill="#4b559f" font-weight="700" letter-spacing="0.6">VALIDATE · AGAINST SOURCE</text>
-<text x="516" y="311" font-size="12" fill="#363d75" text-anchor="start">check each finding against actual source</text>
-<text x="516" y="327" font-size="12" fill="#363d75" text-anchor="start">signature: <tspan font-weight="700" fill="#1c2150">file + normalized invariant</tspan></text>
-<text x="516" y="343" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_loop start</tspan> · reviewer · baseline W0</text></g>
-<rect x="200" y="374" width="5" height="15" rx="2.5" fill="#7a5ae0"/><text x="212" y="386" font-size="11" fill="#7a5ae0" font-weight="700" letter-spacing="1.1">CONVERGENCE LOOP — FIX → RE-ASSESS → SCORE → DECIDE</text><line x1="600" y1="382" x2="880" y2="382" stroke="#c8ccf2" stroke-width="1"/>
-<g>
-<rect x="40" y="400" width="168" height="71" rx="10" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<text x="52" y="416" font-size="10.5" fill="#6a46d1" font-weight="700" letter-spacing="0.5">FIX · VALIDATED ONLY</text>
-<text x="52" y="431" font-size="11" fill="#363d75" text-anchor="start">one writer per path</text>
-<text x="52" y="446" font-size="11" fill="#363d75" text-anchor="start">no wording reopen</text>
-<text x="52" y="461" font-size="11" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">refresh</tspan> · affected gates</text></g>
-<g>
-<rect x="257" y="400" width="174" height="71" rx="10" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<text x="269" y="416" font-size="10.5" fill="#6a46d1" font-weight="700" letter-spacing="0.5">RE-ASSESS · FRESH</text>
-<text x="269" y="431" font-size="11" fill="#363d75" text-anchor="start">prior: <tspan font-weight="700" fill="#1c2150">fixed / rejected / open</tspan></text>
-<text x="269" y="446" font-size="11" fill="#363d75" text-anchor="start">new signatures allowed</text>
-<text x="269" y="461" font-size="11" fill="#363d75" text-anchor="start"><tspan font-style="italic">history never reset</tspan></text></g>
-<g>
-<rect x="481" y="400" width="180" height="71" rx="10" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<text x="493" y="416" font-size="10.5" fill="#a86f00" font-weight="700" letter-spacing="0.5">SCORE</text>
-<text x="493" y="431" font-size="11" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_loop append</tspan> · all assessed</text>
-<text x="493" y="446" font-size="11" fill="#363d75" text-anchor="start">weighted total · old + new</text>
-<text x="493" y="461" font-size="11" fill="#363d75" text-anchor="start">progress table every round</text></g>
-<g>
-<rect x="710" y="400" width="170" height="71" rx="10" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<text x="722" y="416" font-size="10.5" fill="#a86f00" font-weight="700" letter-spacing="0.5">DECIDE · TREND</text>
-<text x="722" y="431" font-size="11" fill="#363d75" text-anchor="start">decreasing → converged at 0</text>
-<text x="722" y="446" font-size="11" fill="#363d75" text-anchor="start">equal → plateau · rising → no</text>
-<text x="722" y="461" font-size="11" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">maxLoopRounds</tspan> only bound</text></g>
-<path d="M 208,439 L 257,439" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
-<path d="M 431,439 L 481,439" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
-<path d="M 661,439 L 710,439" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
-<path d="M 500,315 L 124,315 L 124,400" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
-<g><rect x="204" y="306" width="53" height="17" rx="8.5" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.1"/><text x="213" y="318.5" font-size="10.5" fill="#6240cf" font-weight="700">W0 &gt; 0</text></g>
-<path d="M 500,330 L 24,330 L 24,600 L 36,600" fill="none" stroke="#2f9e73" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-ok)"/>
-<g><rect x="60" y="322" width="114" height="17" rx="8.5" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.1"/><text x="69" y="334.5" font-size="10.5" fill="#1b7f59" font-weight="700">W0 = 0 → skip loop</text></g>
-<path d="M 726,471 L 726,490 L 124,490 L 124,471" class="dash" fill="none" stroke="#7a5ae0" stroke-width="2.2" stroke-dasharray="5 4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-loop)"/>
-<g><rect x="355" y="482" width="123" height="17" rx="8.5" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.1"/><text x="364" y="494.5" font-size="10.5" fill="#6240cf" font-weight="700">↺ decreasing + open</text></g>
-<path d="M 750,471 L 750,512 L 260,512 L 260,560" fill="none" stroke="#2f9e73" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-ok)"/>
-<g><rect x="380" y="504" width="193" height="17" rx="8.5" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.1"/><text x="389" y="516.5" font-size="10.5" fill="#1b7f59" font-weight="700">converged · no open sec/crit/high</text></g>
-<path d="M 772,471 L 772,533 L 555,533 L 555,560" fill="none" stroke="#d6284a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-ask)"/>
-<path d="M 864,471 L 864,547 L 764,547 L 764,560" fill="none" stroke="#d6284a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-ask)"/>
-<g>
-<rect x="40" y="560" width="292" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="561" width="5.5" height="76" rx="2.75" fill="#e0a010"/>
-<text x="56" y="577" font-size="10.5" fill="#a86f00" font-weight="700" letter-spacing="0.6">GATES · EVEN WITH ZERO FINDINGS</text>
-<text x="56" y="595" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_gate detect + run</tspan> · real exits + receipts</text>
-<text x="56" y="611" font-size="12" fill="#363d75" text-anchor="start">failed gate → finding → fix → re-assess</text>
-<text x="56" y="627" font-size="12" fill="#363d75" text-anchor="start">no gate + no exemption → <tspan font-weight="700" fill="#1c2150">stop</tspan></text>
-<g><path d="M 298.1976376,576 L 304.1976376,585.4 L 316.1976376,585.4 L 322.1976376,576 L 322.1976376,580.6 L 316.1976376,589.9 L 304.1976376,589.9 L 298.1976376,580.6 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="322.1976376,576 316.1976376,584.1 304.1976376,584.1 298.1976376,576 304.1976376,567.9 316.1976376,567.9" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M 306.3976376,576 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></g>
-<g><rect x="40" y="645" width="186" height="17" rx="8.5" fill="#ffffff" stroke="#c8ccf2" stroke-width="1.1"/><text x="49" y="657.5" font-size="10.5" fill="#6b72a8" font-weight="400">gate failure never finalizes the loop</text></g>
-<g><rect x="500" y="560" width="111" height="72" rx="9" fill="#fff" stroke="#e0a010" stroke-width="1.3" filter="url(#sh)"/><text x="512" y="578" font-size="12" fill="#1c2150" font-weight="700">plateau</text><text x="512" y="595" font-size="10.5" fill="#363d75">equal total → stop</text><text x="512" y="611" font-size="10.5" fill="#a86f00" font-weight="700">blocked · residue</text><text x="512" y="627" font-size="10.5" fill="#6b72a8">→ rig_loop finalize</text></g>
-<g><rect x="700" y="560" width="128" height="72" rx="9" fill="#fff" stroke="#d6284a" stroke-width="1.3" filter="url(#sh)"/><text x="712" y="578" font-size="12" fill="#1c2150" font-weight="700">round-limit</text><text x="712" y="595" font-size="10.5" fill="#363d75">max rounds · or rising</text><text x="712" y="611" font-size="10.5" fill="#b81c3c" font-weight="700">blocked · no claim</text><text x="712" y="627" font-size="10.5" fill="#6b72a8">→ rig_loop finalize</text></g>
-<path d="M 220,662 L 220,684" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
-<g><rect x="230" y="666" width="139" height="17" rx="8.5" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.1"/><text x="239" y="678.5" font-size="10.5" fill="#1b7f59" font-weight="700">converged + gates pass</text></g>
-<g>
-<rect x="40" y="684" width="309" height="78" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="685" width="5.5" height="76" rx="2.75" fill="#2f9e73"/>
-<text x="56" y="701" font-size="10.5" fill="#1b7f59" font-weight="700" letter-spacing="0.6">FINALIZE · TWO RECORDS</text>
-<text x="56" y="719" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_loop finalize</tspan> · stop reason + reviewer</text>
-<text x="56" y="735" font-size="12" fill="#363d75" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_evidence finalize</tspan> only on convergence + gates</text>
-<text x="56" y="751" font-size="12" fill="#363d75" text-anchor="start"><tspan font-style="italic">sec/crit residue blocks · else replacement</tspan></text></g>
-<text x="40" y="800" font-size="11" fill="#6b72a8">Diagram only, non-normative — rig-challenge/SKILL.md and references/convergence.md are normative; update both with any round, gate or stop change.</text>
+@keyframes dash{to{stroke-dashoffset:-18}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.fi{opacity:1}}
+text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;font-weight:600}
+.fi{animation:none;opacity:1}
+.fi>*{animation:in .38s ease-out both;animation-delay:calc(var(--d,0s) + .44s)}
+.fi>.k-line{animation:ink .48s linear both,in .01s linear both;animation-delay:var(--d,0s)}
+.fi>.k-face{animation:in .38s cubic-bezier(.65,0,.35,1) both;animation-delay:calc(var(--d,0s) + .36s)}
+.lab{animation:in .38s ease-out both;animation-delay:var(--w,0s)}
+.dash{stroke-width:1.6px!important;animation:in .48s linear both;animation-delay:var(--w,0s)}
+@keyframes in{from{opacity:0}to{opacity:1}}
+@keyframes ink{0%{stroke-dasharray:1;stroke-dashoffset:1;fill-opacity:0}60%{fill-opacity:0}99%{stroke-dasharray:1;stroke-dashoffset:0}100%{stroke-dasharray:none;fill-opacity:1}}
+@keyframes wire{0%{stroke-dasharray:1;stroke-dashoffset:1;opacity:0}1%{opacity:1}99%{stroke-dasharray:1;stroke-dashoffset:0}100%{stroke-dasharray:none}}
+.w-bypass{stroke-width:1.6px;animation:wire .48s linear both,head-bypass .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-bypass{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-bypass)}}
+.w-flow{stroke-width:1.6px;animation:wire .48s linear both,head-flow .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-flow{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-flow)}}
+.w-ok{stroke-width:1.6px;animation:wire .48s linear both,head-ok .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-ok{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-ok)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.pkt{display:none}}
+</style><defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="2.5" stdDeviation="3.2" flood-color="#5b66b3" flood-opacity=".14"/></filter><pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#dde0f4"/></pattern>
+<marker id="ar-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#5b66b3"/></marker>
+<marker id="ar-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#7a5ae0"/></marker>
+<marker id="ar-bypass" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#d6284a"/></marker>
+<marker id="ar-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#2f9e73"/></marker>
+<g id="slab"><polygon points="0,6.7 12.4,0 24.7,6.7 12.4,13.3" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="0,6.7 12.4,13.3 12.4,20.9 0,14.2" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="12.4,13.3 24.7,6.7 24.7,14.2 12.4,20.9" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/></g>
+<g id="gate"><path d="M 0,9 L 6,18.4 L 18,18.4 L 24,9 L 24,13.6 L 18,22.9 L 6,22.9 L 0,13.6 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="24,9 18,17.1 6,17.1 0,9 6,0.9 18,0.9" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M 8.2,9 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+</defs>
+<rect width="960" height="808" fill="#f8f9ff"/>
+<text x="40" y="56" font-size="28" fill="#1c2150" font-weight="700" text-anchor="start">rig-challenge</text>
+<text x="40" y="82" font-size="13.5" fill="#6b72a8" font-weight="400" text-anchor="start">Bounded adversarial convergence — independent challenger, validated findings, scored rounds, explicit stop</text>
+<use href="#slab" x="40" y="102"/>
+<text x="72" y="116" font-size="10.5" fill="#454d87" font-weight="400" text-anchor="start">agent spawn</text>
+<use href="#gate" x="159" y="101"/>
+<text x="191" y="116" font-size="10.5" fill="#454d87" font-weight="400" text-anchor="start">gate</text>
+<line x1="239" y1="113" x2="263" y2="113" stroke="#5b66b3" stroke-width="2.2"/>
+<text x="271" y="116" font-size="10.5" fill="#454d87" font-weight="400" text-anchor="start">flow</text>
+<line x1="319" y1="113" x2="343" y2="113" stroke="#7a5ae0" stroke-width="2.2" stroke-dasharray="5 4"/>
+<text x="351" y="116" font-size="10.5" fill="#454d87" font-weight="400" text-anchor="start">↺ loop</text>
+<line x1="410" y1="113" x2="434" y2="113" stroke="#2f9e73" stroke-width="2.2"/>
+<text x="442" y="116" font-size="10.5" fill="#454d87" font-weight="400" text-anchor="start">converged</text>
+<line x1="518" y1="113" x2="542" y2="113" stroke="#d6284a" stroke-width="2.2"/>
+<text x="550" y="116" font-size="10.5" fill="#454d87" font-weight="400" text-anchor="start">stop / blocked</text>
+<text x="654" y="116" font-size="10.5" fill="#454d87" font-weight="400" text-anchor="start">one round = one pass</text>
+<text x="40" y="146" font-size="11.5" fill="#145e55" font-weight="700" text-anchor="start">The parent never challenges its own work; every round is scored from independent findings.</text>
+<g class="fi" style="--d:0.41s">
+<polygon class="k-face" points="320.0,166.0 324.0,170.0 324.0,284.0 320.0,280.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,280.0 320.0,280.0 324.0,284.0 44.0,284.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="166" width="280" height="114" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="167" width="5.5" height="112" rx="0" fill="#6670b8"/>
+<text class="mono" x="56" y="186" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">BASELINE · ROUND 0</text>
+<text x="56" y="204" font-size="14" fill="#1c2150" font-weight="700" text-anchor="start">Freeze source and criteria</text>
+<text x="56" y="222" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_gate detect</tspan> · else recorded exemption</text>
+<text x="56" y="238" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_evidence start</tspan> · exact source paths</text>
+<text x="56" y="254" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">record criteria</text>
+<text x="56" y="270" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">baseline W0 from round 1</tspan></text>
+</g>
+<g class="fi" style="--d:0.41s">
+<polygon class="k-face" points="620.0,166.0 624.0,170.0 624.0,284.0 620.0,280.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="340.0,280.0 620.0,280.0 624.0,284.0 344.0,284.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="340" y="166" width="280" height="114" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="340" y="167" width="5.5" height="112" rx="0" fill="#7a5ae0"/>
+<text class="mono" x="356" y="186" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start">ROUND 1 · INDEPENDENT</text>
+<text x="356" y="204" font-size="14" fill="#1c2150" font-weight="700" text-anchor="start">Challenger: source + criteria</text>
+<text x="356" y="222" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">returns <tspan font-weight="700" fill="#1c2150">invariant</tspan> · <tspan font-weight="700" fill="#1c2150">counterexample</tspan></text>
+<text x="356" y="238" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">severity</tspan> · <tspan font-weight="700" fill="#1c2150">file</tspan> for each finding</text>
+<text x="356" y="254" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">correctness: logic + control flow</text>
+<text x="356" y="270" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">native subagent · else <tspan font-weight="700" fill="#1c2150">rig_dispatch</tspan></text>
+<use href="#slab" x="584" y="175"/>
+</g>
+<g class="fi" style="--d:0.41s">
+<polygon class="k-face" points="920.0,166.0 924.0,170.0 924.0,284.0 920.0,280.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="640.0,280.0 920.0,280.0 924.0,284.0 644.0,284.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="640" y="166" width="280" height="114" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="640" y="167" width="5.5" height="112" rx="0" fill="#6670b8"/>
+<text class="mono" x="656" y="186" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">VALIDATE · AGAINST SOURCE</text>
+<text x="656" y="204" font-size="14" fill="#1c2150" font-weight="700" text-anchor="start">Check each finding</text>
+<text x="656" y="222" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">against actual source</text>
+<text x="656" y="238" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">signature: <tspan font-weight="700" fill="#1c2150">file + normalized invariant</tspan></text>
+<text x="656" y="254" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_loop start</tspan> · reviewer · baseline W0</text>
+<text x="656" y="270" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">parent never counts its own analysis</tspan></text>
+</g>
+<g class="fi" style="--d:0.82s">
+<rect x="250" y="331" width="4.5" height="13" rx="2" fill="#7a5ae0"/>
+<text x="262" y="341" font-size="11" fill="#6a46d1" font-weight="700" text-anchor="start" letter-spacing="1">CONVERGENCE LOOP — FIX → RE-ASSESS → SCORE → DECIDE</text>
+<line x1="667" y1="337" x2="920" y2="337" stroke="#c8ccf2"/>
+</g>
+<g class="fi" style="--d:0.88s">
+<polygon class="k-face" points="245.0,356.0 249.0,360.0 249.0,458.0 245.0,454.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,454.0 245.0,454.0 249.0,458.0 44.0,458.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="356" width="205" height="98" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="357" width="5.5" height="96" rx="0" fill="#6670b8"/>
+<text class="mono" x="56" y="376" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">FIX</text>
+<text x="56" y="394" font-size="14" fill="#1c2150" font-weight="700" text-anchor="start">Validated only</text>
+<text x="56" y="412" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">one writer per path</text>
+<text x="56" y="428" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">no wording reopen</text>
+<text x="56" y="444" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">refresh</tspan> · affected gates</text>
+</g>
+<g class="fi" style="--d:0.88s">
+<polygon class="k-face" points="470.0,356.0 474.0,360.0 474.0,458.0 470.0,454.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="265.0,454.0 470.0,454.0 474.0,458.0 269.0,458.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="265" y="356" width="205" height="98" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="265" y="357" width="5.5" height="96" rx="0" fill="#6670b8"/>
+<text class="mono" x="281" y="376" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">RE-ASSESS</text>
+<text x="281" y="394" font-size="14" fill="#1c2150" font-weight="700" text-anchor="start">Fresh pass</text>
+<text x="281" y="412" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">prior: <tspan font-weight="700" fill="#1c2150">fixed / rejected / open</tspan></text>
+<text x="281" y="428" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">new signatures allowed</text>
+<text x="281" y="444" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">history never reset</tspan></text>
+</g>
+<g class="fi" style="--d:0.88s">
+<polygon class="k-face" points="695.0,356.0 699.0,360.0 699.0,458.0 695.0,454.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="490.0,454.0 695.0,454.0 699.0,458.0 494.0,458.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="490" y="356" width="205" height="98" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="490" y="357" width="5.5" height="96" rx="0" fill="#6670b8"/>
+<text class="mono" x="506" y="376" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">SCORE</text>
+<text x="506" y="394" font-size="14" fill="#1c2150" font-weight="700" text-anchor="start">Weighted total</text>
+<text x="506" y="412" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_loop append</tspan> · all assessed</text>
+<text x="506" y="428" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">old + new</text>
+<text x="506" y="444" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">progress table every round</text>
+</g>
+<g class="fi" style="--d:0.88s">
+<polygon class="k-face" points="920.0,356.0 924.0,360.0 924.0,458.0 920.0,454.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="715.0,454.0 920.0,454.0 924.0,458.0 719.0,458.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="715" y="356" width="205" height="98" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="715" y="357" width="5.5" height="96" rx="0" fill="#e0a010"/>
+<text class="mono" x="731" y="376" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start">DECIDE</text>
+<text x="731" y="394" font-size="14" fill="#1c2150" font-weight="700" text-anchor="start">Trend</text>
+<text x="731" y="412" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">decreasing → converged at 0</text>
+<text x="731" y="428" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">equal → plateau · rising → no</text>
+<text x="731" y="444" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">maxLoopRounds</tspan> only bound</text>
+</g>
+<g class="fi" style="--d:1.29s">
+<polygon class="k-face" points="320.0,522.0 324.0,526.0 324.0,640.0 320.0,636.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,636.0 320.0,636.0 324.0,640.0 44.0,640.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="522" width="280" height="114" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="523" width="5.5" height="112" rx="0" fill="#e0a010"/>
+<text class="mono" x="56" y="542" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start">GATES · EVEN WITH ZERO FINDINGS</text>
+<text x="56" y="560" font-size="14" fill="#1c2150" font-weight="700" text-anchor="start">Run the gates</text>
+<text x="56" y="578" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_gate detect + run</tspan> · real exits + receipts</text>
+<text x="56" y="594" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">failed gate → finding → fix → re-assess</text>
+<text x="56" y="610" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">no gate + no exemption → <tspan font-weight="700" fill="#1c2150">stop</tspan></text>
+<text x="56" y="626" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">gate failure never finalizes the loop</tspan></text>
+<use href="#gate" x="284" y="531"/>
+</g>
+<g class="fi" style="--d:1.29s">
+<polygon class="k-face" points="620.0,522.0 624.0,526.0 624.0,624.0 620.0,620.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="340.0,620.0 620.0,620.0 624.0,624.0 344.0,624.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="340" y="522" width="280" height="98" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="340" y="523" width="5.5" height="96" rx="0" fill="#e0a010"/>
+<text class="mono" x="356" y="542" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start">STOP · PLATEAU</text>
+<text x="356" y="560" font-size="14" fill="#1c2150" font-weight="700" text-anchor="start">Equal total</text>
+<text x="356" y="578" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">equal total → stop</text>
+<text x="356" y="594" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">blocked · residue</tspan></text>
+<text x="356" y="610" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">→ rig_loop finalize</text>
+</g>
+<g class="fi" style="--d:1.29s">
+<polygon class="k-face" points="920.0,522.0 924.0,526.0 924.0,624.0 920.0,620.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="640.0,620.0 920.0,620.0 924.0,624.0 644.0,624.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="640" y="522" width="280" height="98" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="640" y="523" width="5.5" height="96" rx="0" fill="#d6284a"/>
+<text class="mono" x="656" y="542" font-size="10.5" fill="#b83a2b" font-weight="700" text-anchor="start">STOP · ROUND-LIMIT</text>
+<text x="656" y="560" font-size="14" fill="#1c2150" font-weight="700" text-anchor="start">Max rounds or rising</text>
+<text x="656" y="578" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">max rounds · or rising</text>
+<text x="656" y="594" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">blocked · no claim</tspan></text>
+<text x="656" y="610" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">→ rig_loop finalize</text>
+</g>
+<g class="fi" style="--d:1.67s">
+<polygon class="k-face" points="470.0,674.0 474.0,678.0 474.0,776.0 470.0,772.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,772.0 470.0,772.0 474.0,776.0 44.0,776.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="674" width="430" height="98" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="675" width="5.5" height="96" rx="0" fill="#2f9e73"/>
+<text class="mono" x="56" y="694" font-size="10.5" fill="#1f7a58" font-weight="700" text-anchor="start">FINALIZE</text>
+<text x="56" y="712" font-size="14" fill="#1c2150" font-weight="700" text-anchor="start">Two records</text>
+<text x="56" y="730" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_loop finalize</tspan> · stop reason + reviewer</text>
+<text x="56" y="746" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_evidence finalize</tspan> only on convergence + gates</text>
+<text x="56" y="762" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">sec/crit residue blocks · else replacement</tspan></text>
+</g>
+<path pathLength="1" class="w-flow" style="--w:0.76s" d="M 320,225 L 338,225" fill="none" stroke="#5b66b3" stroke-width="2" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.76s" d="M 620,225 L 638,225" fill="none" stroke="#5b66b3" stroke-width="2" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.89s" d="M 840,280 L 840,320 L 142,320 L 142,354" fill="none" stroke="#5b66b3" stroke-width="2" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-ok" style="--w:0.89s" d="M 720,280 L 720,303 L 22,303 L 22,575 L 38,575" fill="none" stroke="#2f9e73" stroke-width="2" stroke-linejoin="round" marker-end="url(#ar-ok)"/>
+<path pathLength="1" class="w-flow" style="--w:1.21s" d="M 245,408 L 263,408" fill="none" stroke="#5b66b3" stroke-width="2" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:1.21s" d="M 470,408 L 488,408" fill="none" stroke="#5b66b3" stroke-width="2" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:1.21s" d="M 695,408 L 713,408" fill="none" stroke="#5b66b3" stroke-width="2" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path style="--w:1.32s" d="M 735,454 L 735,478 L 142,478 L 142,456" fill="none" stroke="#7a5ae0" stroke-width="2" stroke-linejoin="round" marker-end="url(#ar-loop)" stroke-dasharray="5 4" class="dash"/>
+<path pathLength="1" class="w-ok" style="--w:1.32s" d="M 780,454 L 780,495 L 180,495 L 180,520" fill="none" stroke="#2f9e73" stroke-width="2" stroke-linejoin="round" marker-end="url(#ar-ok)"/>
+<path pathLength="1" class="w-bypass" style="--w:1.32s" d="M 825,454 L 825,508 L 480,508 L 480,520" fill="none" stroke="#d6284a" stroke-width="2" stroke-linejoin="round" marker-end="url(#ar-bypass)"/>
+<path pathLength="1" class="w-bypass" style="--w:1.32s" d="M 890,454 L 890,520" fill="none" stroke="#d6284a" stroke-width="2" stroke-linejoin="round" marker-end="url(#ar-bypass)"/>
+<path pathLength="1" class="w-ok" style="--w:1.77s" d="M 180,636 L 180,672" fill="none" stroke="#2f9e73" stroke-width="2" stroke-linejoin="round" marker-end="url(#ar-ok)"/>
+<rect class="lab" style="--w:1.17s" x="412.5" y="310.25" width="55" height="19.5" rx="2" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.1"/>
+<text class="lab" style="--w:1.17s" x="440" y="323.5" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="middle">W0 &gt; 0</text>
+<rect class="lab" style="--w:1.13s" x="57.0" y="293.25" width="126" height="19.5" rx="2" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.1"/>
+<text class="lab" style="--w:1.13s" x="120" y="306.5" font-size="10.5" fill="#1f7a58" font-weight="700" text-anchor="middle">W0 = 0 → skip loop</text>
+<rect class="lab" style="--w:1.63s" x="689.5" y="498.25" width="61" height="19.5" rx="2" fill="#fee6e2" stroke="#d6284a" stroke-width="1.1"/>
+<text class="lab" style="--w:1.63s" x="720" y="511.5" font-size="10.5" fill="#b83a2b" font-weight="700" text-anchor="middle">plateau</text>
+<rect class="lab" style="--w:1.56s" x="865.5" y="470.25" width="49" height="19.5" rx="2" fill="#fee6e2" stroke="#d6284a" stroke-width="1.1"/>
+<text class="lab" style="--w:1.56s" x="890" y="483.5" font-size="10.5" fill="#b83a2b" font-weight="700" text-anchor="middle">limit</text>
+<rect class="lab" style="--w:1.56s" x="264.0" y="468.25" width="132" height="19.5" rx="2" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.1"/>
+<text class="lab" style="--w:1.56s" x="330" y="481.5" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="middle">↺ decreasing + open</text>
+<rect class="lab" style="--w:1.60s" x="473.0" y="485.25" width="214" height="19.5" rx="2" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.1"/>
+<text class="lab" style="--w:1.60s" x="580" y="498.5" font-size="10.5" fill="#1f7a58" font-weight="700" text-anchor="middle">converged · no open sec/crit/high</text>
+<rect class="lab" style="--w:1.99s" x="105.5" y="643.25" width="149" height="19.5" rx="2" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.1"/>
+<text class="lab" style="--w:1.99s" x="180" y="656.5" font-size="10.5" fill="#1f7a58" font-weight="700" text-anchor="middle">converged + gates pass</text>
+<text x="40" y="790" font-size="11" fill="#6b72a8" font-weight="400" text-anchor="start">Diagram only, non-normative — rig-challenge/SKILL.md and references/convergence.md are normative; update both with any round, gate or stop change.</text>
+<circle class="pkt" r="2.2" fill="#5b66b3" opacity="0"><animateMotion id="pk" dur="1.6s" begin="3.00s;pk.end+7.4s" path="M 840,280 L 840,320 L 142,320 L 142,354"/><set attributeName="opacity" to="1" begin="pk.begin" end="pk.end"/></circle>
 </svg>

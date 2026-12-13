@@ -181,20 +181,27 @@ def test_unknown_lane_is_invalid_input(helper: ModuleType, repository: Path, tmp
     )
 
 
-def test_planned_environment_feeds_an_unbound_gate_run(helper: ModuleType, repository: Path, tmp_path: Path) -> None:
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "launcher", [pytest.param("python", id="direct"), pytest.param("uv run --offline --no-sync python", id="nested-uv")]
+)
+def test_planned_environment_feeds_an_unbound_gate_run(
+    helper: ModuleType, repository: Path, tmp_path: Path, launcher: str
+) -> None:
     """The plan's gate arguments and environment let an unbound gate import the uninstalled project from source."""
     (repository / "src" / "demo_pkg").mkdir(parents=True)
     head = _commit(repository, {"pyproject.toml": _pyproject(), "src/demo_pkg/__init__.py": "VALUE = 7\n"}, "base")
     plan = _plan(helper, repository, head, head, tmp_path / "envs")
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", plan["env"]], check=True, capture_output=True)
+    # A nested uv hook otherwise silently selects the checkout environment over VIRTUAL_ENV.
+    venv.EnvBuilder(with_pip=False).create(repository / ".venv")
     gate_env = plan["gate_environment"]
     environment = {
         **os.environ,
-        "VIRTUAL_ENV": gate_env["VIRTUAL_ENV"],
-        "PYTHONPATH": gate_env["PYTHONPATH"],
+        **{key: value for key, value in gate_env.items() if key != "PATH_PREPEND"},
         "PATH": os.pathsep.join((gate_env["PATH_PREPEND"], os.environ.get("PATH", ""))),
     }
-    probe = 'python -c "import sys, demo_pkg; print(sys.prefix); print(demo_pkg.VALUE)"'
+    probe = f'{launcher} -c "import sys, demo_pkg; print(sys.prefix); print(demo_pkg.VALUE)"'
     skipped = [part for gate in ("lint", "format", "types", "review") for part in (f"--skip-{gate}", "out of scope")]
     output = tmp_path / "gates"
     argv = [sys.executable, str(PLUGIN_ROOT / "shared" / "run_gates.py"), "--out", str(output), *plan["run_gates_args"]]
@@ -211,8 +218,11 @@ def test_planned_environment_feeds_an_unbound_gate_run(helper: ModuleType, repos
     assert done.returncode == 0, done.stderr
     gates = json.loads((output / "gates.json").read_text(encoding="utf-8"))
     assert Path(gates["tool_cache"]) == Path(plan["env_root"])
-    printed = (output / "checks" / "tests.stdout.txt").read_text(encoding="utf-8").split()
-    assert (Path(printed[0]).resolve(), printed[1]) == (Path(plan["env"]).resolve(), "7")
+    printed = (output / "checks" / "tests.stdout.txt").read_text(encoding="utf-8").splitlines()
+    prefix, value = printed
+    assert value == "7"
+    assert Path(prefix).resolve() == Path(plan["env"]).resolve()
+    assert not (repository / "uv.lock").exists()
 
 
 def test_index_override_blocks_the_plan(helper: ModuleType, repository: Path, tmp_path: Path) -> None:

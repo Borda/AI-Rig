@@ -49,9 +49,9 @@ variables.
 The plan records the environment and cache paths, the trusted requirement strings, the gated names with reasons, any
 blocking cause, the exact commands and its ``plan_digest``. Every path is in the host's native form.
 ``run_gates_args`` (``--tool-cache``) applies to every gate run; ``worktree_run_gates_args`` (``--project-env``)
-applies only to a worktree-bound run, which ``run_gates.py`` requires for that option; ``gate_environment`` gives the
-``VIRTUAL_ENV``, the directory to put first on ``PATH`` and the ``PYTHONPATH`` that makes the uninstalled project
-importable from the checkout, for the execution tool's environment. The apply result records each step's exit status
+applies only to a worktree-bound run, which ``run_gates.py`` requires for that option. The ``gate_environment`` map
+binds ``UV_PROJECT_ENVIRONMENT`` and ``VIRTUAL_ENV`` to the same directory, gives the directory to prepend to ``PATH``
+and sets ``PYTHONPATH`` to import the uninstalled project from the checkout. The apply result records each exit status
 and a fixed cause for any failure. Place ``--out`` in the retained review or remediation run directory. Apply also
 writes the result there as ``gate-provisioning.json``. A plan mismatch reports the refusal on stdout when the
 output directory does not exist.
@@ -727,6 +727,8 @@ def build_plan(arguments: argparse.Namespace, environment: dict[str, str]) -> di
         "run_gates_args": ["--tool-cache", str(env_root)],
         "worktree_run_gates_args": ["--project-env", str(env)],
         "gate_environment": {
+            # Unbound gates cannot pass --project-env. Nested uv project commands ignore VIRTUAL_ENV alone.
+            "UV_PROJECT_ENVIRONMENT": str(env),
             "VIRTUAL_ENV": str(env),
             "PATH_PREPEND": str(env / ("Scripts" if sys.platform == "win32" else "bin")),
             "PYTHONPATH": str(checkout / "src" if any(path.startswith("src/") for path in tree) else checkout),

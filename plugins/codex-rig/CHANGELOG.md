@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.59.1
+
+- PR remediation checks the declared CI interpreter and selected dependencies before requesting builds or wider repairs during a merge. Nested `uv run` hooks now use the prepared environment even when the checkout has its own virtual environment.
+
 ## 0.59.0
 
 - Explicit test selection stays within the requested paths. Automatic selection checks provider coverage and honors project collection paths and exclusions in relative and absolute form, including pytest option overrides and checkout paths containing brackets. Project hook tests in dot-directories remain eligible unless excluded. Git filenames survive quoting, ignored build copies stay out of pytest and serial runs respect xdist options and hooks.

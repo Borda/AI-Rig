@@ -1,4 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 1000" width="960" height="1000" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="One colab-session run: detect, request, approve, allocate, upload, run, then keep the runtime if approved or attempt release">
+  <style>
+text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;font-weight:600}
+.fi{animation:none;opacity:1}
+.fi>*{animation:in .38s ease-out both;animation-delay:calc(var(--d,0s) + .44s)}
+.fi>.k-line{animation:ink .48s linear both,in .01s linear both;animation-delay:var(--d,0s)}
+.fi>.k-face{animation:in .38s cubic-bezier(.65,0,.35,1) both;animation-delay:calc(var(--d,0s) + .36s)}
+.lab{animation:in .38s ease-out both;animation-delay:var(--w,0s)}
+.dash{stroke-width:1.6px!important;animation:in .48s linear both;animation-delay:var(--w,0s)}
+@keyframes in{from{opacity:0}to{opacity:1}}
+@keyframes ink{0%{stroke-dasharray:1;stroke-dashoffset:1;fill-opacity:0}60%{fill-opacity:0}99%{stroke-dasharray:1;stroke-dashoffset:0}100%{stroke-dasharray:none;fill-opacity:1}}
+@keyframes wire{0%{stroke-dasharray:1;stroke-dashoffset:1;opacity:0}1%{opacity:1}99%{stroke-dasharray:1;stroke-dashoffset:0}100%{stroke-dasharray:none}}
+.w-a{stroke-width:1.6px;animation:wire .48s linear both,head-a .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-a{0%,92%{marker-end:none}93%,100%{marker-end:url(#a)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.pkt{display:none}}
+</style>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
   </defs>
@@ -7,25 +22,25 @@
 
   <!-- flow arrows -->
   <g stroke="#64748b" stroke-width="1.6" fill="none" marker-end="url(#a)">
-    <path d="M480 138V172"/>
-    <path d="M480 242V276"/>
-    <path d="M480 358V402"/>
-    <path d="M480 472V506"/>
-    <path d="M480 576V610"/>
-    <path d="M480 680V718"/>
-    <path d="M330 645H310"/>
-    <path d="M410 800L300 850"/>
-    <path d="M550 800L660 850"/>
-    <path d="M630 103H700"/>
-    <path d="M330 103H260"/>
-    <path d="M590 317H700"/>
+    <path pathLength="1" class="w-a" style="--w:0.48s" d="M480 138V172"/>
+    <path pathLength="1" class="w-a" style="--w:0.68s" d="M480 242V276"/>
+    <path pathLength="1" class="w-a" style="--w:0.92s" d="M480 358V402"/>
+    <path pathLength="1" class="w-a" style="--w:1.14s" d="M480 472V506"/>
+    <path pathLength="1" class="w-a" style="--w:1.35s" d="M480 576V610"/>
+    <path pathLength="1" class="w-a" style="--w:1.56s" d="M480 680V718"/>
+    <path pathLength="1" class="w-a" style="--w:1.49s" d="M330 645H310"/>
+    <path pathLength="1" class="w-a" style="--w:1.80s" d="M410 800L300 850"/>
+    <path pathLength="1" class="w-a" style="--w:1.80s" d="M550 800L660 850"/>
+    <path pathLength="1" class="w-a" style="--w:0.41s" d="M630 103H700"/>
+    <path pathLength="1" class="w-a" style="--w:0.41s" d="M330 103H260"/>
+    <path pathLength="1" class="w-a" style="--w:0.83s" d="M590 317H700"/>
   </g>
 
   <!-- detect -->
-  <rect x="330" y="62" width="300" height="76" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+  <g class="fi" style="--d:0.12s"><polygon class="k-face" points="630.0,62.0 634.0,66.0 634.0,142.0 630.0,138.0" fill="#2563eb" fill-opacity=".35" stroke="#2563eb" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="330.0,138.0 630.0,138.0 634.0,142.0 334.0,142.0" fill="#2563eb" fill-opacity=".2" stroke="#2563eb" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="330" y="62" width="300" height="76" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
   <text x="480" y="88" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">DETECT</text>
   <text x="480" y="108" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">local-accel</tspan> · CUDA device here?</text>
-  <text x="480" y="125" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">available</tspan> · uv and sign-in work?</text>
+  <text x="480" y="125" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">available</tspan> · uv and sign-in work?</text></g>
 
   <rect x="56" y="76" width="204" height="54" rx="27" fill="#f1f5f9" stroke="#94a3b8"/>
   <text x="158" y="99" text-anchor="middle" font-size="11.5" font-weight="700" fill="#334155">Local device · automatic route</text>
@@ -37,10 +52,10 @@
   <text x="802" y="122" text-anchor="middle" font-size="11.5" font-style="italic" fill="#92400e">run locally or stop</text>
 
   <!-- request -->
-  <rect x="330" y="172" width="300" height="70" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+  <g class="fi" style="--d:0.34s"><polygon class="k-face" points="630.0,172.0 634.0,176.0 634.0,246.0 630.0,242.0" fill="#2563eb" fill-opacity=".35" stroke="#2563eb" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="330.0,242.0 630.0,242.0 634.0,246.0 334.0,246.0" fill="#2563eb" fill-opacity=".2" stroke="#2563eb" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="330" y="172" width="300" height="70" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
   <text x="480" y="198" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">REQUEST</text>
   <text x="480" y="218" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">preflight · request</tspan> · nothing billed</text>
-  <text x="480" y="234" text-anchor="middle" font-size="12" fill="#334155">writes the question: hardware, cost, files</text>
+  <text x="480" y="234" text-anchor="middle" font-size="12" fill="#334155">writes the question: hardware, cost, files</text></g>
 
   <!-- approval gate -->
   <polygon points="370,276 590,276 620,317 590,358 370,358 340,317" fill="#fdf2f8" stroke="#db2777" stroke-width="1.8"/>
@@ -54,22 +69,22 @@
   <text x="494" y="385" font-size="11.5" font-style="italic" fill="#475569">Approve · run batch</text>
 
   <!-- allocate -->
-  <rect x="330" y="402" width="300" height="70" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <g class="fi" style="--d:0.80s"><polygon class="k-face" points="630.0,402.0 634.0,406.0 634.0,476.0 630.0,472.0" fill="#059669" fill-opacity=".35" stroke="#059669" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="330.0,472.0 630.0,472.0 634.0,476.0 334.0,476.0" fill="#059669" fill-opacity=".2" stroke="#059669" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="330" y="402" width="300" height="70" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
   <text x="480" y="428" text-anchor="middle" font-size="14" font-weight="700" fill="#065f46">ALLOCATE</text>
   <text x="480" y="448" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">up</tspan> · name recorded before the call</text>
-  <text x="480" y="464" text-anchor="middle" font-size="12" fill="#334155">batch starts here · approved hardware only</text>
+  <text x="480" y="464" text-anchor="middle" font-size="12" fill="#334155">batch starts here · approved hardware only</text></g>
 
   <!-- upload -->
-  <rect x="330" y="506" width="300" height="70" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <g class="fi" style="--d:1.01s"><polygon class="k-face" points="630.0,506.0 634.0,510.0 634.0,580.0 630.0,576.0" fill="#059669" fill-opacity=".35" stroke="#059669" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="330.0,576.0 630.0,576.0 634.0,580.0 334.0,580.0" fill="#059669" fill-opacity=".2" stroke="#059669" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="330" y="506" width="300" height="70" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
   <text x="480" y="532" text-anchor="middle" font-size="14" font-weight="700" fill="#065f46">UPLOAD</text>
   <text x="480" y="552" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">sync</tspan> · the approved files</text>
-  <text x="480" y="568" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">setup</tspan> · if approved</text>
+  <text x="480" y="568" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">setup</tspan> · if approved</text></g>
 
   <!-- run -->
-  <rect x="330" y="610" width="300" height="70" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <g class="fi" style="--d:1.22s"><polygon class="k-face" points="630.0,610.0 634.0,614.0 634.0,684.0 630.0,680.0" fill="#059669" fill-opacity=".35" stroke="#059669" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="330.0,680.0 630.0,680.0 634.0,684.0 334.0,684.0" fill="#059669" fill-opacity=".2" stroke="#059669" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="330" y="610" width="300" height="70" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
   <text x="480" y="636" text-anchor="middle" font-size="14" font-weight="700" fill="#065f46">RUN</text>
   <text x="480" y="656" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">job</tspan> · the approved command</text>
-  <text x="480" y="672" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">fetch</tspan> · listed outputs, size capped</text>
+  <text x="480" y="672" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">fetch</tspan> · listed outputs, size capped</text></g>
   <rect x="50" y="622" width="260" height="46" rx="22" fill="#f1f5f9" stroke="#94a3b8"/>
   <text x="180" y="641" text-anchor="middle" font-size="11.5" font-weight="700" fill="#475569">keep runtime</text>
   <text x="180" y="657" text-anchor="middle" font-size="11.5" fill="#475569">successful batch with keep-runtime approval</text>
@@ -82,7 +97,7 @@
   <text x="180" y="449" text-anchor="middle" font-size="11" font-style="italic" fill="#475569">no down · release unverified</text>
   <text x="180" y="464" text-anchor="middle" font-size="11" font-style="italic" fill="#475569">setup/sync after release: stop</text>
   <path d="M330 437H310" stroke="#64748b" stroke-width="1.4" stroke-dasharray="5 4" fill="none"/>
-  <path d="M630 437H760V738H596" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6 4" fill="none" marker-end="url(#a)"/>
+  <path style="--w:1.07s" d="M630 437H760V738H596" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6 4" fill="none" marker-end="url(#a)"/>
   <path d="M630 541H760" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6 4" fill="none"/>
   <path d="M630 645H760" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6 4" fill="none"/>
   <rect x="776" y="560" width="150" height="44" rx="22" fill="#fee2e2" stroke="#dc2626"/>
@@ -95,17 +110,18 @@
   <text x="480" y="765" text-anchor="middle" font-size="12" fill="#334155"><tspan font-weight="700">batch</tspan> · stop this run's runtimes</text>
   <text x="480" y="783" text-anchor="middle" font-size="12" fill="#334155">confirm from a server listing</text>
 
-  <rect x="120" y="850" width="300" height="54" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <g class="fi" style="--d:1.70s"><polygon class="k-face" points="420.0,850.0 424.0,854.0 424.0,908.0 420.0,904.0" fill="#059669" fill-opacity=".35" stroke="#059669" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="120.0,904.0 420.0,904.0 424.0,908.0 124.0,908.0" fill="#059669" fill-opacity=".2" stroke="#059669" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="120" y="850" width="300" height="54" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
   <text x="270" y="873" text-anchor="middle" font-size="12" font-weight="700" fill="#065f46">RELEASE=verified · none-held</text>
-  <text x="270" y="891" text-anchor="middle" font-size="12" fill="#334155">done, results are local</text>
+  <text x="270" y="891" text-anchor="middle" font-size="12" fill="#334155">done, results are local</text></g>
 
-  <rect x="540" y="850" width="300" height="54" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="1.6"/>
+  <g class="fi" style="--d:1.70s"><polygon class="k-face" points="840.0,850.0 844.0,854.0 844.0,908.0 840.0,904.0" fill="#dc2626" fill-opacity=".35" stroke="#dc2626" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="540.0,904.0 840.0,904.0 844.0,908.0 544.0,908.0" fill="#dc2626" fill-opacity=".2" stroke="#dc2626" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="540" y="850" width="300" height="54" fill="#fee2e2" stroke="#dc2626" stroke-width="1.6"/>
   <text x="690" y="873" text-anchor="middle" font-size="12" font-weight="700" fill="#991b1b">RELEASE=unverified</text>
-  <text x="690" y="891" text-anchor="middle" font-size="12" fill="#334155">follow NEXT= · stop if still unverified</text>
+  <text x="690" y="891" text-anchor="middle" font-size="12" fill="#334155">follow NEXT= · stop if still unverified</text></g>
 
   <!-- hooks -->
   <rect x="56" y="922" width="848" height="32" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
   <text x="480" y="943" text-anchor="middle" font-size="11.5" fill="#334155"><tspan font-weight="700">hooks</tspan> · agent starts: told how to hand GPU work back · session ends <tspan font-style="italic">(Codex: also turn ends, once per change)</tspan>: runtimes still assigned named</text>
 
   <text x="480" y="980" text-anchor="middle" font-size="10.5" font-style="italic" fill="#64748b">Documentation only, not a contract: update it with any change to step order or gates. Source of truth: claude-skills/run/SKILL.md</text>
+<circle class="pkt" r="2.2" fill="#64748b" opacity="0"><animateMotion id="pk" dur="1.6s" begin="3.00s;pk.end+7.4s" path="M480 138V172"/><set attributeName="opacity" to="1" begin="pk.begin" end="pk.end"/></circle>
 </svg>

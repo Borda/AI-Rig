@@ -2356,6 +2356,12 @@ def _rule_footers(rule: Path = RULE_FILES[0]) -> list[str]:
 # Padded so a reworded rule fails ``test_rule_names_both_footer_forms`` alone instead of every test in this module.
 MARKDOWN_FOOTER, PLAIN_FOOTER = [*_rule_footers(), "", ""][:2]
 HOST_ATTRIBUTION = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+#: The closing line a ``/oss:release`` draft ends with; a release PR body built from the draft keeps it as its footer.
+RELEASE_FOOTER = (
+    "*Drafted by [`/oss:release`](https://borda.github.io/AI-Rig/cc_oss/#oss-release), an AI skill in "
+    "**[AI Rig](https://github.com/Borda/AI-Rig)**. If it saved you time, a ⭐ helps others find it.*"
+)
+RELEASE_TEMPLATE = PLUGINS_DIR / "cc_oss" / "skills" / "release" / "templates" / "release-draft.md"
 
 
 @_skip_node_or_git_unavailable
@@ -2379,6 +2385,11 @@ class TestPrBodyFooter:
 
         return _run
 
+    @pytest.mark.skipif(not RELEASE_TEMPLATE.is_file(), reason="the oss plugin is not beside this one")
+    def test_release_footer_matches_the_template(self) -> None:
+        """The line the guard accepts is the one the release draft template ends with, so neither drifts alone."""
+        assert RELEASE_FOOTER in RELEASE_TEMPLATE.read_text(encoding="utf-8").splitlines()
+
     def test_rule_names_both_footer_forms(self) -> None:
         """Both rule twins yield the same two notes the guard accepts, so a reworded rule cannot drift from it."""
         stub, full = (_rule_footers(rule) for rule in RULE_FILES)
@@ -2399,6 +2410,7 @@ class TestPrBodyFooter:
             pytest.param(f"{'x' * 20000}\n\n{PLAIN_FOOTER}\n", id="long-body"),
             pytest.param(f"text\n\n{PLAIN_FOOTER.replace('⭐', '⭐' + chr(0xFE0F))}\n", id="variation-selector"),
             pytest.param(f"text\n\n{PLAIN_FOOTER}\n" + "\n" * 9000, id="blank-lines-after-footer"),
+            pytest.param(f"## Release\n\n{RELEASE_FOOTER}\n", id="release-drafted-by-line"),
         ],
     )
     def test_body_ending_with_the_footer_spends_the_token(
@@ -2425,6 +2437,8 @@ class TestPrBodyFooter:
             pytest.param(f"text\n\n{PLAIN_FOOTER.replace('Built with', 'Drafted with')}\n", id="old-wording"),
             pytest.param("text\n" + " " * 9000, id="blank-tail-without-footer"),
             pytest.param("text\n" + " " * 300000, id="blank-tail-past-the-read-window"),
+            pytest.param(f"{RELEASE_FOOTER}\n\nmore text\n", id="release-line-not-last"),
+            pytest.param("text\n\n*Drafted by /oss:release.*\n", id="release-line-reworded"),
         ],
     )
     def test_body_without_the_footer_is_blocked_before_the_token(

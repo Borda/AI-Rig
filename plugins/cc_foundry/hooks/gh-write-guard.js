@@ -664,7 +664,11 @@ const FOOTER_MARKDOWN =
   "*🐰 Built with AI help from **[AI Rig](https://github.com/Borda/AI-Rig)**, the open-source agent setup I use. If it saved you time, a ⭐ helps others find it.*";
 // An emoji variation selector (U+FE0F) after the rabbit or the star renders the same note, so comparing ignores it.
 const comparable = (line) => line.replace(/️/g, "");
-const FOOTER_LINES = new Set([FOOTER_MARKDOWN, FOOTER_PLAIN].map(comparable));
+// The closing line of an `/oss:release` draft already credits AI Rig, so a release PR body ending with it takes no
+// second note; a test pins it to the oss release draft template.
+const FOOTER_RELEASE =
+  "*Drafted by [`/oss:release`](https://borda.github.io/AI-Rig/cc_oss/#oss-release), an AI skill in **[AI Rig](https://github.com/Borda/AI-Rig)**. If it saved you time, a ⭐ helps others find it.*";
+const FOOTER_LINES = new Set([FOOTER_MARKDOWN, FOOTER_PLAIN, FOOTER_RELEASE].map(comparable));
 // Writes whose body the note ends; `new` is gh's alias of `create`.
 const FOOTER_WRITE = /^gh pr (?:create|new|edit)$/;
 // Flags of `gh pr create` and `gh pr edit` by how they take a value (gh 2.x command reference). pflag hands the next

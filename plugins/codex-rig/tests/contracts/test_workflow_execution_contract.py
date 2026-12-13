@@ -146,6 +146,26 @@ def test_local_merge_approval_reaches_remediation_without_waiving_checks() -> No
 
 
 @pytest.mark.installed_plugin
+def test_merge_hook_recovery_precedes_a_repair_scope_question() -> None:
+    """Catch pre-selection merges that ask for source changes after testing both revisions in one wrong environment."""
+    integration = _between(
+        "skills/code-remediate/references/selection.md", "### 03:", "Do not create `action-items.md`"
+    )
+    resume = _contract("skills/code-remediate/references/existing-conflict.md")
+    preparation = _between(_NATIVE_CONTRACT, "## Project Dependency Preparation", "## ")
+    assert "#project-dependency-preparation" in integration
+    assert "#hook-failure-recovery" in integration
+    assert integration.index("#project-dependency-preparation") < integration.index(
+        "create the authorized merge commit"
+    )
+    assert resume.index("selection.md#03-") < resume.index("When verification identifies a repair")
+    assert not missing_phrases(
+        preparation,
+        ("matching CI job", "type checker's target", "unselected extra", "selected installation", "source build"),
+    )
+
+
+@pytest.mark.installed_plugin
 def test_nested_review_exits_and_fallback_limits_reach_remediation() -> None:
     """Keep ineligible nested reviews and parent-fallback reports from looping or passing as independent coverage.
 

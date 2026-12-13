@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.91.2
+
+- A release pull request body built from an `/oss:release` draft now carries **one** AI Rig footer: its `Drafted by /oss:release` line counts as the footer, so the `Built with AI help` note is no longer added under it.
+
 ## 0.91.1
 
 - Automatic session restore now caps the full framed handover at 8,000 UTF-16 units and keeps the goal, next step and full recall command accessible.

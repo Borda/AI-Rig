@@ -5,15 +5,34 @@ text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvet
 .dash{animation:dash 1.1s linear infinite}
 @keyframes dash{to{stroke-dashoffset:-26}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}.fi{opacity:1}.pkt{display:none}}
+text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;font-weight:600}
+.fi{animation:none;opacity:1}
+.fi>*{animation:in .38s ease-out both;animation-delay:calc(var(--d,0s) + .44s)}
+.fi>.k-line{animation:ink .48s linear both,in .01s linear both;animation-delay:var(--d,0s)}
+.fi>.k-face{animation:in .38s cubic-bezier(.65,0,.35,1) both;animation-delay:calc(var(--d,0s) + .36s)}
+.lab{animation:in .38s ease-out both;animation-delay:var(--w,0s)}
+.dash{stroke-width:1.6px!important;animation:in .48s linear both;animation-delay:var(--w,0s)}
+@keyframes in{from{opacity:0}to{opacity:1}}
+@keyframes ink{0%{stroke-dasharray:1;stroke-dashoffset:1;fill-opacity:0}60%{fill-opacity:0}99%{stroke-dasharray:1;stroke-dashoffset:0}100%{stroke-dasharray:none;fill-opacity:1}}
+@keyframes wire{0%{stroke-dasharray:1;stroke-dashoffset:1;opacity:0}1%{opacity:1}99%{stroke-dasharray:1;stroke-dashoffset:0}100%{stroke-dasharray:none}}
+.w-bypass{stroke-width:1.6px;animation:wire .48s linear both,head-bypass .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-bypass{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-bypass)}}
+.w-flow{stroke-width:1.6px;animation:wire .48s linear both,head-flow .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-flow{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-flow)}}
+.w-loop{stroke-width:1.6px;animation:wire .48s linear both,head-loop .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-loop{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-loop)}}
+.w-ok{stroke-width:1.6px;animation:wire .48s linear both,head-ok .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-ok{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-ok)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.pkt{display:none}}
 </style><defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="2.5" stdDeviation="3.2" flood-color="#5b66b3" flood-opacity=".14"/></filter><pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#dde0f4"/></pattern>
-<marker id="ar-bypass" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#d6284a"/></marker>
-<marker id="ar-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#5b66b3"/></marker>
-<marker id="ar-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#7a5ae0"/></marker>
-<marker id="ar-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#2f9e73"/></marker>
+<marker id="ar-bypass" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#d6284a"/></marker>
+<marker id="ar-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#5b66b3"/></marker>
+<marker id="ar-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#7a5ae0"/></marker>
+<marker id="ar-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#2f9e73"/></marker>
 <g id="slab"><polygon points="0,6.7 12.4,0 24.7,6.7 12.4,13.3" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="0,6.7 12.4,13.3 12.4,20.9 0,14.2" fill="#dcd2fa" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><polygon points="12.4,13.3 24.7,6.7 24.7,14.2 12.4,20.9" fill="#c8baf3" stroke="#7a5ae0" stroke-width="1.2" stroke-linejoin="round"/><circle cx="15.2" cy="15.6" r="0.9" fill="#7a5ae0"/><circle cx="18.2" cy="14.1" r="0.9" fill="#7a5ae0"/><circle cx="21.3" cy="12.5" r="0.9" fill="#7a5ae0"/></g>
 <g id="gate"><path d="M0,9 L6,18.4 L18,18.4 L24,9 L24,13.6 L18,22.9 L6,22.9 L0,13.6 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="24,9 18,17.1 6,17.1 0,9 6,0.9 18,0.9" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M8.2,9 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
 </defs>
-<rect width="960" height="2927" fill="#f8f9ff"/><rect width="960" height="2927" fill="url(#grid)"/>
+<rect width="960" height="2927" fill="#f8f9ff"/>
 <text x="40.0" y="56.0" font-size="28" fill="#1c2150" font-weight="700" text-anchor="start">implement</text>
 <text x="40.0" y="82.0" font-size="13.5" fill="#6b72a8" font-weight="400" text-anchor="start">execution architecture — lightweight vs detailed path, owner fan-out, joins and gates</text>
 <use href="#slab" x="36.0" y="102.0"/>
@@ -33,148 +52,148 @@ text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvet
 <text x="752.0" y="116.0" font-size="10.5" fill="#6b72a8" font-weight="400" text-anchor="start">FAN n = concurrent lanes</text>
 <g transform="translate(40 140)"><rect x="0" y="-9" width="103" height="18" rx="5" stroke="#17766e" fill="#e1f4ef"/><text x="51.5" y="3.8" text-anchor="middle" font-size="11" font-weight="700" fill="#145e55">Sandbox eligible</text></g><text x="153" y="144" font-size="11.5" fill="#275b55">Clean, verified macOS linked worktree · read-only Ruff or declared single-process pytest</text>
 
-<g class="fi" style="--d:0.26s">
-<rect x="40" y="170" width="280" height="105" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="171" width="5.5" height="103" rx="2.75" fill="#6670b8"/>
-<text x="56.0" y="190.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">INTAKE</text>
+<g class="fi" style="--d:0.12s">
+<polygon class="k-face" points="320.0,170.0 324.0,174.0 324.0,279.0 320.0,275.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,275.0 320.0,275.0 324.0,279.0 44.0,279.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="170" width="280" height="105" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="171" width="5.5" height="103" rx="0" fill="#6670b8"/>
+<text class="mono" x="56.0" y="190.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">INTAKE</text>
 <text x="56.0" y="208.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Goal and acceptance</text>
 <text x="56.0" y="227.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">goal</tspan> · <tspan font-weight="700" fill="#1c2150">done_when</tspan> · mode</text>
 <text x="56.0" y="244.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">modes: <tspan font-style="italic">feature … spike</tspan></text>
 <text x="56.0" y="261.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">optional</tspan>: constraints, execution</text>
 </g>
-<g class="fi" style="--d:0.32s">
-<rect x="340" y="170" width="280" height="105" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="340" y="171" width="5.5" height="103" rx="2.75" fill="#e0a010"/>
-<text x="356.0" y="190.0" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start" letter-spacing="0.6">ROUTE · BEFORE ANY CHILD</text>
+<g class="fi" style="--d:0.12s">
+<polygon class="k-face" points="620.0,170.0 624.0,174.0 624.0,279.0 620.0,275.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="340.0,275.0 620.0,275.0 624.0,279.0 344.0,279.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="340" y="170" width="280" height="105" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="340" y="171" width="5.5" height="103" rx="0" fill="#e0a010"/>
+<text class="mono" x="356.0" y="190.0" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start">ROUTE · BEFORE ANY CHILD</text>
 <text x="356.0" y="208.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Execution route</text>
 <text x="356.0" y="227.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">flag → env → <tspan font-style="italic">auto</tspan></text>
 <text x="356.0" y="244.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">serial</tspan> · <tspan font-weight="700" fill="#1c2150">parallel-read</tspan> · auto</text>
 <text x="356.0" y="261.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">parallel-write: rejected</tspan></text>
 <use href="#gate" x="582.0" y="182.0"/>
 </g>
-<g class="fi" style="--d:0.38s">
-<rect x="640" y="170" width="280" height="105" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="640" y="171" width="5.5" height="103" rx="2.75" fill="#e0a010"/>
-<text x="656.0" y="190.0" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start" letter-spacing="0.6">TRIAGE · PROPORTIONAL</text>
+<g class="fi" style="--d:0.12s">
+<polygon class="k-face" points="920.0,170.0 924.0,174.0 924.0,279.0 920.0,275.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="640.0,275.0 920.0,275.0 924.0,279.0 644.0,279.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="640" y="170" width="280" height="105" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="640" y="171" width="5.5" height="103" rx="0" fill="#e0a010"/>
+<text class="mono" x="656.0" y="190.0" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start">TRIAGE · PROPORTIONAL</text>
 <text x="656.0" y="208.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Size the work</text>
 <text x="656.0" y="227.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">small, understood, reversible?</tspan></text>
 <text x="656.0" y="244.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">yes → <tspan font-weight="700" fill="#1c2150">lightweight</tspan> (parent)</text>
 <text x="656.0" y="261.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">no → <tspan font-weight="700" fill="#1c2150">detailed workflow</tspan></text>
 <use href="#gate" x="882.0" y="182.0"/>
 </g>
-<path d="M320,222 L339,222" stroke="#5b66b3" stroke-width="2.2" marker-end="url(#ar-flow)"/>
-<path d="M620,222 L639,222" stroke="#5b66b3" stroke-width="2.2" marker-end="url(#ar-flow)"/>
-<path d="M660,275 L660,301 L240.0,301 L240.0,337" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
-<path d="M860,275 L860,301 L705.0,301 L705.0,337" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
-<g class="fi" style="--d:0.44s"><rect x="342.8" y="291.3" width="194.4" height="19.5" rx="9.8" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
-<text x="440.0" y="304.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">small · bounded · reversible</text>
+<path pathLength="1" class="w-flow" style="--w:0.35s" d="M320,222 L339,222" stroke="#5b66b3" stroke-width="2.2" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.35s" d="M620,222 L639,222" stroke="#5b66b3" stroke-width="2.2" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.39s" d="M660,275 L660,301 L240.0,301 L240.0,337" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.39s" d="M860,275 L860,301 L705.0,301 L705.0,337" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ar-flow)"/>
+<g class="fi" style="--d:0.20s"><rect class="lab" style="--w:0.60s" x="342.8" y="291.3" width="194.4" height="19.5" rx="2" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
+<text class="lab" style="--w:0.60s" x="440.0" y="304.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">small · bounded · reversible</text>
 </g>
-<g class="fi" style="--d:0.50s"><rect x="686.0" y="291.3" width="188.1" height="19.5" rx="9.8" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
-<text x="780.0" y="304.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">medium/large · report asked</text>
+<g class="fi" style="--d:0.20s"><rect class="lab" style="--w:0.60s" x="686.0" y="291.3" width="188.1" height="19.5" rx="2" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
+<text class="lab" style="--w:0.60s" x="780.0" y="304.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">medium/large · report asked</text>
 </g>
-<g class="fi" style="--d:0.56s">
-<rect x="40" y="337" width="400" height="105" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="338" width="5.5" height="103" rx="2.75" fill="#6670b8"/>
-<text x="56.0" y="357.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">LIGHTWEIGHT · PLAN</text>
+<g class="fi" style="--d:0.23s">
+<polygon class="k-face" points="440.0,337.0 444.0,341.0 444.0,446.0 440.0,442.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,442.0 440.0,442.0 444.0,446.0 44.0,446.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="337" width="400" height="105" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="338" width="5.5" height="103" rx="0" fill="#6670b8"/>
+<text class="mono" x="56.0" y="357.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">LIGHTWEIGHT · PLAN</text>
 <text x="56.0" y="375.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Concise plan</text>
 <text x="56.0" y="394.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">plan</tspan>: core acceptance, deferred scope</text>
 <text x="56.0" y="411.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">inspect flow + instructions</text>
 <text x="56.0" y="428.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">unknown cause → investigate first</tspan></text>
 </g>
-<path d="M240.0,442 L240.0,475" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.50s" d="M240.0,442 L240.0,475" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="3.35s" repeatCount="indefinite" path="M240.0,442 L240.0,476"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="3.35s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:0.62s">
-<rect x="40" y="476" width="400" height="105" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="477" width="5.5" height="103" rx="2.75" fill="#6670b8"/>
-<text x="56.0" y="496.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">SELF-CHECK · NOT INDEPENDENT</text>
+<g class="fi" style="--d:0.33s">
+<polygon class="k-face" points="440.0,476.0 444.0,480.0 444.0,585.0 440.0,581.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,581.0 440.0,581.0 444.0,585.0 44.0,585.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="476" width="400" height="105" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="477" width="5.5" height="103" rx="0" fill="#6670b8"/>
+<text class="mono" x="56.0" y="496.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">SELF-CHECK · NOT INDEPENDENT</text>
 <text x="56.0" y="514.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Parent self-challenge</text>
 <text x="56.0" y="533.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">self-challenge</tspan>, <tspan font-style="italic">not independent</tspan></text>
 <text x="56.0" y="550.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">accept under <tspan font-style="italic">existing authority</tspan></text>
 <text x="56.0" y="567.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">owners: parent · <tspan font-style="italic">bounded disjoint</tspan></text>
 </g>
-<path d="M240.0,581 L240.0,614" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.60s" d="M240.0,581 L240.0,614" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="3.70s" repeatCount="indefinite" path="M240.0,581 L240.0,615"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="3.70s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:0.68s"><rect x="205.8" y="588.3" width="68.4" height="19.5" rx="9.8" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
-<text x="240.0" y="601.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">accepted</text>
+<g class="fi" style="--d:0.40s"><rect class="lab" style="--w:0.80s" x="205.8" y="588.3" width="68.4" height="19.5" rx="2" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
+<text class="lab" style="--w:0.80s" x="240.0" y="601.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">accepted</text>
 </g>
-<g class="fi" style="--d:0.74s">
-<rect x="40" y="615" width="400" height="88" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="616" width="5.5" height="86" rx="2.75" fill="#6670b8"/>
-<text x="56.0" y="635.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">EXECUTE</text>
+<g class="fi" style="--d:0.42s">
+<polygon class="k-face" points="440.0,615.0 444.0,619.0 444.0,707.0 440.0,703.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,703.0 440.0,703.0 444.0,707.0 44.0,707.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="615" width="400" height="88" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="616" width="5.5" height="86" rx="0" fill="#6670b8"/>
+<text class="mono" x="56.0" y="635.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">EXECUTE</text>
 <text x="56.0" y="653.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Smallest coherent change</text>
 <text x="56.0" y="672.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">fix + regression</tspan> = one change</text>
 <text x="56.0" y="689.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">no plan artifact, no specialist pack</tspan></text>
 </g>
-<path d="M240.0,703 L240.0,736" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.68s" d="M240.0,703 L240.0,736" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="4.05s" repeatCount="indefinite" path="M240.0,703 L240.0,737"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="4.05s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:0.80s">
-<rect x="40" y="737" width="400" height="88" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="738" width="5.5" height="86" rx="2.75" fill="#6670b8"/>
-<text x="56.0" y="757.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">CONSOLIDATE</text>
+<g class="fi" style="--d:0.50s">
+<polygon class="k-face" points="440.0,737.0 444.0,741.0 444.0,829.0 440.0,825.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,825.0 440.0,825.0 444.0,829.0 44.0,829.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="737" width="400" height="88" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="738" width="5.5" height="86" rx="0" fill="#6670b8"/>
+<text class="mono" x="56.0" y="757.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">CONSOLIDATE</text>
 <text x="56.0" y="775.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Reconcile and integrate</text>
 <text x="56.0" y="794.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">inspect <tspan font-weight="700" fill="#1c2150">actual deltas + handoffs</tspan></text>
 <text x="56.0" y="811.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">resolve conflicts first</tspan></text>
 </g>
-<path d="M240.0,825 L240.0,858" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.76s" d="M240.0,825 L240.0,858" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="4.40s" repeatCount="indefinite" path="M240.0,825 L240.0,859"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="4.40s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:0.86s"><rect x="193.2" y="832.3" width="93.6" height="19.5" rx="9.8" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
-<text x="240.0" y="845.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">result ready</text>
+<g class="fi" style="--d:0.57s"><rect class="lab" style="--w:0.97s" x="193.2" y="832.3" width="93.6" height="19.5" rx="2" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
+<text class="lab" style="--w:0.97s" x="240.0" y="845.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">result ready</text>
 </g>
-<g class="fi" style="--d:0.92s">
-<rect x="40" y="859" width="400" height="88" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="860" width="5.5" height="86" rx="2.75" fill="#7a5ae0"/>
-<text x="56.0" y="879.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start" letter-spacing="0.6">INDEPENDENT · ONE PASS</text>
+<g class="fi" style="--d:0.59s">
+<polygon class="k-face" points="440.0,859.0 444.0,863.0 444.0,951.0 440.0,947.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,947.0 440.0,947.0 444.0,951.0 44.0,951.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="859" width="400" height="88" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="860" width="5.5" height="86" rx="0" fill="#7a5ae0"/>
+<text class="mono" x="56.0" y="879.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start">INDEPENDENT · ONE PASS</text>
 <text x="56.0" y="897.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Result challenge</text>
 <text x="56.0" y="916.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">one</tspan> independent pass</text>
 <text x="56.0" y="933.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">findings + independence limits kept</tspan></text>
 <use href="#slab" x="402.0" y="871.0"/>
 </g>
-<path d="M240.0,947 L240.0,980" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.85s" d="M240.0,947 L240.0,980" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="4.75s" repeatCount="indefinite" path="M240.0,947 L240.0,981"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="4.75s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:0.98s">
-<rect x="40" y="981" width="400" height="105" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="982" width="5.5" height="103" rx="2.75" fill="#e0a010"/>
-<text x="56.0" y="1001.0" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start" letter-spacing="0.6">VERIFY</text>
+<g class="fi" style="--d:0.67s">
+<polygon class="k-face" points="440.0,981.0 444.0,985.0 444.0,1090.0 440.0,1086.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,1086.0 440.0,1086.0 444.0,1090.0 44.0,1090.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="981" width="400" height="105" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="982" width="5.5" height="103" rx="0" fill="#e0a010"/>
+<text class="mono" x="56.0" y="1001.0" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start">VERIFY</text>
 <text x="56.0" y="1019.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Resolve and check</text>
 <text x="56.0" y="1038.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">resolve <tspan font-style="italic">feasible in-scope</tspan> findings</text>
 <text x="56.0" y="1055.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">acceptance</tspan> · lint/format · diff</text>
 <text x="56.0" y="1072.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">missing dependency → prepare, rerun</tspan></text>
 <use href="#gate" x="402.0" y="993.0"/>
 </g>
-<path d="M240.0,1086 L240.0,1119" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.94s" d="M240.0,1086 L240.0,1119" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="5.10s" repeatCount="indefinite" path="M240.0,1086 L240.0,1120"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="5.10s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:1.04s">
-<rect x="40" y="1120" width="400" height="88" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="1121" width="5.5" height="86" rx="2.75" fill="#2f9e73"/>
-<text x="56.0" y="1140.0" font-size="10.5" fill="#1f7a58" font-weight="700" text-anchor="start" letter-spacing="0.6">REPORT</text>
+<g class="fi" style="--d:0.77s">
+<polygon class="k-face" points="440.0,1120.0 444.0,1124.0 444.0,1212.0 440.0,1208.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,1208.0 440.0,1208.0 444.0,1212.0 44.0,1212.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="1120" width="400" height="88" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="1121" width="5.5" height="86" rx="0" fill="#2f9e73"/>
+<text class="mono" x="56.0" y="1140.0" font-size="10.5" fill="#1f7a58" font-weight="700" text-anchor="start">REPORT</text>
 <text x="56.0" y="1158.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Concise outcome</text>
 <text x="56.0" y="1177.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">outcome</tspan> · verification · limits</text>
 <text x="56.0" y="1194.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">reuse still-valid checks</tspan></text>
 </g>
-<g class="fi" style="--d:1.10s">
-<rect x="510" y="337" width="390" height="88" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="510" y="338" width="5.5" height="86" rx="2.75" fill="#6670b8"/>
-<text x="526.0" y="357.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">DETAILED · RUN SETUP</text>
+<g class="fi" style="--d:0.23s">
+<polygon class="k-face" points="900.0,337.0 904.0,341.0 904.0,429.0 900.0,425.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="510.0,425.0 900.0,425.0 904.0,429.0 514.0,429.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="510" y="337" width="390" height="88" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="510" y="338" width="5.5" height="86" rx="0" fill="#6670b8"/>
+<text class="mono" x="526.0" y="357.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">DETAILED · RUN SETUP</text>
 <text x="526.0" y="375.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Run directory and baseline</text>
 <text x="526.0" y="394.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">create_run.py</tspan> --skill implement</text>
 <text x="526.0" y="411.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">branch.txt</tspan> · baseline diff</text>
 </g>
-<path d="M705.0,425 L705.0,458" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.49s" d="M705.0,425 L705.0,458" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="5.45s" repeatCount="indefinite" path="M705.0,425 L705.0,459"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="5.45s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:1.16s">
-<rect x="510" y="459" width="390" height="88" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="510" y="460" width="5.5" height="86" rx="2.75" fill="#6670b8"/>
-<text x="526.0" y="479.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">ROUTE + PLAN</text>
+<g class="fi" style="--d:0.31s">
+<polygon class="k-face" points="900.0,459.0 904.0,463.0 904.0,551.0 900.0,547.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="510.0,547.0 900.0,547.0 904.0,551.0 514.0,551.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="510" y="459" width="390" height="88" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="510" y="460" width="5.5" height="86" rx="0" fill="#6670b8"/>
+<text class="mono" x="526.0" y="479.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">ROUTE + PLAN</text>
 <text x="526.0" y="497.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Scoped plan by mode</text>
 <text x="526.0" y="516.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">plan</tspan>: owners · deps · acceptance</text>
 <text x="526.0" y="533.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">stop conditions</tspan>; first check per mode</text>
 </g>
-<path d="M705.0,547 L705.0,580" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.57s" d="M705.0,547 L705.0,580" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="5.80s" repeatCount="indefinite" path="M705.0,547 L705.0,581"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="5.80s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:1.22s">
-<rect x="510" y="581" width="390" height="122" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="510" y="582" width="5.5" height="120" rx="2.75" fill="#7a5ae0"/>
-<text x="526.0" y="601.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start" letter-spacing="0.6">INDEPENDENT · BEFORE EDIT</text>
+<g class="fi" style="--d:0.40s">
+<polygon class="k-face" points="900.0,581.0 904.0,585.0 904.0,707.0 900.0,703.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="510.0,703.0 900.0,703.0 904.0,707.0 514.0,707.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="510" y="581" width="390" height="122" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="510" y="582" width="5.5" height="120" rx="0" fill="#7a5ae0"/>
+<text class="mono" x="526.0" y="601.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start">INDEPENDENT · BEFORE EDIT</text>
 <text x="526.0" y="619.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Plan challenge</text>
 <text x="526.0" y="638.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">independent</tspan>, before edit</text>
 <text x="526.0" y="655.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">resolve <tspan font-style="italic">material</tspan> findings</text>
@@ -182,107 +201,107 @@ text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvet
 <text x="526.0" y="689.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">parent approves · <tspan font-style="italic">no user prompt</tspan></text>
 <use href="#slab" x="862.0" y="593.0"/>
 </g>
-<path d="M705.0,703 L705.0,736" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.68s" d="M705.0,703 L705.0,736" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="6.15s" repeatCount="indefinite" path="M705.0,703 L705.0,737"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="6.15s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:1.28s"><rect x="655.0" y="710.3" width="99.9" height="19.5" rx="9.8" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
-<text x="705.0" y="723.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">plan accepted</text>
+<g class="fi" style="--d:0.49s"><rect class="lab" style="--w:0.89s" x="655.0" y="710.3" width="99.9" height="19.5" rx="2" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
+<text class="lab" style="--w:0.89s" x="705.0" y="723.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">plan accepted</text>
 </g>
-<g class="fi" style="--d:1.34s">
-<rect x="510" y="737" width="390" height="105" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="510" y="738" width="5.5" height="103" rx="2.75" fill="#6670b8"/>
-<text x="526.0" y="757.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">PYTHON TARGETS</text>
+<g class="fi" style="--d:0.50s">
+<polygon class="k-face" points="900.0,737.0 904.0,741.0 904.0,846.0 900.0,842.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="510.0,842.0 900.0,842.0 904.0,846.0 514.0,846.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="510" y="737" width="390" height="105" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="510" y="738" width="5.5" height="103" rx="0" fill="#6670b8"/>
+<text class="mono" x="526.0" y="757.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">PYTHON TARGETS</text>
 <text x="526.0" y="775.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Structural context</text>
 <text x="526.0" y="794.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">codemap_adapter.py</tspan> → <tspan font-style="italic">codemap-context.json</tspan></text>
 <text x="526.0" y="811.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">skip route</tspan> → skipped artifact</text>
 <text x="526.0" y="828.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">provider absent: record, continue</tspan></text>
 </g>
-<path d="M705.0,842 L705.0,875" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.78s" d="M705.0,842 L705.0,875" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="6.50s" repeatCount="indefinite" path="M705.0,842 L705.0,876"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="6.50s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:1.40s">
-<rect x="510" y="876" width="390" height="105" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="510" y="877" width="5.5" height="103" rx="2.75" fill="#e0a010"/>
-<text x="526.0" y="896.0" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start" letter-spacing="0.6">BEFORE EDITING</text>
+<g class="fi" style="--d:0.60s">
+<polygon class="k-face" points="900.0,876.0 904.0,880.0 904.0,985.0 900.0,981.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="510.0,981.0 900.0,981.0 904.0,985.0 514.0,985.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="510" y="876" width="390" height="105" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="510" y="877" width="5.5" height="103" rx="0" fill="#e0a010"/>
+<text class="mono" x="526.0" y="896.0" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start">BEFORE EDITING</text>
 <text x="526.0" y="914.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Anti-rationalization gate</text>
 <text x="526.0" y="933.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">failing check</tspan> before edits</text>
 <text x="526.0" y="950.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">symptom → <tspan font-weight="700" fill="#1c2150">root cause</tspan> first</text>
 <text x="526.0" y="967.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">feature demo passes early → re-scope</tspan></text>
 <use href="#gate" x="862.0" y="888.0"/>
 </g>
-<path d="M705.0,981 L705.0,1014" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:0.87s" d="M705.0,981 L705.0,1014" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="6.85s" repeatCount="indefinite" path="M705.0,981 L705.0,1015"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="6.85s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:1.46s"><rect x="661.4" y="988.3" width="87.3" height="19.5" rx="9.8" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
-<text x="705.0" y="1001.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">gate passed</text>
+<g class="fi" style="--d:0.68s"><rect class="lab" style="--w:1.08s" x="661.4" y="988.3" width="87.3" height="19.5" rx="2" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
+<text class="lab" style="--w:1.08s" x="705.0" y="1001.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">gate passed</text>
 </g>
-<g class="fi" style="--d:1.52s"><rect x="510" y="1015" width="390" height="24" rx="12" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.3"/>
+<g class="fi" style="--d:0.69s"><rect x="510" y="1015" width="390" height="24" rx="2" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.3"/>
 <text x="705.0" y="1031.0" font-size="11.5" fill="#6a46d1" font-weight="700" text-anchor="middle">FAN n · disjoint owners, native, when permitted</text>
 </g>
-<g class="fi" style="--d:1.58s">
-<rect x="510" y="1051" width="118" height="88" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="510" y="1052" width="5.5" height="86" rx="2.75" fill="#7a5ae0"/>
-<text x="526.0" y="1071.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start" letter-spacing="0.6">▣ OWNER</text>
+<g class="fi" style="--d:0.72s">
+<polygon class="k-face" points="628.0,1051.0 632.0,1055.0 632.0,1143.0 628.0,1139.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="510.0,1139.0 628.0,1139.0 632.0,1143.0 514.0,1143.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="510" y="1051" width="118" height="88" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="510" y="1052" width="5.5" height="86" rx="0" fill="#7a5ae0"/>
+<text class="mono" x="526.0" y="1071.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start">▣ OWNER</text>
 <text x="526.0" y="1089.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">owner A</text>
 <text x="526.0" y="1108.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">own <tspan font-weight="700" fill="#1c2150">file set</tspan></text>
 <text x="526.0" y="1125.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">own <tspan font-style="italic">checks</tspan></text>
 </g>
 <use href="#slab" x="594.0" y="1061.0"/>
-<g class="fi" style="--d:1.64s">
-<rect x="646" y="1051" width="118" height="88" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="646" y="1052" width="5.5" height="86" rx="2.75" fill="#7a5ae0"/>
-<text x="662.0" y="1071.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start" letter-spacing="0.6">▣ OWNER</text>
+<g class="fi" style="--d:0.72s">
+<polygon class="k-face" points="764.0,1051.0 768.0,1055.0 768.0,1143.0 764.0,1139.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="646.0,1139.0 764.0,1139.0 768.0,1143.0 650.0,1143.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="646" y="1051" width="118" height="88" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="646" y="1052" width="5.5" height="86" rx="0" fill="#7a5ae0"/>
+<text class="mono" x="662.0" y="1071.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start">▣ OWNER</text>
 <text x="662.0" y="1089.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">owner B</text>
 <text x="662.0" y="1108.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">own <tspan font-weight="700" fill="#1c2150">file set</tspan></text>
 <text x="662.0" y="1125.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">own <tspan font-style="italic">checks</tspan></text>
 </g>
 <use href="#slab" x="730.0" y="1061.0"/>
-<g class="fi" style="--d:1.70s">
-<rect x="782" y="1051" width="118" height="88" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="782" y="1052" width="5.5" height="86" rx="2.75" fill="#7a5ae0"/>
-<text x="798.0" y="1071.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start" letter-spacing="0.6">▣ OWNER</text>
+<g class="fi" style="--d:0.72s">
+<polygon class="k-face" points="900.0,1051.0 904.0,1055.0 904.0,1143.0 900.0,1139.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="782.0,1139.0 900.0,1139.0 904.0,1143.0 786.0,1143.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="782" y="1051" width="118" height="88" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="782" y="1052" width="5.5" height="86" rx="0" fill="#7a5ae0"/>
+<text class="mono" x="798.0" y="1071.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start">▣ OWNER</text>
 <text x="798.0" y="1089.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">owner n</text>
 <text x="798.0" y="1108.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">own <tspan font-weight="700" fill="#1c2150">file set</tspan></text>
 <text x="798.0" y="1125.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">own <tspan font-style="italic">checks</tspan></text>
 </g>
 <use href="#slab" x="866.0" y="1061.0"/>
-<g class="fi" style="--d:1.76s"><rect x="510" y="1153" width="390" height="24" rx="12" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.3"/>
+<g class="fi" style="--d:0.79s"><rect x="510" y="1153" width="390" height="24" rx="2" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.3"/>
 <text x="705.0" y="1169.0" font-size="11.5" fill="#1f7a58" font-weight="700" text-anchor="middle">JOIN · every owner terminal before integration</text>
 </g>
-<path d="M569.0,1039 L569.0,1050" stroke="#7a5ae0" stroke-width="1.8" marker-end="url(#ar-loop)"/>
-<path d="M569.0,1139 L569.0,1152" stroke="#2f9e73" stroke-width="1.8" marker-end="url(#ar-ok)"/>
-<path d="M705.0,1039 L705.0,1050" stroke="#7a5ae0" stroke-width="1.8" marker-end="url(#ar-loop)"/>
-<path d="M705.0,1139 L705.0,1152" stroke="#2f9e73" stroke-width="1.8" marker-end="url(#ar-ok)"/>
-<path d="M841.0,1039 L841.0,1050" stroke="#7a5ae0" stroke-width="1.8" marker-end="url(#ar-loop)"/>
-<path d="M841.0,1139 L841.0,1152" stroke="#2f9e73" stroke-width="1.8" marker-end="url(#ar-ok)"/>
-<path d="M900,1027 L928,1027 L928,1165 L901,1165" fill="none" stroke="#d6284a" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ar-bypass)"/>
-<g transform="rotate(-90 928 1096.0)"><g class="fi" style="--d:1.82s"><rect x="878.0" y="1086.3" width="99.9" height="19.5" rx="9.8" fill="#fee6e2" stroke="#d6284a" stroke-width="1.1"/>
-<text x="928.0" y="1099.8" font-size="10.5" fill="#b3203c" font-weight="700" text-anchor="middle">parent-serial</text>
+<path pathLength="1" class="w-loop" style="--w:0.91s" d="M569.0,1039 L569.0,1050" stroke="#7a5ae0" stroke-width="1.8" marker-end="url(#ar-loop)"/>
+<path pathLength="1" class="w-ok" style="--w:0.98s" d="M569.0,1139 L569.0,1152" stroke="#2f9e73" stroke-width="1.8" marker-end="url(#ar-ok)"/>
+<path pathLength="1" class="w-loop" style="--w:0.91s" d="M705.0,1039 L705.0,1050" stroke="#7a5ae0" stroke-width="1.8" marker-end="url(#ar-loop)"/>
+<path pathLength="1" class="w-ok" style="--w:0.98s" d="M705.0,1139 L705.0,1152" stroke="#2f9e73" stroke-width="1.8" marker-end="url(#ar-ok)"/>
+<path pathLength="1" class="w-loop" style="--w:0.91s" d="M841.0,1039 L841.0,1050" stroke="#7a5ae0" stroke-width="1.8" marker-end="url(#ar-loop)"/>
+<path pathLength="1" class="w-ok" style="--w:0.98s" d="M841.0,1139 L841.0,1152" stroke="#2f9e73" stroke-width="1.8" marker-end="url(#ar-ok)"/>
+<path pathLength="1" class="w-bypass" style="--w:0.90s" d="M900,1027 L928,1027 L928,1165 L901,1165" fill="none" stroke="#d6284a" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ar-bypass)"/>
+<g transform="rotate(-90 928 1096.0)"><g class="fi" style="--d:0.74s"><rect class="lab" style="--w:1.14s" x="878.0" y="1086.3" width="99.9" height="19.5" rx="2" fill="#fee6e2" stroke="#d6284a" stroke-width="1.1"/>
+<text class="lab" style="--w:1.14s" x="928.0" y="1099.8" font-size="10.5" fill="#b3203c" font-weight="700" text-anchor="middle">parent-serial</text>
 </g></g>
-<path d="M705.0,1177 L705.0,1210" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:1.00s" d="M705.0,1177 L705.0,1210" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="7.20s" repeatCount="indefinite" path="M705.0,1177 L705.0,1211"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="7.20s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:1.88s">
-<rect x="510" y="1211" width="390" height="105" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="510" y="1212" width="5.5" height="103" rx="2.75" fill="#7a5ae0"/>
-<text x="526.0" y="1231.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start" letter-spacing="0.6">CONDITIONAL · CROSS-DOMAIN</text>
+<g class="fi" style="--d:0.83s">
+<polygon class="k-face" points="900.0,1211.0 904.0,1215.0 904.0,1320.0 900.0,1316.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="510.0,1316.0 900.0,1316.0 904.0,1320.0 514.0,1320.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="510" y="1211" width="390" height="105" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="510" y="1212" width="5.5" height="103" rx="0" fill="#7a5ae0"/>
+<text class="mono" x="526.0" y="1231.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start">CONDITIONAL · CROSS-DOMAIN</text>
 <text x="526.0" y="1249.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Specialist passes</text>
 <text x="526.0" y="1268.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">specialist-plan.md</tspan> per pass</text>
 <text x="526.0" y="1285.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">relevant hunks only</tspan></text>
 <text x="526.0" y="1302.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">unavailable → labeled substitute</tspan></text>
 <use href="#slab" x="862.0" y="1223.0"/>
 </g>
-<path d="M705.0,1316 L705.0,1349" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:1.10s" d="M705.0,1316 L705.0,1349" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="7.55s" repeatCount="indefinite" path="M705.0,1316 L705.0,1350"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="7.55s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:1.94s">
-<rect x="510" y="1350" width="390" height="71" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" stroke-dasharray="5 4" filter="url(#sh)"/>
-<rect x="510" y="1351" width="5.5" height="69" rx="2.75" fill="#6670b8"/>
-<text x="526.0" y="1370.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">CONSOLIDATE</text>
+<g class="fi" style="--d:0.92s">
+<polygon class="k-face" points="900.0,1350.0 904.0,1354.0 904.0,1425.0 900.0,1421.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="510.0,1421.0 900.0,1421.0 904.0,1425.0 514.0,1425.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect x="510" y="1350" width="390" height="71" fill="#fff" stroke="#1c2150" stroke-width="1.45" stroke-dasharray="5 4"/>
+<rect x="510" y="1351" width="5.5" height="69" rx="0" fill="#6670b8"/>
+<text class="mono" x="526.0" y="1370.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">CONSOLIDATE</text>
 <text x="526.0" y="1388.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">↺ Reconcile and integrate</text>
 <text x="526.0" y="1407.0" font-size="12" fill="#6a46d1" font-weight="700" text-anchor="start">↺ same as CONSOLIDATE (lightweight)</text>
 </g>
-<path d="M705.0,1421 L705.0,1454" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:1.17s" d="M705.0,1421 L705.0,1454" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="7.90s" repeatCount="indefinite" path="M705.0,1421 L705.0,1455"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="7.90s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:2.00s">
-<rect x="510" y="1455" width="390" height="105" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="510" y="1456" width="5.5" height="103" rx="2.75" fill="#e0a010"/>
-<text x="526.0" y="1475.0" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start" letter-spacing="0.6">GATES · NOTES FIRST</text>
+<g class="fi" style="--d:0.99s">
+<polygon class="k-face" points="900.0,1455.0 904.0,1459.0 904.0,1564.0 900.0,1560.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="510.0,1560.0 900.0,1560.0 904.0,1564.0 514.0,1564.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="510" y="1455" width="390" height="105" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="510" y="1456" width="5.5" height="103" rx="0" fill="#e0a010"/>
+<text class="mono" x="526.0" y="1475.0" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start">GATES · NOTES FIRST</text>
 <text x="526.0" y="1493.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Shared quality gates</text>
 <text x="526.0" y="1512.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">development-notes.md</tspan> first</text>
 <text x="526.0" y="1529.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">run_gates.py</tspan>: review · tests · artifact</text>
@@ -291,36 +310,36 @@ text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvet
 <text x="526.0" y="1546.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">lint · types · calibration if changed</tspan></text>
 <use href="#gate" x="862.0" y="1467.0"/>
 </g>
-<path d="M705.0,1560 L705.0,1593" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:1.27s" d="M705.0,1560 L705.0,1593" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="8.25s" repeatCount="indefinite" path="M705.0,1560 L705.0,1594"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="8.25s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:2.06s"><rect x="667.6" y="1567.3" width="74.7" height="19.5" rx="9.8" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
-<text x="705.0" y="1580.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">gates run</text>
+<g class="fi" style="--d:1.07s"><rect class="lab" style="--w:1.47s" x="667.6" y="1567.3" width="74.7" height="19.5" rx="2" fill="#e6e9fa" stroke="#6670b8" stroke-width="1.1"/>
+<text class="lab" style="--w:1.47s" x="705.0" y="1580.8" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="middle">gates run</text>
 </g>
-<g class="fi" style="--d:2.12s">
-<rect x="510" y="1594" width="390" height="71" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" stroke-dasharray="5 4" filter="url(#sh)"/>
-<rect x="510" y="1595" width="5.5" height="69" rx="2.75" fill="#7a5ae0"/>
-<text x="526.0" y="1614.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start" letter-spacing="0.6">INDEPENDENT · ONE PASS</text>
+<g class="fi" style="--d:1.09s">
+<polygon class="k-face" points="900.0,1594.0 904.0,1598.0 904.0,1669.0 900.0,1665.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="510.0,1665.0 900.0,1665.0 904.0,1669.0 514.0,1669.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect x="510" y="1594" width="390" height="71" fill="#fff" stroke="#1c2150" stroke-width="1.45" stroke-dasharray="5 4"/>
+<rect x="510" y="1595" width="5.5" height="69" rx="0" fill="#7a5ae0"/>
+<text class="mono" x="526.0" y="1614.0" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="start">INDEPENDENT · ONE PASS</text>
 <text x="526.0" y="1632.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">↺ Result challenge</text>
 <text x="526.0" y="1651.0" font-size="12" fill="#6a46d1" font-weight="700" text-anchor="start">↺ same as RESULT CHALLENGE (lightweight)</text>
 <use href="#slab" x="862.0" y="1606.0"/>
 </g>
-<path d="M705.0,1665 L705.0,1698" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:1.34s" d="M705.0,1665 L705.0,1698" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="8.60s" repeatCount="indefinite" path="M705.0,1665 L705.0,1699"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="8.60s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:2.18s">
-<rect x="510" y="1699" width="390" height="105" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="510" y="1700" width="5.5" height="103" rx="2.75" fill="#6670b8"/>
-<text x="526.0" y="1719.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">CLASSIFY + CONFIDENCE</text>
+<g class="fi" style="--d:1.16s">
+<polygon class="k-face" points="900.0,1699.0 904.0,1703.0 904.0,1808.0 900.0,1804.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="510.0,1804.0 900.0,1804.0 904.0,1808.0 514.0,1808.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="510" y="1699" width="390" height="105" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="510" y="1700" width="5.5" height="103" rx="0" fill="#6670b8"/>
+<text class="mono" x="526.0" y="1719.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">CLASSIFY + CONFIDENCE</text>
 <text x="526.0" y="1737.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Severity and calibration</text>
 <text x="526.0" y="1756.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">severity-map.md</tspan>: critical → fail</text>
 <text x="526.0" y="1773.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">confidence-calibration.md</tspan></text>
 <text x="526.0" y="1790.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">closures per confidence gap</tspan></text>
 </g>
-<path d="M705.0,1804 L705.0,1837" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path pathLength="1" class="w-flow" style="--w:1.43s" d="M705.0,1804 L705.0,1837" fill="none" stroke="#5b66b3" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ar-flow)"/>
 <circle class="pkt" r="3.6" fill="#5b66b3" opacity="0"><animateMotion dur="1.6s" begin="8.95s" repeatCount="indefinite" path="M705.0,1804 L705.0,1838"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="1.6s" begin="8.95s" repeatCount="indefinite"/></circle>
-<g class="fi" style="--d:2.24s">
-<rect x="510" y="1838" width="390" height="122" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="510" y="1839" width="5.5" height="120" rx="2.75" fill="#2f9e73"/>
-<text x="526.0" y="1858.0" font-size="10.5" fill="#1f7a58" font-weight="700" text-anchor="start" letter-spacing="0.6">RESULT</text>
+<g class="fi" style="--d:1.26s">
+<polygon class="k-face" points="900.0,1838.0 904.0,1842.0 904.0,1964.0 900.0,1960.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="510.0,1960.0 900.0,1960.0 904.0,1964.0 514.0,1964.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="510" y="1838" width="390" height="122" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="510" y="1839" width="5.5" height="120" rx="0" fill="#2f9e73"/>
+<text class="mono" x="526.0" y="1858.0" font-size="10.5" fill="#1f7a58" font-weight="700" text-anchor="start">RESULT</text>
 <text x="526.0" y="1876.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Validated artifact</text>
 <text x="526.0" y="1895.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">IMPLEMENT_METADATA</tspan> → validate candidate</text>
 <text x="526.0" y="1912.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">gates + confidence pass · <tspan font-style="italic">no critical; else skip</tspan></text>
@@ -328,23 +347,23 @@ text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvet
 <text x="526.0" y="1946.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">bound <tspan font-weight="700" fill="#1c2150">final-handoff</tspan> + final.md → promote validated</text>
 <use href="#gate" x="862.0" y="1850.0"/>
 </g>
-<path class="dash" d="M440,659.0 L475,659.0 L475,503.0 L509,503.0" fill="none" stroke="#7a5ae0" stroke-width="2.2" stroke-dasharray="5 4" stroke-linejoin="round" marker-end="url(#ar-loop)"/>
-<g class="fi" style="--d:2.30s"><rect x="443.9" y="571.3" width="62.1" height="19.5" rx="9.8" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.1"/>
-<text x="475.0" y="584.8" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="middle">promote</text>
+<path style="--w:0.65s" class="dash" d="M440,659.0 L475,659.0 L475,503.0 L509,503.0" fill="none" stroke="#7a5ae0" stroke-width="2.2" stroke-dasharray="5 4" stroke-linejoin="round" marker-end="url(#ar-loop)"/>
+<g class="fi" style="--d:0.39s"><rect class="lab" style="--w:0.79s" x="443.9" y="571.3" width="62.1" height="19.5" rx="2" fill="#ece6fd" stroke="#7a5ae0" stroke-width="1.1"/>
+<text class="lab" style="--w:0.79s" x="475.0" y="584.8" font-size="10.5" fill="#6a46d1" font-weight="700" text-anchor="middle">promote</text>
 </g>
-<g class="fi" style="--d:2.36s">
-<rect x="40" y="1238" width="400" height="122" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="1239" width="5.5" height="120" rx="2.75" fill="#e0503f"/>
-<text x="56.0" y="1258.0" font-size="10.5" fill="#b83a2b" font-weight="700" text-anchor="start" letter-spacing="0.6">DEGENERATE CASES</text>
+<g class="fi" style="--d:0.85s">
+<polygon class="k-face" points="440.0,1238.0 444.0,1242.0 444.0,1364.0 440.0,1360.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,1360.0 440.0,1360.0 444.0,1364.0 44.0,1364.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="1238" width="400" height="122" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="1239" width="5.5" height="120" rx="0" fill="#e0503f"/>
+<text class="mono" x="56.0" y="1258.0" font-size="10.5" fill="#b83a2b" font-weight="700" text-anchor="start">DEGENERATE CASES</text>
 <text x="56.0" y="1276.0" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">When pieces are absent</text>
 <text x="56.0" y="1295.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">no Python target → <tspan font-style="italic">no codemap step</tspan></text>
 <text x="56.0" y="1312.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">indivisible → <tspan font-style="italic">no fan</tspan>, parent runs</text>
 <text x="56.0" y="1329.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">no independence → <tspan font-style="italic">continue, disclose</tspan></text>
 <text x="56.0" y="1346.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">promote</tspan>: <tspan font-style="italic">unclear scope · coupled · risk</tspan></text>
 </g>
-<g class="fi" style="--d:2.42s"><rect x="40" y="1979" width="880" height="135" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="1980" width="5.5" height="133" rx="2.75" fill="#6670b8"/>
-<text x="56.0" y="1999.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">FAN / JOIN · WHERE WORK GENUINELY OVERLAPS</text>
+<g class="fi" style="--d:1.35s"><polygon class="k-face" points="920.0,1979.0 924.0,1983.0 924.0,2118.0 920.0,2114.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,2114.0 920.0,2114.0 924.0,2118.0 44.0,2118.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="1979" width="880" height="135" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="1980" width="5.5" height="133" rx="0" fill="#6670b8"/>
+<text class="mono" x="56.0" y="1999.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">FAN / JOIN · WHERE WORK GENUINELY OVERLAPS</text>
 <text x="56.0" y="2021.0" font-size="10.5" fill="#6b72a8" font-weight="700" text-anchor="start" letter-spacing="0.5">BLOCK</text>
 <text x="206.0" y="2021.0" font-size="10.5" fill="#6b72a8" font-weight="700" text-anchor="start" letter-spacing="0.5">LANES</text>
 <text x="466.0" y="2021.0" font-size="10.5" fill="#6b72a8" font-weight="700" text-anchor="start" letter-spacing="0.5">WIDTH BOUND</text>
@@ -366,9 +385,9 @@ text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvet
 <text x="716.0" y="2102.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">parent: shared files, gates</text>
 <line x1="52" y1="2114" x2="908" y2="2114" stroke="#dde0f4"/>
 </g>
-<g class="fi" style="--d:2.48s"><rect x="40" y="2138" width="880" height="280" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="2139" width="5.5" height="278" rx="2.75" fill="#6670b8"/>
-<text x="56.0" y="2158.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">GATES · WHEN → BLOCKS</text>
+<g class="fi" style="--d:1.46s"><polygon class="k-face" points="920.0,2138.0 924.0,2142.0 924.0,2422.0 920.0,2418.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,2418.0 920.0,2418.0 924.0,2422.0 44.0,2422.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="2138" width="880" height="280" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="2139" width="5.5" height="278" rx="0" fill="#6670b8"/>
+<text class="mono" x="56.0" y="2158.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">GATES · WHEN → BLOCKS</text>
 <text x="56.0" y="2180.0" font-size="10.5" fill="#6b72a8" font-weight="700" text-anchor="start" letter-spacing="0.5">GATE</text>
 <text x="306.0" y="2180.0" font-size="10.5" fill="#6b72a8" font-weight="700" text-anchor="start" letter-spacing="0.5">WHEN → BLOCKS</text>
 <line x1="52" y1="2186" x2="908" y2="2186" stroke="#c8ccf2"/>
@@ -397,9 +416,9 @@ text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvet
 <text x="306.0" y="2406.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">no grant or request → <tspan font-style="italic">ask once</tspan>; <tspan font-weight="700" fill="#1c2150">Decline</tspan> / no commit / wait → unstaged</text>
 <line x1="52" y1="2418" x2="908" y2="2418" stroke="#dde0f4"/>
 </g>
-<g class="fi" style="--d:2.54s"><rect x="40" y="2442" width="880" height="193" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="2443" width="5.5" height="191" rx="2.75" fill="#6670b8"/>
-<text x="56.0" y="2462.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">MODE BRANCHES · BEFORE EDITING</text>
+<g class="fi" style="--d:1.67s"><polygon class="k-face" points="920.0,2442.0 924.0,2446.0 924.0,2639.0 920.0,2635.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,2635.0 920.0,2635.0 924.0,2639.0 44.0,2639.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="2442" width="880" height="193" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="2443" width="5.5" height="191" rx="0" fill="#6670b8"/>
+<text class="mono" x="56.0" y="2462.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">MODE BRANCHES · BEFORE EDITING</text>
 <text x="56.0" y="2484.0" font-size="10.5" fill="#6b72a8" font-weight="700" text-anchor="start" letter-spacing="0.5">MODE</text>
 <text x="306.0" y="2484.0" font-size="10.5" fill="#6b72a8" font-weight="700" text-anchor="start" letter-spacing="0.5">REQUIRED FIRST</text>
 <line x1="52" y1="2490" x2="908" y2="2490" stroke="#c8ccf2"/>
@@ -419,9 +438,9 @@ text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvet
 <text x="306.0" y="2623.0" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">read-only or disposable</tspan> probe</text>
 <line x1="52" y1="2635" x2="908" y2="2635" stroke="#dde0f4"/>
 </g>
-<g class="fi" style="--d:2.60s"><rect x="40" y="2659" width="880" height="222" rx="12" fill="#fff" stroke="#c8ccf2" stroke-width="1.3" filter="url(#sh)"/>
-<rect x="40" y="2660" width="5.5" height="220" rx="2.75" fill="#6670b8"/>
-<text x="56.0" y="2679.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start" letter-spacing="0.6">STAGE × PATH · ↺ = REUSED FROM THE OTHER PATH</text>
+<g class="fi" style="--d:1.82s"><polygon class="k-face" points="920.0,2659.0 924.0,2663.0 924.0,2885.0 920.0,2881.0" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40.0,2881.0 920.0,2881.0 924.0,2885.0 44.0,2885.0" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="2659" width="880" height="222" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="2660" width="5.5" height="220" rx="0" fill="#6670b8"/>
+<text class="mono" x="56.0" y="2679.0" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">STAGE × PATH · ↺ = REUSED FROM THE OTHER PATH</text>
 <text x="56.0" y="2701.0" font-size="10.5" fill="#6b72a8" font-weight="700" text-anchor="start" letter-spacing="0.5">STAGE</text>
 <text x="306.0" y="2701.0" font-size="10.5" fill="#6b72a8" font-weight="700" text-anchor="start" letter-spacing="0.5">LIGHTWEIGHT</text>
 <text x="606.0" y="2701.0" font-size="10.5" fill="#6b72a8" font-weight="700" text-anchor="start" letter-spacing="0.5">DETAILED</text>
