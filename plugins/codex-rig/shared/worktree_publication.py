@@ -88,6 +88,7 @@ REPORT_LIMIT = 16 * 1024 * 1024  # Same output bound as the PR collector.
 TERMINAL_RECORDS = ("publication.json", "result.json")
 OFFER_FIELDS = {"checkout", "branch", "common_dir", "url", "ref", "source_oid", "expected_oid"}
 FAILED_QUALITY_GATES_FIELD = "failed_quality_gates_sha256"
+EXPLICIT_RESULT_FIELD = "explicit_result_sha256"
 ADVISORY_QUALITY_GATES = {"lint", "format", "types", "tests"}
 GITHUB_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+\.git")
 GIT_OID = re.compile(r"[0-9a-f]{40}")
@@ -130,10 +131,11 @@ def valid_offer_fields(offer: dict) -> bool:
     return (
         offer.keys() == OFFER_FIELDS
         or (offer.keys() == OFFER_FIELDS | {"after_push"} and offer["after_push"] == "remove-owned-worktree")
-        or (
-            offer.keys() == OFFER_FIELDS | {FAILED_QUALITY_GATES_FIELD}
-            and isinstance(offer[FAILED_QUALITY_GATES_FIELD], str)
-            and DIGEST.fullmatch(offer[FAILED_QUALITY_GATES_FIELD]) is not None
+        or any(
+            offer.keys() == OFFER_FIELDS | {field}
+            and isinstance(offer[field], str)
+            and DIGEST.fullmatch(offer[field]) is not None
+            for field in (FAILED_QUALITY_GATES_FIELD, EXPLICIT_RESULT_FIELD)
         )
     )
 
@@ -147,6 +149,7 @@ def read_offer(run: Path, digest: str) -> dict[str, str]:
     if (
         not isinstance(offer, dict)
         or not valid_offer_fields(offer)
+        or (EXPLICIT_RESULT_FIELD in offer and run.name != REQUEST_DIRECTORY)
         or (FAILED_QUALITY_GATES_FIELD in offer and run.name not in POST_DELIVERY_DIRECTORIES)
         or (run.name == RECOVERY_DIRECTORY and "after_push" in offer)
         or any(not isinstance(value, str) or not value for value in offer.values())
@@ -638,8 +641,69 @@ def _failed_quality_request_eligible(run: Path, result: dict, offer: dict[str, s
         return False
 
 
+def _explicit_result_eligible(run: Path, result: dict[str, Any]) -> bool:
+    """Allow incomplete quality checks without waiving review or open security and critical findings."""
+    # Missing quality evidence is disclosed. A recorded integrity violation still blocks the request.
+    if os.path.lexists(run / "gates.json"):
+        gates = json.loads(_read_record(run, "gates.json", limit=REPORT_LIMIT))
+        if not isinstance(gates, dict) or gates.get("refusal") or not isinstance(gates.get("checks"), list):
+            return False
+        for check in gates["checks"]:
+            if not isinstance(check, dict) or not isinstance(check.get("shards", []), list):
+                return False
+            for record in (check, *check.get("shards", [])):
+                if not isinstance(record, dict):
+                    return False
+                source = record.get("source", {})
+                imports = record.get("python_imports", {})
+                if (
+                    not isinstance(source, dict)
+                    or source.get("guard_error")
+                    or record.get("cause") == "source-refused"
+                    or (source.get("after") is not None and source.get("before") != source["after"])
+                    or not isinstance(imports, dict)
+                    or imports.get("status") == "fail"
+                    or (record.get("id") == "review" and record.get("status") not in {"pass", "not-applicable"})
+                ):
+                    return False
+    items = result["metadata"]["final_resolution_table"]["items"]
+    failed = result["checks_failed"]
+    return (
+        result["status"] in {"pass", "fail", "timeout"}
+        and isinstance(failed, list)
+        and set(failed) <= ADVISORY_QUALITY_GATES
+        and type(result["findings"]["critical"]) is int
+        and result["findings"]["critical"] == 0
+        and isinstance(items, list)
+        and all(
+            item["resolution_status"]
+            in {
+                "implemented",
+                "resolved",
+                "rejected",
+                "stale",
+                "not-applicable",
+                "duplicate",
+                "already-fixed",
+                "already-applied",
+            }
+            or (
+                item["resolution_status"] in {"unresolved", "needs-clarification"}
+                and item["severity"] in {"low", "medium", "high"}
+                and isinstance(item["item_type"], str)
+                and item["item_type"] != "security"
+            )
+            for item in items
+        )
+    )
+
+
 def _committed_result(
-    original: Path, result_name: str, *, failed_quality_offer: dict[str, str] | None = None
+    original: Path,
+    result_name: str,
+    *,
+    failed_quality_offer: dict[str, str] | None = None,
+    explicit_digest: str | None = None,
 ) -> tuple[dict, dict]:
     """Load an eligible PR result and the committed handoff bound to its exact bytes."""
     invalid = (
@@ -647,8 +711,14 @@ def _committed_result(
         if result_name == "result.candidate.json"
         else "publication-promoted-delivery-required"
     )
+    if explicit_digest is not None:
+        # Never fall back to a draft when a promoted record exists, even if unreadable or stale.
+        result_name = "result.json" if os.path.lexists(original / "result.json") else "result.candidate.json"
     result_bytes = _read_record(original, result_name, limit=REPORT_LIMIT)
-    if result_name == "result.candidate.json":
+    if explicit_digest is not None:
+        if hashlib.sha256(result_bytes).hexdigest() != explicit_digest:
+            raise ValueError("publication-explicit-result-mismatch")
+    elif result_name == "result.candidate.json":
         validation = json.loads(_read_record(original, CANDIDATE_VALIDATION_FILE))
         if validation != {
             "schema_version": 1,
@@ -660,11 +730,12 @@ def _committed_result(
     handoff_bytes = _read_record(original, "final-handoff.json", limit=REPORT_LIMIT)
     handoff = json.loads(handoff_bytes)
     try:
-        eligible = (
-            _failed_quality_request_eligible(original, result, failed_quality_offer)
-            if failed_quality_offer is not None
-            else publication_result_eligible(original, result, recheck_passing_gates=True)
-        )
+        if explicit_digest is not None:
+            eligible = _explicit_result_eligible(original, result)
+        elif failed_quality_offer is not None:
+            eligible = _failed_quality_request_eligible(original, result, failed_quality_offer)
+        else:
+            eligible = publication_result_eligible(original, result, recheck_passing_gates=True)
         committed = (
             eligible
             and result["metadata"]["mode"] == "pr"
@@ -780,7 +851,14 @@ def requested_delivery(run: Path, offer: dict[str, str], *, verify_checkout: boo
         run.name not in POST_DELIVERY_DIRECTORIES or not valid_offer_fields(offer)
     ):
         raise ValueError("publication-offer-invalid")
-    result, handoff = _committed_result(original, "result.json", failed_quality_offer=failed_quality_offer)
+    if EXPLICIT_RESULT_FIELD in offer and (run.name != REQUEST_DIRECTORY or not valid_offer_fields(offer)):
+        raise ValueError("publication-offer-invalid")
+    result, handoff = _committed_result(
+        original,
+        "result.json",
+        failed_quality_offer=failed_quality_offer,
+        explicit_digest=offer.get(EXPLICIT_RESULT_FIELD),
+    )
     prior_binding = result["metadata"].get("worktree_publication")
     if prior_binding is not None and (
         not isinstance(prior_binding, dict)

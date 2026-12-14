@@ -17,6 +17,8 @@ Resolve the installed plugin root once from the absolute path of this skill. Fro
 "PLUGIN_ROOT/bin/python" -I "PLUGIN_ROOT/bin/colab_run.py" available --explicit --full
 ```
 
+Run it with `sandbox_permissions="require_escalated"` and a one-line `justification`: the Codex sandbox blocks the network and the uv folders the CLI needs. A denied escalation: report it and stop. Run the check yourself: never hand the user a helper command to run, only the printed sign-in command, and never guess causes beyond the lines the helper printed.
+
 Allow up to 180,000 ms and follow a running command handle until the invocation exits. If the plugin's launcher is missing, have the user check the plugin installation or start a new session, then stop. If the launcher reports no Python 3.10+ runtime, show its diagnostic and stop.
 
 | Output | Meaning | Next |
@@ -24,6 +26,7 @@ Allow up to 180,000 ms and follow a running command handle until the invocation 
 | `AVAILABLE=1` | `uv`, the CLI and the sign-in work | Report |
 | `AVAILABLE=0 reason=no-uvx` | `uvx` is unavailable | Install uv |
 | `AVAILABLE=0 reason=not-signed-in` or `reason=auth` | No usable Google sign-in | Sign in |
+| `AVAILABLE=0 reason=sandbox` | The call ran inside the sandbox | Repeat it once, escalated |
 | `AVAILABLE=0 reason=windows` | Native Windows is unsupported | Report and stop |
 | `AVAILABLE=0 reason=transport` | Colab could not be reached | Show the printed message and stop |
 | Any other output | No recognized availability result | Show the probe output and stop |

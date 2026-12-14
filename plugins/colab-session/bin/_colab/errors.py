@@ -130,6 +130,17 @@ class SignalGate:
         """Remember signals instead of raising them, while an already-settled outcome is printed."""
         self.armed = False
 
+    @contextlib.contextmanager
+    def deferred(self) -> Iterator[None]:
+        """Remember signals during one short write and raise a pending one once it and its bookkeeping are done."""
+        was_armed = self.armed
+        self.hold()
+        try:
+            yield
+        finally:
+            if was_armed:
+                self.arm()
+
     def signal(self, signum: int) -> None:
         """Handle one termination signal: raise it when armed (holding afterwards), else remember the first one."""
         if self.armed:

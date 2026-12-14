@@ -9,7 +9,7 @@ import json
 import math
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -25,15 +25,16 @@ from .constants import (
     QUESTION_HEADER,
     QUESTION_OPTIONS,
     REDACT_MIN_LEN,
+    REQUEST_SCHEMA,
     SCHEMA,
     STEP_CAP_S,
     Kind,
 )
 from .context import Ctx, _check_state_run
-from .errors import Refused
+from .errors import Refused, UsageError
 from .records import Block, LimitBase, StateFile, _balance_drop, _read_json, _record, _write_json, _write_text
 from .registry import _bind_state
-from .text import _clip, _field_text, visible_name
+from .text import _clip, _field_text, _sha, visible_name
 
 _NUMERIC_LIMITS = {
     "--metric-repeats": ("metric_repeats", int, 1, 10, "runs per metric job"),
@@ -148,6 +149,23 @@ class Figures:
     auto: bool
 
 
+#: Question label per approved command kind, in the order the lines appear.
+_COMMAND_LABELS = ((Kind.SETUP, "Setup"), (Kind.PROFILE, "Run"), (Kind.METRIC, "Metric"), (Kind.GUARD, "Guard"))
+
+
+@dataclass(frozen=True)
+class Shown:
+    """What the question shows beyond the scope, and every later call is held to.
+
+    ``commands`` holds the approved commands by kind; the scope digest binds their hashes, and a request that approves
+    commands without holding their text is refused, so nothing runs unseen. ``worktree`` says the upload is the working
+    tree with uncommitted tracked changes rather than a commit.
+    """
+
+    commands: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    worktree: bool = False
+
+
 @dataclass(frozen=True)
 class Request:
     """One approval request: scope, saved figures and the digest the question ends with."""
@@ -158,6 +176,7 @@ class Request:
     digest: str
     created_at: float
     request_id: str | None = None
+    shown: Shown = field(default_factory=Shown)
 
     @property
     def lists_name(self) -> str:
@@ -167,29 +186,45 @@ class Request:
     def to_json(self) -> dict[str, Any]:
         """Serialize the request file."""
         return {
-            "schema": SCHEMA,
+            "schema": REQUEST_SCHEMA,
             "number": self.number,
             "scope": dataclasses.asdict(self.scope),
             "figures": dataclasses.asdict(self.figures),
             "digest": self.digest,
             "created_at": self.created_at,
             "request_id": self.request_id,
+            "command_text": {kind: list(commands) for kind, commands in self.shown.commands.items()},
+            "worktree": self.shown.worktree,
         }
 
     @classmethod
     def from_json(cls, raw: object, origin: str) -> Request:
         """Load a request file, refusing one whose scope no longer matches its digest."""
-        record = _record(raw, origin)
+        schema = raw.get("schema") if isinstance(raw, dict) else None
+        if schema == SCHEMA and not isinstance(schema, bool):
+            raise Refused(f"{origin} was written by an earlier version; run request again", "APPROVAL=changed")
+        if schema != REQUEST_SCHEMA:
+            raise Refused(f"{origin} has an unsupported schema; only {REQUEST_SCHEMA} is read", "REFUSED=schema")
+        record = _record({**raw, "schema": SCHEMA}, origin)
         scope = Scope.from_json(record.get("scope") or {})
         try:
             figures = Figures(**record["figures"])
             request_id = record.get("request_id")
             if request_id is not None and not isinstance(request_id, str):
                 raise TypeError("request_id must be a string")
+            text = {kind: tuple(commands) for kind, commands in (record.get("command_text") or {}).items()}
+            if _text_hashes(text) != _approved_hashes(scope.commands):
+                raise Refused(f"{origin} shows other commands than it approves; run request again", "APPROVAL=changed")
             request = cls(
-                int(record["number"]), scope, figures, str(record["digest"]), float(record["created_at"]), request_id
+                int(record["number"]),
+                scope,
+                figures,
+                str(record["digest"]),
+                float(record["created_at"]),
+                request_id,
+                Shown(text, record.get("worktree") is True),
             )
-        except (KeyError, TypeError, ValueError) as error:
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
             raise Refused(f"malformed request file {origin}: {error}", "REFUSED=schema") from error
         if scope.digest(request.request_id) != request.digest:
             raise Refused(f"{origin} changed after it was written; run request again", "APPROVAL=changed")
@@ -200,6 +235,25 @@ class Request:
                 _limit_value(flag, value)
         scope.limits.require_metric_budget()
         return request
+
+
+def _approved_hashes(commands: Mapping[str, Sequence[str]]) -> dict[str, list[str]]:
+    """Return the approved command hashes of every kind that has any, in a comparable form."""
+    return {kind: sorted(hashes) for kind, hashes in commands.items() if hashes}
+
+
+def _text_hashes(text: Mapping[str, Sequence[str]]) -> dict[str, list[str]]:
+    """Return the hashes of stored command texts in the form ``_approved_hashes`` gives."""
+    return _approved_hashes({kind: {_sha(command) for command in commands} for kind, commands in text.items()})
+
+
+def _command_lines(request: Request) -> list[str]:
+    """Return one question line per approved command, each whole with its control characters escaped."""
+    return [
+        f"{label}: {visible_name(command)}"
+        for kind, label in _COMMAND_LABELS
+        for command in request.shown.commands.get(kind.value, ())
+    ]
 
 
 def _names(names: Sequence[str], shown: int) -> str:
@@ -228,7 +282,7 @@ def _show_units(value: float) -> str:
     return compact if float(compact) == value else repr(value)
 
 
-def _question_lines(request: Request, shown: int) -> list[str]:
+def _question_lines(request: Request, shown: int, commands: Sequence[str]) -> list[str]:
     """Return the fixed-template question lines for one request."""
     scope, figures, limits = request.scope, request.figures, request.scope.limits
     why = (
@@ -237,6 +291,10 @@ def _question_lines(request: Request, shown: int) -> list[str]:
         else "requested for this run"
     )
     units = f"{_show_units(limits.max_units)} units" if limits.max_units is not None else "no unit limit"
+    metered = " Units are checked between jobs." if limits.max_units is not None else ""
+    snapshot = (
+        "working tree, uncommitted tracked changes included" if request.shown.worktree else "committed files only"
+    )
     policy = (
         "kept for the whole campaign; idle time costs units and limits bind only at the next helper call"
         if limits.keep_runtime
@@ -251,9 +309,11 @@ def _question_lines(request: Request, shown: int) -> list[str]:
     return [
         f"Colab run {scope.run}: allocate {scope.hw} on Google Colab and upload this repository?",
         f"Why Colab: {why}.",
+        *commands,
+        f"Snapshot: {snapshot}.",
         f"Cost: balance {figures.balance} compute units, rate {figures.rate}/hr. Limits from this approval: {units}, "
         f"{limits.max_runtime_minutes} runtime min. Earlier approvals of this run used {figures.earlier_units} units, "
-        f"{figures.earlier_minutes} min.",
+        f"{figures.earlier_minutes} min.{metered}",
         f"Upload: {figures.files} files, {figures.bytes} bytes (cap {scope.byte_cap}) from "
         f"{_clip(visible_name(scope.repo), 80)}. Includes: {_names(scope.includes, shown)}. Env file: {env}.",
         f"Tracked names that look secret: {_names(_secret_like((*scope.paths, *scope.patterns)), shown)}.",
@@ -269,12 +329,22 @@ def _question_lines(request: Request, shown: int) -> list[str]:
 def render_question(request: Request) -> str:
     """Render the approval question from a request; the same request always renders the same text.
 
-    Lists shrink from five names each until the text fits 1,500 characters.
+    Name lists shrink, down to bare counts, until the text fits 1,500 characters. Commands are never cut or dropped: a
+    request whose commands do not fit is refused, so nothing runs that the question did not show.
     """
+    commands = _command_lines(request)
     for shown in range(LIST_SHOWN, -1, -1):
-        text = "\n".join(_question_lines(request, shown))
+        text = "\n".join(_question_lines(request, shown, commands))
         if len(text) <= QUESTION_CAP:
             return text
+    needed = sum(len(line) + 1 for line in commands)
+    room = max(QUESTION_CAP - (len(text) - needed), 0)
+    if needed > room:
+        raise Refused(
+            f"the approved commands take {needed} characters and the approval question has room for {room}; shorten "
+            "the commands or split them into separate requests",
+            "REFUSED=limit",
+        )
     raise Refused(
         f"the approval question would exceed {QUESTION_CAP} characters; use shorter limit values and names",
         "REFUSED=limit",
@@ -295,6 +365,21 @@ def _newest_request(ctx: Ctx, run: str) -> tuple[Request, int] | None:
         return None
     path = ctx.run_dir(run) / f"request-{max(numbers)}.json"
     return Request.from_json(_read_json(path), path.name), max(numbers)
+
+
+def _require_snapshot_mode(request: Request, worktree: bool, commit: str | None = None) -> None:
+    """Refuse uploading uncommitted changes under an approval whose question said committed files only."""
+    if worktree and not request.shown.worktree:
+        raise Refused(
+            "the approval covers committed files only; run request again with --worktree",
+            "APPROVAL=scope-differs",
+            "DIFFERS=snapshot",
+        )
+    if request.shown.worktree and not worktree and commit is None:
+        raise UsageError(
+            "the approved upload is the working tree; add --worktree (with sync, --commit deploys a commit instead)",
+            "DIFFERS=snapshot",
+        )
 
 
 def _require_recorded(state: StateFile, request: Request, file_number: int) -> None:
@@ -318,7 +403,7 @@ def _question_path(ctx: Ctx, request: Request) -> Path:
     return ctx.run_dir(request.scope.run) / f"question-{request.number}.txt"
 
 
-def _write_request(ctx: Ctx, state: StateFile, scope: Scope, figures: Figures) -> Request:
+def _write_request(ctx: Ctx, state: StateFile, scope: Scope, figures: Figures, shown: Shown) -> Request:
     """Write a new request, its full list file and its question file; any older approval ends with it.
 
     The spend limits of the new request count from this moment, which is no later than its approval: the runtime minutes
@@ -330,7 +415,7 @@ def _write_request(ctx: Ctx, state: StateFile, scope: Scope, figures: Figures) -
     recorded = state.block.limits.request if state.block.limits is not None else 0
     number = max(*_request_numbers(run_dir), recorded, 0) + 1
     request_id = uuid.uuid4().hex
-    request = Request(number, scope, figures, scope.digest(request_id), ctx.host.clock(), request_id)
+    request = Request(number, scope, figures, scope.digest(request_id), ctx.host.clock(), request_id, shown)
     question = render_question(request)
     lists = {
         "schema": SCHEMA,
@@ -340,6 +425,7 @@ def _write_request(ctx: Ctx, state: StateFile, scope: Scope, figures: Figures) -
         "includes": list(scope.includes),
         "env_keys": list(scope.env_keys),
         "short_env_keys": list(scope.short_env_keys),
+        "commands": {kind: list(commands) for kind, commands in shown.commands.items()},
     }
     with state._edit() as fresh:
         # Two first requests can take different run locks. Serialize the first run assignment by state file.

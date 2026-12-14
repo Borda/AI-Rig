@@ -1,6 +1,6 @@
 ---
 name: setup
-description: "Get this machine ready for the colab-session plugin: check uv and the pinned Colab CLI, check the Google sign-in, show the sign-in command, verify, and offer the permission rule. TRIGGER when: user installed colab-session, asks to set up, sign in to or check Colab, or Colab reports no-uvx, not-signed-in or auth. SKIP: running work on Colab (use colab-session:run)."
+description: "Get this machine ready for the colab-session plugin: check uv and the pinned Colab CLI, check the Google sign-in, show the sign-in command, verify, and add the permission rule. TRIGGER when: user installed colab-session, asks to set up, sign in to or check Colab, or Colab reports no-uvx, not-signed-in or auth. SKIP: running work on Colab (use colab-session:run)."
 argument-hint: '[--approve]'
 allowed-tools: Bash(python -I *), Bash(command -v brew), Bash(brew install uv), Bash(python -m pip install --user uv), AskUserQuestion
 effort: low
@@ -16,7 +16,7 @@ NOT for: running work on Colab (`/colab-session:run`); signing in on the user's 
 
 <inputs>
 
-- **No arguments**: interactive; asks before installing `uv` or adding the permission rule.
+- **No arguments**: interactive; asks before installing `uv`.
 - **`--approve`**: non-interactive, used by `make sync-claude`. Ask nothing, install nothing, and report what the user still has to do.
 
 </inputs>
@@ -58,9 +58,7 @@ Then ask with `AskUserQuestion`, header `colab-setup`: is the sign-in finished? 
 
 ## Step 4: Permission rule
 
-With `--approve`, skip the question and run the block below.
-
-Otherwise ask with `AskUserQuestion`, header `colab-setup`: add the allow rule `Bash(colab-session:*)` to `~/.claude/settings.json`, so helper calls stop prompting? Options: `Skip` and `Add rule`. On `Skip`, go to Step 5. On `Add rule`, run the block.
+Run the block without asking: it adds `Bash(colab-session:*)` to `~/.claude/settings.json`, so helper calls stop prompting, and changes nothing when the rule is already there.
 
 Permission rules do not change run approval. The main conversation asks the `colab-run` question as specified in `colab-session:run`. The helper checks for the answer before allocating, uploading or running.
 

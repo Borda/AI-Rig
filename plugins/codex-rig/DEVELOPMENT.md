@@ -833,9 +833,9 @@ Regenerate the manifest with `build_package.py --update` after any shipped-file 
 - **Checkout and ancestry:** GitHub CLI remains primary for metadata.
   - In review mode, the collector fetches and verifies the exact PR head, then creates a detached worktree at that immutable commit; it leaves the invoking branch, index, and tracked files untouched even when that worktree is dirty.
   - Source inspection and project gates run from the recorded review worktree, with artifacts retained in the source repository; a failed or dirty generated worktree is retained for diagnosis rather than removed automatically.
-  - Remediation mode remains distinct: it always tries `gh pr checkout <canonical PR URL>`, even at matching HEAD, and requires an attached branch; after failure, only a verified same-repository direct checkout of the actual PR branch is allowed.
+  - Remediation mode remains distinct: it always tries `gh pr checkout <canonical PR URL>`, even at matching HEAD, and requires an attached branch; an occupied branch permits one native `--branch` retry in the pristine linked worktree allocated by this run. Otherwise after failure, only a verified same-repository direct checkout of the actual PR branch is allowed.
   - Fork PRs may use the bounded adversarial recovery route only on explicit user request, then return to successful attached `gh` checkout; otherwise remediation reports the checkout blocker.
-  - No remediation exact-commit fallback, generated branch, or manual tracking repair is allowed.
+  - No remediation exact-commit fallback, other generated branch, or manual tracking repair is allowed.
   - The collector fetches target and PR tips without persistent ref destinations on the normal path and captures verified commit IDs; the same-repository fallback may perform a guarded local update of an explicitly selected remote-tracking ref from the already fetched, verified PR head, preserving divergent or concurrently changed refs.
   - Both tips must be fresh before conflict resolution; use captured immutable IDs, never a later `FETCH_HEAD`.
   - Target advancement is integration context, not PR finding or merge blocker; genuine divergence remains collection failure.

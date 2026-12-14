@@ -7,12 +7,17 @@ import errno
 import json
 import platform
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import colab_run
 import pytest
 from _colab import app as colab_app
+from _colab import context as colab_context
+from _colab import down as colab_down
+from _colab import errors as colab_errors
 from _colab import registry as registry_module
+from _colab import up as colab_up
 from _colab_env import _symlinks_supported
 from _colab_fakes import (
     GUARD_CMD,
@@ -784,7 +789,8 @@ def _delta(before: dict[str, int], after: dict[str, int]) -> dict[str, int]:
 
 
 class TestReleaseGateSingleCaller:
-    """The release gate changes nothing for one caller alone: the same stops, the same lines, no retry and no new call.
+    """The release gate changes nothing for one caller alone: the same stops, the same lines, no retry and no new call
+    beyond one ``whoami`` per helper call.
 
     Each flow here ran with this exact output and CLI traffic before the gate existed.
     """
@@ -807,6 +813,7 @@ class TestReleaseGateSingleCaller:
             "upload": 3,
             "download": 4,
             "stop": 1,
+            "whoami": 6,
         }
         assert harness.fake.assignments == {}
 
@@ -829,6 +836,7 @@ class TestReleaseGateSingleCaller:
             "upload": 3,
             "download": 2,
             "stop": 1,
+            "whoami": 8,
         }
         assert harness.block().get("batch") is None
         assert harness.fake.assignments == {}
@@ -842,7 +850,7 @@ class TestReleaseGateSingleCaller:
         done = harness.call("job", "--kind", "metric", "--command", METRIC_CMD)
         assert (done.code, done.value("COLAB_FAIL"), done.value("LOCKED")) == (colab_run.Exit.INFRA, "limit", None)
         assert done.lines[-2:] == ["NEXT=ask", "RELEASE=verified"]
-        assert _delta(before, _cli_counts(harness)) == {"usage": 2, "sessions": 1, "stop": 1}
+        assert _delta(before, _cli_counts(harness)) == {"usage": 2, "sessions": 1, "stop": 1, "whoami": 2}
         assert harness.fake.assignments == {}
 
     @pytest.mark.parametrize(
@@ -870,7 +878,7 @@ class TestReleaseGateSingleCaller:
         done = ready.call(*step)
         assert (done.code, done.value("COLAB_FAIL"), done.value("LOCKED")) == (colab_run.Exit.INFRA, "hung", None)
         assert done.lines[-2:] == ["NEXT=re-measure", "RELEASE=verified"]
-        assert _delta(before, _cli_counts(ready)) == {"usage": 4, "sessions": 2, "download": 1, "stop": 1}
+        assert _delta(before, _cli_counts(ready)) == {"usage": 4, "sessions": 2, "download": 1, "stop": 1, "whoami": 4}
         assert ready.fake.assignments == {}
 
     @pytest.mark.parametrize(
@@ -891,7 +899,7 @@ class TestReleaseGateSingleCaller:
             done = ready.call("down")
             assert done.value("RELEASED") == "1 name=airig-demo-1 endpoint=gpu-t4-s-ep1"
         assert done.value("RELEASE") == verdict, done.text
-        assert _delta(before, _cli_counts(ready)) == {"usage": 2, "sessions": 1, "stop": 1}
+        assert _delta(before, _cli_counts(ready)) == {"usage": 2, "sessions": 1, "stop": 1, "whoami": 2}
         assert ready.fake.assignments == {}
 
 
@@ -1154,3 +1162,699 @@ def test_failed_registry_archive_keeps_live_stop(ready: Harness, monkeypatch: py
     assert not ready.fake.assignments
     assert (done.code, done.value("RELEASE")) == (4, "unverified"), done.text
     assert "cannot archive record" in (done.value("WARN") or ""), done.text
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        pytest.param(lambda h: setattr(h.fake, "unlisted_active", 1), id="usage-counts-more-than-listed"),
+        pytest.param(lambda h: setattr(h.fake, "account", "other@example.invalid"), id="account-switched"),
+    ],
+)
+def test_absence_is_not_release_when_listing_cannot_speak(ready: Harness, setup: Callable[[Harness], None]) -> None:
+    """A runtime missing from a listing that cannot speak for it is never reported released."""
+    setup(ready)
+    ready.fake.stop_noop = True
+    ready.fake.hidden.update(ready.fake.assignments)
+    done = ready.call("down")
+    assert (done.code != 0, done.lines[-1]) == (True, "RELEASE=unverified"), done.text
+
+
+def test_down_names_sign_in_when_it_expired(ready: Harness) -> None:
+    """An expired sign-in during ``down`` is reported as one, with its steps, not as an unreachable Colab."""
+    ready.fake.usage_failures.extend(["Response: 401 Unauthorized"] * 20)
+    done = ready.call("down")
+    assert (done.value("COLAB_FAIL"), done.value("GUIDANCE"), done.lines[-1]) == ("auth", "auth", "RELEASE=unverified")
+
+
+def _other_account(harness: Harness) -> None:
+    """Sign in to another account, whose listings never name this run's runtime."""
+    harness.fake.account = "other@example.invalid"
+    harness.fake.hidden.update(harness.fake.assignments)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(("sync",), id="sync-upload-fails"),
+        pytest.param(("job", "--kind", "metric", "--command", METRIC_CMD), id="job-without-result"),
+        pytest.param(("up",), id="up-confirms-runtime"),
+    ],
+)
+def test_another_account_never_makes_a_runtime_lost(ready: Harness, call: tuple[str, ...]) -> None:
+    """A runtime absent from another account's listing is neither reported gone nor forgotten."""
+    ready.fake.failing_uploads.update({"spec.json", "colab_vm_runner.py"})
+    ready.fake.job_mode = "pending"
+    _other_account(ready)
+    done = ready.call(*call)
+    assert (done.value("COLAB_FAIL"), done.value("ACCOUNT")) == ("auth", "changed"), done.text
+    assert "the runtime is gone" not in done.text
+    assert ready.block()["runtime"] is not None
+
+
+def test_sign_in_switch_during_one_call_keeps_release_unverified(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The release proof names the account signed in when its listing was taken, not when the call started."""
+    harness.approve()
+    harness.fake.stop_noop = True
+    run_cell = harness.fake._cmd_exec
+    switched: list[bool] = []
+
+    def switch_then_run(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Change accounts once the batch holds a runtime and runs on it."""
+        _other_account(harness)
+        switched.append(True)
+        return run_cell(args, timeout)
+
+    monkeypatch.setattr(harness.fake, "_cmd_exec", switch_then_run)
+    done = harness.call("batch", "--command", PROFILE_CMD)
+    assert switched, done.text
+    assert harness.fake.commands("new"), done.text
+    assert done.lines[-1] == "RELEASE=unverified", done.text
+
+
+def test_count_that_drops_between_usage_calls_proves_no_absence(
+    ready: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another runtime stopping mid-listing must not hide that this one is missing from the listing."""
+    counts = [1, 0]
+
+    def usage(_args: list[str], _timeout: float) -> colab_run.CliResult:
+        """Report one active assignment before ``sessions`` and none after it."""
+        count = counts[0]
+        counts.reverse()
+        return colab_run.CliResult(0, f"Compute units remaining: 90.0\nActive assignments: {count}\n")
+
+    ready.fake.stop_noop = True
+    ready.fake.hidden.update(ready.fake.assignments)
+    monkeypatch.setattr(ready.fake, "_cmd_usage", usage)
+    done = ready.call("down")
+    assert done.lines[-1] == "RELEASE=unverified", done.text
+
+
+@pytest.mark.parametrize(
+    "blind",
+    [
+        pytest.param(_other_account, id="another-account"),
+        pytest.param(lambda h: setattr(h.fake, "account", "other@example.invalid"), id="account-only"),
+    ],
+)
+def test_capacity_refusal_under_another_account_allocates_only_once(
+    harness: Harness, blind: Callable[[Harness], None]
+) -> None:
+    """A refusal that may have allocated is never retried on the word of another account's listing."""
+    harness.approve()
+    harness.fake.new_outcomes.append("capacity")
+    harness.fake.on_new = lambda _name: blind(harness)
+    done = harness.call("up")
+    assert (done.value("ACCOUNT"), len(harness.fake.commands("new"))) == ("changed", 1), done.text
+
+
+def test_allocation_belongs_to_account_that_lists_it(harness: Harness) -> None:
+    """A sign-in switch just before ``new`` never lets the earlier account's listing report the runtime released."""
+    harness.approve()
+    owner = harness.fake.account
+    harness.fake.on_new = lambda _name: setattr(harness.fake, "account", "other@example.invalid")
+    assert harness.call("up").code == colab_run.Exit.OK
+    harness.fake.account = owner
+    harness.fake.stop_noop = True
+    harness.fake.hidden.update(harness.fake.assignments)
+    done = harness.call("down")
+    assert done.lines[-1] == "RELEASE=unverified", done.text
+
+
+@pytest.mark.parametrize("call", [pytest.param(("down",), id="down"), pytest.param(("orphans",), id="orphans")])
+def test_account_switch_names_sign_in_steps(ready: Harness, call: tuple[str, ...]) -> None:
+    """The cause is named with sign-in steps, not as an unreachable Colab."""
+    ready.fake.stop_noop = True
+    _other_account(ready)
+    done = ready.call(*call)
+    assert (done.value("ACCOUNT"), done.value("GUIDANCE")) == ("changed", "auth"), done.text
+    assert "COLAB_FAIL=transport" not in done.lines, done.text
+
+
+@pytest.mark.parametrize(
+    "emails",
+    [
+        pytest.param(["other@example.invalid", "owner@example.invalid"], id="to-owner"),
+        pytest.param(["owner@example.invalid", "other@example.invalid"], id="from-owner"),
+    ],
+)
+def test_listing_across_sign_in_proves_no_absence(
+    ready: Harness, monkeypatch: pytest.MonkeyPatch, emails: list[str]
+) -> None:
+    """A listing whose account changed while it was taken reports nothing released."""
+
+    def whoami(_args: list[str], _timeout: float) -> colab_run.CliResult:
+        """Name one account before the listing and another after it."""
+        email = emails[0]
+        emails.reverse()
+        return colab_run.CliResult(0, f"Email:         {email}\n")
+
+    ready.fake.stop_noop = True
+    ready.fake.hidden.update(ready.fake.assignments)
+    monkeypatch.setattr(ready.fake, "_cmd_whoami", whoami)
+    done = ready.call("down")
+    assert done.lines[-1] == "RELEASE=unverified", done.text
+
+
+def test_capacity_refusal_with_incomplete_listing_allocates_only_once(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refusal followed by a listing short of one usage count keeps the attempt open and claims no new endpoint."""
+    harness.approve()
+    harness.fake.new_outcomes.append("capacity")
+    real = harness.fake._cmd_usage
+    readings: list[int] = []
+
+    def usage(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Count one assignment before ``sessions`` and none after it, so the listing counts but is incomplete."""
+        readings.append(len(readings) % 2 == 0)
+        harness.fake.unlisted_active = int(readings[-1])
+        return real(args, timeout)
+
+    harness.fake.on_new = lambda _name: monkeypatch.setattr(harness.fake, "_cmd_usage", usage)
+    done = harness.call("up")
+    assert readings, done.text
+    assert len(harness.fake.commands("new")) == 1, done.text
+    assert "a new endpoint appeared" not in done.text
+
+
+def test_lost_registry_record_never_lets_another_account_release(ready: Harness) -> None:
+    """The state file still names the allocating account when the registry record is gone."""
+    (ready.repo / ".temp/colab/registry/airig-demo-1.json").unlink()
+    ready.fake.stop_noop = True
+    _other_account(ready)
+    done = ready.call("down")
+    assert done.lines[-1] == "RELEASE=unverified", done.text
+
+
+@pytest.mark.parametrize("switch_back", [pytest.param(True, id="switched-back"), pytest.param(False, id="stays")])
+def test_listing_that_names_allocation_during_release_decides_its_account(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, switch_back: bool
+) -> None:
+    """Once a listing shows the allocation under another account, only that account's listing can release it."""
+    harness.tokens = ["x0a1b2c"]
+    harness.ready()
+    owner = harness.fake.account
+    harness.fake.account = "other@example.invalid"
+    harness.fake.stop_by_name_noop = True
+    real = harness.fake._cmd_stop
+
+    def stop(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Sign back in to the earlier account just before the stop by endpoint."""
+        if switch_back and args[args.index("-s") + 1] in harness.fake.assignments:
+            harness.fake.account = owner
+            harness.fake.hidden.update(harness.fake.assignments)
+            harness.fake.stop_noop = True
+        return real(args, timeout)
+
+    monkeypatch.setattr(harness.fake, "_cmd_stop", stop)
+    done = harness.call("down")
+    expected = ("RELEASE=unverified", "changed") if switch_back else ("RELEASE=verified", None)
+    assert (done.lines[-1], done.value("ACCOUNT")) == expected, done.text
+    if switch_back:
+        again = harness.call("down")
+        assert again.lines[-1] == "RELEASE=unverified", again.text
+
+
+@pytest.mark.parametrize(
+    ("blind", "stop_fails"),
+    [
+        pytest.param(_other_account, False, id="another-account"),
+        pytest.param(lambda h: h.fake.usage_failures.extend(["Response: 401 Unauthorized"] * 20), False, id="expired"),
+        pytest.param(_other_account, True, id="release-failed-midway"),
+    ],
+)
+def test_unreadable_state_still_names_sign_in_steps(
+    ready: Harness, monkeypatch: pytest.MonkeyPatch, blind: Callable[[Harness], None], stop_fails: bool
+) -> None:
+    """A release driven by the registry alone names the sign-in cause like the readable path does."""
+    ready.fake.stop_noop = True
+    blind(ready)
+    ready.state_path.write_text("{", encoding="utf-8")
+    if stop_fails:
+        real = colab_down._release_recorded_under
+
+        def fail_after(ctx: colab_context.Ctx, name: str | None = None) -> list[str]:
+            """Release, then fail the way a record write or a CLI step can."""
+            real(ctx, name)
+            raise colab_errors.ColabError("release failed midway")
+
+        monkeypatch.setattr(colab_down, "_release_recorded_under", fail_after)
+    done = ready.call("down")
+    assert (done.value("GUIDANCE"), done.lines[-1]) == ("auth", "RELEASE=unverified"), done.text
+
+
+def _way_out(name: str) -> str:
+    """Return the step a record no listing can settle names, which closes it and keeps its allocation time."""
+    return f"`orphans --dismiss {name}`"
+
+
+def _switch_during_new(harness: Harness, monkeypatch: pytest.MonkeyPatch, *, blind: str) -> None:
+    """Sign in to another account while ``new`` runs, so the listing after it cannot show the allocation."""
+    real = harness.fake._cmd_new
+
+    def new_then_switch(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Allocate, then change the sign-in before the listing that follows."""
+        result = real(args, timeout)
+        harness.fake.account = "other@example.invalid"
+        if blind == "usage-fails":
+            harness.fake.usage_failures.extend(["network is unreachable"] * 3)
+        harness.fake.hidden.update(harness.fake.assignments)
+        return result
+
+    monkeypatch.setattr(harness.fake, "_cmd_new", new_then_switch)
+
+
+@pytest.mark.parametrize(
+    "blind", [pytest.param("not-listed", id="not-listed"), pytest.param("usage-fails", id="no-listing")]
+)
+def test_sign_in_change_during_allocation_leaves_owner_unknown(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, blind: str
+) -> None:
+    """With the sign-in changed around ``new``, the earlier account never reports the runtime released."""
+    harness.tokens = ["x0a1b2c"]
+    harness.approve()
+    owner = harness.fake.account
+    _switch_during_new(harness, monkeypatch, blind=blind)
+    assert harness.call("up").code != colab_run.Exit.OK
+    harness.fake.usage_failures.clear()
+    harness.fake.account = owner
+    harness.clock.now += 2 * colab_run.INTENT_SETTLE_S
+    done = harness.call("down")
+    assert (done.lines[-1], done.value("ACCOUNT")) == ("RELEASE=unverified", "changed"), done.text
+    assert _way_out("airig-demo-1-x0a1b2c") in done.text
+
+
+def test_unknown_owner_is_settled_by_account_that_lists_allocation(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once a listing names the allocation, that account releases it like any other."""
+    harness.tokens = ["x0a1b2c"]
+    harness.approve()
+    _switch_during_new(harness, monkeypatch, blind="not-listed")
+    assert harness.call("up").code != colab_run.Exit.OK
+    harness.fake.hidden.clear()
+    done = harness.call("down")
+    assert (done.lines[-1], harness.fake.assignments) == ("RELEASE=verified", {}), done.text
+
+
+def test_definite_refusal_across_sign_in_keeps_allocating_account(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refusal that allocated nothing is settled by signing back in, not left with an unknown owner."""
+    harness.approve()
+    owner = harness.fake.account
+    harness.fake.new_outcomes.append("entitlement")
+    harness.fake.on_new = lambda _name: setattr(harness.fake, "account", "other@example.invalid")
+    assert harness.call("up").code != colab_run.Exit.OK
+    harness.fake.account = owner
+    harness.clock.now += 2 * colab_run.INTENT_SETTLE_S
+    done = harness.call("down")
+    assert done.lines[-1] in ("RELEASE=verified", "RELEASE=none-held"), done.text
+
+
+def _registry_owner(harness: Harness) -> str:
+    """Return the owner the run's only registry record holds on disk."""
+    [record] = (harness.repo / ".temp" / "colab" / "registry").glob("airig-*.json")
+    return json.loads(record.read_text(encoding="utf-8"))["account"]
+
+
+def test_failed_record_write_after_sign_in_change_never_reads_released(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record written before ``new`` names no account, so later writes that fail cannot leave a false one."""
+    harness.tokens = ["x0a1b2c"]
+    harness.approve()
+    owner = harness.fake.account
+    _switch_during_new(harness, monkeypatch, blind="not-listed")
+    real, written = colab_up._save_entry, []
+
+    def full_disk(*args: object) -> object:
+        """Write the intent, then fail every later write."""
+        written.append(1)
+        if len(written) > 1:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(*args)
+
+    monkeypatch.setattr(colab_up, "_save_entry", full_disk)
+    failed = harness.call("up")
+    assert (failed.code != colab_run.Exit.OK, failed.value("ACCOUNT")) == (True, "changed"), failed.text
+    harness.fake.account = owner
+    harness.clock.now += 2 * colab_run.INTENT_SETTLE_S
+    done = harness.call("down")
+    assert (done.lines[-1], _registry_owner(harness)) == ("RELEASE=unverified", "unrecorded"), done.text
+
+
+class _Killed(BaseException):
+    """Stand for the helper process being ended."""
+
+
+def _cut_short_after_new(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """End the helper once ``new`` has answered, before it can record whose allocation it is."""
+
+    def killed(*_args: object) -> None:
+        """Never reach the listing that names the owner."""
+        raise _Killed
+
+    harness.tokens = ["x0a1b2c"]
+    harness.approve()
+    with monkeypatch.context() as patched:
+        patched.setattr(colab_up, "_finish_attempt", killed)
+        with pytest.raises(_Killed):
+            harness.call("up")
+
+
+def test_start_cut_short_before_owner_is_recorded_claims_no_account_change(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record with no owner yet stays held with its way out, and never says the sign-in changed."""
+    _cut_short_after_new(harness, monkeypatch)
+    harness.fake.assignments.clear()
+    harness.clock.now += 2 * colab_run.INTENT_SETTLE_S
+    done = harness.call("down")
+    assert (done.lines[-1], done.value("ACCOUNT"), done.value("COLAB_FAIL")) == (
+        "RELEASE=unverified",
+        None,
+        "transport",
+    ), done.text
+    assert _way_out("airig-demo-1-x0a1b2c") in done.text
+
+
+def test_start_cut_short_is_released_once_a_listing_names_the_runtime(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The listing that names the runtime records its owner, and the release is proven like any other."""
+    _cut_short_after_new(harness, monkeypatch)
+    done = harness.call("down")
+    assert (done.lines[-1], harness.fake.assignments) == ("RELEASE=verified", {}), done.text
+
+
+def test_another_accounts_runtime_is_never_offered_for_unknown_owner(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listing that cannot speak for the allocation adds no candidate, so the record keeps its way out."""
+    harness.tokens = ["x0a1b2c"]
+    harness.approve()
+    _switch_during_new(harness, monkeypatch, blind="not-listed")
+    real = harness.fake._cmd_new
+
+    def new_beside_a_notebook(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Leave the other account a browser runtime of its own."""
+        result = real(args, timeout)
+        harness.fake.assign("?")
+        return result
+
+    monkeypatch.setattr(harness.fake, "_cmd_new", new_beside_a_notebook)
+    failed = harness.call("up")
+    done = harness.call("down")
+    assert (failed.values("CANDIDATE"), done.values("CANDIDATE")) == ([], []), failed.text + done.text
+    assert _way_out("airig-demo-1-x0a1b2c") in done.text
+
+
+#: The allocation name the first tokened attempt of the demo run gets.
+_ALLOCATION = "airig-demo-1-x0a1b2c"
+#: Owners no listing speaks for until one names the allocation and reads the signed-in account.
+_UNOWNED = ("unrecorded", "unknown")
+
+
+def _set_registry_owner(harness: Harness, account: str) -> None:
+    """Rewrite the owner the run's only registry record holds on disk."""
+    [record] = (harness.repo / ".temp" / "colab" / "registry").glob("airig-*.json")
+    entry = json.loads(record.read_text(encoding="utf-8"))
+    entry["account"] = account
+    record.write_text(json.dumps(entry), encoding="utf-8")
+
+
+def _scan_while_new_runs(harness: Harness, monkeypatch: pytest.MonkeyPatch, call: tuple[str, ...]) -> Outcome:
+    """Run a scan from inside ``new``, as another helper call of the checkout does while ``up`` waits on it."""
+    harness.tokens = ["x0a1b2c"]
+    harness.approve()
+    seen: list[Outcome] = []
+    harness.fake.on_new = lambda _name: seen.append(harness.call(*call))
+    assert harness.call("up").code == colab_run.Exit.OK
+    [during] = seen
+    return during
+
+
+def _scan_after_cut_short(harness: Harness, monkeypatch: pytest.MonkeyPatch, call: tuple[str, ...]) -> Outcome:
+    """Run a scan once a start was cut short before its owner was recorded and its runtime was reclaimed."""
+    _cut_short_after_new(harness, monkeypatch)
+    harness.fake.assignments.clear()
+    return harness.call(*call)
+
+
+@pytest.mark.parametrize(
+    "scan",
+    [pytest.param(_scan_while_new_runs, id="during-new"), pytest.param(_scan_after_cut_short, id="after-cut-short")],
+)
+@pytest.mark.parametrize(
+    ("call", "count"),
+    [pytest.param(("preflight",), None, id="preflight"), pytest.param(("orphans",), "1", id="orphans")],
+)
+def test_scan_of_record_without_owner_claims_no_account_change(
+    harness: Harness,
+    monkeypatch: pytest.MonkeyPatch,
+    scan: Callable[[Harness, pytest.MonkeyPatch, tuple[str, ...]], Outcome],
+    call: tuple[str, ...],
+    count: str | None,
+) -> None:
+    """A record whose owner is not recorded yet is counted once, with its way out, and never as a sign-in change."""
+    done = scan(harness, monkeypatch, call)
+    assert (done.code, done.value("ACCOUNT"), done.value("ORPHANS")) == (0, None, count), done.text
+    assert _way_out(_ALLOCATION) in done.text
+
+
+def test_up_after_runtime_without_owner_is_reclaimed_claims_no_account_change(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``up`` keeps waiting on a record with no owner and names its way out, never a sign-in change."""
+    _cut_short_after_new(harness, monkeypatch)
+    owner = harness.fake.account
+    harness.fake.account = None
+    harness.call("up")
+    harness.fake.assignments.clear()
+    harness.fake.account = owner
+    done = harness.call("up")
+    assert (done.value("COLAB_FAIL"), done.value("ACCOUNT")) == ("transport", None), done.text
+    assert _way_out(_ALLOCATION) in done.text
+
+
+def _listed_while_account_unread(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> Outcome:
+    """Cut a start short, then call ``up`` while its listing names the runtime but ``whoami`` fails."""
+    _cut_short_after_new(harness, monkeypatch)
+    owner = harness.fake.account
+    harness.fake.account = None
+    waiting = harness.call("up")
+    harness.fake.account = owner
+    return waiting
+
+
+def test_runtime_listed_while_account_unread_is_never_published(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runtime stays an unresolved attempt naming its way out until a listing reads the account."""
+    waiting = _listed_while_account_unread(harness, monkeypatch)
+    assert (waiting.value("COLAB_FAIL"), waiting.value("ACCOUNT"), harness.block()["runtime"]) == (
+        "transport",
+        None,
+        None,
+    ), waiting.text
+    assert _way_out(_ALLOCATION) in waiting.text
+
+
+def test_runtime_listed_while_account_unread_is_released_once_account_is_read(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``down`` records the owner from the listing it takes before the stop, then proves the release."""
+    _listed_while_account_unread(harness, monkeypatch)
+    done = harness.call("down")
+    assert (done.lines[-1], harness.fake.assignments) == ("RELEASE=verified", {}), done.text
+
+
+def test_runtime_listed_while_account_unread_is_adopted_once_account_is_read(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next ``up`` whose listing reads the account adopts the runtime under that account."""
+    _listed_while_account_unread(harness, monkeypatch)
+    done = harness.call("up")
+    assert (done.code, done.value("RUNTIME")) == (colab_run.Exit.OK, _ALLOCATION), done.text
+    owner = harness.block()["runtime"]["account"]
+    assert (owner, owner in _UNOWNED) == (_registry_owner(harness), False), done.text
+
+
+def test_allocation_listed_across_sign_in_change_is_never_published_without_owner(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listing after ``new`` that names the allocation but loses the account midway leaves it unpublished."""
+    harness.tokens = ["x0a1b2c"]
+    harness.approve()
+    other = "other@example.invalid"
+    real = harness.fake._cmd_whoami
+    script: list[str | None] = []
+
+    def whoami(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Sign in as each scripted read says, then answer as the fake does."""
+        if script:
+            harness.fake.account = script.pop(0)
+        return real(args, timeout)
+
+    monkeypatch.setattr(harness.fake, "_cmd_whoami", whoami)
+    harness.fake.on_new = lambda _name: script.extend([other, None])
+    failed = harness.call("up")
+    assert (failed.value("ACCOUNT"), harness.block()["runtime"]) == ("changed", None), failed.text
+    harness.fake.account = other
+    done = harness.call("down")
+    assert (done.lines[-1], harness.fake.assignments) == ("RELEASE=verified", {}), done.text
+
+
+_JOB = ("job", "--kind", "metric", "--command", METRIC_CMD)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(("sync",), id="sync-upload-fails"),
+        pytest.param(_JOB, id="job-without-result"),
+        pytest.param(("up",), id="up-confirms-runtime"),
+    ],
+)
+def test_held_runtime_without_recorded_owner_is_never_lost_or_switched(ready: Harness, call: tuple[str, ...]) -> None:
+    """A listing that cannot speak for a runtime with no recorded owner names no switch and keeps it held."""
+    if call == _JOB:
+        ready.fake.job_mode = "pending"
+        assert ready.call(*call).code == colab_run.Exit.RUNNING
+    else:
+        ready.fake.failing_uploads.update({"spec.json", "colab_vm_runner.py"})
+    _set_registry_owner(ready, "unrecorded")
+    ready.fake.hidden.update(ready.fake.assignments)
+    done = ready.call(*call)
+    assert (done.code != colab_run.Exit.OK, done.value("ACCOUNT")) == (True, None), done.text
+    assert "the runtime is gone" not in done.text
+    assert ready.block()["runtime"] is not None
+
+
+def test_held_runtime_without_recorded_owner_is_released_once_listing_names_it(harness: Harness) -> None:
+    """``down`` takes a listing before the stop, so the account that lists the runtime is recorded and proves it
+    gone."""
+    harness.tokens = ["x0a1b2c"]
+    harness.ready()
+    _set_registry_owner(harness, "unrecorded")
+    done = harness.call("down")
+    assert (done.lines[-1], harness.fake.assignments) == ("RELEASE=verified", {}), done.text
+
+
+def test_release_while_account_unread_names_no_switch_and_keeps_way_out(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stop whose listings cannot read the account stays unverified as a transport fault, naming its way out."""
+    _cut_short_after_new(harness, monkeypatch)
+    harness.fake.account = None
+    done = harness.call("down")
+    assert (done.lines[-1], done.value("ACCOUNT"), done.value("COLAB_FAIL")) == (
+        "RELEASE=unverified",
+        None,
+        "transport",
+    ), done.text
+    assert (done.value("ORPHAN") or "").startswith(f"{_ALLOCATION} endpoint="), done.text
+    assert _way_out(_ALLOCATION) in done.text
+
+
+@pytest.mark.parametrize(
+    "hidden", [pytest.param(True, id="named-by-later-listing"), pytest.param(False, id="named-after-new")]
+)
+def test_account_listing_allocation_never_offers_other_runtimes(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, hidden: bool
+) -> None:
+    """The listing that records the owner never turns that account's own runtimes into candidates to stop."""
+    harness.tokens = ["x0a1b2c"]
+    harness.approve()
+    real = harness.fake._cmd_new
+    notebook: list[str] = []
+
+    def new_beside_notebook(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Sign in to an account that already runs a browser notebook, then allocate under it."""
+        harness.fake.account = "other@example.invalid"
+        notebook.append(harness.fake.assign("?"))
+        result = real(args, timeout)
+        if hidden:
+            harness.fake.hidden.add(harness.fake.endpoint_of(args[args.index("-s") + 1]) or "")
+        return result
+
+    monkeypatch.setattr(harness.fake, "_cmd_new", new_beside_notebook)
+    started = harness.call("up")
+    harness.fake.hidden.clear()
+    done = harness.call("down")
+    assert (started.values("CANDIDATE"), done.values("CANDIDATE"), done.lines[-1]) == (
+        [],
+        [],
+        "RELEASE=verified",
+    ), started.text + done.text
+    assert list(harness.fake.assignments) == notebook
+
+
+def test_dismissed_record_without_owner_keeps_allocation_time(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dismissing a record no listing can settle closes it with its time counted, so the approval stays at its limit."""
+    harness.tokens = ["x0a1b2c"]
+    harness.approve("--max-runtime-minutes", "40")
+    _switch_during_new(harness, monkeypatch, blind="not-listed")
+    assert harness.call("up").code != colab_run.Exit.OK
+    harness.clock.now += 50 * 60
+    dismissed_at = harness.clock.now
+    dismissed = harness.call("orphans", "--dismiss", _ALLOCATION)
+    [record] = harness.registry()
+    assert (dismissed.code, record["state"], record["ended_at"]) == (0, "closed", dismissed_at), dismissed.text
+    assert not list((harness.repo / ".temp" / "colab" / "registry").glob("*.json"))
+    done = harness.call("up")
+    assert (done.value("COLAB_FAIL"), len(harness.fake.commands("new"))) == ("limit", 1), done.text
+
+
+def test_dismiss_by_name_keeps_record_whose_owner_is_recorded(ready: Harness) -> None:
+    """A runtime with a recorded owner stays held when dismissed by name, also under an account that cannot list it."""
+    _other_account(ready)
+    done = ready.call("orphans", "--dismiss", "airig-demo-1")
+    assert (done.code, done.value("ACCOUNT")) == (0, "changed"), done.text
+    assert "WARN=airig-demo-1 was not dismissed: its owner is recorded, so down settles it" in done.lines, done.text
+    assert (ready.repo / ".temp" / "colab" / "registry" / "airig-demo-1.json").exists()
+
+
+def test_owner_recorded_after_stop_offers_no_other_runtime(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An owner first read by the listing after a stop never turns that account's other runtimes into candidates."""
+    _cut_short_after_new(harness, monkeypatch)
+    notebook = harness.fake.assign("?")
+    harness.fake.sessions_text = "an answer the helper cannot read\n"
+    harness.fake.on_sessions = lambda: setattr(harness.fake, "sessions_text", None)
+    harness.fake.stop_by_name_noop = True
+    done = harness.call("down")
+    assert (done.values("CANDIDATE"), done.lines[-1]) == ([], "RELEASE=verified"), done.text
+    assert list(harness.fake.assignments) == [notebook]
+
+
+def test_dismissed_record_holding_endpoint_frees_run(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A record that saw its runtime but no owner, dismissed once gone, leaves nothing held and ``up`` allocates."""
+    _listed_while_account_unread(harness, monkeypatch)
+    harness.fake.assignments.clear()
+    dismissed = harness.call("orphans", "--dismiss", _ALLOCATION)
+    [record] = harness.registry()
+    assert (dismissed.code, record["state"], record["released_endpoint"]) == (0, "closed", "gpu-t4-s-ep1"), (
+        dismissed.text
+    )
+    released = harness.call("down")
+    allocated = harness.call("up")
+    assert (released.lines[-1], allocated.value("RUNTIME")) == ("RELEASE=none-held", "airig-demo-2"), allocated.text
+
+
+def test_dismiss_by_name_refused_while_listing_shows_runtime(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A record whose runtime this call still lists is never dismissed, so a billing runtime is never forgotten."""
+    _listed_while_account_unread(harness, monkeypatch)
+    harness.fake.account = None
+    refused = harness.call("orphans", "--dismiss", _ALLOCATION)
+    assert f"WARN={_ALLOCATION} was not dismissed: this listing still shows its runtime" in refused.text
+    assert (harness.repo / ".temp" / "colab" / "registry" / f"{_ALLOCATION}.json").exists()
+    harness.fake.account = "owner@example.invalid"
+    done = harness.call("down")
+    assert (done.lines[-1], harness.fake.assignments) == ("RELEASE=verified", {}), done.text

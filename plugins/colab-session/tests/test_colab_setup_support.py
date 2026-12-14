@@ -108,9 +108,8 @@ def test_claude_approve_routes_probe_failures_to_permission_merge() -> None:
     route = next(line for line in lines[step_one:step_two] if "regardless of" in line)
     assert all(fragment in route for fragment in ("`--approve`", "go directly to Step 4", "output or exit status"))
     assert lines.index(route) < next(index for index, line in enumerate(lines) if line.startswith("| Output |"))
-    assert any(
-        "`--approve`" in line and "skip the question" in line and "run the block" in line for line in lines[step_four:]
-    )
+    end = lines.index("## Step 5: Report")
+    assert not any("AskUserQuestion" in line for line in lines[step_four:end])
 
 
 def test_claude_setup_names_colab_run_approval_owner() -> None:

@@ -10,8 +10,19 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
 
-from .cli import Listing, _cli, _session_missing
-from .constants import _ABSENT, EXEC_MARGIN_S, LOG_CAP, TRANSFER_TIMEOUT_S, VM_ROOT, VM_RUNNER, VM_SECRETS, Fail, Reason
+from .cli import Listing, _account_changed, _cli, _session_missing
+from .constants import (
+    _ABSENT,
+    EXEC_MARGIN_S,
+    LOG_CAP,
+    MIN_RUN_S,
+    TRANSFER_TIMEOUT_S,
+    VM_ROOT,
+    VM_RUNNER,
+    VM_SECRETS,
+    Fail,
+    Reason,
+)
 from .context import Ctx, _require_run
 from .errors import InfraFailure
 from .guidance import _auth_mode, guidance
@@ -57,7 +68,10 @@ def _operation_failure(ctx: Ctx, state: StateFile, result: CliResult, what: str)
     runtime = _require_runtime(state)
     entry = _load_entry(ctx, runtime.name)
     listing = _listing(ctx)
-    if listing.counted and runtime.endpoint not in listing.endpoints():
+    account = entry.account if entry is not None else runtime.account
+    if listing.counted and listing.shows_switch(account):
+        return _account_changed(ctx.host, what)
+    if listing.speaks_for(account) and runtime.endpoint not in listing.endpoints():
         return _runtime_lost(ctx, state, runtime, what, entry, listing)
     fail = classify(result)
     lines = guidance(Reason.AUTH, _auth_mode(ctx.host)) if fail is Fail.AUTH else []
@@ -305,11 +319,15 @@ def fetch_cell(args: Mapping[str, Any]) -> str:
     return _cell("fetch", args, _FETCH_BODY)
 
 
-def job_cell(mode: str, spec: PurePosixPath) -> str:
-    """Return the one-line cell that runs the VM runner on a spec, exactly as the runner contract fixes it."""
+def job_cell(mode: str, spec: PurePosixPath, budget_s: int) -> str:
+    """Return the one-line cell that runs the VM runner on a spec, exactly as the runner contract fixes it.
+
+    ``budget_s`` is the approved runtime left once the spec is uploaded. The runner counts it from the time the spec was
+    written on the VM, so neither the upload nor a slow cell start lengthens a job past the approval.
+    """
     return (
         f'import subprocess,sys; sys.exit(subprocess.call([sys.executable, "{VM_RUNNER}", '
-        f"{json.dumps(mode)}, {json.dumps(str(spec))}]))\n"
+        f'{json.dumps(mode)}, {json.dumps(str(spec))}, "--budget-s", "{budget_s}", "--min-run-s", "{MIN_RUN_S}"]))\n'
     )
 
 

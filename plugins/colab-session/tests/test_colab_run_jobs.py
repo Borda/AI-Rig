@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import hashlib
 import json
@@ -30,8 +31,10 @@ from _colab_fakes import (
     Harness,
     Killed,
     Outcome,
+    deliver,
     git,
     other_live_call,
+    record_handlers,
 )
 
 _SYMLINKS = pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
@@ -141,6 +144,7 @@ class TestSync:
     @_EXEC_BITS
     def test_worktree_only_chmod_gets_new_snapshot(self, ready: Harness) -> None:
         """In working-tree mode a chmod that Git has not seen yet still changes the snapshot and the mode."""
+        ready.approve("--worktree")
         first = ready.call("sync", "--worktree").value("SNAPSHOT")
         (ready.repo / "train.py").chmod(0o755)
         second = ready.call("sync", "--worktree").value("SNAPSHOT")
@@ -149,6 +153,7 @@ class TestSync:
 
     def test_worktree_refuses_untracked_files(self, ready: Harness) -> None:
         """Untracked files that are not ignored make a working-tree sync refuse and name them."""
+        ready.approve("--worktree")
         (ready.repo / "scratch.py").write_text("x = 1\n", encoding="utf-8")
         outcome = ready.call("sync", "--worktree")
         assert outcome.code == colab_run.Exit.REFUSED
@@ -157,6 +162,7 @@ class TestSync:
 
     def test_worktree_exempts_state_file_and_its_lock_files(self, ready: Harness) -> None:
         """The state file's mutex and batch lease stay beside it between calls and are never refused as untracked."""
+        ready.approve("--worktree")
         (ready.repo / ".gitignore").write_text(".temp/\n.env.colab\n", encoding="utf-8", newline="\n")
         for name in (f".{ready.state_path.name}.lock", f".{ready.state_path.name}.batch.lock"):
             (ready.state_path.parent / name).touch()
@@ -165,6 +171,7 @@ class TestSync:
 
     def test_worktree_deploys_uncommitted_bytes(self, ready: Harness) -> None:
         """Working-tree mode deploys the bytes on disk, not the committed ones."""
+        ready.approve("--worktree")
         (ready.repo / "train.py").write_text("print('metric: 2.0')\n", encoding="utf-8", newline="\n")
         snapshot = ready.call("sync", "--worktree").value("SNAPSHOT") or ""
         assert _tree(ready, snapshot)["train.py"] == 0o644
@@ -370,6 +377,7 @@ class TestSync:
 
         Without an ignore rule for ``.temp/`` such a file would otherwise be left out of the deployment silently.
         """
+        ready.approve("--worktree")
         (ready.repo / ".gitignore").write_text(".env.colab\nstate/\n", encoding="utf-8", newline="\n")
         (ready.repo / ".temp" / "colab" / "orphans-warned-session-1").write_text("", encoding="utf-8")
         clean = ready.call("sync", "--worktree")
@@ -649,14 +657,16 @@ class TestPackReads:
         assert as_tree.snapshot_id() != as_env.snapshot_id(key)
         assert plain.snapshot_id(key) == executable.snapshot_id(key)
 
-    @pytest.mark.parametrize("mode", [pytest.param((), id="commit"), pytest.param(("--worktree",), id="worktree")])
+    @pytest.mark.parametrize(
+        "mode", [pytest.param(("--commit", "HEAD"), id="commit"), pytest.param(("--worktree",), id="worktree")]
+    )
     def test_broad_include_keeps_helper_artifacts_local(self, harness: Harness, mode: tuple[str, ...]) -> None:
         """Repeated sync includes user files beside helper artifacts without deploying the env key or state."""
         folder = harness.repo / ".temp/colab/demo"
         folder.mkdir(parents=True)
         (folder / "input.txt").write_bytes(b"input\n")
         (harness.repo / ".env.colab").write_bytes(b"TOKEN=abcdefghij\n")
-        harness.ready("--include", ".temp/colab", "--env-file", ".env.colab")
+        harness.ready("--worktree", "--include", ".temp/colab", "--env-file", ".env.colab")
         assert (folder / "env-key").is_file()
         resynced = harness.call("sync", *mode)
 
@@ -1704,7 +1714,7 @@ class TestSetup:
         Before, the sync deployed between setup's execution and its harvest, and setup's result had to be kept from
         marking the replaced tree.
         """
-        harness.ready("--setup-cmd", SETUP_CMD)
+        harness.ready("--worktree", "--setup-cmd", SETUP_CMD)
         original_exec = harness.fake._cmd_exec
         train = harness.repo / "train.py"
         train.write_text(train.read_text(encoding="utf-8") + edit, encoding="utf-8", newline="\n")
@@ -2056,3 +2066,146 @@ class TestStateBookkeeping:
         assert check.value("FINGERPRINT") == "different"
         assert (outcome.code, outcome.value("STOPPED")) == (colab_run.Exit.REFUSED, "environment changed")
         assert harness.fake.commands("new") == []
+
+
+def test_job_timeout_ends_inside_approved_runtime(harness: Harness) -> None:
+    """A job started with little approved runtime left cannot run for its full per-job limit."""
+    harness.ready("--max-runtime-minutes", "5", "--metric-timeout", "480")
+    harness.fake.job_mode = "pending"
+    harness.clock.now += 240
+    assert harness.call("job", "--kind", "metric", "--command", METRIC_CMD).code == colab_run.Exit.RUNNING
+    assert 0 < harness.fake.pending_specs[-1]["timeout_s"] <= 60 - colab_run.STAGING_RESERVE_S
+
+
+def test_signal_after_printed_result_does_not_ask_for_rerun(ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A signal after a job's result was delivered ends the call as done, so the command is not submitted again."""
+
+    def terminate(*_args: object) -> None:
+        """Stand for SIGTERM arriving while the delivered job's lease is removed."""
+        raise colab_run.Terminated(15)
+
+    monkeypatch.setattr(colab_job, "_drop_lease", terminate)
+    done = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
+    assert (done.code, done.values("NEXT")) == (0, []), done.text
+    assert done.value("RESULT"), done.text
+
+
+def test_signal_while_saving_delivery_keeps_the_job_to_harvest(ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A signal before the delivered job is recorded consumed asks for the rerun that records it."""
+    save = colab_records.StateFile.save
+    interrupted: list[bool] = []
+
+    def terminate(state: colab_records.StateFile, **changes: object) -> None:
+        """Stand for SIGTERM arriving during the first write that consumes the job."""
+        if changes.get("clear_job") and not interrupted:
+            interrupted.append(True)
+            raise colab_run.Terminated(15)
+        save(state, **changes)
+
+    monkeypatch.setattr(colab_records.StateFile, "save", terminate)
+    done = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
+    assert (done.code != 0, done.value("NEXT")) == (True, "harvest-once"), done.text
+    again = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
+    assert (again.code, len(ready.fake.budgets)) == (0, 1), again.text
+    assert again.value("RESULT"), again.text
+
+
+def test_run_cut_by_approved_runtime_is_named_in_result(harness: Harness) -> None:
+    """A run the budget cut or never started is named, so it does not read as the command hanging."""
+    harness.ready("--metric-repeats", "2", "--metric-timeout", "100")
+    ready = harness
+    ready.fake.run_limits = [40, 0]
+    ready.fake.run_exits = [0, 124]
+    done = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
+    assert "WARN=run 1 was limited to 40 s by the approved runtime minutes" in done.lines, done.text
+    assert "WARN=run 2 was not started: the approved runtime minutes were used up" in done.lines, done.text
+
+
+def test_shortened_job_tells_the_runner_the_approved_limit(harness: Harness) -> None:
+    """The runner gets both limits, so the result of a later call still names the shortening."""
+    harness.ready("--max-runtime-minutes", "10", "--metric-timeout", "480")
+    harness.fake.job_mode = "pending"
+    harness.clock.now += 240
+    assert harness.call("job", "--kind", "metric", "--command", METRIC_CMD).code == colab_run.Exit.RUNNING
+    [spec] = harness.fake.pending_specs
+    assert (spec["approved_s"], spec["timeout_s"] < 480) == (480, True)
+
+
+def test_unknown_runtime_stops_instead_of_shortening_a_job(ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spend that cannot be computed is the limit reached, also where the job's time limit is chosen."""
+    real = colab_job.spend
+
+    def unknown(*args: object) -> object:
+        """Report spend with an unreadable allocation record."""
+        return dataclasses.replace(real(*args), runtime_unknown=("airig-demo-x",))
+
+    monkeypatch.setattr(colab_job, "_check_limits", lambda *_args: None)
+    monkeypatch.setattr(colab_job, "spend", unknown)
+    done = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
+    assert (done.value("COLAB_FAIL"), ready.fake.pending_specs) == ("limit", []), done.text
+
+
+def test_upload_past_reserve_shortens_running_job(harness: Harness) -> None:
+    """The runner is told the time left after the upload, so a slow one cannot carry a job past the approval."""
+    harness.ready("--max-runtime-minutes", "10", "--metric-timeout", "480")
+    harness.fake.job_mode = "pending"
+    harness.clock.now += 240
+    harness.fake.call_seconds["upload"] = 100
+    done = harness.call("job", "--kind", "metric", "--command", METRIC_CMD)
+    assert done.code == colab_run.Exit.RUNNING, done.text
+    assert harness.fake.budgets[-1] <= 600 - 240 - 100 - colab_run.STAGING_RESERVE_S
+    assert "WARN=job ends after" in done.text
+
+
+def test_upload_using_up_runtime_never_starts_job(harness: Harness) -> None:
+    """A job whose upload left no approved time is not started."""
+    harness.ready("--max-runtime-minutes", "5", "--metric-timeout", "480")
+    harness.clock.now += 200
+    harness.fake.call_seconds["upload"] = 90
+    done = harness.call("job", "--kind", "metric", "--command", METRIC_CMD)
+    assert (done.value("COLAB_FAIL"), harness.fake.budgets) == ("limit", []), done.text
+
+
+def test_upload_leaving_too_little_per_repeat_never_starts_job(harness: Harness) -> None:
+    """Time enough for one run but not for every repeat is the runtime limit reached."""
+    harness.ready("--max-runtime-minutes", "5", "--metric-repeats", "5", "--metric-timeout", "60")
+    harness.clock.now += 60
+    harness.fake.call_seconds["upload"] = 120
+    done = harness.call("job", "--kind", "metric", "--command", METRIC_CMD)
+    assert (done.value("COLAB_FAIL"), harness.fake.budgets) == ("limit", []), done.text
+
+
+def test_signal_just_after_delivery_write_keeps_call_settled(ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A signal arriving while the consuming write finishes never asks for a rerun that would submit again."""
+    handlers = record_handlers(monkeypatch)
+    save = colab_records.StateFile.save
+
+    def save_then_signal(state: colab_records.StateFile, **changes: object) -> None:
+        """Deliver SIGTERM right after the write that consumes the job."""
+        save(state, **changes)
+        if changes.get("clear_job"):
+            deliver(handlers)
+
+    monkeypatch.setattr(colab_records.StateFile, "save", save_then_signal)
+    done = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
+    assert (done.code, done.values("NEXT")) == (0, []), done.text
+
+
+def test_signal_after_failed_setup_is_recorded_does_not_ask_for_rerun(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A consumed setup failure is the call's outcome, so a late signal never submits setup again."""
+    harness.ready("--setup-cmd", SETUP_CMD)
+    handlers = record_handlers(monkeypatch)
+    save = colab_records.StateFile.save
+
+    def save_then_signal(state: colab_records.StateFile, **changes: object) -> None:
+        """Deliver SIGTERM right after the write that consumes the job."""
+        save(state, **changes)
+        if changes.get("clear_job"):
+            deliver(handlers)
+
+    monkeypatch.setattr(colab_records.StateFile, "save", save_then_signal)
+    harness.fake.run_exits = [1]
+    done = harness.call("setup", "--command", SETUP_CMD)
+    assert (done.code, done.values("NEXT")) == (colab_run.Exit.INFRA, ["report-and-stop"]), done.text

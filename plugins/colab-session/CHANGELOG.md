@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- Ask to run your GPU tests on Colab: the skills work out the test and setup commands from the repository, and report skipped GPU tests as not proven.
+- The approval question now shows each command you approve, whole, and says whether uncommitted changes are uploaded; a request whose commands do not fit is refused, and uploading uncommitted changes needs that approval. After a working-tree approval, `batch` and `sync` without `--worktree` are refused instead of uploading the last commit. A request file written by 0.1.0 is no longer accepted: run `request` again.
+- A release is no longer reported verified when Colab counts more active runtimes than it lists, or when you have switched Google account since the runtime was allocated, or while it was being allocated. Such a record is settled by the account that lists the runtime once that sign-in can be read, and is not used as the run's runtime before then; when neither account lists it, `orphans --dismiss <name>` closes it with its allocation time still counted against the approved minutes. The same holds for a start that was cut short, or could not write its record, before the account was saved; such a start is never reported as an account switch. After an account switch, `up`, `sync`, jobs, `down` and the runtime listings name the switch with the sign-in steps instead of reporting the runtime gone or Colab unreachable, and runtimes the other account already had are never offered as candidates to stop.
+- A job now ends inside the approved runtime minutes, also when uploading or starting it was slow. Repeats share the time left, none starts with less than 30 s of it (or its own shorter limit), and the result names a shortened limit and every run that the limit cut short or never started, also when a later call delivers it.
+- A signal after a job's result was printed no longer reruns the job, and an expired sign-in during `down` is named.
+- Setup and availability checks need fewer steps: `/colab-session:setup` adds its permission rule without asking, and a check that cannot reach Colab shows the CLI's own error lines. Codex skills run Colab calls outside the sandbox and run approved calls themselves instead of through a spawned agent; a check blocked by the sandbox reports `reason=sandbox` instead of an unreachable Colab, other blocked calls add `SANDBOX=1`, and Codex runs the check itself instead of handing you the command.
+
 ## 0.1.0
 
 - Run GPU and TPU jobs on Google Colab in Claude Code or Codex without a browser session.

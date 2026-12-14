@@ -174,6 +174,36 @@ def _raising(error: BaseException) -> Callable[..., object]:
     return _run
 
 
+class _StepClock:
+    """A runner clock that only moves when a faked run takes its whole limit, so budgets are exact and instant."""
+
+    def __init__(self) -> None:
+        """Start at zero monotonic seconds."""
+        self.now = 0.0
+        self.wall = time.time()
+
+    def monotonic(self) -> float:
+        """Return the faked monotonic time."""
+        return self.now
+
+    def time(self) -> float:
+        """Return the wall time the clock was made at, moved on with the faked runs."""
+        return self.wall + self.now
+
+    def run_taking_whole_limit(self, limits: list[float]) -> Callable[..., object]:
+        """Return a ``_run_once`` that records its limit, takes it all and leaves the empty logs a run leaves."""
+
+        def run_once(spec: object, index: int, *_args: object, **_kwargs: object) -> object:
+            """Stand for a command still running at its limit."""
+            limits.append(spec.timeout_s)
+            self.now += spec.timeout_s
+            for path in spec.raw_log_paths(index):
+                path.write_bytes(b"")
+            return runner.RunOutcome(exit=-9, timed_out=True)
+
+        return run_once
+
+
 class _JumpClock:
     """Stand-in for the runner's ``time`` module whose clock jumps forward once a trigger file holds data."""
 
@@ -494,6 +524,139 @@ class TestProcessGroups:
         assert _result(job)["runs"][0]["timed_out"] is True
         assert size_after_run > 0
         assert ticks.stat().st_size == size_after_run
+
+    def test_budget_ends_runs_before_spec_limit(
+        self, job: Path, write_spec: Callable[..., Path], write_script: Callable[[str, str], Path]
+    ) -> None:
+        """All repeats share the submitted budget, so a run stops at it although its own limit is far longer."""
+        script = write_script("slow", "import time\ntime.sleep(30)\n")
+        spec = write_spec(command=_command(script), repeats=2, timeout_s=90)
+        started = time.monotonic()
+
+        rc = runner.main(["job", str(spec), "--budget-s", "1"])
+
+        assert rc == 0
+        assert [run["timed_out"] for run in _result(job)["runs"]] == [True, True]
+        assert time.monotonic() - started < 20
+
+    def test_spent_budget_starts_no_run(
+        self,
+        job: Path,
+        write_spec: Callable[..., Path],
+        write_script: Callable[[str, str], Path],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """With no budget left a repeat is recorded as timed out and its command is never started."""
+        script = write_script("noop", "")
+        spec = write_spec(command=_command(script), repeats=2, timeout_s=90)
+        started: list[object] = []
+        monkeypatch.setattr(runner, "_run_once", lambda *args, **_kwargs: started.append(args))
+
+        rc = runner.main(["job", str(spec), "--budget-s", "0"])
+
+        assert (rc, started) == (0, [])
+        assert [run["timed_out"] for run in _result(job)["runs"]] == [True, True]
+
+    @pytest.mark.parametrize(
+        ("age_s", "limit_s"),
+        [
+            pytest.param(100, None, id="start-used-up-budget"),
+            pytest.param(20, 40, id="start-used-part-of-budget"),
+            pytest.param(-100, 60, id="clock-stepped-back"),
+        ],
+    )
+    def test_budget_counts_from_when_spec_was_written(
+        self,
+        job: Path,
+        write_spec: Callable[..., Path],
+        write_script: Callable[[str, str], Path],
+        monkeypatch: pytest.MonkeyPatch,
+        age_s: int,
+        limit_s: int | None,
+    ) -> None:
+        """A slow cell start is taken out of the budget, so it cannot push a job past the approved end."""
+        spec = write_spec(command=_command(write_script("noop", "")), timeout_s=90)
+        written = time.time() - age_s
+        os.utime(spec, (written, written))
+        clock = _StepClock()
+        limits: list[float] = []
+        monkeypatch.setattr(runner, "time", clock)
+        monkeypatch.setattr(runner, "_run_once", clock.run_taking_whole_limit(limits))
+
+        rc = runner.main(["job", str(spec), "--budget-s", "60"])
+
+        assert (rc, [round(limit) for limit in limits]) == (0, [] if limit_s is None else [limit_s])
+
+    def test_cut_limit_is_never_reported_as_the_approved_limit(
+        self,
+        job: Path,
+        write_spec: Callable[..., Path],
+        write_script: Callable[[str, str], Path],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A run cut by a fraction of a second still reports a limit under the one approved."""
+        spec = write_spec(command=_command(write_script("noop", "")), timeout_s=90)
+        clock = _StepClock()
+        os.utime(spec, (clock.wall - 0.4, clock.wall - 0.4))
+        monkeypatch.setattr(runner, "time", clock)
+        monkeypatch.setattr(runner, "_run_once", clock.run_taking_whole_limit([]))
+
+        assert runner.main(["job", str(spec), "--budget-s", "90"]) == 0
+        [run] = json.loads((job / "result.json").read_text(encoding="utf-8"))["runs"]
+        assert (run["limit_s"], type(run["limit_s"])) == (89, int)
+
+    def test_limit_shortened_by_the_host_is_named_in_result(
+        self,
+        job: Path,
+        write_spec: Callable[..., Path],
+        write_script: Callable[[str, str], Path],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A run the budget did not cut further still reports a limit under the approved one."""
+        spec = write_spec(command=_command(write_script("noop", "")), timeout_s=40, approved_s=90)
+        clock = _StepClock()
+        monkeypatch.setattr(runner, "time", clock)
+        monkeypatch.setattr(runner, "_run_once", clock.run_taking_whole_limit([]))
+
+        assert runner.main(["job", str(spec), "--budget-s", "600"]) == 0
+        [run] = json.loads((job / "result.json").read_text(encoding="utf-8"))["runs"]
+        assert run["limit_s"] == 40
+
+    @pytest.mark.parametrize(
+        ("budget_s", "repeats", "timeout_s", "expected"),
+        [
+            pytest.param(0, 2, 90, [0, 0], id="nothing-left"),
+            pytest.param(50, 2, 90, [30, 0], id="floor-leaves-no-second-run"),
+            pytest.param(57, 2, 90, [30, 0], id="share-under-floor-raised-to-it"),
+            pytest.param(80, 2, 90, [40, 40], id="even-shares"),
+            pytest.param(25, 2, 10, [10, 10], id="own-limit-under-floor"),
+        ],
+    )
+    def test_run_starts_only_with_minimum_time_left(
+        self,
+        job: Path,
+        write_spec: Callable[..., Path],
+        write_script: Callable[[str, str], Path],
+        monkeypatch: pytest.MonkeyPatch,
+        budget_s: int,
+        repeats: int,
+        timeout_s: int,
+        expected: list[int],
+    ) -> None:
+        """Every started run has the minimum time, a run without it is recorded as never started."""
+        spec = write_spec(command=_command(write_script("noop", "")), repeats=repeats, timeout_s=timeout_s)
+        clock = _StepClock()
+        limits: list[float] = []
+        monkeypatch.setattr(runner, "time", clock)
+        monkeypatch.setattr(runner, "_run_once", clock.run_taking_whole_limit(limits))
+
+        rc = runner.main(["job", str(spec), "--budget-s", str(budget_s), "--min-run-s", "30"])
+
+        runs = _result(job)["runs"]
+        assert rc == 0
+        assert [round(limit) for limit in limits] == [seconds for seconds in expected if seconds]
+        assert [run.get("limit_s") for run in runs] == [None if s == timeout_s else s for s in expected]
+        assert [run["timed_out"] for run in runs] == [True] * repeats
 
     def test_termination_signal_kills_run_and_leaves_no_result(
         self,

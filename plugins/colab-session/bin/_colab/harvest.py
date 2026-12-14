@@ -30,6 +30,8 @@ class JobResult:
     runs: tuple[tuple[int, bool], ...]
     env: dict[str, str]
     lease: LockRecord | None = None
+    #: ``(run number, seconds)`` of every run the approved runtime cut short; 0 seconds: it was never started.
+    cut: tuple[tuple[int, int], ...] = ()
 
     def ok(self) -> bool:
         """Return whether every run exited 0 within its limit."""
@@ -47,7 +49,15 @@ class JobResult:
             f"FAILED={failed}",
             f"TIMED_OUT={timed_out}",
             f"FINGERPRINT={json.dumps(self.env, sort_keys=True, separators=(',', ':'))}",
+            *(_cut_line(index, seconds) for index, seconds in self.cut),
         ]
+
+
+def _cut_line(index: int, seconds: int) -> str:
+    """Name one run the approved runtime minutes cut, so a budget limit never reads as the command's own."""
+    if seconds == 0:
+        return f"WARN=run {index} was not started: the approved runtime minutes were used up"
+    return f"WARN=run {index} was limited to {seconds} s by the approved runtime minutes"
 
 
 def log_names(repeats: int) -> list[str]:
@@ -66,6 +76,7 @@ class _Parsed:
 
     runs: tuple[tuple[int, bool], ...]
     env: dict[str, str]
+    cut: tuple[tuple[int, int], ...] = ()
 
 
 def _read_artifact_json(handle: BinaryIO, label: str) -> Any:
@@ -86,16 +97,19 @@ def _parse_result(handle: BinaryIO, outstanding: Outstanding) -> _Parsed:
     if raw.get("job_id") != outstanding.job_id or raw.get("snapshot") != outstanding.snapshot:
         raise UsageError("the result belongs to another job or snapshot", "ERROR=result-mismatch")
     valid = isinstance(runs, list) and len(runs) == outstanding.repeats
-    parsed = []
+    parsed, cut = [], []
     for item in runs if valid else []:
         code, flag = (item.get("exit"), item.get("timed_out")) if isinstance(item, dict) else (None, None)
         if not isinstance(code, int) or isinstance(code, bool) or not isinstance(flag, bool):
             valid = False
             break
         parsed.append((code, flag))
+        limit = item.get("limit_s")
+        if isinstance(limit, int) and not isinstance(limit, bool) and limit >= 0:
+            cut.append((len(parsed), limit))
     if not valid:
         raise UsageError("the result does not hold exactly one entry per run", "ERROR=result-malformed")
-    return _Parsed(tuple(parsed), fingerprint(raw.get("env")))
+    return _Parsed(tuple(parsed), fingerprint(raw.get("env")), tuple(cut))
 
 
 class _LogsMissing(Exception):
@@ -163,4 +177,6 @@ def _harvest(ctx: Ctx, state: StateFile, outstanding: Outstanding) -> JobResult 
                 missing.append(name)
     if missing:
         raise _LogsMissing(", ".join(missing))
-    return JobResult(outstanding.job_id, outstanding.snapshot, local / "result.json", local, parsed.runs, parsed.env)
+    return JobResult(
+        outstanding.job_id, outstanding.snapshot, local / "result.json", local, parsed.runs, parsed.env, cut=parsed.cut
+    )

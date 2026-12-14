@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .constants import _GIT_STEER, _RUN_ID, GIT_TIMEOUT_S, GPU_TYPES, RESERVED_RUN_IDS, TPU_TYPES, Exit, Reason
-from .errors import ColabError, Refused, UsageError
+from .errors import ColabError, Refused, SignalGate, UsageError
 from .guidance import _auth_mode, guidance
 from .host import Host, _decode
 from .records import BatchCursor, Snapshot, StateFile
@@ -57,6 +57,12 @@ class Ctx:
     deployed: Snapshot | None = None
     final: ColabError | Exit | None = None
     reported: Callable[[], None] | None = None
+    #: A release listing of this call failed for want of a sign-in; ``down`` then names the sign-in steps.
+    sign_in_failed: bool = False
+    #: A release listing of this call belonged to another account than the runtime's; ``down`` then says so.
+    account_switched: bool = False
+    #: The call's signal gate, so a short state write can finish before a signal unwinds the call.
+    gate: SignalGate | None = None
     state_error: ColabError | None = None
     run_held: str | None = None
     binding_error: ColabError | None = None

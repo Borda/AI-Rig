@@ -27,7 +27,7 @@ from .lockfile import _refuse_unbound
 from .records import TERMINAL_STEPS, BatchCursor, StateFile, _require_runtime, _row
 from .release import _begin_release
 from .remote import _DownloadBudget
-from .scope import Request
+from .scope import Request, _require_snapshot_mode
 from .sync import cmd_sync
 from .text import _field_text, _sha
 from .up import cmd_up
@@ -47,6 +47,7 @@ def _check_scope(request: Request, args: argparse.Namespace) -> None:
     Without ``--setup-cmd`` a scope with a setup command would allocate, sync and then refuse the job with
     ``SETUP=needed``; refusing before ``up`` costs nothing.
     """
+    _require_snapshot_mode(request, args.worktree)
     _require_approved_command(request, Kind.PROFILE, args.command)
     if args.setup_cmd is not None:
         _require_approved_command(request, Kind.SETUP, args.setup_cmd)
@@ -105,7 +106,7 @@ def _deploy_step(ctx: Ctx, state: StateFile, args: argparse.Namespace) -> None:
     """Sync, then point the cursor at the deployment this sync recorded, never at one another call made since."""
     _emit(ctx.host, "STEP=sync")
     ctx.deployed = None
-    cmd_sync(ctx, argparse.Namespace(worktree=args.worktree, commit="HEAD"))
+    cmd_sync(ctx, argparse.Namespace(worktree=args.worktree, commit=None))
     state.refresh()
     deployed = ctx.deployed
     if deployed is None or state.block.snapshot != deployed:

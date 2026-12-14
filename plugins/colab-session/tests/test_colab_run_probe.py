@@ -467,6 +467,14 @@ _REASON_SETUPS = [
     pytest.param(lambda h: h.environ.update(COLAB_AUTO="off"), "off", id="off"),
     pytest.param(lambda h: h.fake.usage_failures.append("To authorize colab-cli, visit this URL"), "auth", id="auth"),
     pytest.param(lambda h: h.fake.usage_failures.append("ConnectionError: offline"), "transport", id="transport"),
+    pytest.param(
+        lambda h: (
+            h.environ.update(CODEX_SANDBOX_NETWORK_DISABLED="1"),
+            h.fake.usage_failures.append("error: Operation not permitted (os error 1)"),
+        ),
+        "sandbox",
+        id="codex-sandbox",
+    ),
 ]
 
 
@@ -491,6 +499,13 @@ class TestAvailable:
         setup(harness)
         outcome = harness.call("available")
         assert outcome.lines[:2] == [f"AVAILABLE=0 reason={reason}", f"GUIDANCE={reason}"]
+
+    def test_unreachable_shows_cli_error_fenced(self, harness: Harness) -> None:
+        """An unreachable Colab is reported with the CLI's own error, as untrusted text, so no cause is guessed."""
+        harness.fake.usage_failures.append("ConnectionError: offline")
+        lines = harness.call("available").lines
+        start = next(index for index, line in enumerate(lines) if line.startswith("<!-- untrusted:"))
+        assert lines[start + 1] == "  ConnectionError: offline"
 
     def test_guidance_shown_once_per_session_unless_full(self, harness: Harness) -> None:
         """The standalone probe prints its guidance once per session; ``--full`` (a stop) always prints it."""
@@ -544,6 +559,7 @@ class TestGuidance:
             pytest.param(colab_run.Reason.NOT_SIGNED_IN, "complete the Google sign-in", id="not-signed-in"),
             pytest.param(colab_run.Reason.AUTH, "complete the Google sign-in", id="auth"),
             pytest.param(colab_run.Reason.TRANSPORT, "Check the network and retry.", id="transport"),
+            pytest.param(colab_run.Reason.SANDBOX, "outside the sandbox", id="sandbox"),
             pytest.param(colab_run.Reason.WINDOWS, "WSL", id="windows"),
             pytest.param(colab_run.Reason.OFF, "`COLAB_AUTO=off`", id="off"),
             pytest.param(colab_run.Reason.QUOTA, "Ask for another type (`--colab=T4`).", id="quota"),
@@ -884,3 +900,12 @@ def test_live_availability_of_signed_in_machine() -> None:
     code = colab_run.main(["available", "--full"], dataclasses.replace(colab_run.default_host(), write=out.append))
     assert code == 0
     assert out[0].startswith("AVAILABLE=")
+
+
+def test_sandbox_blocked_release_says_so(ready: Harness) -> None:
+    """A release call blocked by the Codex sandbox is not reported as a plain network outage."""
+    ready.environ.update(CODEX_SANDBOX_NETWORK_DISABLED="1")
+    ready.fake.usage_failures.extend(["error: Operation not permitted (os error 1)"] * 8)
+    done = ready.call("down")
+    assert done.value("SANDBOX") == "1", done.text
+    assert "outside the sandbox" in done.text

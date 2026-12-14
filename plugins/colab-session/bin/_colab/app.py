@@ -57,7 +57,7 @@ from .errors import (
     UsageError,
     termination_as_exception,
 )
-from .guidance import _shown_auth
+from .guidance import _codex_sandboxed, _shown_auth
 from .host import Host, _print_line, _write_lines, default_host
 from .job import cmd_fetch, cmd_job, cmd_setup
 from .preflight import cmd_preflight, cmd_request
@@ -209,7 +209,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_request_flags(parsers["request"])
     parsers["up"].add_argument("--hw", help="must equal the approved accelerator when given")
     parsers["sync"].add_argument("--worktree", action="store_true", help="deploy working-tree bytes of tracked files")
-    parsers["sync"].add_argument("--commit", default="HEAD", help="commit to deploy (default HEAD)")
+    parsers["sync"].add_argument("--commit", help="commit to deploy (default HEAD)")
     parsers["setup"].add_argument("--command", required=True, help="the approved setup command")
     parsers["job"].add_argument(
         "--kind", required=True, choices=[kind.value for kind in Kind if kind is not Kind.SETUP]
@@ -222,7 +222,12 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--worktree", action="store_true", help="deploy working-tree bytes of tracked files")
     batch.add_argument("--fetch", action="append", default=[], help="output path in the deployed tree (repeatable)")
     parsers["down"].add_argument("--name", help="release only this allocation name")
-    parsers["orphans"].add_argument("--dismiss", action="append", default=[], help="dismiss a candidate endpoint")
+    parsers["orphans"].add_argument(
+        "--dismiss",
+        action="append",
+        default=[],
+        help="dismiss a candidate endpoint, or by name a record whose owner is unknown (its time stays counted)",
+    )
     parsers["available"].add_argument("--need", choices=("gpu", "tpu"), default="gpu", help="default hardware family")
     parsers["available"].add_argument("--off", action="store_true", help="the program sets colab_auto: false")
     parsers["available"].add_argument("--full", action="store_true", help="always print the full guidance")
@@ -289,6 +294,8 @@ class _Outcome:
     diagnostics: tuple[str, ...] = ()
     ctx: Ctx | None = None
     handler: Callable[..., object] | None = None
+    #: The call's signal gate, handed to the context once it is built.
+    gate: SignalGate | None = None
     verdict: ReleaseVerdict | None = None
     state_unreadable: bool = False
     #: A termination signal ended the call before its outcome was settled.
@@ -354,6 +361,7 @@ def _invoke(argv: Sequence[str] | None, host: Host | None, outcome: _Outcome) ->
     args = build_parser().parse_args(argv)
     outcome.handler = args.handler
     ctx = outcome.ctx = Ctx(host, args.repo, None)
+    ctx.gate = outcome.gate
     if args.handler is cmd_down:
         _begin_release(ctx, name=args.name, always=True)
     ctx.repo_arg = args.repo.absolute()
@@ -367,7 +375,20 @@ def _record_error(outcome: _Outcome, error: ColabError) -> None:
     outcome.state_unreadable = isinstance(error, ReleaseStateError)
     outcome.code = int(error.exit_code)
     outcome.action = _failure_action(error)
-    outcome.diagnostics = (*error.lines, error.message)
+    outcome.diagnostics = (*error.lines, *_sandbox_hint(outcome.ctx, error), error.message)
+
+
+def _sandbox_hint(ctx: Ctx | None, error: ColabError) -> tuple[str, ...]:
+    """Name the Codex sandbox beside a failure to reach Colab, on whichever subcommand it happened."""
+    if ctx is None or not (isinstance(error, InfraFailure) and error.fail is Fail.TRANSPORT):
+        return ()
+    if not _codex_sandboxed(ctx.host):
+        return ()
+    return (
+        "SANDBOX=1",
+        "this process carries the Codex sandbox marker: a call made inside the sandbox never reaches Colab, so rerun "
+        "the same command outside the sandbox (Codex: sandbox_permissions=require_escalated)",
+    )
 
 
 def _record_termination(outcome: _Outcome) -> None:
@@ -396,6 +417,7 @@ def _settle(argv: Sequence[str] | None, host: Host | None, gate: SignalGate, out
     while handlers install, during setup or while the subcommand unwinds becomes the terminated outcome instead of
     escaping without a ``NEXT=`` line.
     """
+    outcome.gate = gate
     try:
         try:
             gate.arm()

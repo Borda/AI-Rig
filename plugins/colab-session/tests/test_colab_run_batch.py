@@ -27,7 +27,7 @@ def _job_cells(harness: Harness) -> int:
 
 def test_batch_runs_setup_profile_and_multiple_fetches_then_verifies_release(harness: Harness) -> None:
     """Run all steps in order, deploy tracked worktree bytes and fetch the requested paths."""
-    harness.approve("--setup-cmd", SETUP_CMD)
+    harness.approve("--worktree", "--setup-cmd", SETUP_CMD)
     edited = "print('worktree batch')\n"
     (harness.repo / "train.py").write_text(edited, encoding="utf-8", newline="\n")
 

@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import functools
 import importlib.metadata
 import json
@@ -106,6 +107,8 @@ ABSENT = "none"
 COMPUTE = "colab"
 #: Bound in seconds on each ``nvidia-smi`` probe and on ``taskkill``; process start is slow on some hosts.
 PROBE_TIMEOUT_S = 30.0
+#: Exit status recorded for a repeat that was never started because the job's budget was already spent.
+NOT_STARTED_EXIT = 124
 #: Bound in seconds on reaping a run's shell after its process group was killed.
 REAP_TIMEOUT_S = 30.0
 #: Environment variable a TPU VM sets to its accelerator type (for example ``v5litepod-1``).
@@ -132,6 +135,8 @@ _SPEC_KEYS = frozenset(
         "heartbeat_s",
     }
 )
+#: Keys a spec may carry beside the required ones.
+_OPTIONAL_SPEC_KEYS = frozenset({"approved_s"})
 #: Job ids are used by the host in file and directory names, so they stay short and filename-safe.
 _JOB_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 #: Env-file keys are plain identifiers; anything else in front of ``=`` makes the line malformed.
@@ -220,6 +225,7 @@ class JobSpec:
         result_path: Where the result record is written.
         redact_min_len: Shortest env value, in characters, that is redacted from the output files.
         heartbeat_s: Seconds between heartbeat lines while a run is going.
+        approved_s: Approved limit of each run when the host shortened ``timeout_s`` below it, else equal or ``None``.
     """
 
     job_id: str
@@ -235,6 +241,7 @@ class JobSpec:
     result_path: Path
     redact_min_len: int
     heartbeat_s: float
+    approved_s: float | None = None
 
     @property
     def lock_path(self) -> Path:
@@ -262,14 +269,19 @@ class RunOutcome:
     Attributes:
         exit: Return code of the run's shell; negative on POSIX when a signal ended it.
         timed_out: True when the runner killed the run's process group at the limit.
+        limit_s: Seconds the job's budget cut this run's limit to; 0 when it was never started, None when not cut.
     """
 
     exit: int
     timed_out: bool
+    limit_s: int | None = None
 
     def to_record(self) -> dict[str, object]:
-        """Return the JSON form stored in the result's ``runs`` list."""
-        return {"exit": self.exit, "timed_out": self.timed_out}
+        """Return the JSON form stored in the result's ``runs`` list; ``limit_s`` only for a run the budget cut."""
+        record: dict[str, object] = {"exit": self.exit, "timed_out": self.timed_out}
+        if self.limit_s is not None:
+            record["limit_s"] = self.limit_s
+        return record
 
 
 @dataclass(frozen=True, slots=True)
@@ -366,7 +378,7 @@ def _read_raw_spec(path: Path) -> dict[str, object]:
     if type(schema) is not int or schema != SCHEMA_VERSION:
         raise SpecError(f"unsupported spec schema {schema!r}; this runner reads schema {SCHEMA_VERSION}")
     missing = sorted(_SPEC_KEYS - raw.keys())
-    unknown = sorted(raw.keys() - _SPEC_KEYS)
+    unknown = sorted(raw.keys() - _SPEC_KEYS - _OPTIONAL_SPEC_KEYS)
     if missing or unknown:
         raise SpecError(f"spec keys differ from schema {SCHEMA_VERSION}: missing {missing}, unknown {unknown}")
     return raw
@@ -412,6 +424,7 @@ def load_spec(path: Path, mode: Mode) -> JobSpec:
         result_path=_path_field(raw, "result_path"),
         redact_min_len=_int_field(raw, "redact_min_len", MIN_REDACT_LEN),
         heartbeat_s=_seconds_field(raw, "heartbeat_s"),
+        approved_s=_seconds_field(raw, "approved_s") if "approved_s" in raw else None,
     )
 
 
@@ -1130,12 +1143,41 @@ def build_result(spec: JobSpec, runs: Sequence[RunOutcome], fingerprint: Fingerp
     }
 
 
-def _run_all(spec: JobSpec, child_env: Mapping[str, str], *, windows: bool) -> list[RunOutcome]:
+def _run_budgeted(
+    spec: JobSpec, index: int, child_env: Mapping[str, str], *, windows: bool, deadline: float, min_run_s: float
+) -> RunOutcome:
+    """Run one repeat within its share of the budget left, or record it without starting its command.
+
+    A repeat starts only when the budget still holds ``min_run_s`` (its own limit, when that is shorter); it then gets
+    an even share of what is left over the repeats to go, never less than that floor.
+    """
+    left = deadline - time.monotonic()
+    floor = min(spec.timeout_s, min_run_s)
+    if left <= 0 or left < floor:
+        for path in spec.raw_log_paths(index):
+            path.write_bytes(b"")
+        return RunOutcome(exit=NOT_STARTED_EXIT, timed_out=True, limit_s=0)
+    limit = min(spec.timeout_s, left, max(floor, left / (spec.repeats - index + 1)))
+    outcome = _run_once(dataclasses.replace(spec, timeout_s=limit), index, child_env, windows=windows)
+    approved = spec.approved_s or spec.timeout_s
+    return (
+        outcome
+        if limit >= approved
+        else dataclasses.replace(outcome, limit_s=max(min(round(limit), int(approved) - 1), 1))
+    )
+
+
+def _run_all(
+    spec: JobSpec, child_env: Mapping[str, str], *, windows: bool, deadline: float | None = None, min_run_s: float = 0.0
+) -> list[RunOutcome]:
     """Run every repeat in turn, each writing into its own raw files in the private raw directory."""
     spec.raw_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     runs: list[RunOutcome] = []
     for index in range(1, spec.repeats + 1):
-        outcome = _run_once(spec, index, child_env, windows=windows)
+        if deadline is None:
+            outcome = _run_once(spec, index, child_env, windows=windows)
+        else:
+            outcome = _run_budgeted(spec, index, child_env, windows=windows, deadline=deadline, min_run_s=min_run_s)
         _say(f"RUN {index}/{spec.repeats} exit={outcome.exit} timed_out={str(outcome.timed_out).lower()}")
         runs.append(outcome)
     return runs
@@ -1152,7 +1194,9 @@ def _publish_logs(spec: JobSpec, pairs: Sequence[tuple[bytes, bytes]]) -> None:
             publish_log(raw, published, pairs)
 
 
-def run_job(spec: JobSpec, *, windows: bool | None = None) -> None:
+def run_job(
+    spec: JobSpec, *, windows: bool | None = None, budget_s: float | None = None, min_run_s: float = 0.0
+) -> None:
     """Run every repeat of a locked job, publish its redacted output and write its result atomically.
 
     The caller holds the job lock. A result left by an earlier runner at ``result_path`` is removed first, so any
@@ -1163,6 +1207,9 @@ def run_job(spec: JobSpec, *, windows: bool | None = None) -> None:
     Args:
         spec: Validated spec.
         windows: Platform override for tests; defaults to the running OS.
+        budget_s: Seconds all runs together may take from now, shared evenly over the repeats left when it is short; a
+            run past its share is killed and marked ``timed_out``, and none starts once nothing is left.
+        min_run_s: Fewest seconds of budget worth starting a run with; a shorter per-run limit lowers it.
 
     Raises:
         RunnerError: When the workdir is missing or the env file is malformed.
@@ -1171,6 +1218,7 @@ def run_job(spec: JobSpec, *, windows: bool | None = None) -> None:
     Examples:
         No doctest — runs processes; covered by pytest.
     """
+    deadline = None if budget_s is None else time.monotonic() + budget_s
     is_windows = os.name == "nt" if windows is None else windows
     if not spec.workdir.is_dir():
         raise RunnerError(f"workdir {spec.workdir} is not a directory")
@@ -1181,12 +1229,24 @@ def run_job(spec: JobSpec, *, windows: bool | None = None) -> None:
     spec.logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     _say(f"START job_id={spec.job_id} kind={spec.kind.value} repeats={spec.repeats}")
     try:
-        runs = _run_all(spec, child_env, windows=is_windows)
+        runs = _run_all(spec, child_env, windows=is_windows, deadline=deadline, min_run_s=min_run_s)
         _publish_logs(spec, pairs)
     finally:
         shutil.rmtree(spec.raw_dir, ignore_errors=True)
     write_result_atomic(spec.result_path, build_result(spec, runs, collect_fingerprint()))
     _say(f"RESULT={spec.result_path.as_posix()}")
+
+
+def _budget_left(spec_path: Path, budget_s: float | None) -> float | None:
+    """Return the part of the submitted budget still left now, counted from when the spec was written here.
+
+    The host measured the budget after its upload returned, so this machine's own write time of the spec is never later
+    than that moment: however long the cell took to start, the runs end inside the approval, and no other clock is read.
+    A clock stepped back since the write takes nothing off.
+    """
+    if budget_s is None:
+        return None
+    return budget_s - max(0.0, time.time() - spec_path.stat().st_mtime)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1208,12 +1268,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("mode", choices=[mode.value for mode in Mode], help="job or setup")
     parser.add_argument("spec", type=Path, help="path of the JSON job spec (schema 1)")
+    parser.add_argument(
+        "--budget-s", type=float, help="seconds all runs together may take, counted from when the spec was written"
+    )
+    parser.add_argument("--min-run-s", type=float, default=0.0, help="fewest seconds of budget to start a run with")
     args = parser.parse_args(argv)
     try:
         with termination_as_exception():
             spec = load_spec(args.spec, Mode(args.mode))
             with JobLock(spec.lock_path):
-                run_job(spec)
+                run_job(spec, budget_s=_budget_left(args.spec, args.budget_s), min_run_s=args.min_run_s)
     except LockHeldError as exc:
         print(f"ERROR=locked {exc}", file=sys.stderr, flush=True)
         return ExitCode.LOCKED

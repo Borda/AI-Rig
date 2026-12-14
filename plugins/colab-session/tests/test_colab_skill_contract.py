@@ -12,6 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import colab_run
 import pytest
 
 _PLUGIN = Path(__file__).resolve().parents[1]
@@ -19,6 +20,7 @@ _HELPER = _PLUGIN / "bin" / "colab_run.py"
 _SKILL = _PLUGIN / "claude-skills" / "run" / "SKILL.md"
 _CODEX_RUN = _PLUGIN / "codex-skills" / "run" / "SKILL.md"
 _REFERENCE = _PLUGIN / "references" / "perf-profiling.md"
+_GPU_TESTS = _PLUGIN / "references" / "gpu-tests.md"
 
 
 def _missing(text: str, fragments: list[str]) -> list[str]:
@@ -550,3 +552,18 @@ def test_readme_registry_repair_names_lowercase_token() -> None:
         line for line in _lines(_PLUGIN / "README.md") if "Remove only an entry named for this exact run" in line
     )
     assert "an optional `-x` suffix of exactly six lowercase hex digits" in line
+
+
+@pytest.mark.parametrize("host", ["claude-skills", "codex-skills"])
+def test_run_skill_loads_gpu_test_reference(host: str) -> None:
+    """Both run skills send a GPU test request to the reference, and it exists."""
+    lines = (_PLUGIN / host / "run" / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    assert any("references/gpu-tests.md" in line for line in lines)
+    assert _GPU_TESTS.is_file()
+
+
+def test_gpu_test_time_limits_match_helper() -> None:
+    """The limits the reference tells the skill to pass are the longest the helper accepts."""
+    lines = _GPU_TESTS.read_text(encoding="utf-8").splitlines()
+    flags = next(line for line in lines if "--setup-timeout" in line)
+    assert f"--setup-timeout {colab_run.STEP_CAP_S} --profile-timeout {colab_run.STEP_CAP_S}" in flags

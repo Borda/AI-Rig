@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -387,7 +388,7 @@ class TestNativeCheckout:
     def test_explicit_worktree_retains_fork_source_and_preserves_invoker(
         self, tmp_path: Path, repository_template: RepositoryTemplate, branch_available: bool
     ) -> None:
-        """A requested linked checkout keeps caller edits and lets Git refuse an already occupied PR branch."""
+        """Keep caller edits intact and use a verified local alias only when the caller holds the PR branch."""
         source, caller, base, _old, head = _setup_repositories(tmp_path, repository_template)
         caller_branch = "old-topic" if branch_available else "topic"
         _git(caller, "checkout", caller_branch)
@@ -413,14 +414,20 @@ class TestNativeCheckout:
             _load_collector(), source, linked, pr_dir, base, head, checkout_mode="remediate", gh_checkout_fails=False
         )
         assert ["gh", "pr", "checkout", PR_URL] in calls
-        assert (code == 0) == branch_available
-        assert _git(linked, "branch", "--show-current") == ("topic" if branch_available else "")
+        assert code == 0
+        branch = _git(linked, "branch", "--show-current")
+        assert re.fullmatch("topic" if branch_available else r"codex-remediate-17-[0-9a-f]{32}", branch)
+        assert _git(linked, "rev-parse", "HEAD") == head
+        assert _git(linked, "config", f"branch.{branch}.merge") == "refs/heads/topic"
+        retries = [call for call in calls if call[:3] == ["gh", "pr", "checkout"] and "--branch" in call]
+        assert retries == ([] if branch_available else [["gh", "pr", "checkout", PR_URL, "--branch", branch]])
         assert _git(caller, "branch", "--show-current") == caller_branch
         assert (_git(caller, "rev-parse", "HEAD"), _git(caller, "diff"), _git(caller, "diff", "--cached")) == before
         assert (caller / "untracked").read_text(encoding="utf-8") == "user file\n"
         resumed = _run_helper(caller, "worktree", "--receipt", str(locator))
-        assert (resumed.returncode != 0) == branch_available
-        assert _git(linked, "branch", "--show-current") == ("topic" if branch_available else "")
+        assert resumed.returncode == 2
+        assert "remediation-worktree-collected:resume-verified-pr-receipts" in resumed.stderr
+        assert _git(linked, "branch", "--show-current") == branch
 
     def test_interrupted_allocation_resumes_only_its_unoccupied_frozen_checkout(
         self, tmp_path: Path, repository_template: RepositoryTemplate

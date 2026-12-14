@@ -350,6 +350,7 @@ class TestApprovalUnderLock:
 
         Before, the newer request ended the approval while the sync went on uploading the env file under the old one.
         """
+        ready.approve("--worktree")
         (ready.repo / "train.py").write_text("print('metric: 7.0')\n", encoding="utf-8", newline="\n")
         during: list[Outcome] = []
 
@@ -529,7 +530,8 @@ class TestOwedStop:
         harness.fake.missing_logs = {"run1.out"}
         harness.fake.finish_pending()
         harness.clock.now += 61
-        monkeypatch.setattr(colab_app, "CALL_BUDGET_S", 120)
+        # Less than what is left of the job's deadline, which the approved runtime minutes shorten.
+        monkeypatch.setattr(colab_app, "CALL_BUDGET_S", 55)
         slept = len(harness.clock.sleeps)
         stopped = harness.call(*_GUARD)
         waited = sum(harness.clock.sleeps[slept:])
@@ -538,7 +540,7 @@ class TestOwedStop:
         assert stopped.value("UNSAVED") == f"job:{job}"
         assert "run1.out" in (stopped.value("WARN") or ""), stopped.text
         assert stopped.lines[-1] == "RELEASE=verified"
-        assert 120 - SAVE_POLL_S - 20 <= waited <= 120, harness.clock.sleeps[slept:]
+        assert 55 - SAVE_POLL_S - 20 <= waited <= 55, harness.clock.sleeps[slept:]
         assert harness.fake.assignments == {}
         assert (harness.repo / ".temp" / "colab" / "demo" / "logs" / job / "result.json").is_file()
 

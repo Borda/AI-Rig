@@ -132,7 +132,7 @@ def _limit_stop(
         raise InfraFailure(Fail.LIMIT, message, *lines, *([] if check in lines else [check]))
     question = _spend_block(state.block, used)
     figures = _figures(question, request.figures.files, request.figures.bytes, auto=request.figures.auto, now=now)
-    renewed = attempt_step(_write_request, ctx, state, request.scope, figures)
+    renewed = attempt_step(_write_request, ctx, state, request.scope, figures, request.shown)
     if isinstance(renewed, Exception):
         _warn_unsaved(ctx, "cannot save new approval request", renewed)
         raise InfraFailure(Fail.LIMIT, what, *lines) from renewed

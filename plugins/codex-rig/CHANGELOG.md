@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.59.2
+
+- PR remediation no longer stalls on a PR branch another worktree holds. It asks before detaching a clean linked worktree when tracking prevents reuse at the exact PR head, and approval frees the branch and resumes native checkout without a separate resume request. With `--worktree` it retries native checkout on a fresh local branch instead; pending merges and staged changes stay in place.
+- Explicit PR push requests now reach approval with failed or incomplete local quality checks or an unfinished report once Codex verifies the committed change and destination. The prompt discloses the gaps and Codex keeps the checkout.
+
 ## 0.59.1
 
 - PR remediation checks the declared CI interpreter and selected dependencies before requesting builds or wider repairs during a merge. Nested `uv run` hooks now use the prepared environment even when the checkout has its own virtual environment.

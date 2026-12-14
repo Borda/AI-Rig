@@ -225,26 +225,30 @@ def _collect(
             }
             return subprocess.CompletedProcess(arguments, 0, stdout=json.dumps(threads).encode(), stderr=b"")
         if arguments[:3] == ["gh", "pr", "checkout"]:
-            if gh_checkout_fails:
+            if arguments[4:5] == ["--branch"]:
+                local = arguments[5]
+            elif gh_checkout_fails:
                 if mutate_after_gh_failure:
                     (worktree / "module.py").write_text("value = 'partial-gh-checkout'\n", encoding="utf-8")
                 if after_native_checkout:
                     after_native_checkout()
                 return subprocess.CompletedProcess(arguments, 1, stdout=b"", stderr=gh_failure_stderr)
-            if not _git(worktree, "branch", "--list", gh_local_branch):
-                _git(worktree, "branch", gh_local_branch, head)
-            checkout = subprocess.run(["git", "checkout", gh_local_branch], cwd=worktree, **kwargs)
+            else:
+                local = gh_local_branch
+            if not _git(worktree, "branch", "--list", local):
+                _git(worktree, "branch", local, head)
+            checkout = subprocess.run(["git", "checkout", local], cwd=worktree, **kwargs)
             if checkout.returncode == 0:
                 tracking_remote = (
                     "https://github.com/contributor/project.git"
                     if cross_repository and not gh_pull_ref_tracking
                     else "origin"
                 )
-                _git(worktree, "config", f"branch.{gh_local_branch}.remote", tracking_remote)
+                _git(worktree, "config", f"branch.{local}.remote", tracking_remote)
                 _git(
                     worktree,
                     "config",
-                    f"branch.{gh_local_branch}.merge",
+                    f"branch.{local}.merge",
                     "refs/pull/17/head" if gh_pull_ref_tracking else "refs/heads/topic",
                 )
                 if after_native_checkout:
@@ -2017,6 +2021,118 @@ class TestRemediation:
         assert _git(worktree, "rev-parse", "HEAD") == head
         receipt = json.loads((output / "local-checkout.json").read_text(encoding="utf-8"))
         assert receipt["checkout_mode"] == "remediate"
+
+    @pytest.mark.parametrize("fork", [pytest.param(True, id="fork"), pytest.param(False, id="same-repo")])
+    def test_occupied_branch_preserves_pending_merge(
+        self, tmp_path: Path, repository_template: RepositoryTemplate, monkeypatch: pytest.MonkeyPatch, fork: bool
+    ) -> None:
+        """Retry native checkout in owned linked destination without moving occupied branch or staged merge."""
+        module = _load_collector()
+        branches = load_module("occupied_branch", PLUGIN_ROOT / "shared" / "remediation_branch.py")
+        source, owner, base, old, head = _setup_repositories(tmp_path, repository_template)
+        _start_conflicting_merge(owner)
+        _stage_module_edit(owner)
+        assert not _git(owner, "ls-files", "--unmerged")
+        assert _git(owner, "diff", "--cached", "--name-only") == "module.py"
+        index = _git(owner, "ls-files", "--stage")
+        monkeypatch.chdir(owner)
+        run = tmp_path / "run"
+        run.mkdir()
+        destination = Path(branches.create_worktree(run / "remediation-worktree.json")["worktree"])
+        monkeypatch.chdir(destination)
+        code, calls = _remediate(
+            module,
+            source,
+            destination,
+            run / "pr",
+            base,
+            head,
+            cross_repository=fork,
+            gh_failure_stderr=b"fatal: 'topic' is already used by worktree at 'elsewhere'\n",
+        )
+        assert code == 0
+        record = branches.prepare(run / "pr", run / "remediation-branch.json")
+        assert record["branch"].startswith("codex-remediate-17-")
+        assert record["head_ref"] == "topic"
+        native = ["gh", "pr", "checkout", "https://github.com/example/project/pull/17"]
+        assert [call for call in calls if call[:3] == native[:3]] == [native, [*native, "--branch", record["branch"]]]
+        assert _git(destination, "rev-parse", "HEAD") == head
+        assert _git(owner, "branch", "--show-current") == "topic"
+        assert _git(owner, "rev-parse", "HEAD") == head
+        assert _git(owner, "rev-parse", "MERGE_HEAD") == old
+        assert _git(owner, "ls-files", "--stage") == index
+        validator = load_module("occupied_validator", PLUGIN_ROOT / "shared" / "validate-artifacts.py")
+        pr = run / "pr"
+        routing = json.loads((pr / "pr-routing.json").read_bytes())
+        target = json.loads((pr / "target-branch.json").read_bytes())
+        checkout = json.loads((pr / "local-checkout.json").read_bytes())
+        validator._validate_code_remediate_pr_source(pr, routing, target, checkout)
+        checkout["gh_checkout_failure"]["diagnostics"]["checkout_branch"] = "unrelated"
+        with pytest.raises(SystemExit, match="code-remediate-pr-routing-checkout-command-invalid"):
+            validator._validate_code_remediate_pr_source(pr, routing, target, checkout)
+
+    def test_occupied_branch_retains_retry_on_tracking_mismatch(
+        self, tmp_path: Path, repository_template: RepositoryTemplate, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Leave proof of an attempted retry when GitHub CLI attaches a branch tracking another ref."""
+        module = _load_collector()
+        branches = load_module("occupied_tracking", PLUGIN_ROOT / "shared" / "remediation_branch.py")
+        source, owner, base, _old, head = _setup_repositories(tmp_path, repository_template)
+        monkeypatch.chdir(owner)
+        run = tmp_path / "run"
+        run.mkdir()
+        destination = Path(branches.create_worktree(run / "remediation-worktree.json")["worktree"])
+        monkeypatch.chdir(destination)
+
+        def change_tracking() -> None:
+            """Simulate incorrect native tracking only after the retry attaches the new branch."""
+            branch = _git(destination, "branch", "--show-current")
+            if branch:
+                _git(destination, "config", f"branch.{branch}.merge", "refs/heads/other")
+
+        code, calls = _remediate(
+            module,
+            source,
+            destination,
+            run / "pr",
+            base,
+            head,
+            after_native_checkout=change_tracking,
+            gh_failure_stderr=b"fatal: 'topic' is already used by worktree at 'elsewhere'\n",
+        )
+        assert code == 2
+        state = json.loads((run / "pr" / "checkout-state.json").read_bytes())
+        assert state["status"] == "occupied-checkout-retry-started"
+        assert state["gh_checkout_failure"]["diagnostics"]["checkout_branch"] == "topic"
+        assert [call for call in calls if "--branch" in call] == [state["command"].split()]
+        assert not (run / "pr" / "local-checkout.json").exists()
+
+    def test_occupied_branch_refuses_unowned_destination(
+        self, tmp_path: Path, repository_template: RepositoryTemplate, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A missing Git ownership marker prevents the native retry despite valid branch occupancy."""
+        module = _load_collector()
+        branches = load_module("occupied_owner", PLUGIN_ROOT / "shared" / "remediation_branch.py")
+        source, owner, base, _old, head = _setup_repositories(tmp_path, repository_template)
+        monkeypatch.chdir(owner)
+        run = tmp_path / "run"
+        run.mkdir()
+        destination = Path(branches.create_worktree(run / "remediation-worktree.json")["worktree"])
+        admin = Path(_git(destination, "rev-parse", "--absolute-git-dir"))
+        (admin / "codex-remediation-owner").unlink()
+        monkeypatch.chdir(destination)
+        code, calls = _remediate(
+            module,
+            source,
+            destination,
+            run / "pr",
+            base,
+            head,
+            gh_failure_stderr=b"fatal: 'topic' is already used by worktree at 'elsewhere'\n",
+        )
+        assert code == 2
+        assert [call[4:] for call in calls if call[:3] == ["gh", "pr", "checkout"]] == [[]]
+        assert not _git(destination, "branch", "--show-current")
 
     def test_records_fork_tracking_destination(self, tmp_path: Path, repository_template: RepositoryTemplate) -> None:
         """Keep a fork PR's branch receipt bound to its contributor repository URL.

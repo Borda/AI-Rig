@@ -88,6 +88,7 @@ Root `AGENTS.md` and the shipped Codex Rig global template (`plugins/codex-rig/a
 
 A plugin may ship animated SVG diagrams of its runs, blocking gates, agent fan-out and any work that overlaps: one per multi-agent or multi-gate skill at `<plugin>/assets/images/<skill>-arch.svg`, and one plugin-level overview of how the plugin's parts connect at `<plugin>/assets/images/<plugin-topic>-architecture.svg`. Each is embedded in the matching README section. A diagram is **documentation, never a contract**: no skill loads it, and it carries no authority.
 
+- Style (canvas, colors, type, shapes, plugin marks) follows `plugins/BRANDING.md`.
 - `SKILL.md`, `modes/*.md`, `shared/` contracts, and source win on any disagreement. A diagram that contradicts them is a defect in the diagram, never a licence to change behavior to match the picture.
 - Update the diagram in the same change as any edit to step order, gate placement, agent fan-out, spawn width, what runs beside what, a route or mode topology, or a process boundary, permission or transport a plugin-level diagram shows. Review every diagram that names the touched skill or component; record "no diagram change needed" when none applies. A stale diagram is worse than none.
 - Edit the SVG text directly, keep every fact in `<text>` so it stays greppable, and render it once to confirm nothing overlaps. No script, external font or link inside the SVG: it must render inside an `<img>` on GitHub.

@@ -11,7 +11,7 @@ from enum import Enum
 from pathlib import Path
 
 from .cli import Listing, _cli, _session_missing, _stop_field, _stop_line, take_listing
-from .constants import CALL_FLOOR_S, LISTING_FLOOR_S, SHORT_TIMEOUT_S, EntryState
+from .constants import CALL_FLOOR_S, LISTING_FLOOR_S, SHORT_TIMEOUT_S, UNOWNED, EntryState, Fail
 from .context import Ctx, _require_supported, _run_id
 from .errors import ColabError, ReleaseStateError, StillRunning, attempt_step
 from .guidance import _shown_auth
@@ -20,6 +20,7 @@ from .lockfile import RUNTIME_LOCK, _fence, _lock_path, _refuse_unbound, hold_ru
 from .records import Entry, Runtime, StateFile, _provably_absent, _tokened
 from .registry import (
     REGISTRY_UNLISTED,
+    _adopt_owner,
     _close_intent,
     _down_targets,
     _entries,
@@ -35,7 +36,7 @@ from .registry import (
     _save_if_current,
     _scan,
 )
-from .text import _field_text, visible_name
+from .text import _field_text, classify, visible_name
 
 
 class ReleaseVerdict(str, Enum):
@@ -160,6 +161,8 @@ def _announce_release(ctx: Ctx) -> None:
 def _listing(ctx: Ctx) -> Listing:
     """Take a listing under the counting rule and note it on the call's release path, if one is open."""
     listing = take_listing(ctx.host)
+    if listing.failure is not None and classify(listing.failure) is Fail.AUTH:
+        ctx.sign_in_failed = True
     if ctx.release is not None:
         ctx.release.listed = True
         ctx.release.counted = ctx.release.counted or listing.counted
@@ -284,7 +287,7 @@ def release_state(ctx: Ctx) -> ReleaseVerdict:
     return release_verdict(ReleaseFacts(track.stopped, track.listed, track.counted, held, unreadable))
 
 
-def _gone(listing: Listing, name: str, endpoint: str | None) -> bool:
+def _gone(listing: Listing, name: str, endpoint: str | None, account: str | None = None) -> bool:
     """Return whether a counting listing shows the allocation no more.
 
     A tokened name is unique to its attempt, so the allocation is gone only when neither its name nor its endpoint is
@@ -292,7 +295,7 @@ def _gone(listing: Listing, name: str, endpoint: str | None) -> bool:
     the allocation is gone once that endpoint is not listed, whatever the name lists; without it, only once the name is
     not listed at all.
     """
-    if not listing.counted:
+    if not listing.speaks_for(account):
         return False
     named = listing.by_name(name)
     if named is not None and (_tokened(name) or endpoint is None or named.endpoint == endpoint):
@@ -300,7 +303,30 @@ def _gone(listing: Listing, name: str, endpoint: str | None) -> bool:
     return endpoint is None or endpoint not in listing.endpoints()
 
 
-def _stop_and_verify(ctx: Ctx, name: str, endpoint: str | None) -> tuple[bool, str | None, Listing]:
+def _owned_listing(ctx: Ctx, entry: Entry | None, owner: str | None) -> tuple[Listing, str | None]:
+    """Take a listing and return it with the account the allocation's absence must be read against.
+
+    A listing that names the allocation decides that account, on the entry and its file at once: a later listing of
+    another account (the sign-in switched back) must not read as this allocation's, in this call or the next. ``owner``
+    stands in when no registry entry is left.
+    """
+    listing = _listing(ctx)
+    if entry is None:
+        return listing, owner
+    adopted = copy.deepcopy(entry)
+    _adopt_owner(adopted, listing)
+    if adopted.account != entry.account:
+        saved = attempt_step(_save_if_current, ctx, entry, adopted)
+        if isinstance(saved, Exception):
+            _warn_unsaved(ctx, f"{entry.name}.json", saved)
+        # Adoption may rebase the baseline too; the copy in hand must equal the saved one for the writes that follow.
+        entry.account, entry.baseline = adopted.account, adopted.baseline
+    return listing, entry.account
+
+
+def _stop_and_verify(
+    ctx: Ctx, name: str, endpoint: str | None, owner: str | None, entry: Entry | None
+) -> tuple[bool, str | None, Listing]:
     """Stop by name, confirm by a counting listing, else stop by endpoint and confirm again; never ``--all``.
 
     Only a tokened name is stopped by name: it is unique to its attempt, and an allocation whose endpoint was never seen
@@ -316,18 +342,18 @@ def _stop_and_verify(ctx: Ctx, name: str, endpoint: str | None) -> tuple[bool, s
     if _tokened(name):
         track.stopped = True
         _stop_once(ctx.host, name)
-        listing = _listing(ctx)
+        listing, account = _owned_listing(ctx, entry, owner)
         named = listing.by_name(name) if listing.counted else None
         endpoint = endpoint or (named.endpoint if named is not None else None)
-        if endpoint is None or _gone(listing, name, endpoint):
-            return _gone(listing, name, endpoint), endpoint, listing
+        if endpoint is None or _gone(listing, name, endpoint, account):
+            return _gone(listing, name, endpoint, account), endpoint, listing
     elif endpoint is None:
-        listing = _listing(ctx)
-        return _gone(listing, name, None), None, listing
+        listing, account = _owned_listing(ctx, entry, owner)
+        return _gone(listing, name, None, account), None, listing
     track.stopped = True
     _stop_once(ctx.host, endpoint)
-    listing = _listing(ctx)
-    return _gone(listing, name, endpoint), endpoint, listing
+    listing, account = _owned_listing(ctx, entry, owner)
+    return _gone(listing, name, endpoint, account), endpoint, listing
 
 
 def _stop_once(host: Host, target: str) -> None:
@@ -392,7 +418,13 @@ def _release(ctx: Ctx, state: StateFile | None, name: str, endpoint: str | None)
     """
     before = _load_entry(ctx, name)
     runtime_before = _stored_runtime(state)
-    verified, seen, listing = _stop_and_verify(ctx, name, endpoint)
+    owner = runtime_before.account if runtime_before is not None and runtime_before.name == name else None
+    # A scan that could not be saved still knows the account that listed the allocation.
+    holder = _begin_release(ctx).scanned.get(name, before)
+    verified, seen, listing = _stop_and_verify(ctx, name, endpoint, owner, holder)
+    account = holder.account if holder is not None else owner
+    if listing.counted and listing.shows_switch(account):
+        ctx.account_switched = True
     if not verified:
         return Release.UNVERIFIED, seen
     outcome = Release.RELEASED if seen is not None else Release.NONE
@@ -512,7 +544,7 @@ def _release_entries(ctx: Ctx, state: StateFile, name: str | None, entries: list
         return []
     _require_supported(ctx.host)
     others = [entry for entry in entries if runtime is None or entry.name != runtime.name]
-    if held and not others:
+    if held and not others and _holder_owned(entries, runtime):
         targets: Mapping[str, str | None] = {runtime.name: runtime.endpoint}
     else:
         stops = len(entries) + int(held and all(entry.name != runtime.name for entry in entries))
@@ -521,6 +553,18 @@ def _release_entries(ctx: Ctx, state: StateFile, name: str | None, entries: list
         _scan_for_release(ctx, entries, listing)
         targets = _down_targets(entries, runtime, name, listing)
     return _release_targets(ctx, state, targets)
+
+
+def _holder_owned(entries: Sequence[Entry], runtime: Runtime | None) -> bool:
+    """Return whether the state runtime's owner is recorded, by its registry entry or else by the runtime itself.
+
+    A lone runtime is stopped without a listing before the stop only then. One whose owner was never recorded or is
+    unknown takes that listing first: once stopped, no listing names it, so none could record whose it is.
+    """
+    if runtime is None:
+        return False
+    owner = next((entry.account for entry in entries if entry.name == runtime.name), runtime.account)
+    return owner not in UNOWNED
 
 
 def _remaining_records(ctx: Ctx, state: StateFile, name: str | None) -> list[Entry]:
@@ -532,7 +576,13 @@ def _remaining_records(ctx: Ctx, state: StateFile, name: str | None) -> list[Ent
 
 
 def _scan_for_release(ctx: Ctx, entries: list[Entry], listing: Listing) -> None:
-    """Remember observations that could not be persisted and still use them to choose the stop targets."""
+    """Remember observations that could not be persisted and still use them to choose the stop targets.
+
+    A holding this listing cannot speak for is noted, so an unverified release names the sign-in as its cause also when
+    no stop was sent for it (an attempt whose endpoint was never seen).
+    """
+    if listing.counted and any(listing.shows_switch(entry.account) for entry in entries):
+        ctx.account_switched = True
     for entry, error in _scan(ctx, entries, listing):
         _begin_release(ctx).scanned[entry.name] = entry
         _warn_unsaved(ctx, f"cannot write registry records: {entry.name}.json", error)

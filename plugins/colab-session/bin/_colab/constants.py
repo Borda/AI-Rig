@@ -54,8 +54,10 @@ CLI_COMMAND = " ".join(CLI_PREFIX)
 ENDPOINT = re.compile(ENDPOINT_PATTERN)
 
 
-#: Version of every record this helper writes or reads.
+#: Version of every record this helper writes or reads, except the request file.
 SCHEMA = 1
+#: Version of the request file, which holds the command text and upload mode the question shows.
+REQUEST_SCHEMA = 2
 
 
 #: Accelerators the CLI accepts with ``--gpu``; policy-sibling copies live in the skills that name hardware and in
@@ -110,6 +112,20 @@ RUNNER_MISMATCH_EXIT = 13
 
 #: Longest single remote step and longest block of repeated metric runs (seconds).
 STEP_CAP_S = 480
+
+
+#: Owner written before ``new`` and replaced once it has answered, so a start cut short or a later write that fails
+#: leaves no account that could read the runtime as gone.
+UNRECORDED_OWNER = "unrecorded"
+#: Owner recorded for an allocation whose sign-in changed while it was made.
+UNKNOWN_OWNER = "unknown"
+#: Owners no listing speaks for until one names the allocation. Account hashes are hexadecimal, so none equals them.
+UNOWNED = (UNRECORDED_OWNER, UNKNOWN_OWNER)
+
+#: Fewest seconds of approved runtime worth submitting a run for.
+MIN_RUN_S = 30
+#: Seconds of approved runtime kept back as a margin for staging a job and ending its runs.
+STAGING_RESERVE_S = 20
 
 
 #: Largest downloaded output file kept whole (bytes); larger keeps head and tail.
@@ -244,6 +260,12 @@ _NO_SESSIONS = "[colab] No active sessions found on server."
 _BALANCE = re.compile(r"^Current balance: (-?\d+(?:\.\d+)?) compute units\s*$", re.MULTILINE)
 
 
+_ACTIVE = re.compile(r"^Active assignments: (\d+)\s*$", re.MULTILINE)
+
+
+_EMAIL = re.compile(r"^Email:\s+(\S+@\S+)\s*$", re.MULTILINE)
+
+
 _RATE = re.compile(r"^Usage rate: (-?\d+(?:\.\d+)?)/hr\s*$", re.MULTILINE)
 
 
@@ -346,6 +368,7 @@ class Reason(str, Enum):
     NOT_SIGNED_IN = "not-signed-in"
     AUTH = "auth"
     TRANSPORT = "transport"
+    SANDBOX = "sandbox"
     WINDOWS = "windows"
     OFF = "off"
     QUOTA = "quota"

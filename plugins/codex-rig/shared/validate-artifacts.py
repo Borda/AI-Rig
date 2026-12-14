@@ -72,7 +72,12 @@ import worktree_publication  # noqa: E402
 from adversarial_loop import load_ledger  # noqa: E402,F401 (loaders and tests read it from this module)
 from audit_consolidation import settle_consolidation  # noqa: E402,F401 (loaders and tests read it from this module)
 from collect_diff import canonical_diff_arguments  # noqa: E402
-from collect_pr import _github_remote_identity, _head_repository, dirty_path_record_is_consistent  # noqa: E402
+from collect_pr import (  # noqa: E402
+    _github_remote_identity,
+    _head_repository,
+    dirty_path_record_is_consistent,
+    occupied_checkout_command,
+)
 from create_run import PR_URL_PATTERN, same_pr_url  # noqa: E402
 from final_handoff import ASSESSED_REVIEW_PRESENTATION  # noqa: E402
 from gate_evidence_validation import (  # noqa: E402,F401 (run_gates and tests load these names from here)
@@ -3394,7 +3399,14 @@ def _validate_code_remediate_pr_source(
     if method is None and routing.get("checkout_mode") is None:
         expected_checkout = f"git checkout --detach {routing.get('head_oid')}"
     elif method == "gh-pr-checkout":
-        expected_checkout = f"gh pr checkout {routing.get('pr_url')}"
+        url = routing.get("pr_url")
+        if checkout.get("gh_checkout_failure") is None:
+            expected_checkout = f"gh pr checkout {url}"
+        elif isinstance(url, str):
+            head = pr_payload.get("headRefName")
+            owner = _head_repository(pr_payload).split("/")[0]
+            heads = (head, f"{owner}/{head}") if pr_payload.get("isCrossRepository") else (head,)
+            expected_checkout = occupied_checkout_command(pr_dir, checkout, url, heads)
     elif method == "git-original-branch-fallback":
         branch = pr_payload.get("headRefName")
         remote = remote_selection.get("remote")

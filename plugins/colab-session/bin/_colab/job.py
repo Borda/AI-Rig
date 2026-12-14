@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import functools
 import hashlib
@@ -16,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
 from .approval import _gate
+from .cli import _account_changed
 from .constants import (
     CALL_FLOOR_S,
     CONSUMED_KEPT,
@@ -24,9 +26,11 @@ from .constants import (
     HEARTBEAT_S,
     LISTING_FLOOR_S,
     LOG_CAP,
+    MIN_RUN_S,
     REDACT_MIN_LEN,
     SCHEMA,
     SIZE_CAP,
+    STAGING_RESERVE_S,
     VM_SECRETS,
     Exit,
     Fail,
@@ -38,7 +42,7 @@ from .errors import InfraFailure, Refused, StillRunning, UsageError, attempt_ste
 from .guidance import _auth_mode, guidance
 from .harvest import JobResult, _abandon_job, _harvest, _LogsMissing, _read_artifact_json, _result_saved
 from .host import CliResult, _decode, _emit
-from .limits import _check_limits, _limit_stop, limit_reached
+from .limits import _check_limits, _limit_stop, _unknown_runtime, limit_reached, spend
 from .lock import Claim, _check_lock, _claim, _cursor_moved, _hung, run_call
 from .lockfile import LockRecord, _drop_lease, _fenced, _job_lease, _lock_path, _put_lease
 from .pack import _artifact, _contained_dir, _Missing, _parts_below, read_contained
@@ -93,7 +97,13 @@ def _try_harvest(ctx: Ctx, state: StateFile, outstanding: Outstanding) -> tuple[
 
 
 def _consume(
-    ctx: Ctx, state: StateFile, result: JobResult, *, passed_setup: bool = False, failure: InfraFailure | None = None
+    ctx: Ctx,
+    state: StateFile,
+    result: JobResult,
+    *,
+    passed_setup: bool = False,
+    failure: InfraFailure | None = None,
+    settles: bool = False,
 ) -> None:
     """Mark a result delivered, then remove the lease that recorded its job's cell, by that lease's token.
 
@@ -101,10 +111,15 @@ def _consume(
     can start between the harvest and the write. The marker names the snapshot the job used and is recorded only while
     that deployment is still current. ``failure`` is a failed setup's outcome; a batch bound to the job keeps it in the
     same write as its final outcome. A delivery cut short before this write (a signal while its lines print) leaves the
-    job outstanding, and the next identical call delivers it from the files already downloaded.
+    job outstanding, and the next identical call delivers it from the files already downloaded. ``settles`` marks a
+    standalone call whose outcome is final once this write succeeded: a signal after it must not ask for a rerun, which
+    would submit the command again.
     """
     state.block.consumed = [*state.block.consumed, result.job_id][-CONSUMED_KEPT:]
-    state.save(clear_job=result.job_id, setup_snapshot=result.snapshot if passed_setup else None, failure=failure)
+    with ctx.gate.deferred() if ctx.gate is not None else contextlib.nullcontext():
+        state.save(clear_job=result.job_id, setup_snapshot=result.snapshot if passed_setup else None, failure=failure)
+        if settles:
+            ctx.final = Exit.OK if failure is None else failure.exit_code
     if result.lease is not None:
         _drop_lease(ctx, state, result.lease.token)
 
@@ -151,7 +166,10 @@ def _no_result(
     entry = _load_entry(ctx, runtime.name)
     with reserve_stop_budget(ctx):
         listing = _listing(ctx)
-    if listing.counted and runtime.endpoint not in listing.endpoints():
+    account = entry.account if entry is not None else runtime.account
+    if listing.counted and listing.shows_switch(account):
+        raise _account_changed(ctx.host, what)
+    if listing.speaks_for(account) and runtime.endpoint not in listing.endpoints():
         raise _runtime_lost(ctx, state, runtime, what, entry, listing)
     # A runner error cannot prove a result is absent if harvest found it or could not check it.
     ended = _cell_end(ran) if not detail and save_error is None else None
@@ -251,13 +269,18 @@ def _submit(ctx: Ctx, state: StateFile, request: Request, kind: Kind, command: s
     """
     job_id = uuid.uuid4().hex
     _claim(ctx, state, functools.partial(_claim_job, request, kind))
-    outstanding, spec_remote = _prepare_job(ctx, state, request, kind, command, job_id)
+    outstanding, spec_remote, budget = _prepare_job(ctx, state, request, kind, command, job_id)
     mode = "setup" if kind is Kind.SETUP else "job"
     limit = outstanding.deadline - outstanding.submitted_at - EXEC_MARGIN_S
     started: list[bool] = []
     try:
         ran = _exec_cell(
-            ctx, state, job_cell(mode, spec_remote), f"job-{job_id}", limit, on_start=lambda: started.append(True)
+            ctx,
+            state,
+            job_cell(mode, spec_remote, budget),
+            f"job-{job_id}",
+            limit,
+            on_start=lambda: started.append(True),
         )
     except BaseException:
         # An error after the CLI started the cell (a lost client, a failed cleanup of local staging) keeps the job.
@@ -272,7 +295,7 @@ def _submit(ctx: Ctx, state: StateFile, request: Request, kind: Kind, command: s
 
 def _prepare_job(
     ctx: Ctx, state: StateFile, request: Request, kind: Kind, command: str, job_id: str
-) -> tuple[Outstanding, PurePosixPath]:
+) -> tuple[Outstanding, PurePosixPath, int]:
     """Check the deployed snapshot, upload the job spec and record the job as outstanding."""
     run = _require_run(state)
     snapshot = state.block.snapshot
@@ -281,7 +304,8 @@ def _prepare_job(
     _remote_snapshot(ctx, state, snapshot.id)
     if snapshot.runner_sha is None or hashlib.sha256(_runner_bytes(ctx)).hexdigest() != snapshot.runner_sha:
         raise UsageError("the deployment does not match the shipped VM runner; run sync again", "RUNNER=mismatch")
-    repeats, per_run = request.scope.limits.job_shape(kind)
+    repeats, approved = request.scope.limits.job_shape(kind)
+    per_run = _within_runtime_limit(ctx, state, request, repeats, approved)
     spec_remote, result_remote, logs_remote = _job_paths(run, job_id)
     spec = {
         "schema": SCHEMA,
@@ -292,6 +316,8 @@ def _prepare_job(
         "command": command,
         "repeats": repeats,
         "timeout_s": per_run,
+        # The runner names every run that got less than this, also when the shortening happened here.
+        "approved_s": approved,
         "workdir": str(_vm_run(run) / "repo"),
         "env_file": str(VM_SECRETS / f"{run}.env") if request.scope.env_file else None,
         "logs_dir": str(logs_remote),
@@ -300,11 +326,12 @@ def _prepare_job(
         "heartbeat_s": HEARTBEAT_S,
     }
     _upload_bytes(ctx, state, f"{job_id}.json", json.dumps(spec).encode("utf-8"), spec_remote)
+    budget = _job_budget(ctx, state, request, repeats, per_run)
     now = ctx.host.clock()
-    deadline = now + repeats * per_run + EXEC_MARGIN_S
+    deadline = now + min(repeats * per_run, budget) + EXEC_MARGIN_S
     outstanding = Outstanding(job_id, kind.value, _sha(command), snapshot.id, deadline, now, repeats)
     _record_submission(ctx, state, outstanding)
-    return outstanding, spec_remote
+    return outstanding, spec_remote, budget
 
 
 def _record_submission(ctx: Ctx, state: StateFile, outstanding: Outstanding) -> None:
@@ -338,6 +365,43 @@ def _record_submission(ctx: Ctx, state: StateFile, outstanding: Outstanding) -> 
         _begin_release(ctx)
         raise _fenced(ctx, state)
     ctx.batch = bound
+
+
+def _within_runtime_limit(ctx: Ctx, state: StateFile, request: Request, repeats: int, per_run: int) -> int:
+    """Shorten a job's per-run limit so its runs end inside the approved runtime minutes, and say so.
+
+    Seconds are kept back for staging the job: the remote timer starts only after the upload. Too little time left for
+    a run to mean anything, or spend that cannot be computed, is the runtime limit reached.
+    """
+    used = spend(ctx, state, ctx.host.clock())
+    minutes = request.scope.limits.max_runtime_minutes
+    if used.runtime_unknown:
+        _limit_stop(ctx, state, request, _unknown_runtime(minutes, used.runtime_unknown, state.block.run))
+    left = int((minutes * 60 - used.runtime_ms / 1000 - STAGING_RESERVE_S) / repeats)
+    if left >= per_run:
+        return per_run
+    if left < MIN_RUN_S:
+        _limit_stop(ctx, state, request, f"runtime limit of {request.scope.limits.max_runtime_minutes} min reached")
+    _emit(ctx.host, f"WARN=job limit shortened from {per_run} s to {left} s by the approved runtime minutes")
+    return left
+
+
+def _job_budget(ctx: Ctx, state: StateFile, request: Request, repeats: int, per_run: int) -> int:
+    """Return the approved seconds left for the cell about to start, measured after its spec was uploaded.
+
+    An upload that left too little for every repeat to mean anything is the runtime limit reached; less than the planned
+    time is reported, because the runner then ends the job early.
+    """
+    used = spend(ctx, state, ctx.host.clock())
+    minutes = request.scope.limits.max_runtime_minutes
+    if used.runtime_unknown:
+        _limit_stop(ctx, state, request, _unknown_runtime(minutes, used.runtime_unknown, state.block.run))
+    left = int(minutes * 60 - used.runtime_ms / 1000 - STAGING_RESERVE_S)
+    if left < max(MIN_RUN_S, repeats * min(per_run, MIN_RUN_S)):
+        _limit_stop(ctx, state, request, f"runtime limit of {minutes} min reached")
+    if left < repeats * per_run:
+        _emit(ctx.host, f"WARN=job ends after {left} s in all by the approved runtime minutes")
+    return left
 
 
 def _require_snapshot(state: StateFile) -> Snapshot:
@@ -428,7 +492,7 @@ def cmd_job(ctx: Ctx, args: argparse.Namespace) -> Exit:
     with run_call(ctx, "job") as state:
         result = run_job(ctx, state, Kind(args.kind), args.command)
         _emit(ctx.host, *result.lines())
-        _consume(ctx, state, result)
+        _consume(ctx, state, result, settles=ctx.batch_deadline is None)
     return Exit.OK
 
 
@@ -444,12 +508,12 @@ def _setup(ctx: Ctx, command: str, *, print_failure: bool = True) -> InfraFailur
         result = run_job(ctx, state, Kind.SETUP, command)
         if result.ok():
             _emit(ctx.host, "SETUP=ok", *result.lines())
-            _consume(ctx, state, result, passed_setup=True)
+            _consume(ctx, state, result, passed_setup=True, settles=ctx.batch_deadline is None)
             return None
         failure = InfraFailure(Fail.SETUP, "the setup command failed", "SETUP=failed", *result.lines())
         if print_failure:
             _emit(ctx.host, *failure.lines, failure.message)
-        _consume(ctx, state, result, failure=failure)
+        _consume(ctx, state, result, failure=failure, settles=ctx.batch_deadline is None)
     return failure
 
 

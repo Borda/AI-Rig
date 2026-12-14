@@ -10,9 +10,9 @@ from .cli import _cli
 from .constants import DEFAULT_HW, GPU_TYPES, LOCAL_PROBE_TIMEOUT_S, SHORT_TIMEOUT_S, TPU_TYPES, Exit, Fail, Reason
 from .context import Ctx, canonical_hw
 from .errors import Refused
-from .guidance import _auth_mode, _guidance_once, guidance
+from .guidance import _auth_mode, _codex_sandboxed, _guidance_once, guidance
 from .host import Host, _emit
-from .text import classify
+from .text import classify, fenced
 
 
 def local_cuda(host: Host) -> int:
@@ -43,11 +43,14 @@ def _auto_off(host: Host, off: bool) -> bool:
     return off or (host.environ.get("COLAB_AUTO") or "").strip().lower() == "off"
 
 
-def availability(host: Host, *, off: bool = False, explicit: bool = False) -> Reason | None:
+def availability(
+    host: Host, *, off: bool = False, explicit: bool = False, cause: list[str] | None = None
+) -> Reason | None:
     """Return why Colab is not usable, or None when it is installed and signed in.
 
     No ``uvx`` call happens unless the CLI's config directory shows it was used here before; the ``usage`` probe runs
-    with closed standard input and ``BROWSER=false``, so it can never start a sign-in. An ``explicit`` request
+    with closed standard input and ``BROWSER=false``, so it can never start a sign-in. When that probe fails for any
+    reason but sign-in, its decisive lines are added to ``cause``, fenced as untrusted text. An ``explicit`` request
     (``--colab`` or ``--compute=colab``) ignores ``COLAB_AUTO=off``, which only turns off the automatic trigger.
     """
     checks = (
@@ -62,17 +65,22 @@ def availability(host: Host, *, off: bool = False, explicit: bool = False) -> Re
     result = _cli(host, ["usage"], timeout=SHORT_TIMEOUT_S)
     if result.code == 0:
         return None
-    return Reason.AUTH if classify(result) is Fail.AUTH else Reason.TRANSPORT
+    if classify(result) is Fail.AUTH:
+        return Reason.AUTH
+    if cause is not None:
+        cause.extend(fenced(result, "colab usage"))
+    return Reason.SANDBOX if _codex_sandboxed(host) else Reason.TRANSPORT
 
 
 def cmd_available(ctx: Ctx, args: argparse.Namespace) -> Exit:
     """Print whether Colab can be used now, with guidance when it cannot."""
-    reason = availability(ctx.host, off=args.off, explicit=args.explicit)
+    cause: list[str] = []
+    reason = availability(ctx.host, off=args.off, explicit=args.explicit, cause=cause)
     if reason is None:
         _emit(ctx.host, f"AVAILABLE=1 hw={DEFAULT_HW[args.need]}")
         return Exit.OK
     lines = guidance(reason, _auth_mode(ctx.host)) if args.full else _guidance_once(ctx.host, reason)
-    _emit(ctx.host, f"AVAILABLE=0 reason={reason.value}", *lines)
+    _emit(ctx.host, f"AVAILABLE=0 reason={reason.value}", *lines, *cause)
     return Exit.OK
 
 

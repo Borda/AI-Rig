@@ -509,7 +509,16 @@ def run_gh_read(
     run: RunCommand, argv: list[str], *, timeout: int, label: str, checkout_branches: tuple[str, ...] = ()
 ) -> bytes:
     """Run one validated GitHub CLI read without exposing credential diagnostics."""
-    require_read_only_gh_command(argv, label)
+    # Only the collector may request a fresh linked branch. Keep the general CLI allowlist unchanged.
+    if not (
+        label == "occupied-pr-checkout"
+        and len(argv) == 6
+        and argv[:3] == ["gh", "pr", "checkout"]
+        and re.fullmatch(r"https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*", argv[3])
+        and argv[4] == "--branch"
+        and re.fullmatch(rf"codex-remediate-{argv[3].split('/')[-1]}-[0-9a-f]{{32}}", argv[5])
+    ):
+        require_read_only_gh_command(argv, label)
     try:
         completed = (
             _run_default_gh_command(argv, timeout)

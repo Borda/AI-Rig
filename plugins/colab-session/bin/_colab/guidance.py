@@ -54,6 +54,14 @@ def _guidance_body(reason: Reason, mode: str) -> tuple[str, tuple[str, ...]]:
         Reason.NOT_SIGNED_IN: ("the Colab CLI has not been used or signed in on this machine.", sign_in),
         Reason.AUTH: ("the Colab CLI is not signed in, or its sign-in expired.", sign_in),
         Reason.TRANSPORT: ("Colab could not be reached.", ("Check the network and retry.",)),
+        Reason.SANDBOX: (
+            "the command ran inside the Codex sandbox, which blocks the network and the uv folders the CLI needs, so this "
+            "failure says nothing about Colab itself yet.",
+            (
+                "The assistant reruns this same command outside the sandbox (Codex: `sandbox_permissions=require_escalated`); "
+                "there is nothing for you to run.",
+            ),
+        ),
         Reason.WINDOWS: (
             "the Colab CLI supports Linux and macOS only.",
             ("Use WSL or a Linux or macOS machine, or a machine with a GPU.",),
@@ -186,3 +194,8 @@ def _cli_command(mode: str) -> str:
         (True, True)
     """
     return CLI_COMMAND if mode == _AUTH_MODES[0] else f"{CLI_COMMAND} --auth {mode}"
+
+
+def _codex_sandboxed(host: Host) -> bool:
+    """Return whether Codex marked this process as sandboxed; a failed CLI call then never reached Colab."""
+    return any(host.environ.get(name) for name in ("CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED"))

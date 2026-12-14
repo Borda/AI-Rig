@@ -6,7 +6,7 @@ import argparse
 import re
 from collections.abc import Sequence
 
-from .cli import Listing, _cli, _stop_line
+from .cli import Listing, _account_lines, _cli, _stop_line
 from .constants import SHORT_TIMEOUT_S, SIZE_CAP, Exit, Fail, Kind, Reason
 from .context import Ctx, _require_supported, _run_id, canonical_hw
 from .errors import InfraFailure, UsageError
@@ -18,8 +18,8 @@ from .pack import Pack, PackInput, _export_ignored, _include_spec, _tracked_path
 from .records import StateFile, Usage
 from .registry import _entries, _live_or_unreadable, _report, _scan_kept, _uncounted_scan
 from .release import _listing
-from .scope import _NUMERIC_LIMITS, Scope, ScopeLimits, _figures, _request_lines, _write_request, env_keys
-from .text import _sha, classify, fenced, visible_name
+from .scope import _NUMERIC_LIMITS, Scope, ScopeLimits, Shown, _figures, _request_lines, _write_request, env_keys
+from .text import _sha, classify, fenced, redact, visible_name
 
 
 def _limits_from_args(args: argparse.Namespace) -> ScopeLimits:
@@ -56,7 +56,8 @@ def _preflight_listing(ctx: Ctx) -> tuple[Listing, list[str]]:
         raise _uncounted_scan(ctx, listing, "preflight", [*_report(entries, live, auth), *lines])
     # Records that cannot be written never hide what the listing showed: the report comes from the scanned copies.
     unsaved = _scan_kept(ctx, entries, listing)
-    return listing, lines + _report(entries, live, auth) + unsaved
+    switched = _account_lines(ctx.host) if any(listing.shows_switch(entry.account) for entry in entries) else []
+    return listing, lines + _report(entries, live, auth) + unsaved + switched
 
 
 def _preflight_warnings(ctx: Ctx, listing: Listing, pack: Pack) -> list[str]:
@@ -170,15 +171,27 @@ def _pattern_covers(pattern: str, path: str) -> bool:
     return _glob_regex(pattern).match(path) is not None or path.startswith(pattern.rstrip("/") + "/")
 
 
-def _command_hashes(args: argparse.Namespace) -> dict[str, tuple[str, ...]]:
-    """Return the sorted SHA-256 of every approved command, per kind."""
+def _commands(args: argparse.Namespace) -> dict[str, tuple[str, ...]]:
+    """Return every approved command once, per kind that has any."""
     by_kind = {
         Kind.METRIC.value: args.metric_cmd,
         Kind.GUARD.value: args.guard_cmd,
         Kind.SETUP.value: args.setup_cmd,
         Kind.PROFILE.value: args.profile_cmd,
     }
-    return {kind: tuple(sorted({_sha(command) for command in commands})) for kind, commands in by_kind.items()}
+    return {kind: tuple(dict.fromkeys(commands)) for kind, commands in by_kind.items() if commands}
+
+
+def _secret_warnings(commands: dict[str, tuple[str, ...]]) -> list[str]:
+    """Warn when a command holds what looks like a token: the question and the request files show it as written."""
+    if all(redact(command) == command for group in commands.values() for command in group):
+        return []
+    return ["WARN=a command holds what looks like a token; it is shown and saved as written, so pass it by --env-file"]
+
+
+def _command_hashes(commands: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+    """Return the sorted SHA-256 of every approved command, for every kind."""
+    return {kind.value: tuple(sorted(_sha(command) for command in commands.get(kind.value, ()))) for kind in Kind}
 
 
 def cmd_request(ctx: Ctx, args: argparse.Namespace) -> Exit:
@@ -206,6 +219,7 @@ def _write_requested(ctx: Ctx, args: argparse.Namespace, state: StateFile, run: 
     pack_input = _pack_input(ctx, args)
     pack = build_pack(ctx, pack_input)
     keys, short = env_keys(pack.env.data) if pack.env else ((), ())
+    commands = _commands(args)
     scope = Scope(
         run=run,
         hw=canonical_hw(args.hw),
@@ -217,12 +231,13 @@ def _write_requested(ctx: Ctx, args: argparse.Namespace, state: StateFile, run: 
         env_keys=keys,
         short_env_keys=short,
         byte_cap=SIZE_CAP,
-        commands=_command_hashes(args),
+        commands=_command_hashes(commands),
         limits=limits,
     )
     files = len(pack.members) + (1 if pack.env else 0)
     size = len(pack.archive) + (len(pack.env.data) if pack.env else 0)
     now = ctx.host.clock()
     figures = _figures(_question_block(ctx, state, now), files, size, auto=args.auto, now=now)
-    request = _write_request(ctx, state, scope, figures)
-    _emit(ctx.host, *_request_lines(ctx, request))
+    shown = Shown(commands, pack_input.worktree)
+    request = _write_request(ctx, state, scope, figures, shown)
+    _emit(ctx.host, *_secret_warnings(commands), *_request_lines(ctx, request))

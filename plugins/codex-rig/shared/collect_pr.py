@@ -21,8 +21,9 @@ On an existing remediation bundle, --check-integration-target observes the live 
 Run ``python collect_pr.py --target <number-or-url> --out <directory> [--checkout] [--checkout-mode review|remediate]``
 from code-review or code-remediate PR mode. Review creates or verifies a detached worktree at the exact fetched PR
 commit, beside the report when ignored by Git or in a private temporary directory otherwise; it never changes the
-invoking checkout. Remediation first requires GitHub's attached branch checkout, then permits only a same-repository
-original branch recovery. When it verifies local-only commits on the tracked fork branch and a compatible native
+invoking checkout. Remediation first requires GitHub's attached branch checkout. An occupied branch permits one
+native retry with a local alias in an owned linked worktree. Direct Git recovery is limited to the original
+same-repository branch. When it verifies local-only commits on the tracked fork branch and a compatible native
 checkout outcome, the collector reports the branch collision and the file changes between the tips. Reusing an output
 directory is supported because the collector removes its own prior evidence before starting a new attempt; a prior
 report-adjacent review worktree is reused only when it remains clean and bound to the same repository and exact commit.
@@ -63,6 +64,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -2016,6 +2018,109 @@ def _assess_native_checkout(
     )
 
 
+def occupied_checkout_command(pr_dir: Path, checkout: dict[str, Any], url: str, heads: tuple[str, ...]) -> str | None:
+    """Bind a native retry to its original occupancy diagnostic, local branch and linked destination."""
+    failure = checkout.get("gh_checkout_failure")
+    diagnostic = failure.get("diagnostics") if isinstance(failure, dict) else None
+    branch = checkout.get("local_branch")
+    if (
+        not isinstance(diagnostic, dict)
+        or diagnostic.get("failure_class") != "github-command-failed"
+        or diagnostic.get("failure_reason") != "local-branch-in-other-worktree"
+        or diagnostic.get("checkout_branch") not in heads
+        or diagnostic.get("label") != "local-pr-checkout"
+        or failure.get("command") != f"gh pr checkout {url}"
+        or not isinstance(branch, str)
+        or branch in heads
+        or not re.fullmatch(rf"codex-remediate-{re.escape(url.split('/')[-1])}-[0-9a-f]{{32}}", branch)
+    ):
+        return None
+    locator = pr_dir.parent / "remediation-worktree.json"
+    try:
+        record = json.loads(locator.read_bytes())
+    except (OSError, ValueError):
+        return None
+    if (
+        locator.is_symlink()
+        or not isinstance(record, dict)
+        or not record.get("worktree")
+        or record["worktree"] != checkout.get("worktree")
+    ):
+        return None
+    return f"gh pr checkout {url} --branch {branch}"
+
+
+def _retry_occupied_checkout(
+    run: RunCommand,
+    timeout: int,
+    output: Path,
+    routing: dict[str, Any],
+    argv: list[str],
+    failure: dict[str, Any],
+    head: str,
+) -> _CheckoutResult:
+    """Retry only in the pristine detached worktree allocated by this remediation run."""
+    # Cleanup imports the finalizer and collector, so load its registration verifier only on this recovery path.
+    import remediation_worktree_cleanup as cleanup
+
+    git = partial(_read_tracking_git, run, timeout, "occupied-checkout-proof")
+    try:
+        allocation = cleanup._allocation(output.parent.resolve())
+        cleanup._verify_registration(allocation)
+        locator = json.loads((output.parent / "remediation-worktree.json").read_bytes())
+        occupied = failure["diagnostics"]["checkout_branch"]
+        registrations = git("worktree", "list", "--porcelain", "-z").split("\0")
+        branch = f"codex-remediate-{routing['pr_number']}-{secrets.token_hex(16)}"
+        if (
+            Path(git("rev-parse", "--show-toplevel")).resolve() != allocation.checkout
+            or head != locator["initial_head"]
+            or git("branch", "--show-current")
+            or registrations.count(f"branch refs/heads/{occupied}") != 1
+            or not pr_worktree_is_clean(allocation.checkout, run=run, timeout=timeout)
+            or any(
+                (allocation.admin / name).exists()
+                for name in (
+                    "MERGE_HEAD",
+                    "CHERRY_PICK_HEAD",
+                    "REVERT_HEAD",
+                    "rebase-merge",
+                    "rebase-apply",
+                    "sequencer",
+                )
+            )
+            or branch in _fork_branch_names(routing)
+            or git("for-each-ref", "--format=%(refname)", f"refs/heads/{branch}")
+        ):
+            raise ValueError("occupied-checkout-destination-changed")
+        retry = [*argv, "--branch", branch]
+        # A failed tracking check must not look like permission to start another retry on resume.
+        _write_json(
+            output / "checkout-state.json",
+            {
+                "status": "occupied-checkout-retry-started",
+                "local_state": "changed-or-unknown",
+                "command": " ".join(retry),
+                "gh_checkout_failure": failure,
+            },
+        )
+        _run(run, retry, timeout, "occupied-pr-checkout")
+        if git("branch", "--show-current") != branch or git("rev-parse", "HEAD") != routing["head_oid"]:
+            raise ValueError("occupied-checkout-branch-or-head-mismatch")
+        verify_pr_tracking(
+            git, branch, routing["head_ref"], routing["head_repo"], argv[3], routing["pr_number"], allow_pull_ref=True
+        )
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.SubprocessError,
+        cleanup.finalizer.DeriveError,
+    ) as error:
+        raise CollectionError("remediation-occupied-checkout-unverified") from error
+    return _CheckoutResult(command=" ".join(retry), method="gh-pr-checkout", gh_failure=failure)
+
+
 def _gh_checkout_with_fallback(
     run: RunCommand,
     timeout: int,
@@ -2040,7 +2145,7 @@ def _gh_checkout_with_fallback(
             gh_checkout_argv,
             timeout,
             "local-pr-checkout",
-            checkout_branches=_fork_branch_names(routing) if repository_kind == "fork" else (),
+            checkout_branches=_fork_branch_names(routing) if repository_kind == "fork" else (routing["head_ref"],),
         )
         checkout_command = " ".join(gh_checkout_argv)
         checkout_method = "gh-pr-checkout"
@@ -2068,6 +2173,17 @@ def _gh_checkout_with_fallback(
             base_oid=base_oid,
             head_oid=head_oid,
         )
+        diagnostic = error.diagnostics or {}
+        if (
+            repository_kind in {"fork", "same-repository"}
+            and diagnostic.get("failure_class") == "github-command-failed"
+            and diagnostic.get("failure_reason") == "local-branch-in-other-worktree"
+            and diagnostic.get("checkout_branch")
+            and (output.parent / "remediation-worktree-owner.json").is_file()
+        ):
+            return _retry_occupied_checkout(
+                run, timeout, output, routing, gh_checkout_argv, gh_checkout_failure, post_gh_head
+            )
         if repository_kind == "fork":
             raise _assess_native_checkout(
                 run, timeout, output, routing, remote_name, post_gh_head, gh_failure=gh_checkout_failure

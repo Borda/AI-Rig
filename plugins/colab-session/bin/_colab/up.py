@@ -8,11 +8,24 @@ from copy import deepcopy
 from typing import NoReturn
 
 from .approval import _gate
-from .cli import Assignment, Listing, _check_command, _cli, _stop_field, _stop_line, _uncounted
+from .cli import (
+    Assignment,
+    Listing,
+    _account_changed,
+    _account_lines,
+    _check_command,
+    _cli,
+    _stop_field,
+    _stop_line,
+    _uncounted,
+)
 from .constants import (
     NEW_ENV,
     NEW_RESERVE_S,
     TRANSFER_TIMEOUT_S,
+    UNKNOWN_OWNER,
+    UNOWNED,
+    UNRECORDED_OWNER,
     WAIT_STEPS_S,
     EntryState,
     Exit,
@@ -35,6 +48,7 @@ from .registry import (
     _observe,
     _own_listed,
     _own_records,
+    _rebase,
     _registry_files,
     _repair_note,
     _report,
@@ -104,7 +118,7 @@ def _attempt_lines(entry: Entry, auth: str) -> list[str]:
     return lines
 
 
-def _attempt_why(form: NewForm, after: Listing, clean: bool) -> str:
+def _attempt_why(form: NewForm, after: Listing, clean: bool, appeared: bool) -> str:
     """Explain why an allocation attempt ended without a confirmed runtime, stating only what a listing showed.
 
     A listing that did not count proves nothing either way, so no message claims a new endpoint or its absence then.
@@ -121,8 +135,10 @@ def _attempt_why(form: NewForm, after: Listing, clean: bool) -> str:
         )
     if form is NewForm.OK:
         return "the allocation call succeeded but no runtime is listed under its name; it is never retried"
-    if form is NewForm.CAPACITY and not clean:
+    if form is NewForm.CAPACITY and appeared:
         return "the server failed and a new endpoint appeared; it is recorded as a candidate and not retried"
+    if form is NewForm.CAPACITY and not clean:
+        return "the server failed and the listing after it cannot show that nothing was allocated; it is not retried"
     return "the allocation call timed out, lost its reply or failed; it is never retried"
 
 
@@ -136,8 +152,13 @@ def _attempt_failure(ctx: Ctx, entry: Entry, form: NewForm, result: CliResult, a
     if form is NewForm.OK and not entry.endpoint:
         # No endpoint was seen, so no stop command can be printed: name the check that lists every assignment.
         lines.append(_stop_line(None, auth))
-    clean = after.counted and not _new_endpoints(entry, after)
-    return InfraFailure(Fail.TRANSPORT, _attempt_why(form, after, clean), *lines, *fenced(result, "colab new"))
+    clean = after.speaks_for(entry.account) and not _new_endpoints(entry, after)
+    return InfraFailure(
+        Fail.TRANSPORT,
+        _attempt_why(form, after, clean, bool(_new_endpoints(entry, after))),
+        *lines,
+        *fenced(result, "colab new"),
+    )
 
 
 def _failed_attempt(
@@ -152,7 +173,13 @@ def _failed_attempt(
     keeps that stop from being sent; the failure then names the allocation as this call observed it, with its stop
     command.
     """
-    clean = after.counted and not _new_endpoints(entry, after)
+    clean = after.speaks_for(entry.account) and not _new_endpoints(entry, after)
+    if after.counted and after.shows_switch(entry.account):
+        # The attempt stays open: another account's listing cannot show whether it allocated.
+        saved = attempt_step(_save_entry, ctx, entry)
+        if isinstance(saved, Exception):
+            _warn_unsaved(ctx, f"{entry.name}.json", saved)
+        raise _account_changed(ctx.host, "up")
     if form in (NewForm.ENTITLEMENT, NewForm.TOO_MANY, NewForm.CAPACITY) and clean:
         entry.state, entry.refused = EntryState.CLOSED.value, True
         remaining = _save_if_current(ctx, before, entry)
@@ -211,13 +238,14 @@ def _attempt(ctx: Ctx, state: StateFile, request: Request) -> Runtime | None:
         state_file=str(ctx.state_path),
         created_at=host.clock(),
         hw=request.scope.hw,
+        account=UNRECORDED_OWNER,
     )
     _records_change(ctx)
     _save_entry(ctx, entry)
     if host.clock() > deadline:
         # The intent write can take time too. No server request was made for this name.
         closed = deepcopy(entry)
-        closed.state = EntryState.CLOSED.value
+        closed.state, closed.account = EntryState.CLOSED.value, before.account
         _save_if_current(ctx, entry, closed)
         _capacity_exhausted(ctx, state)
     _begin_release(ctx)
@@ -226,13 +254,28 @@ def _attempt(ctx: Ctx, state: StateFile, request: Request) -> Runtime | None:
     )
     if result.skipped:
         closed = deepcopy(entry)
-        closed.state = EntryState.CLOSED.value
+        closed.state, closed.account = EntryState.CLOSED.value, before.account
         _save_if_current(ctx, entry, closed)
         _require_time_for_new(ctx, state)
-    return _finish_attempt(ctx, state, entry, result)
+    return _finish_attempt(ctx, state, entry, before, result)
 
 
-def _finish_attempt(ctx: Ctx, state: StateFile, entry: Entry, result: CliResult) -> Runtime | None:
+def _allocation_owner(entry: Entry, before: Listing, after: Listing, form: NewForm) -> str | None:
+    """Decide whose allocation this is once ``new`` has answered, the one time the owner is decided.
+
+    A listing that names the allocation decides it: a server lists only its own account's runtimes. Otherwise the
+    account signed in before ``new`` stands only when every sign-in read around it agrees; else the owner is unknown, so
+    no listing proves the runtime gone until one names it. A refusal that allocated nothing keeps the earlier account.
+    """
+    if after.account is not None and _own_listed(entry, after) is not None:
+        return after.account
+    refused = form in (NewForm.ENTITLEMENT, NewForm.TOO_MANY)
+    if not refused and len({*before.reads, *after.reads}) > 1:
+        return UNKNOWN_OWNER
+    return before.account
+
+
+def _finish_attempt(ctx: Ctx, state: StateFile, entry: Entry, before: Listing, result: CliResult) -> Runtime | None:
     """Resolve the allocation or release it when its local records cannot be published."""
     form = new_form(result)
     saved = deepcopy(entry)
@@ -245,20 +288,37 @@ def _finish_attempt(ctx: Ctx, state: StateFile, entry: Entry, result: CliResult)
             saved = deepcopy(entry)
     with reserve_stop_budget(ctx):
         after = _listing(ctx)
+    entry.account = _allocation_owner(entry, before, after, form)
     if after.counted:
+        if not before.covers(entry.account):
+            # The baseline was taken under another sign-in than the owner just decided.
+            _rebase(entry, after)
         _observe(entry, after, ctx.host.clock())
-    named = _own_listed(entry, after)
+    switched = after.counted and after.shows_switch(entry.account)
     if isinstance(failure, Exception):
-        _failed_publication(ctx, state, entry, failure, uncounted=not after.counted)
-    if form is NewForm.OK and named is not None:
+        _failed_publication(ctx, state, entry, failure, uncounted=not after.counted, switched=switched)
+    runtime = _publishable(entry, after) if form is NewForm.OK else None
+    if runtime is not None:
         entry.state = EntryState.ACTIVE.value
-        runtime = Runtime(entry.name, named.endpoint, named.hardware, entry.created_at)
         stored = attempt_step(_publish_runtime, ctx, state, entry, runtime)
         if isinstance(stored, Exception):
-            _failed_publication(ctx, state, entry, stored)
+            _failed_publication(ctx, state, entry, stored, switched=switched)
         return runtime
     _failed_attempt(ctx, state, entry, saved, after, form, result)
     return None
+
+
+def _publishable(entry: Entry, listing: Listing) -> Runtime | None:
+    """Return the runtime to publish for an attempt a counting listing names, or None while it must stay an attempt.
+
+    The one rule for every runtime ``up`` publishes in the state file. An owner never recorded or unknown is replaced
+    only by a listing that names the allocation and reads the signed-in account (``_adopt_owner``); until then the entry
+    stays an unresolved attempt that names its way out, so no placeholder owner ever reaches a published runtime.
+    """
+    named = _own_listed(entry, listing)
+    if named is None or entry.account in UNOWNED:
+        return None
+    return Runtime(entry.name, named.endpoint, named.hardware, entry.created_at, entry.account)
 
 
 def _publish_runtime(ctx: Ctx, state: StateFile, entry: Entry, runtime: Runtime) -> None:
@@ -269,15 +329,18 @@ def _publish_runtime(ctx: Ctx, state: StateFile, entry: Entry, runtime: Runtime)
 
 
 def _failed_publication(
-    ctx: Ctx, state: StateFile, entry: Entry, error: Exception, *, uncounted: bool = False
+    ctx: Ctx, state: StateFile, entry: Entry, error: Exception, *, uncounted: bool = False, switched: bool = False
 ) -> NoReturn:
     """Stop the allocation this attempt made when it cannot be recorded for subsequent calls."""
     _warn_unsaved(ctx, f"cannot publish allocation {entry.name}", error)
+    # The file may still name no owner; this call's release reads what it observed.
+    _begin_release(ctx).scanned[entry.name] = entry
     if entry.endpoint is not None or (uncounted and _tokened(entry.name)):
         release_gate(ctx, state, Claim(state.block.runtime, attempt=(entry.name, entry.endpoint)))
-    raise InfraFailure(
-        Fail.TRANSPORT, "cannot record the allocation", *_attempt_lines(entry, _shown_auth(ctx.host))
-    ) from error
+    lines = _attempt_lines(entry, _shown_auth(ctx.host))
+    if switched:
+        lines = [*lines, *_account_lines(ctx.host)]
+    raise InfraFailure(Fail.TRANSPORT, "cannot record the allocation", *lines) from error
 
 
 def _capacity_exhausted(ctx: Ctx, state: StateFile) -> NoReturn:
@@ -373,6 +436,16 @@ def _existing_runtime(ctx: Ctx, state: StateFile) -> Runtime | None:
             "it; run down to release it by endpoint, then up allocates again",
             f"ORPHAN={runtime.name} endpoint={runtime.endpoint} {_stop_field(runtime.endpoint, _shown_auth(ctx.host))}",
         )
+    account = next((entry.account for entry in entries if entry.name == runtime.name), runtime.account)
+    if listing.shows_switch(account):
+        raise _account_changed(ctx.host, "up")
+    if not listing.speaks_for(account):
+        why = (
+            "the account that allocated it was never recorded"
+            if listing.complete
+            else "usage counts more active runtimes than sessions names"
+        )
+        raise InfraFailure(Fail.TRANSPORT, f"{why}, so the held runtime cannot be told gone and stays held")
     # Records that cannot be written keep what they held; the reconciliation that follows scans and reports them.
     _emit(ctx.host, *_scan_kept(ctx, entries, listing))
     _forget_runtime(ctx, state, runtime.name, runtime)
@@ -383,12 +456,14 @@ def _reconcile_attempts(ctx: Ctx, state: StateFile) -> Runtime | None:
     """Resolve this state file's own earlier allocation attempts before any new ``new``; ``new`` is never retried.
 
     An allocation a counting listing shows under an own attempt's name at the endpoint that attempt recorded (never one
-    listed before the attempt, ``_own_listed``) is adopted (its time counts from the attempt). An own runtime the
-    listing still shows by its recorded endpoint but no longer under its name (the CLI dropped its local entry) cannot
-    be driven by name, so it refuses a new attempt until ``down`` releases it: no new allocation while an own earlier
-    runtime is known to be assigned. An own attempt that remains open after the counting listing also blocks new
-    allocation, as does an own registry file that cannot be read. Records the scan cannot write never hide a holding:
-    the scanned copies decide and are reported with their stop commands, and a ``WARN=`` line names the records.
+    listed before the attempt, ``_own_listed``) is adopted (its time counts from the attempt) once its owner is recorded
+    (``_publishable``): one whose owner was never recorded waits for a listing that reads the signed-in account. An own
+    runtime the listing still shows by its recorded endpoint but no longer under its name (the CLI dropped its local
+    entry) cannot be driven by name, so it refuses a new attempt until ``down`` releases it: no new allocation while an
+    own earlier runtime is known to be assigned. An own attempt that remains open after the counting listing also blocks
+    new allocation, as does an own registry file that cannot be read. Records the scan cannot write never hide a
+    holding: the scanned copies decide and are reported with their stop commands, and a ``WARN=`` line names the
+    records.
     """
     auth = _shown_auth(ctx.host)
     entries, unreadable = _own_records(ctx, state, None)
@@ -410,13 +485,13 @@ def _reconcile_attempts(ctx: Ctx, state: StateFile) -> Runtime | None:
         raise _uncounted(ctx.host, listing, "up")
     _emit(ctx.host, *_scan_kept(ctx, entries, listing))
     for entry in entries:
-        named = _own_listed(entry, listing)
-        if entry.endpoint and named is not None:
-            runtime = Runtime(entry.name, named.endpoint, named.hardware, entry.created_at)
+        runtime = _publishable(entry, listing) if entry.endpoint else None
+        if runtime is not None:
             state.block.runtime, state.block.wait = runtime, None
             state.save()
             return runtime
-    unnamed = [entry for entry in entries if entry.endpoint and entry.endpoint in listing.endpoints()]
+    named = [entry for entry in entries if _own_listed(entry, listing) is not None]
+    unnamed = [entry for entry in entries if entry.endpoint in listing.endpoints() and entry not in named]
     if unnamed:
         raise InfraFailure(
             Fail.TRANSPORT,
@@ -424,14 +499,17 @@ def _reconcile_attempts(ctx: Ctx, state: StateFile) -> Runtime | None:
             "it, then up allocates again",
             *_report(unnamed, None, auth),
         )
-    if entries:
-        raise InfraFailure(
-            Fail.TRANSPORT,
-            "an earlier allocation attempt of this run is unresolved; up adopts a runtime listed under its own name "
-            "and waits to allocate again until the attempt settles",
-            *_report(entries, None, auth),
-        )
-    return None
+    if not entries:
+        # The scan settled every attempt (``_scan`` keeps only what remains held).
+        return None
+    why = (
+        "an earlier runtime of this run is listed under its own name, but this listing could not read the signed-in "
+        "account to record whose it is; up adopts it once a listing reads the account, or down releases it"
+        if named
+        else "an earlier allocation attempt of this run is unresolved; up adopts a runtime listed under its own name "
+        "and waits to allocate again until the attempt settles"
+    )
+    raise InfraFailure(Fail.TRANSPORT, why, *_report(entries, None, auth))
 
 
 def _runtime_for(ctx: Ctx, state: StateFile, request: Request) -> Runtime:

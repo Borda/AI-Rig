@@ -8,7 +8,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from .constants import (
+    _ACTIVE,
     _BALANCE,
+    _EMAIL,
     _NO_SESSIONS,
     _RATE,
     _SESSION_LINE,
@@ -17,13 +19,15 @@ from .constants import (
     ENDPOINT,
     RETRY_DELAYS_S,
     SHORT_TIMEOUT_S,
+    UNOWNED,
+    UNRECORDED_OWNER,
     Fail,
     Reason,
 )
 from .errors import InfraFailure
 from .guidance import _auth_mode, _cli_command, guidance
 from .host import CliResult, Host
-from .text import classify, fenced
+from .text import _sha, classify, fenced
 
 
 def _never(_result: CliResult) -> bool:
@@ -139,6 +143,36 @@ class Listing:
     failure: CliResult | None = None
     at: float | None = None
     since: float | None = None
+    #: Hash of the signed-in account's email; None when the CLI could not name it.
+    account: str | None = None
+    #: False when either ``usage`` call counted more active assignments than ``sessions`` named.
+    complete: bool = True
+    #: Every account hash ``whoami`` named while this listing was taken, also when the listing did not count.
+    reads: tuple[str, ...] = ()
+
+    def covers(self, account: str | None) -> bool:
+        """Return whether this listing can speak for an allocation made under ``account``.
+
+        Only an account that positively differs refuses: an allocation or a listing whose account could not be read
+        (``whoami`` failed or had no time left) keeps the listing's ordinary meaning. An allocation whose owner is
+        unknown or not yet recorded is covered by no listing.
+        """
+        return account not in UNOWNED and (account is None or self.account is None or account == self.account)
+
+    def shows_switch(self, account: str | None) -> bool:
+        """Return whether a listing that cannot speak for an allocation points to another sign-in.
+
+        An owner that was never recorded points to none: the start was cut short, or its record could not be written.
+        """
+        return account != UNRECORDED_OWNER and not self.covers(account)
+
+    def speaks_for(self, account: str | None) -> bool:
+        """Return whether a missing row proves an allocation made under ``account`` is gone.
+
+        Every absence decision asks this: a listing that did not count, belongs to another account or names fewer
+        runtimes than ``usage`` counted can show that a runtime is assigned, never that it is not.
+        """
+        return self.counted and self.complete and self.covers(account)
 
     def endpoints(self) -> frozenset[str]:
         """Return every listed endpoint."""
@@ -149,24 +183,82 @@ class Listing:
         return next((item for item in self.assignments if item.name == name), None)
 
 
+def _account(host: Host) -> str | None:
+    """Return a short hash of the signed-in account's email, or None when ``whoami`` does not name one.
+
+    Read with every listing: the user can sign in to another account while one long call runs.
+    """
+    result = _cli(host, ["whoami"], timeout=SHORT_TIMEOUT_S)
+    found = _EMAIL.search(result.stdout) if result.code == 0 else None
+    return _sha(found[1].lower())[:16] if found else None
+
+
+def _account_lines(host: Host) -> list[str]:
+    """Return the marker and sign-in steps of a runtime that another account than the signed-in one allocated."""
+    return [
+        "ACCOUNT=changed",
+        "a runtime was allocated by another Google account than the one signed in, or the sign-in changed while it "
+        "was allocated, so its release cannot be proven from here and it may still be billing: sign in to the account "
+        "that holds it with the steps below, then run down",
+        *guidance(Reason.AUTH, _auth_mode(host)),
+    ]
+
+
+def _account_changed(host: Host, what: str) -> InfraFailure:
+    """Build the failure for a listing of another account than the one that allocated the runtime."""
+    return InfraFailure(Fail.AUTH, f"{what}: signed in to another Google account", *_account_lines(host))
+
+
 def take_listing(host: Host) -> Listing:
-    """List server assignments under the counting rule: ``usage`` exit 0, ``sessions`` exit 0, ``usage`` exit 0."""
+    """List server assignments, taking the listing once more when ``usage`` and ``sessions`` disagree.
+
+    A runtime starting or stopping between the calls settles by the second take; a row ``usage`` keeps counting and
+    ``sessions`` never names does not, and that listing proves no absence (``Listing.speaks_for``).
+    """
+    listing = _listing_once(host)
+    if listing.counted and not listing.complete:
+        again = _listing_once(host)
+        return dataclasses.replace(again, reads=listing.reads + again.reads)
+    return listing
+
+
+def _listing_once(host: Host) -> Listing:
+    """List server assignments under the counting rule: ``usage`` exit 0, ``sessions`` exit 0, ``usage`` exit 0.
+
+    A listing also does not count when both ``usage`` calls report more active assignments than it names: an absent row
+    then proves nothing. One call alone may disagree while a runtime is being allocated or stopped.
+    """
+    signed_in = _account(host)
+    reads = () if signed_in is None else (signed_in,)
     first = _cli(host, ["usage"], timeout=SHORT_TIMEOUT_S, retry=True)
     if first.code != 0:
-        return Listing(False, failure=first)
+        return Listing(False, failure=first, reads=reads)
     sessions = _cli(host, ["sessions"], timeout=SHORT_TIMEOUT_S, retry=True)
     if sessions.code != 0:
-        return Listing(False, failure=sessions)
+        return Listing(False, failure=sessions, reads=reads)
     started = host.clock()
     last = _cli(host, ["usage"], timeout=SHORT_TIMEOUT_S, retry=True)
     if last.code != 0:
-        return Listing(False, failure=last)
+        return Listing(False, failure=last, reads=reads)
     taken_at = host.clock()
     assignments = parse_sessions(sessions.stdout)
     if assignments is None:
-        return Listing(False, failure=sessions)
+        return Listing(False, failure=sessions, reads=reads)
+    reported = [found for found in (_ACTIVE.search(first.stdout), _ACTIVE.search(last.stdout)) if found]
+    active = min((int(found[1]) for found in reported), default=0)
+    if len(reported) == 2 and active > len(assignments):
+        short = f"usage reports {active} active assignments, sessions lists {len(assignments)}"
+        return Listing(False, failure=CliResult(1, "", short), reads=reads)
     balance, rate = _usage_figures(last.stdout)
-    return Listing(True, assignments, balance, rate, at=taken_at, since=started)
+    complete = all(int(found[1]) <= len(assignments) for found in reported)
+    account = _account(host)
+    reads += () if account is None else (account,)
+    if signed_in is not None and account is not None and signed_in != account:
+        # A sign-in during the listing: its rows belong to neither account for certain, so it proves no absence.
+        account, complete = None, False
+    return Listing(
+        True, assignments, balance, rate, at=taken_at, since=started, account=account, complete=complete, reads=reads
+    )
 
 
 def _uncounted(host: Host, listing: Listing, what: str) -> InfraFailure:

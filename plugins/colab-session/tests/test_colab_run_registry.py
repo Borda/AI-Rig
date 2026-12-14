@@ -689,3 +689,19 @@ class TestInconclusiveScan:
         assert outcome.value("CANDIDATE") == (
             f"gpu-t4-s-ep1 registry=airig-demo-1 ownership=unproven stop={colab_run.CLI_COMMAND} stop -s gpu-t4-s-ep1"
         )
+
+
+@pytest.mark.parametrize(
+    ("listed", "expected"),
+    [
+        pytest.param(True, ("active", "gpu-t4-s-ep1"), id="listed-endpoint-is-recorded"),
+        pytest.param(False, ("open", None), id="missing-endpoint-settles-nothing"),
+    ],
+)
+def test_listing_short_of_usage_count_shows_presence_only(listed: bool, expected: tuple[str, str | None]) -> None:
+    """A listing with fewer rows than ``usage`` counted records what it names and ends nothing."""
+    entry = records.Entry("airig-demo-1-x0a1b2c", "open", [], "state.json", 0.0, "T4")
+    rows = (colab_run.Assignment(entry.name, "gpu-t4-s-ep1", "T4"),) if listed else ()
+    listing = colab_run.Listing(True, rows, complete=False)
+    registry._scan_entry(entry, listing, 10_000.0)
+    assert (entry.state, entry.endpoint) == expected

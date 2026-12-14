@@ -49,7 +49,17 @@ from .preflight import _pattern_covers
 from .records import TERMINAL_STEPS, Snapshot, StateFile, _require_runtime
 from .release import _begin_release
 from .remote import _exec_cell, _operation_failure, _remote, _vm_run, deploy_cell, prepare_cell
-from .scope import Request, Scope, _figures, _names, _request_lines, _secret_like, _write_request, env_keys
+from .scope import (
+    Request,
+    Scope,
+    _figures,
+    _names,
+    _request_lines,
+    _require_snapshot_mode,
+    _secret_like,
+    _write_request,
+    env_keys,
+)
 from .text import fenced
 
 
@@ -63,7 +73,7 @@ def _renew_scope(ctx: Ctx, state: StateFile, request: Request, pack: Pack, why: 
     size = len(pack.archive) + (len(pack.env.data) if pack.env else 0)
     now = ctx.host.clock()
     figures = _figures(_question_block(ctx, state, now), files, size, auto=request.figures.auto, now=now)
-    renewed = _write_request(ctx, state, scope, figures)
+    renewed = _write_request(ctx, state, scope, figures, request.shown)
     raise Refused(f"{why}; a new request needs the user's answer", "APPROVAL=needed", *_request_lines(ctx, renewed))
 
 
@@ -346,10 +356,13 @@ def cmd_sync(ctx: Ctx, args: argparse.Namespace) -> Exit:
     """
     with run_call(ctx, "sync") as state:
         request = _gate(ctx, state)
+        _require_snapshot_mode(request, args.worktree, args.commit)
         _require_runtime(state)
         _check_limits(ctx, state, request)
         _claim(ctx, state)
-        pack = build_pack(ctx, PackInput(args.worktree, args.commit, request.scope.includes, request.scope.env_file))
+        pack = build_pack(
+            ctx, PackInput(args.worktree, args.commit or "HEAD", request.scope.includes, request.scope.env_file)
+        )
         _ensure_in_scope(ctx, state, request, pack)
         env_key = _env_key(ctx, _require_run(state)) if pack.env is not None else None
         snapshot, runner_sha = _deploy(ctx, state, pack, env_key)

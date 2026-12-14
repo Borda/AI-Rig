@@ -327,6 +327,7 @@ def test_sync_refuses_deploy_without_its_own_lease(ready: Harness) -> None:
 
     Before, a failed lease write was ignored and the deploy cell ran with no lease naming it.
     """
+    ready.approve("--worktree")
     fence = {"holder": "unreleased", "deadline": 0.0, "token": "fence", "schema": 1}
 
     def fence_during_upload(_remote: str) -> None:
@@ -356,7 +357,8 @@ def test_held_back_terminal_release_keeps_retry_with_unsaved_cursor(
     harness.fake.finish_pending()
     harness.clock.now += 301
     _fail_save_at_terminal_step(monkeypatch)
-    monkeypatch.setattr(colab_app, "CALL_BUDGET_S", 120)
+    # Less than what is left of the job's deadline, which the approved runtime minutes shorten.
+    monkeypatch.setattr(colab_app, "CALL_BUDGET_S", 40)
     done = harness.call(*_PROFILE)
     assert (done.code, done.value("NEXT")) == (3, "retry"), done.text
     assert any("terminal batch cursor" in warning for warning in done.values("WARN")), done.text

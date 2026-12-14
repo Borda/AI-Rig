@@ -49,7 +49,9 @@ _DEFINITE_EXEC_FAILURES = {
     "runner-failed": "ERROR=failed RunnerError: workdir /content/airig/demo/repo is not a directory\n",
     "auth": "2026-12-09 10:00:00,1 - colab_cli - DEBUG - Response: 401 Unauthorized\n",
 }
-_JOB_CELL = re.compile(r'sys\.executable, "(?P<runner>[^"]+)", (?P<mode>"[^"]*"), (?P<spec>"[^"]*")\]')
+_JOB_CELL = re.compile(
+    r'sys\.executable, "(?P<runner>[^"]+)", (?P<mode>"[^"]*"), (?P<spec>"[^"]*"), "--budget-s", "(?P<budget>\d+)", "--min-run-s", "\d+"\]'
+)
 _ARGS_LINE = re.compile(r"^ARGS = json\.loads\((?P<literal>.*)\)$", re.MULTILINE)
 
 
@@ -87,9 +89,17 @@ class FakeColab:
     envs: list[dict[str, str]] = field(default_factory=list)
     new_outcomes: list[str] = field(default_factory=list)
     usage_failures: list[str] = field(default_factory=list)
+    #: Email ``whoami`` names; None makes the call fail.
+    account: str | None = "owner@example.invalid"
+    #: Runtimes ``usage`` counts but ``sessions`` does not name.
+    unlisted_active: int = 0
+    #: Runtime seconds each submitted job cell was given.
+    budgets: list[int] = field(default_factory=list)
     stop_by_name_noop: bool = False
     stop_noop: bool = False
     job_mode: str = "ok"
+    #: ``limit_s`` the result gives each run in turn, as the runner does for a run the budget cut.
+    run_limits: list[int] = field(default_factory=list)
     run_exits: list[int] = field(default_factory=list)
     log_bytes: int = 0
     env: dict[str, str] = field(default_factory=lambda: dict(T4_ENV))
@@ -139,6 +149,11 @@ class FakeColab:
         return " ".join(token for call in self.calls for token in call)
 
     # ---- account and listing -------------------------------------------------------------------------------
+    def _cmd_whoami(self, _args: list[str], _timeout: float) -> colab_run.CliResult:
+        if self.account is None:
+            return colab_run.CliResult(1, "", "[colab] whoami: tokeninfo request failed\n")
+        return colab_run.CliResult(0, f"Auth provider: oauth2\nEmail:         {self.account}\n")
+
     def _cmd_usage(self, _args: list[str], _timeout: float) -> colab_run.CliResult:
         if self.usage_failures:
             return colab_run.CliResult(1, "", self.usage_failures.pop(0))
@@ -147,7 +162,7 @@ class FakeColab:
             return colab_run.CliResult(1, "", "[colab] Warning: failed to fetch compute-unit info: network\n")
         text = (
             f"Current balance: {self.balance} compute units\nUsage rate: 0.16/hr\n"
-            f"Active assignments: {len(self.assignments)}\n"
+            f"Active assignments: {len(set(self.assignments) - self.hidden) + self.unlisted_active}\n"
         )
         return colab_run.CliResult(0, text)
 
@@ -267,6 +282,7 @@ class FakeColab:
         assert match is not None, source
         assert json.loads(f'"{match["runner"]}"') == str(colab_run.VM_RUNNER)
         assert "/" + str(colab_run.VM_RUNNER).lstrip("/") in self.remote, "runner was not uploaded"
+        self.budgets.append(int(match["budget"]))
         spec = json.loads(self.remote[json.loads(match["spec"])])
         return self._job(spec, timeout)
 
@@ -345,6 +361,8 @@ class FakeColab:
         """Write the result and per-run logs the VM runner would leave for one spec."""
         exits = self.run_exits or [0] * spec["repeats"]
         runs = [{"exit": code, "timed_out": False} for code in exits[: spec["repeats"]]]
+        for run, limit_s in zip(runs, self.run_limits):
+            run["limit_s"] = limit_s
         result = {
             "schema": 1,
             "job_id": spec["job_id"],
@@ -670,9 +688,10 @@ class Harness:
         return outcome
 
     def ready(self, *request_flags: str) -> None:
-        """Approve, allocate and sync, leaving a runtime with the committed snapshot deployed."""
+        """Approve, allocate and sync, leaving a runtime with the approved snapshot deployed."""
         self.approve(*request_flags)
-        for step in (("up",), ("sync",)):
+        sync = ("sync", "--worktree") if "--worktree" in request_flags else ("sync",)
+        for step in (("up",), sync):
             outcome = self.call(*step)
             assert outcome.code == 0, outcome.text
 

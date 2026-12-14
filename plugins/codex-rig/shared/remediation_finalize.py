@@ -400,6 +400,10 @@ def _publication_state(run: Path, delivery: dict[str, Any], *, resume: bool = Fa
         if (
             not worktree_publication.valid_offer_fields(offer)
             or (
+                worktree_publication.EXPLICIT_RESULT_FIELD in offer
+                and run.name != worktree_publication.REQUEST_DIRECTORY
+            )
+            or (
                 worktree_publication.FAILED_QUALITY_GATES_FIELD in offer
                 and run.name not in worktree_publication.POST_DELIVERY_DIRECTORIES
             )
@@ -2639,28 +2643,19 @@ def _publication_resume_action(arguments: argparse.Namespace) -> dict[str, Any]:
         if os.path.lexists(run / "publication.json"):
             publication = _publication_state(run, {}, resume=True)
         else:
-            original_result, digest = _publication_record(run.parent, "result.json")
+            name = "result.json"
+            if run.name == worktree_publication.REQUEST_DIRECTORY and not os.path.lexists(run.parent / name):
+                name = "result.candidate.json"
+            original_result, digest = _publication_record(run.parent, name)
             metadata = original_result.get("metadata")
             if not isinstance(metadata, dict) or metadata.get("mode") != "pr":
                 raise DeriveError("publication-promoted-delivery-required")
-            if not worktree_publication.publication_result_eligible(run.parent, original_result):
-                # Before an offer exists there is no authorization to reconstruct. Recognize the retained quality-gate
-                # failure only to report the otherwise valid empty checkpoint as skipped.
+            # No offer exists. Verify the committed handoff for reporting only, never recreate authority.
+            if name != "result.json" or not worktree_publication.publication_result_eligible(
+                run.parent, original_result
+            ):
                 try:
-                    _, gates_digest = _publication_record(run.parent, "gates.json")
-                    handoff, _ = _publication_record(run.parent, "final-handoff.json")
-                    recorded = worktree_publication.handoff_destination(
-                        run.parent, handoff["artifacts"], verify_checkout=False
-                    )
-                    worktree_publication._committed_result(
-                        run.parent,
-                        "result.json",
-                        failed_quality_offer={
-                            "checkout": recorded["checkout"],
-                            "source_oid": recorded["head"],
-                            worktree_publication.FAILED_QUALITY_GATES_FIELD: gates_digest,
-                        },
-                    )
+                    worktree_publication._committed_result(run.parent, name, explicit_digest=digest)
                 except (KeyError, TypeError, ValueError, OSError) as error:
                     raise DeriveError("publication-promoted-delivery-required") from error
             publication = {
@@ -2668,7 +2663,7 @@ def _publication_resume_action(arguments: argparse.Namespace) -> dict[str, Any]:
                 "status": "skipped",
                 "reason": "The follow-up ended before an offer was recorded.",
                 "observed_oid": None,
-                "evidence": "../result.json",
+                "evidence": f"../{name}",
                 "evidence_sha256": digest,
             }
     else:

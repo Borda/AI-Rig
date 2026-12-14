@@ -2224,11 +2224,28 @@ def test_requested_publication_refuses_unverified_local_work(
         PUBLICATION.requested_delivery(request, offer)
 
 
-@pytest.fixture(params=["in-place", "independent", "returned-to-invoking", "previously-skipped", "awaiting-hosted-ci"])
+@pytest.fixture(
+    params=[
+        "in-place",
+        "independent",
+        "returned-to-invoking",
+        "previously-skipped",
+        "awaiting-hosted-ci",
+        "explicit-incomplete",
+    ]
+)
 def offered_delivery(delivered_request, request: pytest.FixtureRequest) -> tuple[Path, dict[str, str], Path]:
     """Bind the offer to the actual destination retained from each supported delivery mode."""
     checkpoint, offer, remote = delivered_request
     original = checkpoint.parent
+    if request.param == "explicit-incomplete":
+        result_path = original / "result.json"
+        result = json.loads(result_path.read_bytes())
+        result.update(status="fail", checks_failed=["lint", "tests"], findings={"critical": 0})
+        result["metadata"]["final_resolution_table"] = {"items": []}
+        result_path.write_bytes(json.dumps(result).encode())
+        offer["explicit_result_sha256"] = hashlib.sha256(result_path.read_bytes()).hexdigest()
+        (original / "gates.json").rename(original / "partial-gates.json")
     if request.param == "awaiting-hosted-ci":
         _record_hosted_ci_result(original)
     if request.param in {"previously-skipped", "awaiting-hosted-ci"}:
@@ -2399,3 +2416,58 @@ def test_unoffered_interrupted_request_remains_closed_without_source_or_remote_r
     assert disposition["publication"]["status"] == "skipped"
     assert disposition["needs_terminal_record"] is True
     assert list(request.iterdir()) == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("filename", ["result.json", "result.candidate.json"])
+def test_explicit_push_discloses_incomplete_checks(failed_test_delivery, filename, capsys) -> None:
+    """A pending check may reach approval only with the exact disclosed result and verified delivery."""
+    request, offer, _ = failed_test_delivery
+    offer.pop("failed_quality_gates_sha256")
+    result = (request.parent / "result.json").replace(request.parent / filename)
+    data = json.loads(result.read_bytes())
+    data["checks_failed"].append("lint")
+    result.write_bytes(json.dumps(data).encode())
+    (request.parent / "gates.json").rename(request.parent / "partial-gates.json")
+    with pytest.raises(
+        ValueError, match=r"publication-promoted-delivery-required|publication-record-missing:result\.json"
+    ):
+        PUBLICATION.requested_delivery(request, offer)
+    offer["explicit_result_sha256"] = hashlib.sha256(result.read_bytes()).hexdigest()
+    finalize = load_module("explicit_push_finalize", PLUGIN_ROOT / "shared" / "remediation_finalize.py")
+    assert finalize.main(["publication-resume", "--run", str(request)]) == 0
+    assert json.loads(capsys.readouterr().out)["publication"]["status"] == "skipped"
+    (request / PUBLICATION.OFFER_FILE).write_bytes(json.dumps(offer).encode())
+    assert finalize.main(["publication-check", "--run", str(request)]) == 0
+    assert json.loads(capsys.readouterr().out)["delivery"]["head"] == offer["source_oid"]
+    assert not PUBLICATION.valid_offer_fields({**offer, "after_push": "remove-owned-worktree"})
+    promoted = request.parent / "result.json"
+    promoted.write_bytes(result.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="publication-explicit-result-mismatch"):
+        PUBLICATION.requested_delivery(request, offer)
+    data["metadata"]["final_resolution_table"]["items"][0].update(item_type="security", resolution_status="unresolved")
+    promoted.write_bytes(json.dumps(data).encode())
+    offer["explicit_result_sha256"] = hashlib.sha256(promoted.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param({"source": {"guard_error": "tracked-source-inventory-changed"}}, id="source"),
+        pytest.param({"shards": [{"python_imports": {"status": "fail"}}]}, id="shard-import"),
+    ],
+)
+def test_explicit_push_refuses_integrity_failure(failed_test_delivery, failure) -> None:
+    """Known source or import failures still stop an explicit request before consent."""
+    request, offer, _ = failed_test_delivery
+    offer.pop("failed_quality_gates_sha256")
+    offer["explicit_result_sha256"] = hashlib.sha256((request.parent / "result.json").read_bytes()).hexdigest()
+    path = request.parent / "gates.json"
+    gates = json.loads(path.read_bytes())
+    gates["checks"][3].update(failure)
+    path.write_bytes(json.dumps(gates).encode())
+    with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)

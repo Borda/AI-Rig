@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .cli import Assignment, Listing, _check_command, _stop_field, _stop_line, _uncounted
-from .constants import INTENT_SETTLE_S, SCHEMA, EntryState
+from .constants import INTENT_SETTLE_S, SCHEMA, UNKNOWN_OWNER, UNOWNED, EntryState
 from .context import Ctx, _run_id
 from .errors import ColabError, InfraFailure, Refused, StillRunning, UsageError, attempt_step
 from .guidance import _shown_auth
@@ -204,19 +204,32 @@ def _observe(entry: Entry, listing: Listing, now: float) -> None:
     A ``closed`` record still in the active folder (its archive move failed) is waiting for that move, never reopened:
     its recorded endpoint, its own name and the candidates it already holds follow the rules above, it adopts no new
     candidate, and the scan that settles it closed again retries the move (``_save_if_current``).
+
+    A listing that cannot speak for the record as it stands changes nothing in it except to name the allocation itself:
+    one that names it records its endpoint, and its account when it read one (``_adopt_owner``). Every other runtime it
+    shows belongs to whoever is signed in, so that pass adopts no candidate and proves nothing gone.
     """
+    spoke_for = listing.covers(entry.account)
+    _adopt_owner(entry, listing)
+    if not spoke_for:
+        named = _own_listed(entry, listing)
+        if named is not None:
+            entry.endpoint, entry.ended_at = named.endpoint, None
+        return
+    # A listing that names fewer runtimes than usage counted still shows what is assigned, never what is not.
+    proves_gone = listing.speaks_for(entry.account)
     endpoints = listing.endpoints()
-    if entry.endpoint and entry.endpoint not in endpoints:
+    if proves_gone and entry.endpoint and entry.endpoint not in endpoints:
         entry.released_endpoint, entry.endpoint = entry.endpoint, None
     for item in entry.candidates:
-        if item.state == "open" and item.endpoint not in endpoints:
+        if proves_gone and item.state == "open" and item.endpoint not in endpoints:
             item.state = "gone"
     named = _own_listed(entry, listing)
     if named is not None:
         entry.endpoint = named.endpoint
     if entry.endpoint is not None:
         entry.ended_at = None
-    elif entry.billed() and entry.ended_at is None:
+    elif proves_gone and entry.billed() and entry.ended_at is None:
         entry.ended_at = now
     if entry.state != EntryState.OPEN.value:
         return
@@ -237,10 +250,37 @@ def _close_intent(entry: Entry, now: float) -> None:
         entry.state = EntryState.CLOSED.value
 
 
+def _adopt_owner(entry: Entry, listing: Listing) -> None:
+    """Record the account of a listing that names this allocation: a server lists only its own account's runtimes.
+
+    The account written before ``new`` is the one signed in then; the user can have signed in to another since. When the
+    listing could not speak for the record as it stood (no owner recorded yet, or another account), its baseline was not
+    taken under the adopted account, so it is rebased onto this listing first (``_rebase``).
+    """
+    if listing.account is not None and listing.counted and _own_listed(entry, listing) is not None:
+        if not listing.covers(entry.account):
+            _rebase(entry, listing)
+        entry.account = listing.account
+
+
+def _rebase(entry: Entry, listing: Listing) -> None:
+    """Count every runtime a listing shows beside the allocation as listed before it, so none becomes a candidate.
+
+    Used once the owner is decided by a listing of another account than the one the baseline was taken under: a runtime
+    that listing shows (a notebook open in the browser) cannot be told apart from one the attempt left. The allocation's
+    own endpoint, listed under its name or recorded, stays out of the baseline, so it can still be adopted and stopped.
+    """
+    named = _own_listed(entry, listing)
+    own = {entry.endpoint, entry.released_endpoint, named.endpoint if named is not None else None}
+    entry.baseline = sorted({*entry.baseline, *(listing.endpoints() - own)})
+
+
 def _scan_entry(entry: Entry, listing: Listing, now: float) -> None:
-    """Update one entry from a counting listing."""
+    """Update one entry from a counting listing; another account's listing changes nothing."""
     _observe(entry, listing, now)
-    if entry.state == EntryState.OPEN.value:
+    if not listing.covers(entry.account) and not (entry.account in UNOWNED and _own_listed(entry, listing)):
+        return
+    if entry.state == EntryState.OPEN.value and (entry.endpoint is not None or listing.speaks_for(entry.account)):
         _close_intent(entry, now)
     entry.settle()
 
@@ -313,7 +353,42 @@ def _report(entries: Sequence[Entry], live: str | None, auth: str) -> list[str]:
         )
         if not entry.endpoint and not entry.open_candidates():
             lines.append(f"PENDING={entry.name} check={_check_command(auth)}")
+        if entry.account in UNOWNED and entry.name != live:
+            # Only a listing that names the allocation and reads the account settles such a record, so it names its own
+            # way out; only the user sees both accounts. Dismissing keeps its allocation time counted (``_dismissed``).
+            why = (
+                "the sign-in changed while it was allocated"
+                if entry.account == UNKNOWN_OWNER
+                else "the account that allocated it was never recorded"
+            )
+            lines.append(
+                f"WARN={entry.name}: {why}; once no up is running, run `{_check_command(auth)}` under each account, and "
+                f"only when neither shows it run `orphans --dismiss {entry.name}`, which keeps its allocation time counted"
+            )
     return lines
+
+
+def _held_count(entries: Sequence[Entry], live: str | None) -> int:
+    """Count the records ``_report`` names as still held: all but the live runtime's own, unless it has candidates."""
+    return sum(1 for entry in entries if not (entry.endpoint and entry.name == live and not entry.open_candidates()))
+
+
+def _dismissed(entry: Entry, now: float) -> Entry:
+    """Return an unowned record closed at the user's word that neither account lists it, its time counted to ``now``.
+
+    No listing can end such a record (``Listing.covers``), so the user checks each account first. The record moves to
+    ``closed/`` as a released one does: its span counts from its attempt to now in every later limit check
+    (``_allocated_ms``), so dismissing it never refunds allocation time.
+    """
+    closed = copy.deepcopy(entry)
+    if closed.endpoint is not None:
+        closed.released_endpoint, closed.endpoint = closed.endpoint, None
+    for item in closed.open_candidates():
+        item.state = "dismissed"
+    if closed.billed() and closed.ended_at is None:
+        closed.ended_at = now
+    closed.state = EntryState.CLOSED.value
+    return closed
 
 
 def _same_file(stored: str, own: Path | None) -> bool:

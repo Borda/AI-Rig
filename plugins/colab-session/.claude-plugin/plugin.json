@@ -16,5 +16,5 @@
   "name": "colab-session",
   "repository": "https://github.com/Borda/AI-Rig",
   "skills": "./claude-skills/",
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

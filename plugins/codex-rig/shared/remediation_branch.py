@@ -80,6 +80,7 @@ from collect_pr import (  # noqa: E402
     _head_repository,
     _tracking_git_output,
     _tracking_remote_urls,
+    occupied_checkout_command,
     pr_worktree_index_unmasked,
     pr_worktree_is_clean,
     verify_pr_tracking,
@@ -648,7 +649,16 @@ def prepare(pr_dir: Path, receipt: Path) -> dict[str, Any]:
             or checkout["gh_checkout_failure"].get("command") != f"gh pr checkout {url}"
         ):
             raise ValueError("unverified-same-repo-checkout-fallback")
-    elif checkout.get("checkout_method") != "gh-pr-checkout" or checkout.get("command") != f"gh pr checkout {url}":
+    elif checkout.get("checkout_method") != "gh-pr-checkout":
+        raise ValueError("remediation-requires-gh-or-verified-same-repo-checkout")
+    elif checkout.get("gh_checkout_failure") is not None:
+        heads = (
+            (head_ref, f"{head_repository.split('/')[0]}/{head_ref}") if pr.get("isCrossRepository") else (head_ref,)
+        )
+        expected = occupied_checkout_command(pr_dir, checkout, url, heads)
+        if not expected or checkout.get("command") != expected:
+            raise ValueError("unverified-occupied-branch-checkout")
+    elif checkout.get("command") != f"gh pr checkout {url}":
         raise ValueError("remediation-requires-gh-or-verified-same-repo-checkout")
     _head(head)
     worktree = Path(_git("rev-parse", "--show-toplevel")).resolve().as_posix()

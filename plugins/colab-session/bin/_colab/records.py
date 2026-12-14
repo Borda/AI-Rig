@@ -343,6 +343,8 @@ class Runtime:
     endpoint: str
     hw: str
     allocated_at: float
+    #: The allocating account's hash, kept here too so a lost registry record cannot let another account end it.
+    account: str | None = None
 
 
 @dataclass
@@ -916,7 +918,7 @@ def _is_candidate(value: object) -> bool:
 
 #: Registry fields an entry may lack: the one field added after the first release (``ended_at``), which the readers of
 #: such an older entry handle. Every other field the helper writes must be present.
-_ENTRY_OPTIONAL = frozenset({"ended_at"})
+_ENTRY_OPTIONAL = frozenset({"ended_at", "account"})
 
 
 #: How an absolute state-file path starts: the root on POSIX, a drive letter on Windows. The session hook applies the
@@ -1005,6 +1007,7 @@ _ENTRY_FIELDS: dict[str, Callable[[Any], bool]] = {
     "refused": lambda value: isinstance(value, bool),
     "allocated": lambda value: isinstance(value, bool),
     "ended_at": lambda value: value is None or _is_time(value),
+    "account": lambda value: value is None or isinstance(value, str),
 }
 
 
@@ -1065,6 +1068,8 @@ class Entry:
     allocated: bool = False
     #: When a counting listing first showed the allocation gone; None while it may still be assigned.
     ended_at: float | None = None
+    #: Account hash of the listing taken before ``new``; only a listing of that account can end this holding.
+    account: str | None = None
     schema: int = SCHEMA
 
     @classmethod
