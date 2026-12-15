@@ -91,6 +91,7 @@ Every Python function/class written or reviewed: before delivery enforce cycloma
 
 Project pins lint/format tools via `.pre-commit-config.yaml` (ruff, eslint, mdformat, prettier, codespell, …) → **never invoke those tools directly** (`ruff check`, `ruff format`, `eslint`, `mdformat`, …) — version/config drift vs CI. Invoke the specific hook: `pre-commit run <hook-id> --files <path>` (single hook, targeted files) · `pre-commit run --all-files` (full sweep) · `pre-commit run <hook-id> --all-files` (single hook, repo-wide). Hook ids come from that config.
 
+- Launcher: bare `pre-commit` with one `$(git …)` file list, combining listings inside that one substitution (`--files $(git diff --name-only HEAD; git ls-files --others --exclude-standard)`: staged, unstaged and new); a second `$(git …)` makes `commit-guard` ask. A path-qualified launcher (`.venv/bin/pre-commit`, `/opt/homebrew/bin/pre-commit`, `~/.local/bin/pre-commit`), `uv run pre-commit`, `uvx` or `pipx run` with a `$(git …)` list asks every time. When bare `pre-commit` is not on PATH, run the same listings in their own call and pass the paths literally (`--files a.py b.md`) to whichever launcher works; never build the launcher path with `$(…)`.
 - Applies to ad-hoc checks during edits — not just the commit-time run
 - Hook missing/needed and not yet in config → add it to `.pre-commit-config.yaml` rather than shelling out around it
 - No pre-commit pin in the project → direct tool use is fine

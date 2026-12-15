@@ -308,7 +308,7 @@ echo "OSS_AVAILABLE=$OSS_AVAILABLE"; echo "RESEARCH_AVAILABLE=$RESEARCH_AVAILABL
 
 Exclusions below key on the printed `NAME=value` lines — empty value after `=` means unavailable; the preceding diagnostic distinguishes absence from resolver refusal or failure, with stderr preserved.
 
-- **`agents` pipeline**: exclude all `oss:*` agents (requires `oss` plugin) if `$OSS_AVAILABLE` empty; exclude `research:*` agents (requires `research` plugin) if `$RESEARCH_AVAILABLE` empty. Log: "oss/research plugin not installed — skipping <agent> calibration"
+- **`agents` pipeline**: exclude all `oss:*` agents (requires `oss` plugin) if `$OSS_AVAILABLE` empty; exclude `research:*` agents (requires `research` plugin) if `$RESEARCH_AVAILABLE` empty. Log: "<plugin> plugin not installed — skipping <agent> calibration" per excluded agent (same wording as `modes/agents.md`)
 - **`skills` pipeline**: exclude `/oss:review` (requires `oss` plugin) always (requires live GitHub PR — not calibratable with synthetic input; see `modes/skills.md`); exclude `/codemap-py:*` skills (requires `codemap-py` plugin) if `$CODEMAP_AVAILABLE` empty; exclude `/research:*` skills (requires `research` plugin) if `$RESEARCH_AVAILABLE` empty; exclude `/develop:*` skills (requires `develop` plugin) if `$DEVELOP_AVAILABLE` empty. Log skip message per excluded skill.
 
 Fallback role descriptions for cross-plugin agents (if ever substituted with `general-purpose`): load them, apply matching fallback description (file missing: skip — role descriptions unavailable):
@@ -319,7 +319,7 @@ _FS=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" foundry skills/_shared
 cat "$_FS/agent-resolution.md"
 ```
 
-Each mode file defines `<TARGET>`, `<DOMAIN>`, any N overrides, extra instructions for pipeline subagent. Pipeline template: `templates/pipeline-prompt.md`, loaded by the mode file. **N override**: `communication` caps at fast=3 / full=5 (not global FULL_N=10) to prevent pipeline context overflow — details in `communication.md`. **`rules` mode** spawns one `general-purpose` subagent per rule file (not standard pipeline template) — direct-spawn approach in `rules.md`.
+Each mode file defines `<TARGET>`, `<DOMAIN>`, any N overrides, extra instructions for pipeline subagent. Pipeline template: loaded by the mode file — `templates/pipeline-prompt.md` for agents, skills and communication; `routing.md` and `rules.md` load their own templates. **N override**: `communication` caps at fast=3 / full=5 (not global FULL_N=10) to prevent pipeline context overflow — details in `communication.md`. **`rules` mode** spawns one `general-purpose` pipeline subagent per rule file from `templates/rules-pipeline-prompt.md` (not the standard pipeline template) — details in `rules.md`.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
@@ -441,7 +441,7 @@ rm -f .temp/state/skill-contract.md  # clear contract — skill complete (compac
 
 ## Step 6: Apply proposals (apply mode)
 
-Mark "Apply findings" in_progress, then load the apply procedure (run-dir selection, per-target curator dispatch with deadlines, final summary, contract clear) and execute it:
+Mark "Apply findings" in_progress, then load the apply procedure (run-dir selection, one curator per resolved destination with deadlines, final summary, contract clear) and execute it:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT

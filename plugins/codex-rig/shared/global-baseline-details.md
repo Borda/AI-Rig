@@ -201,6 +201,10 @@ Applies when the project supports more than one OS — declared by a CI OS matri
   - Issues, releases, repositories, Discussions use `github_read.py` direct.
   - New collector needs written bundle contract, consumer workflow, regression tests; don't create parity wrappers around single read.
 
+## PR checkout and source sync
+
+- When verified local fork commits prevent exact-head checkout, show the local-versus-remote commits and file differences and guide the user through backing up the tip and trying a safe local branch deletion. Only the user deletes or renames the branch. An explicit independent delivery choice permits a new native `gh pr checkout` there. Verify the actual attached PR branch, tracking and exact remote head there and report its delivery path. Native `gh` or an authorized same-repository checkout may create or update the original PR branch/tracking, but no manual exact-commit fallback, other generated branch, or tracking repair is permitted. Normal fetches use no persistent ref destinations; the same-repository fallback may instead perform a guarded local update of an explicitly selected remote-tracking ref from the already fetched, verified PR head, using the observed prior value and preserving divergent or concurrently changed refs, for native tracking creation, without a second network fetch. The collector captures exact verified commit IDs, preserves unrelated work, and records the observed checkout mode.
+
 ## Docstring style resolution
 
 Before writing/changing docstrings:

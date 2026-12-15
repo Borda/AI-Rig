@@ -233,7 +233,7 @@ fi
 **A push the user approved that failed.** Applies when `PUSH_STATUS` is `rejected-remote` or `rejected-non-ff`.
 
 - The opening one-line summary names the attempt (`… push failed`) and states the observed delivery outcome when available.
-- In `### Push`, use `Push rejected (non-fast-forward)` for `rejected-non-ff` and `Push approved but failed` with the printed `PUSH_ERROR` verbatim for `rejected-remote`. These replace the template's rejection lines. Put branch contents and any recovery action after the attempt status, using `REMOTE_STATE` and `REMOTE_DETAIL`.
+- In `### Push`, the status line is the template's `rejected-non-ff` or `rejected-remote` row, the latter carrying the printed `PUSH_ERROR` verbatim. Put branch contents and any recovery action after the attempt status, using `REMOTE_STATE` and `REMOTE_DETAIL`.
 - Apply no delivery deduction when the observed branch contains all run commits. For partial delivery, base the deduction on the missing commits. If the branch is absent or the observation proves none of the run's commits reached it, record that observed delivery gap.
 - With `unknown` or missing comparison evidence, report delivery as unverified and base any deduction on the verification gap. A rejection alone gives no evidence of branch contents.
 
@@ -288,7 +288,7 @@ python -I "$PLUGIN_ROOT/bin/gap_emit.py" append --dir "$_RUN_DIR"  # timeout: 15
 - `Status`: ✓ implemented · ⊘ skipped · ✗ challenge-rejected
 - `Resolution`: `implemented` · `self-resolved` (challenger provided alternative) · `skipped` · `challenge-rejected`
 - `Change`: action type — `code` / `test` / `docs` / `config` / `ci` / `style` / `refactor` / `perf` / `architecture`
-- `Commit`: short SHA (7 chars). For `QA_POLICY=stage`, use `—` for staged or local items and exclude them from the item commit count. Count distinct verified item commit SHAs. Report a pushed merge commit separately.
+- `Commit`: short SHA (7 chars) for verified item commits. For `QA_POLICY=stage`, use `—` for staged or local items and exclude them from the item commit count. Count distinct verified item commit SHAs. Report a pushed merge commit separately.
 - For `location: discussion` rows append `· thread (no GH resolve)` to Status — no GitHub Resolve button exists for PR main-thread comments
 
 Include `### Challenge Log` section in report.

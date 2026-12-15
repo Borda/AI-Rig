@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.91.4
+
+- Skill modes loaded with `--local` from the plugin source tree load again while another install is the active one, instead of stopping with `document does not belong to the selected plugin install`.
+- `/foundry:calibrate` instructions now agree with the mode files on the plugin-missing log line, which pipeline template each mode loads, one curator per resolved destination when applying, and routing scoring in Phase 4.
+
 ## 0.91.3
 
 - The untrusted-content rule now requires stripping BiDi controls, zero-width and other control characters from titles, subjects, paths and branch names copied from ingested content into human-read output, so display-spoofed text no longer reaches reports. New `bin/untrusted_wrap.py` does both deterministically: `line` sanitises one-line metadata, `strip FILE` cleans a saved report in place, `wrap` fences multi-line content with a random token and neutralises closing-marker lookalikes regardless of case, spacing or numeric character references. `line` and `wrap` write UTF-8 with LF line endings on every system, Windows included.

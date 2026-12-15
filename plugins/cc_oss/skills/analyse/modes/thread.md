@@ -36,6 +36,8 @@ Step 1 already loaded `agent-resolution.md`: foundry check + fallback table. If 
 
 **Cache check first**: only if `CACHE_VALID=true` and `$CACHE_FILE` exists — set by parent `analyse/SKILL.md` Cache layer after checking live activity — read `item` and `comments` from it and skip primary fetch. `CACHE_VALID=false` or missing: bypass any existing file and refetch. Still run wide-net searches (never cached). For PRs: `gh pr checks`, `gh pr diff`, and the conversation/reviews/inline-comments fetch below never cached — always live (review rounds change on every push; serving them from a cache keyed before the latest push reproduces the exact under-reporting `github-review-parsing.md` exists to prevent).
 
+In this file, "cache hit" means `CACHE_VALID=true`; an existing `$CACHE_FILE` with `CACHE_VALID=false` is a cache miss and takes the full fetch path.
+
 On cache miss, run the block matching `$TYPE`; commands inside it run in parallel. Each block reloads `NUMBER` itself — mode files execute in fresh shells, so `NUMBER`/`TYPE` set by `SKILL.md` are gone (Check 41).
 
 `TYPE=issue` — both complete: write cache. Fetch results are tool output, not shell variables: save the `--json` output with the Write tool to `${TMPDIR:-/tmp}/analyse-item-${CSID}` and the `--comments` text to `${TMPDIR:-/tmp}/analyse-comments-${CSID}`, then run SKILL.md's Cache-miss write block:

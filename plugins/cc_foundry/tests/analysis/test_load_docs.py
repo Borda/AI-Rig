@@ -74,6 +74,27 @@ def _fake_plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
+def _source_tree(root: Path, manifest_name: str) -> Path:
+    """Write a source plugin tree holding one token-bearing demo mode.
+
+    Args:
+        root: Plugin directory to create.
+        manifest_name: Plugin name its manifest declares.
+
+    Returns:
+        The plugin directory.
+    """
+    modes = root / "skills" / "demo" / "modes"
+    modes.mkdir(parents=True)
+    (modes / "one.md").write_bytes(b'python "${CLAUDE_PLUGIN_ROOT}/bin/a.py"\r\n')
+    (root / ".claude-plugin").mkdir()
+    (root / ".claude-plugin" / "plugin.json").write_text(f'{{"name": "{manifest_name}"}}', encoding="utf-8")
+    marketplace = root.parent.parent / ".claude-plugin"
+    marketplace.mkdir(exist_ok=True)
+    (marketplace / "marketplace.json").write_text('{"name": "borda-ai-rig"}', encoding="utf-8")
+    return root
+
+
 _SHARED_ARGS = ["foundry", "skills/_shared"]
 
 
@@ -190,6 +211,50 @@ class TestLoadMode:
         """Without ``CLAUDE_PLUGIN_ROOT`` the loader falls back to this install's skills dir when the skill exists."""
         monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
         assert (load_mode.source_fallback_dir(skill, "modes") is not None) is found
+
+
+class TestLocalSourceRender:
+    """``--local`` loads a doc from the checkout while another install is the selected one."""
+
+    def test_source_doc_binds_to_its_own_checkout(
+        self, fake_plugin: Path, capsysbinary: pytest.CaptureFixture[bytes]
+    ) -> None:
+        """The token renders to the checkout that owns the doc, not to the selected install."""
+        source = _source_tree(Path.cwd() / "plugins" / "cc_foundry", "foundry")
+        assert load_mode.main(["demo", "modes", "one.md", "--local"]) == 0
+        assert capsysbinary.readouterr().out == f'python "{source.resolve().as_posix()}/bin/a.py"\r\n'.encode()
+
+    def test_foreign_manifest_fails_closed(self, fake_plugin: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """A source directory naming another plugin is not trusted as the doc's owner."""
+        _source_tree(Path.cwd() / "plugins" / "cc_foundry", "other")
+        assert load_mode.main(["demo", "modes", "one.md", "--local"]) == 1
+        assert capsys.readouterr().out.startswith("! BREAKING: ")
+
+    def test_other_marketplace_fails_closed(self, fake_plugin: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """A foundry tree inside another marketplace's checkout is not this repository."""
+        _source_tree(Path.cwd() / "plugins" / "cc_foundry", "foundry")
+        (Path.cwd() / ".claude-plugin" / "marketplace.json").write_text('{"name": "other"}', encoding="utf-8")
+        assert load_mode.main(["demo", "modes", "one.md", "--local"]) == 1
+        assert capsys.readouterr().out.startswith("! BREAKING: ")
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="creating a directory symlink needs elevation on Windows")
+    def test_linked_plugins_parent_fails_closed(self, fake_plugin: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """A linked ``plugins/`` directory cannot move the rendered root outside the working tree."""
+        outside = _source_tree(Path.cwd() / "elsewhere" / "plugins" / "cc_foundry", "foundry")
+        (Path.cwd() / ".claude-plugin").mkdir()
+        (Path.cwd() / ".claude-plugin" / "marketplace.json").write_text('{"name": "borda-ai-rig"}', encoding="utf-8")
+        (Path.cwd() / "plugins").symlink_to(outside.parent, target_is_directory=True)
+        assert load_mode.main(["demo", "modes", "one.md", "--local"]) == 1
+        assert capsys.readouterr().out.startswith("! BREAKING: ")
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="creating a directory symlink needs elevation on Windows")
+    def test_linked_plugin_directory_fails_closed(self, fake_plugin: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """A ``plugins/cc_foundry`` link pointing elsewhere is not this checkout."""
+        outside = _source_tree(Path.cwd() / "elsewhere", "foundry")
+        (Path.cwd() / "plugins").mkdir()
+        (Path.cwd() / "plugins" / "cc_foundry").symlink_to(outside, target_is_directory=True)
+        assert load_mode.main(["demo", "modes", "one.md", "--local"]) == 1
+        assert capsys.readouterr().out.startswith("! BREAKING: ")
 
 
 class TestOptional:

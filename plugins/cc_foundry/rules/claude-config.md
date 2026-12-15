@@ -32,6 +32,7 @@ Every Bash call must include explicit `timeout` — **3× expected P90 duration*
 - Unknown-duration command → estimate P90 conservatively, 3× that, minimum `timeout: 15000`
 - Timed-out fast op = signal to investigate; frozen session is not
 - `timeout: 120000` only for test suites or builds, never network calls
+- `rm -rf` is denied: leave scratch; never retry it with reordered flags or another command; for any other delete give the user the path
 
 Per-operation-class lookup table (gh commands, git, installs, test suites, build steps): `_full/claude-config.md`.
 
@@ -81,7 +82,7 @@ For work-displacement only, estimate native tool-calls: under ~73 → inline; is
 
 <!-- policy-sibling: plugins/cc_foundry/rules/python-code.md (§Lint/Format) -->
 
-Project pins lint/format tools via `.pre-commit-config.yaml` → never invoke them directly (`ruff`, `eslint`, `mdformat`, …; version/config drift vs CI); run `pre-commit run <hook-id> --files <path>`, ad-hoc checks included. Hook missing → add it to the config; no pin → direct tool use fine. Command forms: `python-code.md` §Lint/Format.
+Project pins lint/format tools via `.pre-commit-config.yaml` → never invoke them directly (`ruff`, `eslint`, `mdformat`, …; version/config drift vs CI); run `pre-commit run <hook-id> --files <path>`, ad-hoc checks included. Hook missing → add it to the config; no pin → direct tool use fine. Launcher: bare `pre-commit` with one `$(git …)` file list; a path-qualified, `uv run`, `uvx` or `pipx run` launcher, or a second `$(git …)`, asks, so list files in a separate call and pass them literally. More: `python-code.md` §Lint/Format.
 
 ## Instruction-File Compression Gate
 
@@ -111,4 +112,4 @@ Always on, format bullets included: the full commit rule (`git-commit.md`) is in
 - Evidence-only body: every clause traces to a `+`/`-` line in `git diff HEAD`; no body line wrap; body in simplified Markdown (`code`, `**bold**`, `-` lists; no headings, tables, links, fences); no GitHub auto-links (`#N`, `@name`); no non-VCS paths (`/tmp/`, `~/.claude/`)
 - Force-push (`-f`/`--force`/`--force-with-lease`) forbidden on any branch, always; regular `git push` asks via `AskUserQuestion` every time, skill workflows included
 - Detect the default branch dynamically, never hardcode `main`/`master`; prefer `git revert` over `reset --hard`, merge commits over rebase
-- Co-author trailer on every commit, after a `---` separator: `Co-authored-by: claude[bot] <209825114+claude[bot]@users.noreply.github.com>` ; add `Co-authored-by: Codex <codex@openai.com>` when Codex shaped the outcome, or when the Codex-activity check finds Codex threads or `.temp/bridge` records since the last commit while this conversation and its subagents made no Codex call; run the Codex-activity check from `_full/git-commit.md` §Co-authors before drafting — replaces the host's default attribution line
+- Co-author trailer on every commit, after a `---` separator: `Co-authored-by: claude[bot] <209825114+claude[bot]@users.noreply.github.com>` ; add `Co-authored-by: Codex <codex@openai.com>` when Codex shaped the outcome, or when the Codex-activity check finds Codex threads or `.temp/bridge` records since the last commit while this conversation and its subagents made no Codex call; run the Codex-activity block from `_full/git-commit.md` §Co-authors verbatim before drafting — replaces the host's default attribution line

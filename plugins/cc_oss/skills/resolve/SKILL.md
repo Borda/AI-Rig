@@ -243,7 +243,7 @@ python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/exec-app
 
 `TaskUpdate(task_id=TASK_CONFLICT, status="in_progress")` — see the **Zero bookkeeping-only turns** table; it flips to `completed` at the Step 7b join.
 
-> **Split across three dispatch points, one loaded file.** Step 5 runs in Run 1 immediately after Step 4, beside the intel agent. Steps 6–7a are dispatched in Run 2's fan, beside the Phase 1 early challenge wave (Step 7b join section) — never before the Step 3d picker; 7b is collected at the same join. Load the file once here and execute the parts at their own points — re-`cat` it only if a compaction dropped it from context.
+> **Split across three dispatch points, one loaded file.** Where Step 5, Steps 6–7a and 7b each run — 6–7a never before the Step 3d picker — is set by the loaded file's preamble (`modes/run-coordination.md` §Run structure). Load the file once here and execute the parts at their own points — re-`cat` it only if a compaction dropped it from context.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT

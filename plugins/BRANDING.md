@@ -9,7 +9,7 @@ One look for every visual asset in this repository, so a reader moving between p
 | Diagrams | `<plugin>/assets/images/*-arch*.svg` | this document |
 | Plugin marks | `<plugin>/assets/<plugin>.svg` | §Plugin marks |
 | Documentation site | `docs/stylesheets/theme.css` | the CSS file itself |
-| Screenshots | `*.png` under `assets/images/` or `docs/assets/` | real output, never restyled by hand |
+| Screenshots | `*.png` under `assets/images/` or `docs/assets/` | real output, never restyled by hand; one exception: a faithful 1:1 SVG redraw when the text must stay greppable, with the original layout, colours and strings kept (`docs/assets/images/brainstorm-map-tree.svg`) |
 
 To start a new diagram, copy the `<style>` and `<defs>` blocks of an existing one, such as `opencode-rig/assets/images/challenge-arch.svg`. Do not invent a second palette, font or card shape.
 

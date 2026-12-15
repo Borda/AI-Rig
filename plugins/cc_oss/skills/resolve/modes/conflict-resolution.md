@@ -6,7 +6,7 @@
 
 <!-- Output: conflicts resolved or NO_CONFLICTS_FOUND=true set -->
 
-> **Three dispatch points, not one pass** (SKILL.md §Run structure). Step 5 runs in Run 1 right after Step 4, in the turn that spawned `INTEL_AGENT` — it needs only the checked-out branch. Steps 6–7a run in Run 2, after the Step 3d answers: Step 6 in the fan's first response, the 7a spawn in the same response as the Phase 1 early-wave spawns (never before the Step 3d picker — the findings table is a single stream with no agent beside it). Step 7b is collected at the Step 7b join, whenever the envelope lands, before C1 and Phase 2. Execute each part when its point is reached; never run all three back to back.
+> **Three dispatch points, not one pass** (`run-coordination.md` §Run structure). Step 5 runs in Run 1 right after Step 4, in the turn that spawned `INTEL_AGENT` — it needs only the checked-out branch. Steps 6–7a run in Run 2, after the Step 3d answers: Step 6 in the fan's first response, the 7a spawn in the same response as the Phase 1 early-wave spawns (never before the Step 3d picker — the findings table is a single stream with no agent beside it). Step 7b is collected at the Step 7b join, whenever the envelope lands, before C1 and Phase 2. Execute each part when its point is reached; never run all three back to back.
 
 ## Step 5: Conflict detection
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.75.3
+
+- `/oss:release` changelog audit now marks a pulled-in commit `critical` only when its prior shipment is verified; a match only under Unreleased or an unverified version section is `medium`.
+- A delegated `/oss:release` `notes` or `demo` run no longer creates a second set of gather paths, which could point later steps away from the gather agent's file and waived-changes ledger.
+- `/oss:analyse` defines a cache hit as a valid cache, so a drifted cache file takes the full fetch path.
+
 ## 0.75.2
 
 - `/oss:analyse` thread reports are now cleaned of BiDi, zero-width and control characters right after they are saved, so an external title or path can no longer carry display-spoofing text into a report people may republish.

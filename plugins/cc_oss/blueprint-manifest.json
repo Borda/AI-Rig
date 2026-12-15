@@ -75,7 +75,7 @@
     },
     "01a3df1f05bd572bcc07dd8fc6f9f040f46360f07b7755b141f9d6646b316e83": {
       "kind": "block",
-      "src": "skills/analyse/modes/thread.md:43"
+      "src": "skills/analyse/modes/thread.md:45"
     },
     "01aab83fb4314e208090a582c3a3bda0f3afb45c89831a3b082e9682a514716b": {
       "kind": "command",
@@ -196,7 +196,7 @@
     },
     "04b68244d8ca52b79b42537837a634632fa31b93d43eac6b4d928ba06678dac9": {
       "kind": "block",
-      "src": "skills/analyse/modes/thread.md:149"
+      "src": "skills/analyse/modes/thread.md:151"
     },
     "05045e977017eb826ad87eaff43cb92b348c9092dab2419f2809daa193e8bc96": {
       "kind": "command",
@@ -350,7 +350,7 @@
     },
     "08414392d45303d6692954427a5a0a210aa9b25df8d403d7e21b92c375c568c9": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:87"
+      "src": "skills/analyse/modes/thread.md:89"
     },
     "085adcfaa7923334628880320b5fd810889dd35f68602a4f8300376efc922a37": {
       "kind": "command",
@@ -358,7 +358,7 @@
     },
     "085dc70b4c47466df12ee2c6649618f545c9d395c4854c67c3c2961e9afcb584": {
       "kind": "block",
-      "src": "skills/analyse/modes/thread.md:72"
+      "src": "skills/analyse/modes/thread.md:74"
     },
     "0884effca99e484ff9d94954a05676e33883b2b7ad3a945d643490ba08ed6746": {
       "kind": "command",
@@ -672,7 +672,7 @@
     },
     "0fb6a92dacb3399ba3efbbeba9be6e18dec76d2cf398a7b7002403f2f6df49fd": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:429"
+      "src": "skills/analyse/modes/thread.md:431"
     },
     "1023aca54b70188183942b36b282e6392f67f16c54562b6f66444793dc9293e9": {
       "kind": "command",
@@ -921,7 +921,7 @@
     },
     "172153aefdf0542ea1840bad58da641c58c73338c5a8f81fb3852562240d1b5b": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:56"
+      "src": "skills/analyse/modes/thread.md:58"
     },
     "173418e05cb5e1d4a1999ee9a8af5c39b86d6ac040cdf77d70a2e32a3688e9eb": {
       "kind": "command",
@@ -1029,7 +1029,7 @@
     },
     "19a9cc1b1c6efb834cf0d007568f7af85db6736ac8c77740d6955216449d50cd": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:102"
+      "src": "skills/analyse/modes/thread.md:104"
     },
     "19b6a1f5e5b588a589dd7e46cd89ab5697dd062e1f7a1b1bd2431badb76d29b2": {
       "kind": "command",
@@ -1110,7 +1110,7 @@
     },
     "1c0e40b07ee9a1b76369126738831df167d6e6b954212193c9f9e6453df9854b": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:102"
+      "src": "skills/analyse/modes/thread.md:104"
     },
     "1c0f28f524507e2ac83933bdb0e34ab09146cb13691e23d2db89533393e77da1": {
       "kind": "command",
@@ -1504,7 +1504,7 @@
     },
     "2767cafca59658a5fdad73823c7e8088736c84d2864bc452d73073738dbbb6a5": {
       "kind": "block",
-      "src": "skills/analyse/modes/thread.md:87",
+      "src": "skills/analyse/modes/thread.md:89",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r NUMBER < \"${TMPDIR:-/tmp}/analyse-clean-args-${CSID}\" 2>/dev/null || NUMBER=\"\"\nGH_SLUG=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) || { echo \"\u26a0 repository lookup failed \u2014 analysis incomplete\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/fetch_discussion.py\" --repo \"$GH_SLUG\" --number \"$NUMBER\" --output \"${TMPDIR:-/tmp}/analyse-item-${CSID}\"\nFETCH_RC=$?\n: > \"${TMPDIR:-/tmp}/analyse-comments-${CSID}\"\n[ \"$FETCH_RC\" = 0 ] || echo \"\u26a0 discussion fetch incomplete \u2014 read retained evidence and report every _fetch.errors entry; do not cache as complete\""
     },
     "2769cab677aa910f2a547b302684b8c9b3bd6e46e07aefbc50b519120e8b7962": {
@@ -1586,7 +1586,7 @@
     },
     "2943b9d2a19427f975898da1c3cb78d9dcbfcb6b652608fa5c7f079e567ae52c": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:102"
+      "src": "skills/analyse/modes/thread.md:104"
     },
     "29ab906e395f60c3fcc4606d62e1187f33c623d2f6a5c7497a28ccbf8f3dc92f": {
       "kind": "block",
@@ -1656,7 +1656,7 @@
     },
     "2b1684573cb2659ec55dd4b9aa21172a1d6b0b93f5590e4bb40367e75c6866f8": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:102"
+      "src": "skills/analyse/modes/thread.md:104"
     },
     "2b1b07a3ef184d27a8587192029de268c2f2ada0a63397d3a6271c1b7a0fcfb4": {
       "kind": "command",
@@ -1967,7 +1967,7 @@
     },
     "34485af1329e87513c3e0174baa59a7cc3ef06955ed940feaca86686af7d62f9": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:72"
+      "src": "skills/analyse/modes/thread.md:74"
     },
     "345a5fe9d30728a41b8fb90fccfc49fd5148a57a81ff74528b623e4e83587706": {
       "kind": "command",
@@ -2139,7 +2139,7 @@
     },
     "37c7e86e45ebaf52f9cc1d807eeb0bc7ea78bd94b4a4d88a58918c286183ee85": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:87"
+      "src": "skills/analyse/modes/thread.md:89"
     },
     "37e0c85b29ece09891595f875b92e41ecee83cc8a853c5281621c3fa424eb726": {
       "kind": "block",
@@ -2621,7 +2621,7 @@
     },
     "45696adafbed8625da360cc6efe4bf363a2a2167b4104ece1f3990f0e9bb82a1": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:149"
+      "src": "skills/analyse/modes/thread.md:151"
     },
     "4573c66c1757d3b06ec9ee309c742e32b32b36e079cafff59648a4468300c90a": {
       "kind": "block",
@@ -3074,7 +3074,7 @@
     },
     "4f964d9d7bfe81435be38ca73d7d3b262c85eae76eb33e41fa546062b7a0649d": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:87"
+      "src": "skills/analyse/modes/thread.md:89"
     },
     "4fa645431d887cb14cc2ac5a23c6af40122dc12bc0ebbbc1a59b60349f8e2439": {
       "kind": "command",
@@ -3613,11 +3613,11 @@
     },
     "5d0d776e8fa62013103807c87b4c1c0d4e3920038c7d2f7fc58d977d22e67e09": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:43"
+      "src": "skills/analyse/modes/thread.md:45"
     },
     "5d10cb8cd6eef22940fbfe4224b223037b394590fdc898603d7be03240b28fee": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:102"
+      "src": "skills/analyse/modes/thread.md:104"
     },
     "5d38c48b39e5f3ce16c7402c497c17d0fbbbbd97f2f665c7e97ce5481f74fb08": {
       "kind": "command",
@@ -4344,7 +4344,7 @@
     },
     "6f79ac4c0c5861d994823b16b06d3570a0bc7f21b645f7822a45680addd338b9": {
       "kind": "block",
-      "src": "skills/analyse/modes/thread.md:102"
+      "src": "skills/analyse/modes/thread.md:104"
     },
     "6f7b6ec15f27d20225c1a6ebef8a4b202bec7af793f909ab64f82dd83cf92413": {
       "kind": "command",
@@ -4597,7 +4597,7 @@
     },
     "7303e1347cd1a99f4999049042389cac2ed9b18d32881e0bb31fb714877487f7": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:72"
+      "src": "skills/analyse/modes/thread.md:74"
     },
     "730f037f11f6f6b74ad163ffe607b087ed95fbdc7986af4f6009f5c3995fc2eb": {
       "kind": "command",
@@ -4837,7 +4837,7 @@
     },
     "7a31d0ae2663f7e0bfb5049e1090a1ea9683ba8d394ce1db924516952f7231e0": {
       "kind": "block",
-      "src": "skills/analyse/modes/thread.md:415",
+      "src": "skills/analyse/modes/thread.md:417",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r NUMBER < \"${TMPDIR:-/tmp}/analyse-clean-args-${CSID}\" 2>/dev/null || NUMBER=\"\"\nIFS= read -r TODAY < \"${TMPDIR:-/tmp}/analyse-today-${CSID}\" 2>/dev/null || TODAY=$(date +%Y-%m-%d)\n\npython -I \"$PLUGIN_ROOT/bin/build_analyse_paths.py\" --mode report-file --clean-args \"$NUMBER\" --today \"$TODAY\""
     },
     "7a3a52db5b55b20d5122c03b87c59356c43e8f78ddd37fd7e1162861e3da8e1e": {
@@ -5319,7 +5319,7 @@
     },
     "861d86ea78476377b89086a922cc0e0cf31b2736b0bbd0911415154d3099377d": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:102"
+      "src": "skills/analyse/modes/thread.md:104"
     },
     "864f3b8d04d425aee83808d7e57c35a73c34c9b95e9388659d77c7053c4ab187": {
       "kind": "block",
@@ -5475,7 +5475,7 @@
     },
     "89495a5b708821a16b97a28da6bd80d0120cb3aa5d131560ae36ac7d4516d8fd": {
       "kind": "block",
-      "src": "skills/analyse/modes/thread.md:56"
+      "src": "skills/analyse/modes/thread.md:58"
     },
     "89663ed5df937ce6d3762df12ce9bd27bb5dbf4e272ec680d22010b9ce1e712e": {
       "kind": "command",
@@ -5687,7 +5687,7 @@
     },
     "8dc3754d8e58cf6d41e30f75eaef54114325ca6f6915791e04bd80592288c9bf": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:102"
+      "src": "skills/analyse/modes/thread.md:104"
     },
     "8dd5cfd7513f303b5eea39c4a155e909c10d64e796fa2de1ba168979cce7bec1": {
       "kind": "command",
@@ -6110,7 +6110,7 @@
     },
     "9aec4b4509a239d1be3aa0b6b6eff145f6a76720824a3c1d19a6e95bd56780be": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:102"
+      "src": "skills/analyse/modes/thread.md:104"
     },
     "9b2c1aa8189871290058237411fd0fdeac8014a2d48de6ca895410666c49c604": {
       "kind": "block",
@@ -6557,7 +6557,7 @@
     },
     "a514b81dab352bf9dbe1d55790500200c98704d843253809402bfecb3f0f29d7": {
       "kind": "block",
-      "src": "skills/analyse/modes/thread.md:282",
+      "src": "skills/analyse/modes/thread.md:284",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r _OSS_ANALYSE < \"${TMPDIR:-/tmp}/analyse-oss-analyse-${CSID}\" 2>/dev/null || _OSS_ANALYSE=\"\"\n[ -z \"$_OSS_ANALYSE\" ] && _OSS_ANALYSE=\"plugins/cc_oss/skills/analyse\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_ANALYSE/modes/codemap-signals.md\""
     },
     "a517d72a40b21df431d2eac6ca37c6fdf9c84ef771d2b4aa53e7eb1d2e5a9b39": {
@@ -7347,7 +7347,7 @@
     },
     "b8746873c500bc4303d33973ba5b80c006bcbd3d4b2b16600cc30127e4936a5f": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:43"
+      "src": "skills/analyse/modes/thread.md:45"
     },
     "b88a619a5420816dadf8fb27cfbbb7c345a127d90efca9ac093e5e56cedddda1": {
       "kind": "command",
@@ -7473,7 +7473,7 @@
     },
     "bb5959e841be7df09a82b41cf8c9df13dd7301b0972d93bf33e108bda5c68c32": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:102"
+      "src": "skills/analyse/modes/thread.md:104"
     },
     "bb664e139a9a02fa2b2a1c3f58df83d1088fd0e5f950c9dba62d3dc741eb34cb": {
       "kind": "command",
@@ -7534,7 +7534,7 @@
     },
     "bc821e64b114b5b2691f6da3f8a443ccb8d61cb0c2fbe6081552651566f4b0af": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:72"
+      "src": "skills/analyse/modes/thread.md:74"
     },
     "bca454ec5063f2860f67fadf87a6494d2ac1f05ab6cbfde376d7e44b435ceae4": {
       "kind": "command",
@@ -7546,7 +7546,7 @@
     },
     "bcc217d82a37b6d93f43b57abcc82e32b3f09cff6d54f03f31578861f10dcd72": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:282"
+      "src": "skills/analyse/modes/thread.md:284"
     },
     "bd051bca3c5d00d43870fddd3f26e6b2b5fc5ab110f29d158ad659b7297ba54c": {
       "kind": "command",
@@ -7715,7 +7715,7 @@
     },
     "c08f7c2c472fcedc9581e0024312284d0598e0a49e6fbfd3a9da2baa2c030f33": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:64"
+      "src": "skills/analyse/modes/thread.md:66"
     },
     "c0a3a3cad357fa38c1e48fd44a4dd7aa8c1264a488c2c84c3dfaa7c44ff960db": {
       "kind": "block",
@@ -7768,7 +7768,7 @@
     },
     "c18ed32ae13488728ce61004567ae1a65f5cfeeb85f0244f595dd1e9be1da147": {
       "kind": "block",
-      "src": "skills/analyse/modes/thread.md:162",
+      "src": "skills/analyse/modes/thread.md:164",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r NUMBER < \"${TMPDIR:-/tmp}/analyse-clean-args-${CSID}\" 2>/dev/null || NUMBER=\"\"\npython -I \"$PLUGIN_ROOT/bin/pr_drift.py\" --number \"$NUMBER\""
     },
     "c18f31a320d56fd1f64faaf56be60377148601a5ec4a00568aa864fd8161f5e8": {
@@ -7872,7 +7872,7 @@
     },
     "c485744df00088668dd9a12acb78c7270f0f1c95efe0239c83ecd7175b24f608": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:149"
+      "src": "skills/analyse/modes/thread.md:151"
     },
     "c4951e6ff643f877369f1aed8239c8a7020762f03da552d2d29e3c4004bd82c2": {
       "kind": "command",
@@ -8014,7 +8014,7 @@
     },
     "c722b9c00551c7267ccdce66abf2de8be7593b0f91e7547d0b4e4930411ee553": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:102"
+      "src": "skills/analyse/modes/thread.md:104"
     },
     "c7263b739f1c1d69e665941d6ec86b1e94e839d8c2c053b66657324125f43d13": {
       "kind": "block",
@@ -8538,7 +8538,7 @@
     },
     "d3b602460e25c95ebc228ba987590841936c356e4b5305b5dc5b917a1f63bc87": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:72"
+      "src": "skills/analyse/modes/thread.md:74"
     },
     "d45cba811a101d441afda211f4820aebb5e8b1ddf58599814a28871d10bc93da": {
       "kind": "block",
@@ -8601,7 +8601,7 @@
     },
     "d56be68780a6d51380e1c5ceb20cc97c3c7ed38e3f9a9a5efde84fbe6a445c4e": {
       "kind": "block",
-      "src": "skills/analyse/modes/thread.md:64"
+      "src": "skills/analyse/modes/thread.md:66"
     },
     "d593ed0a9d5573d86a90451a077ecaf3d084a47f6c92c4a1c1285d2f4829190a": {
       "kind": "block",
@@ -8962,7 +8962,7 @@
     },
     "dd8bded4038121f7a65989bd043a866bdf9e7bb12f0af075345b374c0098fcbd": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:87"
+      "src": "skills/analyse/modes/thread.md:89"
     },
     "dd95fb8b3b8a809eb45dc87fe11b4ed475852a8dcc986db60ae70eb1dc12de99": {
       "kind": "command",
@@ -9594,7 +9594,7 @@
     },
     "eef13ef7bf93376cb7e35162e8e212bcd9d9065bcf441848785d95915dc39c5f": {
       "kind": "block",
-      "src": "skills/analyse/modes/thread.md:130"
+      "src": "skills/analyse/modes/thread.md:132"
     },
     "ef280fbf74b1dc2b156bc3b7716df9cfe99883201e4085df669d60702c209ebd": {
       "kind": "command",
@@ -9615,7 +9615,7 @@
     },
     "f005da4c8416f0401e403b557535299e5de453871790ef0108f3991e7e0323f1": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:149"
+      "src": "skills/analyse/modes/thread.md:151"
     },
     "f0518a30abfe6fc3b323e4623978c61f60a61a6c8cbfefbf1c7479b5895ac6d2": {
       "kind": "command",
@@ -9727,7 +9727,7 @@
     },
     "f2af411be40029eef24b09f4dfb4deb04d1555086503049e32b09480d7016488": {
       "kind": "block",
-      "src": "skills/analyse/modes/thread.md:429",
+      "src": "skills/analyse/modes/thread.md:431",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REPORT_FILE < \"${TMPDIR:-/tmp}/analyse-report-file-${CSID}\" 2>/dev/null || REPORT_FILE=\"\"\n[ -n \"$REPORT_FILE\" ] || { echo \"\u26a0 no report path \u2014 display-character strip skipped\"; exit 0; }\npython -I \"$PLUGIN_ROOT/bin/untrusted_wrap.py\" strip \"$REPORT_FILE\""
     },
     "f2eeecabd1b86000a1a7e68193001917b6908deb4af40b2a6f7e9c5e242dd545": {
@@ -9838,7 +9838,7 @@
     },
     "f5adef83c22e85db1e461f8b73fe93246ec7cb8133be88e8dec6fa061b7f57c8": {
       "kind": "command",
-      "src": "skills/analyse/modes/thread.md:43"
+      "src": "skills/analyse/modes/thread.md:45"
     },
     "f5b13b97d2feeb71d0b4e4e0711f9baa12910c2e1961616e4fc8b15a1c41c847": {
       "kind": "command",
@@ -10297,6 +10297,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/changelog-contributors.md\""
     }
   },
-  "plugin": "cc_oss@0.75.2",
+  "plugin": "cc_oss@0.75.3",
   "schema": 2
 }

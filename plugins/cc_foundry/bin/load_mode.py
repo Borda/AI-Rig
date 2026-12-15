@@ -14,7 +14,9 @@ imported from :mod:`resolve_skill_subdir` so the two can never drift.
 Failure behaviour mirrors the inline form it replaces: a ``! BREAKING`` line on
 **stdout** (the inline ``printf`` had no redirect) and exit 1.
 Only the literal bootstrap token is rendered to the validated owning root;
-documents without that token remain byte-identical.
+documents without that token remain byte-identical. Under ``--local``, a document
+read from this checkout's ``plugins/cc_foundry`` is owned by the checkout, so its
+token renders there even while another install is the selected one.
 
 Usage:
     PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
@@ -48,7 +50,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from render_plugin_root import render_file
+from render_plugin_root import BOOTSTRAP_ROOT, _owner, render_document, render_file
+from resolve_plugin_root import _source_marketplace, _usable_root
 from resolve_skill_subdir import _validate_token, resolve
 
 #: Remediation text appended to the breaking error shown when a skill's modes are not installed.
@@ -137,6 +140,40 @@ def locate(skill: str, subdir: str, *, local: bool, fallback_source: bool) -> Pa
     return source_fallback_dir(skill, subdir) if fallback_source else None
 
 
+def render_target(target: Path, *, local: bool) -> bytes:
+    """Return the document bytes with its bootstrap token bound to the owning root.
+
+    ``--local`` deliberately loads documents from the source tree. That tree is
+    never the selected install, so :func:`render_file` would refuse it.
+
+    Args:
+        target: Document chosen by the resolver cascade.
+        local: Whether the caller passed ``--local``.
+
+    Returns:
+        Rendered document bytes.
+
+    Raises:
+        OSError: When the document cannot be read.
+        ValueError: When the document's owner is not trusted.
+    """
+    content = target.read_bytes()
+    if BOOTSTRAP_ROOT.encode() not in content:
+        return content  # nothing to bind, so no owner is needed
+    checkout = Path.cwd().resolve() / "plugins" / "cc_foundry"
+    own_source = (
+        local
+        and checkout.resolve() == checkout  # neither plugins/ nor the plugin directory may be a link
+        and target.resolve().is_relative_to(checkout)
+        and _owner(target) == (checkout, "foundry")
+        and _usable_root(checkout)
+        and _source_marketplace(checkout) == "borda-ai-rig"
+    )
+    if own_source:
+        return render_document(content.decode("utf-8"), checkout).encode("utf-8")
+    return render_file(target)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Build the CLI parser.
 
@@ -193,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        content = render_file(target)
+        content = render_target(target, local=args.local)
     except (OSError, ValueError) as exc:
         print(f"! BREAKING: {exc} — {_BREAKING_HINT}")
         return 1

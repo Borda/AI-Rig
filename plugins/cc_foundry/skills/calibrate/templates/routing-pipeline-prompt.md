@@ -115,7 +115,7 @@ Each selector gets this prompt (substitute `<ROSTER>`, `<TASK_PROMPT>`, `<PROBLE
 >
 > Then end reply with exactly one line: `Wrote: <PROBLEM_ID>`
 
-**Context discipline**: subagents write to disk, return single-line ack. Pipeline agent must NOT accumulate full analyses — scorers read from disk in Phase 3. `Wrote: <PROBLEM_ID>` per agent correct.
+**Context discipline**: subagents write to disk, return single-line ack. Pipeline agent must NOT accumulate full analyses — Phase 4 reads the selection files from disk. `Wrote: <PROBLEM_ID>` per agent correct.
 
 **Completion handling** — never a poll loop or a waiting tool (`ScheduleWakeup`, `ListAgents`, `Monitor`); each subagent's result arrives as its `Agent()` result or completion notification (`_FOUNDRY_SHARED/agent-spawn-protocol.md`). Each subagent returns: check for `selection-<PROBLEM_ID>.md`; missing: mark that problem `{"selected":null,"timed_out":true}` with ⏱ in report.
 

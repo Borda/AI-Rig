@@ -541,6 +541,8 @@ Turns fuzzy idea into approved exploration tree, then spec, then ordered action 
 5. Saves tree to `.plans/blueprint/YYYY-MM-DD-<slug>.md` with `Status: tree`
 6. Live tree viewer: Step 1 prints `python -m http.server 8080 --bind 127.0.0.1 --directory <dir>` with an isolated directory holding only `tree-viewer.html` and `tree.json`, never the project root. Run the printed command in a separate terminal and open `http://127.0.0.1:8080/tree-viewer.html?state=tree.json`.
 
+![/foundry:brainstorm live tree viewer: exploration tree with the accepted branch and its detail panel](assets/images/brainstorm-map-tree.svg)
+
 **Breakdown mode** (`breakdown <file>`):
 
 - `Status: tree` file: distillation questions, then section-by-section spec, saved `Status: draft`
@@ -1100,7 +1102,7 @@ plugins/cc_foundry/
 ├── rules/             18 rule files symlinked to ~/.claude/rules/foundry-*.md by /foundry:setup (+ on-demand bodies in rules/_full/)
 ├── hooks/             hooks.json registrations + Node hook scripts and hooks/lib/
 ├── bin/               Python helpers used by skills and hooks (see Bin helpers below)
-├── assets/images/     animated SVG execution diagrams embedded in this README
+├── assets/images/     SVG execution diagrams and viewer screenshot embedded in this README
 ├── CLAUDE.src.md      workflow rules + the five delivery principles; /foundry:setup Step 12 copies → ~/.claude/CLAUDE.md
 ├── TEAM_PROTOCOL.md   AgentSpeak v2 inter-agent protocol
 └── permissions-guide.md  annotated allow/deny reference (copied to .claude/ by /foundry:setup)

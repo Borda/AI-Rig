@@ -81,7 +81,11 @@ BUDGETS = (
     # eager footer rule before any lazily loaded rule arrives.
     # Raised by 334 bytes: stripping BiDi and control characters from external metadata must apply wherever a
     # report is drafted, and no lazily loaded rule is guaranteed to arrive before the title is copied.
-    Budget("plugins/cc_foundry/rules", 63086, kind="eager-rules"),
+    # Raised by 346 bytes, all in claude-config.md: the pre-commit launcher shape the commit guard can read, the
+    # verbatim Codex-activity block, and the denied-delete retry rule must be known before the first lint, commit or
+    # cleanup command is written, and the path-scoped (python-code.md) or lazily injected (git-commit.md) copies
+    # arrive after it. Sized from this change alone: HEAD claude-config.md 10825 bytes, now 11171.
+    Budget("plugins/cc_foundry/rules", 63432, kind="eager-rules"),
     # Byte ratchet for the Codex query skill, which is re-sent on every invocation. The bound is
     # re-baselined only when mandatory content lands, never to make a red check green:
     #   2500 -> 3600: four required disclosures the previous bound predates — the resolved

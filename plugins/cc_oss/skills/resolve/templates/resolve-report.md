@@ -22,15 +22,7 @@
 
 ### Action Items
 
-<!-- One row per SELECTED item. Columns: # | Type | Change | Status | Resolution | Commit -->
-
-<!-- Status: ✓ implemented / ⊘ skipped / ✗ challenge-rejected -->
-
-<!-- Resolution: implemented / self-resolved / skipped / challenge-rejected -->
-
-<!-- Change: code / test / docs / config / ci / style / refactor / perf / architecture -->
-
-<!-- Commit: short SHA for verified item commits. For QA_POLICY=stage, use "—" for local items and exclude them from the item commit count. Count distinct verified item commit SHAs. Report a pushed merge commit separately. -->
+<!-- One row per SELECTED item; column values and the discussion-row Status suffix: `modes/final-report.md` Step 11 **Action Items table** -->
 
 | # | Type | Change | Status | Resolution | Commit |
 | -- | -- | -- | -- | -- | -- |

@@ -57,7 +57,7 @@
     {
       "mode": "0644",
       "path": "assets/AGENTS.md",
-      "sha256": "d6489f1fc60ab1a9eedf0932ca4cc90d408ef2919fbe5829767e064a29c6b6f4"
+      "sha256": "fcc4d3f6a386946c791bdf692ab7dd71bfb2598518dfb62bb4f3586f118302f9"
     },
     {
       "mode": "0644",
@@ -527,7 +527,7 @@
     {
       "mode": "0644",
       "path": "shared/global-baseline-details.md",
-      "sha256": "bd69a30fb0e1b57883c3115691789b4b5bef82e27191d878073d6914d8874b65"
+      "sha256": "1d1c5d993fd163bbabae42309a1c6082488102a101266153bf6952e1b1bd0a02"
     },
     {
       "mode": "0644",
