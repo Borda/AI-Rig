@@ -143,12 +143,17 @@ def within_run_directory(path: str) -> bool:
 
     Session sentinels use the ownership-checked reader and may name an absolute directory in the original project while
     the caller runs in a worktree. Without one, standalone selection keeps its artifacts under ``.developments``.
-    Resolved paths prevent an artifact symlink from reaching project sources or an unrelated temporary directory.
+    Both places a write can land must lie inside one directory: the entry itself (its parent resolved, its own name
+    kept, where a writer that replaces a link puts the file) and the fully resolved target (where a writer that
+    follows a link lands). A link outside the run directory that points inside it fails the first test, a link inside
+    that points outside fails the second.
     """
     roots = [read_sentinel(f"dev-{skill}-dev-dir") for skill in ("feature", "fix", "refactor")]
     directories = [Path(root).resolve() for root in roots if root] or [(Path.cwd() / ".developments").resolve()]
-    resolved = Path(path).resolve()
-    return any(resolved.is_relative_to(root) for root in directories)
+    candidate = Path(path)
+    entry = candidate.parent.resolve() / candidate.name
+    resolved = candidate.resolve()
+    return any(entry.is_relative_to(root) and resolved.is_relative_to(root) for root in directories)
 
 
 # Hard cap on captured subprocess output (50 MB) — guards against adversarial test floods.

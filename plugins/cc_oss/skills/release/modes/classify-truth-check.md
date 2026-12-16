@@ -146,7 +146,7 @@ When `CODEMAP_OK` non-zero:
    CLASSIFY_RC=$?
    # rc 2 = batch output not JSON; never publish its error object as a classification
    [ "$CLASSIFY_RC" -eq 0 ] || { echo "! classify_breaking.py rc=$CLASSIFY_RC — Breaking classification failed; human Classify labels stand, report as unverified"; exit 1; }
-   echo "${BREAKING_FILE:-}" > "${TMPDIR:-/tmp}/release-breaking-file-${CSID}"
+   python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-breaking-file-${CSID}" -- "${BREAKING_FILE:-}" || exit $?
    ```
 
 `classify_breaking.py` output: `{breaking:[{symbol,package,external_callers|reason}], internal:[...], query_complete, migration_lines}`. "External caller" = caller whose top-level package differs from the symbol's own package.

@@ -48,7 +48,7 @@ _VISIBLE = [
     ),
     # manage
     pytest.param(
-        "skills/manage/modes/create.md",
+        "skills/manage/modes/create-agent.md",
         "Schema file: $MANAGE_SCHEMA_FILE (cached: $MANAGE_SCHEMA_CACHED)",
         id="manage-schema-line",
     ),
@@ -68,7 +68,7 @@ _VISIBLE = [
     pytest.param("skills/audit/SKILL.md", "$RUN_DIR/report.md", id="audit-report-artifact"),
     pytest.param("skills/audit/SKILL.md", "Phase 6: print report header", id="audit-task-progress"),
     pytest.param(
-        "skills/audit/modes/steps-4-5-7.md", "surface with ⏱ in final report", id="audit-lowconf-timeout-report"
+        "skills/audit/modes/lowconf-remediation.md", "surface with ⏱ in final report", id="audit-lowconf-timeout-report"
     ),
     pytest.param("skills/audit/modes/steps-4-5-7.md", "<RUN_DIR>/summary.jsonl", id="audit-summary-artifact"),
     # brainstorm, create, distill
@@ -96,7 +96,7 @@ _VISIBLE = [
     pytest.param("skills/_shared/agent-spawn-protocol.md", '{"verdict":"timed_out"}', id="protocol-timeout-record"),
     pytest.param("skills/_shared/agent-spawn-protocol.md", "never silently omit", id="protocol-never-omit"),
     pytest.param("skills/_shared/file-handoff-protocol.md", "surface with ⏱ in report", id="handoff-timeout-report"),
-    pytest.param("skills/_shared/quality-stack.md", "⏱ in final report", id="quality-stack-timeout-report"),
+    pytest.param("skills/_shared/progressive-review-loop.md", "⏱ in final report", id="quality-stack-timeout-report"),
     pytest.param("rules/task-lifecycle.md", "surface with ⏱", id="rule-timeout-report"),
     pytest.param(
         "agents/challenger.md", "**Do not silently skip** — surface failure in report", id="challenger-codex-failure"

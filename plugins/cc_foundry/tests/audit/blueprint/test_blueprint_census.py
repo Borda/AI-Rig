@@ -53,8 +53,10 @@ _SCAN_FALSE_POSITIVES = {
     "detect_codemap.py": '"checkout" is a project-name value in a doctest',
     "fetch_pr_intel.py": '"commit" is a record key and source name; the script only runs gh reads',
     "gh_batch_query.py": '"commit" is a JSON record key',
+    "session_store.py": '"checkout" is a subcommand that prints the checkout path; writes stay inside its state directory',
     "resolve_item_drift.py": '"commit" is the object type `git cat-file` reports; the script runs only git reads',
     "resolve_leftovers.py": '"stash" is an enum value and a `stash list` read; the script runs only git reads',
+    "run_audit_checks.py": '"push" is a CI event name; the script runs only git and gh reads',
     "session_status_evidence.py": (
         '"stash" is a `stash list` read; the script runs git reads and calls only the readers of heal_git_artifacts'
     ),

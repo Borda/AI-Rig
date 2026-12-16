@@ -5,10 +5,12 @@
 Triggered when `$ARGUMENTS` begins with `external`. Analyse external plugin, skill, or agentic resource, produce structured adoption proposal for local Claude Code setup.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-EXT_RUN_DIR=".temp/distill/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
-mkdir -p "$EXT_RUN_DIR"  # timeout: 5000
-echo "$EXT_RUN_DIR" > "${TMPDIR:-/tmp}/distill-external-run-dir-${CSID}"
+mkdir -p .temp/distill || exit $?
+EXT_STAMP=$(date -u +%Y-%m-%dT%H-%M-%SZ) || exit $?
+EXT_RUN_DIR=$(mktemp -d ".temp/distill/$EXT_STAMP.XXXXXXXX") || exit $?  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/distill-external-run-dir-${CSID}" "$EXT_RUN_DIR" || exit $?
 echo "EXT_RUN_DIR=$EXT_RUN_DIR"
 ```
 
@@ -173,39 +175,26 @@ When install-as-is is NOT recommended, omit (b) and re-label to avoid gaps:
 **Pre-apply snapshot** — Write `$EXT_RUN_DIR/targets.txt` with all approved target paths (one repo-relative or absolute path per line, no `~`), including new files, then run once before any target writes:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r EXT_RUN_DIR < "${TMPDIR:-/tmp}/distill-external-run-dir-${CSID}" 2>/dev/null || EXT_RUN_DIR=""
-[ -n "$EXT_RUN_DIR" ] && [ -s "$EXT_RUN_DIR/targets.txt" ] || { echo "! BLOCKED — run dir or targets.txt missing; nothing applied"; exit 1; }
-mkdir -p "$EXT_RUN_DIR/pre"; : > "$EXT_RUN_DIR/pre/new-files.txt"
-while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    if [ -e "$f" ]; then
-        case "$f" in */*) mkdir -p "$EXT_RUN_DIR/pre/${f%/*}" ;; esac
-        cp -p "$f" "$EXT_RUN_DIR/pre/$f" || { echo "! BLOCKED — snapshot failed for $f; nothing applied"; exit 1; }
-    else
-        echo "$f" >> "$EXT_RUN_DIR/pre/new-files.txt"
-    fi
-done < "$EXT_RUN_DIR/targets.txt"  # timeout: 10000
+export TMPDIR="${TMPDIR:-/tmp}"  # native Windows Python then reads the sentinel dir this Bash wrote
+python -I "$PLUGIN_ROOT/bin/distill_snapshot.py" snapshot --kind external  # timeout: 10000
 ```
 
-Block stops with `! BLOCKED`: apply nothing. Retain the snapshots through E16; never overwrite them with post-apply bytes.
+Block stops with `! BLOCKED`: apply nothing. Retain the snapshots through E16; never overwrite them with post-apply bytes. A repeated run keeps the originals already saved and only adds newly listed targets.
 
 **E15: Verify and report**
 
 Print changed files. Compare only approved targets against their pre-apply snapshot, showing new untracked files in full and preserving the user's earlier edits:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r EXT_RUN_DIR < "${TMPDIR:-/tmp}/distill-external-run-dir-${CSID}" 2>/dev/null || EXT_RUN_DIR=""
-[ -n "$EXT_RUN_DIR" ] && [ -d "$EXT_RUN_DIR/pre" ] && [ -s "$EXT_RUN_DIR/targets.txt" ] || { echo "! BLOCKED — no pre-apply snapshot; inspect changes by hand, revert nothing automatically"; exit 1; }
-while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    if [ -f "$EXT_RUN_DIR/pre/$f" ]; then diff -u "$EXT_RUN_DIR/pre/$f" "$f"; else echo "=== new file: $f"; cat "$f" 2>/dev/null; fi
-done < "$EXT_RUN_DIR/targets.txt"  # timeout: 5000
-echo "--- end distill delta ---"
+export TMPDIR="${TMPDIR:-/tmp}"  # native Windows Python then reads the sentinel dir this Bash wrote
+python -I "$PLUGIN_ROOT/bin/distill_snapshot.py" delta --kind external  # timeout: 5000
 ```
 
-Show the diff. Unexpected changes: stop for review, retain snapshots, revert nothing automatically. Surface unresolved Group B items as open questions for future distill runs. Proceed to E16 before the final Confidence block.
+Show the diff. Unexpected changes: stop for review, retain snapshots, revert nothing automatically. A `! NOT VERIFIED` line (exit 1) means that target's change is unproven (unreadable, never created, replaced, backup lost, or listed after the snapshot): report it as unverified, never as applied or unchanged. Surface unresolved Group B items as open questions for future distill runs. Proceed to E16 before the final Confidence block.
 
 **E16: quality review — by file type**
 

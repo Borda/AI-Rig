@@ -43,7 +43,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -55,6 +54,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import find_on_path  # noqa: E402
 from _sentinel_io import write_private_text  # noqa: E402
 
 
@@ -71,10 +71,10 @@ def _check_currency(index_path: Path) -> tuple[str, str]:
         ``(status, reason)`` with ``unknown`` when the probe could not verify currency.
     """
     try:
-        launcher = shutil.which("codemap-py")
+        launcher = find_on_path("codemap-py")
         sibling = Path(launcher).parent / "check-index-currency" if launcher else None
         currency_bin = (
-            str(sibling) if sibling is not None and sibling.is_file() else shutil.which("check-index-currency")
+            str(sibling) if sibling is not None and sibling.is_file() else find_on_path("check-index-currency")
         )
         if not currency_bin:
             raise FileNotFoundError("currency probe unavailable")
@@ -353,7 +353,7 @@ def main(argv: list[str] | None = None) -> int:
 
     root = _project_root()
     proj = _resolve_proj(proj_override, root)
-    scan_query_available = shutil.which("codemap-py") is not None
+    scan_query_available = find_on_path("codemap-py") is not None
     index_dir = Path(idx_dir) if idx_dir else root / ".cache" / "codemap"
     index_path = index_dir / f"{proj}.json"
     # is_file, not exists: a *directory* named "<proj>.json" would otherwise pass the

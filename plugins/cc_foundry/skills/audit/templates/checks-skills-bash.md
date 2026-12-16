@@ -41,7 +41,7 @@ Never flag a shared-doc load solely for using Bash — a token-free `_shared/`, 
 
 ### Sub-check 23a — Captured inline Python permission coverage
 
-`Bash(python:*)` covers bare `python script.py` and `python -c "..."`. A command substitution such as `VALUE=$(python -c "...")` can still reach the expansion permission gate unless the plugin's blueprint hook admits the command. Collect captures from all skill Markdown, including modes and templates; bare `python -c` is not a permission finding. Inline-Python language restrictions remain a separate authoring policy.
+`Bash(python:*)` covers bare `python script.py` and `python -c "..."`. A command substitution such as `VALUE=$(python -c "...")` can still reach the expansion permission gate unless the plugin's blueprint hook admits the command. Collect captures from all skill Markdown, including modes and templates; bare `python -c` is not a permission finding. Inline-Python language restrictions remain a separate authoring policy; heredoc Python is reported only by Sub-check 30e.
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
@@ -51,10 +51,6 @@ printf "=== Check 23a: captured Python review candidates ===\n"
 find "$_ROOT" \( -name worktrees -o -name node_modules -o -name .venv -o -path '*/tests/*' \) -prune -o -type f -path "*skills/*" -name '*.md' -exec grep -HnE '\$\([[:space:]]*python[[:space:]]+-c([[:space:]]|$)' {} + 2>/dev/null |
   grep -v '^Binary' | grep -v '^\s*#' &&
 printf "  hint: review the enclosing Bash block against its plugin blueprint manifest before flagging\n" || true
-printf "=== Check 23a: heredoc python policy ===\n"
-find "$_ROOT" \( -name worktrees -o -name node_modules -o -name .venv -o -path '*/tests/*' \) -prune -o -type f -path "*skills/*" -name '*.md' -exec grep -Hn "python << '\|python <<\"" {} + 2>/dev/null |
-  grep -v '^Binary' | grep -v '^\s*#' &&
-printf "  hint: CLAUDE.md bans heredoc python; use bin/*.py instead\n" || true
 printf "✓: Check 23a scan complete\n"  # timeout: 5000
 ```
 
@@ -63,7 +59,6 @@ For each capture candidate, resolve the owning plugin (its manifest directory lo
 | Sub-check | Pattern | Severity |
 | -- | -- | -- |
 | 23a — captured python -c | `$(python -c ...)` in a live Bash block without blueprint coverage | high after review |
-| 23a — python heredoc | `python << '` in skill body | high |
 
 **Report only** — never auto-fix; some Bash invocations in example/illustration code blocks intentional.
 

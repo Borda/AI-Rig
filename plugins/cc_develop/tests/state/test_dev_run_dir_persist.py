@@ -76,6 +76,14 @@ class TestPersistSentinel:
         dev_run_dir.main(["--persist", "refactor"])
         assert [p.name for p in sentinel_dir.iterdir()] == [f"dev-refactor-dev-dir-{expected_suffix}"]
 
+    def test_dotted_session_keeps_the_name_shell_readers_use(
+        self, sentinel_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A ``CSID`` with a dot names the same file the shell reads as ``dev-fix-dev-dir-${CSID}``."""
+        monkeypatch.setenv("CSID", "run.1")
+        dev_run_dir.main(["--persist", "fix"])
+        assert [p.name for p in sentinel_dir.iterdir()] == ["dev-fix-dev-dir-run.1"]
+
     def test_writes_nothing_without_persist_flag(self, sentinel_dir: Path) -> None:
         """Without ``--persist`` the script touches nothing in the sentinel dir (legacy contract).
 
@@ -104,6 +112,31 @@ class TestPersistSentinel:
         assert "could not persist" in captured.err
         assert Path(captured.out.strip()).parent == Path.cwd() / ".developments"
         assert Path(captured.out.strip()).is_dir()
+
+
+class TestPersistFailureStops:
+    """A run directory that is not recorded must not let a later block find the previous run's directory."""
+
+    def test_unwritable_sentinel_exits_one(
+        self, sentinel_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A directory at the sentinel name blocks the write on every OS, so the helper reports it and exits 1."""
+        monkeypatch.setenv("CSID", "s4")
+        (sentinel_dir / "dev-fix-dev-dir-s4").mkdir()
+        rc = dev_run_dir.main(["--persist", "fix"])
+        assert rc == 1
+        assert capsys.readouterr().out.startswith("! BLOCKED — cannot record the run directory for 'fix'")
+
+    def test_uncreatable_run_directory_exits_one(
+        self, sentinel_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A regular file named ``.developments`` stops the helper before any sentinel is written."""
+        monkeypatch.setenv("CSID", "s5")
+        (tmp_path / ".developments").write_text("not a directory\n", encoding="utf-8")
+        rc = dev_run_dir.main(["--persist", "feature"])
+        assert rc == 1
+        assert capsys.readouterr().out.startswith("! BLOCKED — cannot create run directory ")
+        assert list(sentinel_dir.iterdir()) == []
 
 
 class TestPersistReplacesExistingEntry:

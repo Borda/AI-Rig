@@ -240,6 +240,42 @@ def test_python_check_collects_captures_in_child_markdown(
 
 @pytest.mark.integration
 @_REQUIRES_SHELL
+@pytest.mark.parametrize(
+    "heredoc",
+    [
+        pytest.param('python << "EOF"', id="spaced-double-quote"),
+        pytest.param("python << 'EOF'", id="spaced-single-quote"),
+        pytest.param("python <<'EOF'", id="attached-single-quote"),
+        pytest.param("python <<EOF", id="bare-delimiter"),
+    ],
+)
+def test_heredoc_python_is_reported_only_by_sub_check_30e(tmp_path: Path, heredoc: str) -> None:
+    """Every heredoc spelling is a 30e finding, and the 23a capture scan no longer prints a heredoc section."""
+    skill = tmp_path / "plugins/demo/skills/task/modes/run.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text(f"```bash\n{heredoc}\nEOF\n```\n", encoding="utf-8")
+    env = _env(tmp_path)
+    scans = {}
+    for heading in ("### 30e —", "### Sub-check 23a —"):
+        result = subprocess.run(
+            ["bash", "-c", _block("checks-skills-bash.md", heading)],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stderr == ""
+        scans[heading] = result.stdout
+    assert "plugins/demo/skills/task/modes/run.md:2:" in scans["### 30e —"]
+    assert "run.md" not in scans["### Sub-check 23a —"]
+    assert "heredoc" not in scans["### Sub-check 23a —"]
+
+
+@pytest.mark.integration
+@_REQUIRES_SHELL
 @pytest.mark.parametrize("shell", _SHELLS)
 @pytest.mark.parametrize("local", [True, False])
 def test_agent_colors_use_selected_root_with_nested_agents(tmp_path: Path, shell: str, local: bool) -> None:

@@ -7,6 +7,7 @@
 **Purpose**: Full release pipeline — audit first, generate all artifacts. Use when cutting release; individual modes for drafting.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # fresh shell loses vars; Mode Detection persists REST to tmpdir
 IFS= read -r REST < "${TMPDIR:-/tmp}/release-rest-${CSID}" 2>/dev/null || REST=""
@@ -15,13 +16,13 @@ VERSION="${REST%% *}"; VERSION="${VERSION#v}"
 case "$VERSION" in ""|-*|*/*) echo "! BLOCKED — prepare needs a release version, e.g. /oss:release prepare v1.3.0" >&2; exit 1;; esac
 VERSION="v$VERSION"
 RANGE="${RANGE:-$LAST_TAG..HEAD}"
-printf '%s\n' "$VERSION" > "${TMPDIR:-/tmp}/release-prepare-version-${CSID}";  # persist for later blocks (Check 41)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-prepare-version-${CSID}" -- "$VERSION" || exit $?;  # persist for later blocks (Check 41)
 case "$RANGE" in *...*|*..*..*) echo "! BLOCKED — release range needs one two-dot endpoint pair" >&2; exit 1;; ?*..?*) ;; *) echo "! BLOCKED — release range base unresolved (LAST_TAG empty)" >&2; exit 1;; esac
 # pin both ends: parallel readers and every Codex wave see one commit set, even if HEAD moves
 START_SHA=$(git rev-parse --verify "${RANGE%%..*}^{commit}" 2>/dev/null) || { echo "! BLOCKED — release range start unresolved" >&2; exit 1; }  # timeout: 3000
 END_SHA=$(git rev-parse --verify "${RANGE##*..}^{commit}" 2>/dev/null) || { echo "! BLOCKED — release range end unresolved" >&2; exit 1; }  # timeout: 3000
 RANGE="$START_SHA..$END_SHA"
-printf '%s\n' "$RANGE" > "${TMPDIR:-/tmp}/release-range-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-range-${CSID}" -- "$RANGE" || exit $?
 echo "range: $RANGE"
 # BRANCH, DATE, REPO_ROOT, SKILL_DIR from Shared setup above
 ```
@@ -30,11 +31,13 @@ echo "range: $RANGE"
 
 Run all checks from **Mode: audit** with `$VERSION` as target, in its **Execution order**: fan-out first, join before the verdict. Phase 1 changes no changelog and writes no release artifact. `| Check | Status | Detail |` readiness table must appear in prepare's final reply, after the last tool call — audit-checks.md requires this even in sub-phase context, and a copy printed before further tool calls can arrive as an empty progress update. If table absent from the final reply, re-execute terminal output step from audit-checks.md before ending.
 
-**If verdict is BLOCKED**: follow the **Final HEAD check** below, then stop. List blockers and tell the user to resolve them before re-running `/oss:release prepare $VERSION`. Write no artifacts.
+**If verdict is BLOCKED by an incomplete check** (a coverage gap, never waivable — `SKILL.md` §Release finding scope): **BLOCKED stop** — follow the **Final HEAD check** below, then stop. List blockers and tell the user to resolve them before re-running `/oss:release prepare $VERSION`. Write no artifacts.
 
-**Breaking-change gate** (audit Phase 1c): for each `high` row on a breaking change with no acceptable cause (not a bug, regression or wrong-behaviour fix), invoke `AskUserQuestion` before any write, header `release-breaking`, one question per symbol naming it and its commit or PR. Options: `Smooth it out through a deprecation` (stop prepare: keep the old behaviour with a warning, then re-run), `Proceed as breaking` (the user's explicit approval for that symbol, recorded in the report row), `Stop`. Without a `Proceed as breaking` answer for every such symbol, follow the BLOCKED stop below; a feature never ships a breaking change unapproved.
+**Breaking-change gate** (audit Phase 1c): for each `high` row on a breaking change with no acceptable cause (not a bug, regression or wrong-behaviour fix), invoke `AskUserQuestion` before any write, header `release-breaking`, one question per symbol naming it and its commit or PR. Options: `Smooth it out through a deprecation` (stop prepare: keep the old behaviour with a warning, then re-run), `Proceed as breaking` (the user's explicit approval for that symbol, recorded in the report row), `Stop`. Without a `Proceed as breaking` answer for every such symbol, follow the BLOCKED stop above; a feature never ships a breaking change unapproved.
 
-**If verdict is READY or NEEDS_ATTENTION** with every breaking change either acceptable or approved: surface warnings, continue to Phase 2.
+**Release-scope gate** — runs after the breaking-change gate for every open `critical` release-scope finding (`SKILL.md` §Release finding scope) that no `Proceed as breaking` answer settled (that answer counts as `user-waived`). It never lists a required gate failure (a failing required CI run on the release head: fixed only, never waived) or the `CHANGELOG entry ✗` and `Changelog evidence ⚠` rows, which Phase 2b itself resolves and re-checks. None left → skip it. Otherwise invoke `AskUserQuestion` before any write, header `release-scope`: question text gives the open count by severity of the listed rows, `→ <report path>`, the IDs (`R<n>`) of the open findings, and asks last whether to waive them and continue. Options: `Waive and continue` (a finding waiver for every listed ID: quote the answer in each row, state `user-waived`), `Stop` (the BLOCKED stop: resolve, then rerun). A free-text answer waives only the IDs it names; any other listed finding takes the `Stop` path. Pre-existing findings are never asked about and never stop prepare. The same gate covers the later stops on release-scope findings (Phase 2b critical Scope check rows, Phase 2c leftover hits); a finding waived earlier in this run is never asked again. Those later calls list their own stop's rows at any severity. This Phase 1 call asks about `critical` only: its `high`, `medium` and `low` findings stay open under their IDs, artifacts are still written, and the closing release-scope gate in **Output** covers them. The draft review asks through `modes/adversarial-review.md`.
+
+**If verdict is READY or NEEDS_ATTENTION, or every open `critical` release-scope finding is user-waived or a required gate failure**, with every breaking change either acceptable or approved: surface warnings and the deferred pre-existing findings, continue to Phase 2. A required gate failure adds no stop: it stays open in the final `Release scope` row and the release is not ready.
 
 ### Phase 2: Gather, classify, and changelog
 
@@ -43,6 +46,7 @@ Run all checks from **Mode: audit** with `$VERSION` as target, in its **Executio
 **Pinned-head check and gather reuse**. In Phase 2a, bind `EXPECTED_GATHER_FILE` to the literal path assigned to Phase 1's accepted gather. At the final HEAD check, leave it empty because only the warning is used.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
 # this invocation's gather and its validated breaking count (modes/delegation.md), never a branch-date guess
@@ -50,36 +54,16 @@ IFS= read -r GATHER_FILE < "${TMPDIR:-/tmp}/release-gather-file-${CSID}" 2>/dev/
 IFS= read -r BREAKING < "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}" 2>/dev/null || BREAKING=""
 IFS= read -r WAIVED_FILE < "${TMPDIR:-/tmp}/release-waived-${CSID}" 2>/dev/null || WAIVED_FILE=""
 IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT="."
-HEAD_SHA=$(git -C "${REPO_ROOT:-.}" rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || HEAD_SHA=""  # timeout: 3000
 END_SHA="${RANGE##*..}"
 GATHER_REUSE=1
 [ -n "${EXPECTED_GATHER_FILE:-}" ] && [ "$GATHER_FILE" = "$EXPECTED_GATHER_FILE" ] && [ -s "$GATHER_FILE" ] && [ -f "$WAIVED_FILE" ] && [ -f "${TMPDIR:-/tmp}/release-unconfirmed-${CSID}" ] && [ -n "$END_SHA" ] || GATHER_REUSE=0
 case "$BREAKING" in ''|*[!0-9]*) GATHER_REUSE=0; BREAKING=0 ;; esac
 if [ "$GATHER_REUSE" = 1 ]; then
-    PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
     ENVELOPE=""; IFS= read -r ENVELOPE < "${TMPDIR:-/tmp}/release-envelope-${CSID}" 2>/dev/null || [ -n "$ENVELOPE" ] || ENVELOPE=""
     [ "$GATHER_REUSE" = 1 ] && python -I "$PLUGIN_ROOT/bin/parse_release_envelopes.py" --gather-file "$EXPECTED_GATHER_FILE" --envelope-gather "$ENVELOPE" || GATHER_REUSE=0  # timeout: 5000
 fi
 # moved HEAD: warn and continue, never stop or re-pin; Phase 2b on reads the checkout
-if [ -z "$END_SHA" ]; then
-    echo "⚠ pinned range missing — HEAD not compared with the audited commit"
-elif [ "$HEAD_SHA" != "$END_SHA" ]; then
-    if [ -z "$HEAD_SHA" ]; then
-        DRIFT="HEAD unavailable; drift could not be measured"
-    elif DRIFT_COUNTS=$(git -C "${REPO_ROOT:-.}" rev-list --left-right --count "$END_SHA...$HEAD_SHA" 2>/dev/null); then  # timeout: 3000
-        IFS=$' \t' read -r PINNED_ONLY HEAD_ONLY <<< "$DRIFT_COUNTS"
-        if [ "$HEAD_ONLY" = 0 ]; then
-            DRIFT="HEAD $HEAD_SHA is behind the audited commit; pinned endpoint has $PINNED_ONLY commit(s) absent from HEAD"
-        elif [ "$PINNED_ONLY" = 0 ]; then
-            DRIFT="HEAD $HEAD_SHA is ahead and has $HEAD_ONLY commit(s) not audited"
-        else
-            DRIFT="HEAD $HEAD_SHA diverged and has $HEAD_ONLY commit(s) not audited; pinned endpoint has $PINNED_ONLY commit(s) absent from HEAD"
-        fi
-    else
-        DRIFT="HEAD $HEAD_SHA differs; drift could not be measured"
-    fi
-    echo "⚠ HEAD is not the audited commit: pinned range $RANGE ends at $END_SHA; $DRIFT. The CVE manifests and lockfiles, changelog removal schedule and other working-tree inputs are read from the checkout. The changelog, migration, highlights and demo also use checkout content."
-fi
+python -I "$PLUGIN_ROOT/bin/release_head_drift.py" --range="$RANGE" --repo-root="${REPO_ROOT:-.}" --checkout-scope=prepare || echo "⚠ HEAD drift check failed — HEAD not compared with the audited commit"  # timeout: 15000
 echo "GATHER_REUSE=$GATHER_REUSE GATHER_FILE=$GATHER_FILE BREAKING=$BREAKING"
 ```
 
@@ -100,9 +84,11 @@ printf 'CHANGELOG_FILE=%s\n' "$CHANGELOG_FILE"
 
 Then apply **Audit changelog** logic inline. Use Phase 1's work list only if it was validated for the accepted `$GATHER_FILE` and its accepted `changelog_file` resolves to the same target printed by the preflight. Use the literal work-list path assigned to Agent A. After a regather or whenever either link is unestablished, discard the earlier work list and derive fresh proposals from the accepted `$GATHER_FILE` and the target changelog using Agent A's Scope check, cross-check, revert and source-evidence rules in `modes/changelog-audit-prompt.md`. Run the Scope check over the pinned `$RANGE` against the preflight's `$CHANGELOG_FILE` that this phase will stamp.
 
-If the fresh Scope check produces any `critical` off-scope row with verified prior shipment, stop before editing or stamping the changelog. Follow Phase 1's BLOCKED instructions, including the **Final HEAD check**, and report each critical off-scope row as a blocker. Carry `medium` Scope check rows forward as warnings and continue when there is no critical off-scope row.
+If the fresh Scope check produces any `critical` off-scope row with verified prior shipment, stop before editing or stamping the changelog unless the user waives it: run Phase 1's **Release-scope gate** for those rows, and on `Stop` follow Phase 1's BLOCKED instructions, including the **Final HEAD check**, reporting each critical off-scope row as a blocker. Carry `medium` Scope check rows forward as open release-scope findings (a row waived in Phase 1 stays waived) and continue when every critical off-scope row is waived or none exists; each new row gets the next `R<n>` ID and goes to the closing release-scope gate in **Output**, staying open in the final `Release scope` row unless waived there.
 
 Use the resulting list for missing, reverted and flagged rows. Add missing entries to the target section (declared Unreleased; none declared and the top section a released version, tagged or named by `$LAST_TAG` → a new `## [Unreleased]` above it, never the top released section or an older one), then stamp that section as `## [$VERSION] — $DATE`. Report: "N items added, M flagged."
+
+**Changelog row re-check** — after the stamp, re-check the Phase 1 `CHANGELOG entry ✗` and `Changelog evidence ⚠` findings against the stamped section: each one the edit settled is resolved; each still unsettled (an entry still missing, a bullet still without a PR number or commit sha) stays open under its Phase 1 ID and goes to the closing release-scope gate in **Output**.
 
 Persist the resolved `$CHANGELOG_FILE` through the Audit changelog path sentinel in `SKILL.md` before the next shell; do not assume the path remains in memory.
 
@@ -114,12 +100,12 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r VERSION < "${TMPDIR:-/tmp}/release-prepare-version-${CSID}" 2>/dev/null || VERSION=""
 IFS= read -r CHANGELOG_FILE < "${TMPDIR:-/tmp}/release-changelog-file-${CSID}" 2>/dev/null || CHANGELOG_FILE=""
 IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT="."
-[ -n "$VERSION" ] || { echo "! BLOCKED — release version missing; cannot run the unreleased-leftover gate" >&2; exit 1; }
+[ -n "$VERSION" ] || { echo "! BLOCKED — release version missing; cannot run the unreleased-leftover gate" >&2; exit 3; }
 _CHANGELOG_ARG=(); [ -z "$CHANGELOG_FILE" ] || { _CHANGELOG_ARG[1]=--changelog; _CHANGELOG_ARG[2]=$CHANGELOG_FILE; }
 python -I "$PLUGIN_ROOT/bin/scan_unreleased_leftovers.py" --repo-root "$REPO_ROOT" --version "$VERSION" "${_CHANGELOG_ARG[@]}"  # timeout: 60000
 ```
 
-Exit 0 → continue. Exit 1 → follow the **Final HEAD check** and stop before Phase 3: print each `path:line: <marker>` row as a `high` blocker, write no further artifacts, never mark the release ready, never auto-edit the docs; tell the user to fix the docs and rerun `/oss:release prepare $VERSION`. Exit 2 → follow the same final check and stop with the scanner's error line.
+Exit 0 → continue. Exit 1 with at least one printed `path:line: <marker>` row → each row is a `high` release-scope finding; a row identical to one the Phase 1 audit listed keeps that row's ID and answer (a waived or accepted-false-positive row keeps its state), and a new row gets the next `R<n>` ID. Run Phase 1's **Release-scope gate** for the rest before Phase 3, never auto-editing the docs. All rows resolved or waived → continue. Otherwise follow the **Final HEAD check** and stop before Phase 3: print each open row as a blocker, write no further artifacts, never mark the release ready; tell the user to fix the docs and rerun `/oss:release prepare $VERSION`. Exit 1 with no such row, exit 2, exit 3 (a prerequisite missing, so the scan never ran) or any other exit → the scan is incomplete, a coverage gap no waiver clears: follow the same final check and stop with the printed error line.
 
 ### Phase 3: Highlights and migration
 
@@ -149,10 +135,11 @@ python -I "$PLUGIN_ROOT/bin/setup_release_dir.py" "$RELEASE_DIR" "$CHANGELOG_FIL
 **a. Demo notebook** — reuse `$GATHER_FILE` and `releases/$VERSION/HIGHLIGHTS.md` from Phase 3. Apply demo generation logic from **Mode: demo**, Phase 2 (Generate demo script). Output path:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r VERSION < "${TMPDIR:-/tmp}/release-prepare-version-${CSID}" 2>/dev/null || VERSION="";  # reload (Check 41)
 DEMO_OUT="releases/$VERSION/demo.py"
-printf '%s\n' "$DEMO_OUT" > "${TMPDIR:-/tmp}/release-prepare-demo-out-${CSID}";  # persist for next block (Check 41)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-prepare-demo-out-${CSID}" -- "$DEMO_OUT" || exit $?;  # persist for next block (Check 41)
 ```
 
 Write generated script to `$DEMO_OUT` using Write tool. **Execution gate** — run:
@@ -204,7 +191,9 @@ echo "→ wrote $OUT"
 
 ### Output
 
-**Final HEAD check** — after the last artifact write or any early stop after the range was pinned, run **Pinned-head check and gather reuse** again as the final tool call. This covers a blocked audit or failed regather, changelog preflight, either failing exit of the leftover gate, backup failure, demo Abort, draft review stop and waiver write failure. At this checkpoint use only the warning lines. Keep earlier warnings from the audit and Phase 2a even if HEAD has since moved back, and copy every distinct warning into the final reply, including a stop reply. HEAD drift never changes the existing continue or stop decision.
+**Closing release-scope gate** — once Phase 6 completes, run the closing gate from `SKILL.md` §Release finding scope once, before the Final HEAD check; an early stop skips it. It lists every release-scope finding still open from any phase and not yet answered this run: fresh Scope check rows, re-checked changelog rows, migration and doc-alignment gaps, semantic-scan flags. A required gate failure is never listed. `Stop` keeps every written artifact and leaves the listed findings open; the release is not ready.
+
+**Final HEAD check** — after the last artifact write or any early stop after the range was pinned, run **Pinned-head check and gather reuse** again as the final tool call. This covers a blocked audit or failed regather, changelog preflight, any failing exit of the leftover gate, backup failure, demo Abort, draft review stop and waiver write failure. At this checkpoint use only the warning lines. Keep earlier warnings from the audit and Phase 2a even if HEAD has since moved back, and copy every distinct warning into the final reply, including a stop reply. HEAD drift never changes the existing continue or stop decision.
 
 ```markdown
 ## Release prepare: $VERSION
@@ -212,6 +201,7 @@ echo "→ wrote $OUT"
 ### Audit
 Reproduce the full Phase-1 readiness table verbatim — the `| Check | Status | Detail |` markdown table from audit-checks.md with ALL check rows (Working tree, CI, Blocking issues, Open PRs, README aligned, CHANGELOG entry, Version consistent, Unreleased leftovers, Dependency CVEs, Scheduled removals, Doc proportionality) and their Status glyphs (`✓`/`⚠`/`✗`). "Condensed" applies to the Detail column only (trim verbose detail) — never to row count. Do NOT replace this table with a finding-bullet digest, and do NOT substitute a different table (e.g. a `File | Status` artifacts box).
 [If Phase 2b rebuilt the work list, report the fresh Scope check for the selected `$CHANGELOG_FILE` below the Phase 1 table. Print `BLOCKED` with the critical off-scope rows when this check stopped prepare.]
+[The two-row `Findings` table from SKILL.md §Release finding scope, counted after the closing release-scope gate, never frozen at Phase 1: it adds findings first seen later (fresh Scope check, leftover hits, migration gaps left open, draft review) with their IDs and resolved, user-waived or open state. Every user-waived finding lists its quoted answer; a required gate failure reads open, fix only. Then `### Deferred pre-existing findings`.]
 [any warnings carried forward, always including a printed `⚠ HEAD is not the audited commit` or `⚠ pinned range missing` line]
 
 ### Written (documentation artifacts — complementary to the release, not the release itself)
@@ -226,11 +216,12 @@ List only artifacts whose writes succeeded, as the markdown bullets below.
 
 ### Next steps
 1. Review all written files
-2. Bump version in the project manifest
-3. Commit, push, open PR
-4. On merge: publish the release — `gh release create $VERSION --notes-file releases/$VERSION/DRAFT.md` (user-run; DRAFT.md is source for release notes, not the release itself)
-5. Upload package to PyPI (or relevant registry) — separate step after GitHub release
-6. Convert demo: `jupytext --to notebook releases/$VERSION/demo.py` (skip if demo excluded)
+2. Bump the version in the project manifest when still pending, and commit it with the release files
+3. Fix every other release-scope finding still open in the `Findings` table after the closing gate, commit, then rerun `/oss:release prepare $VERSION` (its release-scope gates ask again about any you decide to waive); skip when none is open. The release is not ready until then
+4. Push, open PR
+5. On merge: publish the release — `gh release create $VERSION --notes-file releases/$VERSION/DRAFT.md` (user-run; DRAFT.md is source for release notes, not the release itself)
+6. Upload package to PyPI (or relevant registry) — separate step after GitHub release
+7. Convert demo: `jupytext --to notebook releases/$VERSION/demo.py` (skip if demo excluded)
 ```
 
 End terminal response (not written artifacts) with `## Confidence` block per CLAUDE.md output standards: `**Score**: 0.0–1.0 — [label]`; omit Refinements if 0 passes.

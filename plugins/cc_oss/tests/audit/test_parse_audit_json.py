@@ -15,6 +15,7 @@ from unittest import mock
 import parse_audit_json
 import pytest
 from parse_audit_json import (
+    dependency_set,
     main,
     shipped_extra_groups,
     shipped_requirements,
@@ -159,13 +160,14 @@ class TestScopedSummary:
                 {"name": "clean", "vulns": []},
             ]
         }
-        assert summarize_scoped(payload, introduced) == expected
+        assert summarize_scoped(payload, introduced, unchanged=True) == expected
 
     def test_cli_introduced_flag(self, feed_stdin: Callable[[str], None], capsys: pytest.CaptureFixture[str]) -> None:
-        """``--introduced a,b`` switches the CLI to the scoped line; an empty value marks everything pre-existing."""
+        """``--introduced a,b`` switches the CLI to the scoped line, which proves nothing about the baseline."""
         feed_stdin(json.dumps({"dependencies": [{"name": "a", "vulns": [{}]}]}))
         rc = main(["--introduced", ""])
-        assert (rc, capsys.readouterr().out.strip()) == (0, "1 deps, 1 vulns | new: 0 [] | pre-existing: 1 [a]")
+        out = capsys.readouterr().out.strip()
+        assert (rc, out) == (0, "1 deps, 1 vulns | new: 0 [] | pre-existing: 0 [] | unclassified: 1 [a]")
 
 
 class TestShippedExtraGroups:
@@ -247,3 +249,135 @@ class TestSkippedDependencies:
         assert summarize_scoped(payload, set()) == (
             "1 deps, 0 vulns | new: 0 [] | pre-existing: 0 [] | skipped: 1 [local-pkg]"
         )
+
+
+_PROJECT = '[project]\nname = "app"\nversion = "{version}"\ndependencies = [{requirements}]\n{extra}'
+_LOCK = """
+[[package]]
+name = "app"
+version = "{version}"
+source = {{ editable = "." }}
+dependencies = [{{ name = "direct" }}{runtime}]
+
+[package.dev-dependencies]
+dev = [{{ name = "linter" }}]
+
+[[package]]
+name = "direct"
+version = "{direct}"
+source = {{ registry = "https://pypi.org/simple" }}
+
+[[package]]
+name = "linter"
+version = "4.0"
+source = {{ registry = "https://pypi.org/simple" }}
+"""
+
+
+def _files(
+    version: str = "1.0",
+    requirements: str = '"direct>=1"',
+    extra: str = "",
+    direct: str | None = "1.0",
+    runtime: str = "",
+) -> dict[str, str | None]:
+    """Build the two dependency files of one release; ``direct=None`` means the project keeps no lock."""
+    lock = None if direct is None else _LOCK.format(version=version, direct=direct, runtime=runtime)
+    return {"lock": lock, "pyproject": _PROJECT.format(version=version, requirements=requirements, extra=extra)}
+
+
+_PRE_EXISTING = "new: 0 [] | pre-existing: 1 [direct]"
+_UNCLASSIFIED = "new: 0 [] | pre-existing: 0 [] | unclassified: 1 [direct]"
+
+
+_FAST = '[project.optional-dependencies]\nspeed = ["fast>=1"]\n'
+_SAME = "same-as-checkout"
+_DYNAMIC_EXTRAS = _files(direct=None, extra='dynamic = ["optional-dependencies"]\n')
+
+
+@pytest.mark.skipif(dependency_set(None, _files(direct=None)["pyproject"]) is None, reason="No TOML reader.")
+@pytest.mark.parametrize(
+    ("baseline", "checkout", "pinned", "others_changed", "attribution", "diagnosed"),
+    [
+        pytest.param(_files(), _files(), _SAME, False, _PRE_EXISTING, False, id="same-dependencies"),
+        pytest.param(_DYNAMIC_EXTRAS, _DYNAMIC_EXTRAS, _SAME, False, _UNCLASSIFIED, True, id="dynamic-extras"),
+        pytest.param(_files(), _files(version="1.1"), _SAME, False, _PRE_EXISTING, False, id="version-bump-only"),
+        pytest.param(
+            _files(direct=None), _files(version="1.1", direct=None), _SAME, False, _PRE_EXISTING, False, id="no-lock"
+        ),
+        pytest.param(_files(), _files(direct="1.1"), _SAME, False, _UNCLASSIFIED, False, id="locked-version-changed"),
+        pytest.param(
+            _files(), _files(runtime=', { name = "linter" }'), _SAME, False, _UNCLASSIFIED, False, id="dev-to-runtime"
+        ),
+        pytest.param(
+            _files(direct=None),
+            _files(requirements='"direct>=2"', direct=None),
+            _SAME,
+            False,
+            _UNCLASSIFIED,
+            False,
+            id="requirement-changed",
+        ),
+        pytest.param(
+            _files(extra=_FAST, direct=None),
+            _files(requirements='"direct>=1", "fast>=1"', direct=None),
+            _SAME,
+            False,
+            _UNCLASSIFIED,
+            False,
+            id="extra-moved-into-core",
+        ),
+        pytest.param(_files(), _files(), _files(direct="1.1"), False, _UNCLASSIFIED, False, id="head-differs"),
+        pytest.param(_files(), _files(), _SAME, True, _UNCLASSIFIED, False, id="other-manifest-changed"),
+        pytest.param(_files(), _files(), None, False, _UNCLASSIFIED, True, id="head-unreadable"),
+        pytest.param(_files(), _files(direct=None), _SAME, False, _UNCLASSIFIED, False, id="lock-removed"),
+        pytest.param(None, _files(), _SAME, False, _UNCLASSIFIED, True, id="no-published-baseline"),
+        pytest.param(
+            {**_files(), "lock": 'package = ["bad"]\n'},
+            _files(),
+            _SAME,
+            False,
+            _UNCLASSIFIED,
+            True,
+            id="malformed-lock",
+        ),
+        pytest.param({**_files(), "lock": ""}, _files(), _SAME, False, _UNCLASSIFIED, True, id="unreadable-lock"),
+        pytest.param(
+            {**_files(), "pyproject": None}, _files(), _SAME, False, _UNCLASSIFIED, True, id="no-baseline-project"
+        ),
+        pytest.param(
+            _files(), _files(extra='dynamic = ["dependencies"]\n'), _SAME, False, _UNCLASSIFIED, True, id="dynamic"
+        ),
+    ],
+)
+def test_vulnerability_is_pre_existing_only_when_release_changes_no_dependency(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    feed_stdin: Callable[[str], None],
+    capsys: pytest.CaptureFixture[str],
+    baseline: dict[str, str | None] | None,
+    checkout: dict[str, str | None],
+    pinned: dict[str, str | None] | str | None,
+    others_changed: bool,
+    attribution: str,
+    diagnosed: bool,
+) -> None:
+    """A CVE no changed line names is deferred only when the release ships the published dependencies unchanged."""
+    for key, name in (("lock", "uv.lock"), ("pyproject", "pyproject.toml")):
+        if checkout[key] is not None:
+            (tmp_path / name).write_text(checkout[key], encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    context = {
+        "baseline": baseline,
+        "release_head": checkout if pinned == _SAME else pinned,
+        "other_manifests_changed": others_changed,
+        "introduced": [],
+    }
+    payload = {"dependencies": [{"name": "direct", "version": "1.0", "vulns": [{}]}]}
+    feed_stdin(f"{json.dumps(context)}\n{json.dumps(payload)}")
+
+    assert main(["--report-context"]) == 0
+
+    out = capsys.readouterr().out
+    assert out.strip().endswith(attribution)
+    assert ("scan-partial: baseline dependency set unavailable" in out) == diagnosed

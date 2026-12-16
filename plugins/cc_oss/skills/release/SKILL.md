@@ -81,6 +81,34 @@ python -I "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "${TMPDIR:-/tmp}/release
 
 **State checks — one call.** Ad-hoc repository state (branch, HEAD, upstream, status lists, remotes, worktrees, merge-base against a ref) is one `python -I "${CLAUDE_PLUGIN_ROOT}/bin/git_state_snapshot.py"` call, never a run of separate `git status` / `branch` / `log -1` / `remote` calls; tag listing and range logs keep their own commands.
 
+## Release finding scope
+
+<!-- policy-sibling: plugins/codex-rig/skills/release/SKILL.md (04: finding classes, 07: finding rows), plugins/opencode-rig/src/resources/skills/rig-release/SKILL.md (Rules, Output) -->
+
+Every finding, whoever reports it (a readiness check, scanner, upstream review, Codex pass, draft reviewer), lands in exactly one class. Group, count and gate findings by class, never by the actor that found them:
+
+- **Release scope** — introduced or affected by the pinned range (published baseline to release head), or affecting what this release ships or claims: notes, changelog, migration guide, version stamps, packaged files, CI and working-tree state of the release. Origin not proven → release scope.
+- **Pre-existing** — present at the published baseline, untouched by the range, and not affecting what this release ships or claims.
+- **Exception, shipped-dependency CVE** — a CVE in a dependency the release ships counts as pre-existing, although it affects what ships, only with complete range attribution, when the range starts at a stable release tag and the release changes no dependency: the declared runtime requirements (extras compared per group) and, with a `uv.lock`, every locked package are identical at that tag, at the pinned release head and in the scanned checkout, the project's own version ignored, and `poetry.lock`, `requirements*.txt`, `requirements/*.txt` or `setup.cfg` do not differ between the tag, the head and the tracked checkout. The audit helper lists such a package under `pre-existing:`. Any dependency change, an attribution gap or an `unclassified:` package → release scope (`templates/audit-checks.md` §Check 6 scope).
+
+Rules:
+
+- **Severity buckets** — every finding is counted as `critical`, `high`, `medium` or `low`; a nit counts as `low`.
+- A release-scope finding of any severity, nits included, is resolved or covered by a finding waiver before the release is ready.
+- **Finding ID** — each finding gets a stable ID when first found, in discovery order across the whole run: `R1`, `R2`, … for release scope, `P1`, `P2`, … for pre-existing. Later phases continue the sequence and never renumber. Every waiver question names the IDs it covers, and the Findings summary `#` column carries them.
+- **Finding waiver** — only the user's explicit answer in this run naming the finding(s). Quote the answer in that finding's row, state `user-waived`. Never inferred from commit, changelog or PR text, an earlier run, or silence. A free-text answer waives only the IDs it names. A `Proceed as breaking` answer (`modes/prepare.md` breaking-change gate) counts as `user-waived` for that symbol's finding, with the answer quoted. Distinct from the waived-changes ledger (`$WAIVED_FILE`, `waived-changes.md`: excluded change claims) and from a false positive the user accepted after review, which counts as resolved.
+- **Required gate failure — exception to waiver and pre-existing rules** — a failing `push`, `pull_request`, `pull_request_target` or `merge_group` run on the release head (`"gate":"required"` in the audit's CI evidence) is a required gate that ran and failed. It stays an open release-scope finding until fixed: it blocks readiness, is never offered for a finding waiver and is never deferred as pre-existing, even when the failure predates the range. It adds no stop: `notes` and `prepare` still write their artifacts; the release is only not ready. A run on the release head is one listed under `## release head` in the audit's CI evidence, or one whose `headSha` cannot be read. A failing head run of any other event (`"gate":"optional"`: scheduled, manual and the like) is an ordinary release-scope finding, fixed or waived. No finished required run on the release head is a warning, never a block. A failing run on an older commit is an ordinary finding, classified like any other.
+- A pre-existing finding never changes the verdict and never blocks. List each one, with ID, location and severity, under `### Deferred pre-existing findings` in the run's report and final reply, for a later session.
+- A check that could not run or complete is a coverage gap, not a finding: it keeps its `⚠ Incomplete` / `BLOCKED` handling, and no finding waiver clears it. An incomplete or provider-stopped Codex pass still never changes the verdict; findings from its completed groups are classified like any other.
+- `audit` never asks for a finding waiver. Only what stopped a run before this rule still asks early: `prepare` asks about `critical` findings before any write and about critical off-scope rows and leftover hits where they appear (`modes/prepare.md`); the draft review asks about a `critical` or `high` finding left open after its rounds (`modes/adversarial-review.md`). Everything else waits for the closing gate.
+- **Closing release-scope gate** — `notes` (before its handover, `modes/release-draft-template.md` Human gate) and `prepare` (before its Final HEAD check, `modes/prepare.md` Output) each run it once, after their last artifact write. It covers every release-scope finding from any phase that is still open, not yet answered by a waiver question this run, not a required gate failure and not a pending version bump (manifests agree and only still hold the current version; the bump step fixes it, so it stays open unasked, and an explicit answer naming it still waives it): fresh Scope check rows, re-checked changelog rows, migration and doc-alignment gaps, semantic-scan flags and any other later finding. None → skip it. Otherwise invoke `AskUserQuestion`, header `release-scope`: question text gives the open count by severity, `→ <report or draft path>` and every open ID with a one-line summary, and asks last whether to waive them. Options: `Waive` (a finding waiver for every listed ID: quote the answer in each row, state `user-waived`), `Stop` (written artifacts stay; every listed finding stays open and the release is not ready). A free-text answer waives only the IDs it names; the rest stay open.
+- Final reply of every mode that reports findings: one `Findings` table with exactly these two rows, after the readiness table when there is one:
+
+| Scope | Findings (count by severity) | State | Next action |
+| -- | -- | -- | -- |
+| Release scope | `N` (`c` critical, `h` high, `m` medium, `l` low) | `r` resolved, `w` user-waived, `o` open | fix each open one, or waive it when a `release-scope` question asks (`prepare`, `notes`); a required gate failure is fixed only; a pending version bump is fixed by the bump step; `none` when 0 open |
+| Pre-existing | `N` (same split) | deferred | later session or report; never blocks |
+
 <!-- ../../assets/images/release-arch.svg diagrams the runs, gates and parallel fan-out. Documentation only, never loaded — update it in the same commit as any change to step order, gate placement, or agent fan-out. -->
 
 ## Delegation strategy
@@ -119,23 +147,24 @@ IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/release-clean-args-${CSID}" 2>/dev/nu
 FIRST=$(echo "$CLEAN_ARGS" | awk '{print $1}')
 # REST keeps the parsed tail — flags remain available in their own sentinels for downstream readers
 REST=""; case "$CLEAN_ARGS" in *" "*) REST="${CLEAN_ARGS#* }";; esac
-echo "${REST:-}" > "${TMPDIR:-/tmp}/release-rest-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-rest-${CSID}" -- "${REST:-}" || exit $?
 # strip mode token — else leaks into RANGE
 _PARSE_INPUT="$CLEAN_ARGS"; case "$FIRST" in notes|prepare|audit|demo) case "$CLEAN_ARGS" in *" "*) _PARSE_INPUT="${CLEAN_ARGS#* }";; *) _PARSE_INPUT="";; esac;; esac
 RANGE=$(echo "$_PARSE_INPUT" | grep -oE '[^ ]+([[:space:]]*->[[:space:]]*|\.\.)[^ ]+' | head -1 | tr -d '[:space:]')
 for _a in $_PARSE_INPUT; do case "$_a" in --*) echo "⚠ unknown flag: $_a";; *) [ -z "$RANGE" ] && RANGE="$_a";; esac; done
 RANGE="${RANGE/->/..}"
 # persist (Check 41) — Gather-changes needs this for marker-based RANGE resolution
-echo "${DO_APPEND}" > "${TMPDIR:-/tmp}/release-do-append-${CSID}"
-echo "${DO_CHANGELOG}" > "${TMPDIR:-/tmp}/release-do-changelog-${CSID}"
-echo "${DO_SUMMARY}" > "${TMPDIR:-/tmp}/release-do-summary-${CSID}"
-echo "${DO_MIGRATION}" > "${TMPDIR:-/tmp}/release-do-migration-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-do-append-${CSID}" -- "${DO_APPEND}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-do-changelog-${CSID}" -- "${DO_CHANGELOG}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-do-summary-${CSID}" -- "${DO_SUMMARY}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-do-migration-${CSID}" -- "${DO_MIGRATION}" || exit $?
 # explicit range dies with this shell; only v1..v2 persists (lone token = prepare/audit version, not a range); always written so a prior run's range never leaks in
-case "$RANGE" in *..*) printf '%s\n' "$RANGE";; *) printf '\n';; esac > "${TMPDIR:-/tmp}/release-range-${CSID}"
+case "$RANGE" in *..*) _RANGE_SENTINEL=$RANGE;; *) _RANGE_SENTINEL="";; esac
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-range-${CSID}" -- "$_RANGE_SENTINEL" || exit $?
 case "$FIRST" in prepare|audit|demo) RELEASE_MODE="$FIRST";; *) RELEASE_MODE="notes";; esac
-printf '%s\n' "$RELEASE_MODE" > "${TMPDIR:-/tmp}/release-mode-${CSID}"
-# Codex provider stop binds one run only (modes/audit.md Provider stop record)
-: > "${TMPDIR:-/tmp}/release-codex-stop-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-mode-${CSID}" -- "$RELEASE_MODE" || exit $?
+# Codex provider stop binds one run only (modes/audit-codex.md Provider stop record): the writer replaces whatever an earlier run left at the path, a link included
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-codex-stop-${CSID}" || exit $?
 ```
 
 <!-- branch: unsupported-flags — isolated; ≤1 call; fires only when unknown flags present -->
@@ -151,7 +180,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _OSS_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
 # persist (Check 41)
-echo "${_OSS_SHARED:-}" > "${TMPDIR:-/tmp}/release-oss-shared-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-oss-shared-${CSID}" -- "${_OSS_SHARED:-}" || exit $?
 # loads: oss-shared-resolver.md
 [ -d "$_OSS_SHARED" ] && cat "$_OSS_SHARED/agent-resolution.md"  # timeout: 5000
 python -I "$PLUGIN_ROOT/bin/release_setup.py" || exit 1  # timeout: 10000
@@ -178,7 +207,7 @@ if [ "$RELEASE_MODE" = notes ]; then
 fi
 ```
 
-**Agent Resolution** — `agent-resolution.md` (loaded above): foundry check + fallback table. Foundry not installed → at every spawn substitute `foundry:X` with `general-purpose` + the table's role prefix and model. Agents this skill dispatches: `foundry:sw-engineer` (gather, size-guard gather, adversarial review), `foundry:doc-scribe` (changelog audit, contributors), `oss:shepherd` (public-facing voice review), `general-purpose` (Codex audit wave runner, `modes/audit.md` Phase 2a). The `foundry:humanizer` pass in `modes/release-draft-template.md` keeps its own availability rule. <!-- Inline fallback (if agent-resolution.md unreadable): foundry:sw-engineer → general-purpose, foundry:doc-scribe → general-purpose. -->
+**Agent Resolution** — `agent-resolution.md` (loaded above): foundry check + fallback table. Foundry not installed → at every spawn substitute `foundry:X` with `general-purpose` + the table's role prefix and model. Agents this skill dispatches: `foundry:sw-engineer` (gather, size-guard gather, adversarial review), `foundry:doc-scribe` (changelog audit, contributors), `oss:shepherd` (public-facing voice review), `general-purpose` (Codex audit wave runner, `modes/audit-codex.md` Phase 2a). The `foundry:humanizer` pass in `modes/release-draft-template.md` keeps its own availability rule. <!-- Inline fallback (if agent-resolution.md unreadable): foundry:sw-engineer → general-purpose, foundry:doc-scribe → general-purpose. -->
 
 **Published baseline handoff** — `release_setup.py` prints `BASELINE_FILE=<path>` for this invocation. The file under the setup directory holds the full commit ID for the newest tag in `SHIPPED_ELSEWHERE_TAGS`, or `LAST_TAG` if that list is empty. It is empty when no published tag resolves. Keep the literal path from this setup output and bind it as `BASELINE_FILE` in every later shell that reads it, including after compaction or another release invocation in the same session.
 

@@ -23,7 +23,7 @@ IFS= read -r _PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/nul
 IFS= read -r PUSH_STATUS < "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" 2>/dev/null || PUSH_STATUS="unknown"
 _PR_NUMBER=$(printf '%s\n' "$_SAVED" | jq -ber --arg fallback "${_PR_NUMBER:-n/a}" 'select(.skill == "resolve") | (.decisions["boundary-final-report"].value.pr // .scope.pr // $fallback) | strings | select(length > 0)') || { echo "! BLOCKED — cannot read the final report PR number from the resolve record"; exit 1; }
 PUSH_STATUS=$(printf '%s\n' "$_SAVED" | jq -ber --arg fallback "${PUSH_STATUS:-unknown}" '(.decisions["push-status"].value // .decisions["boundary-final-report"].value.push_status // $fallback) | strings | select(length > 0)') || { echo "! BLOCKED — cannot read recorded push status"; exit 1; }
-printf '%s\n' "$_PR_NUMBER" > "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" && printf '%s\n' "$PUSH_STATUS" > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" || { echo "! BLOCKED — cannot restore the final report PR number or push status"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" -- "$_PR_NUMBER" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" -- "$PUSH_STATUS" || { echo "! BLOCKED — cannot restore the final report PR number or push status"; exit 1; }
 _PRESERVE="pr=${_PR_NUMBER}, final-report=pending-write, impl-dir=${_IMPL_DIR}, challenge-log=${_IMPL_DIR}/challenge-log.txt, item-tasks=${_IMPL_DIR}/item-tasks.tsv, push-status=${PUSH_STATUS}, push-unblock=${_IMPL_DIR}/push-unblock.txt"
 python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel resolve-keep-items "oss:resolve" "final-report (after push)" "$_IMPL_DIR" "${_PRESERVE}" "write final report → post-PR action gate" || exit $?  # timeout: 5000
 [ "$_IMPL_DIR" = n/a ] || jq -bcn --arg pr "$_PR_NUMBER" --arg push_status "$PUSH_STATUS" '{phase: "final-report", pr: $pr, push_status: $push_status}' |
@@ -62,15 +62,8 @@ Report template (loaded above) — use for section structure. Its `### Push` sec
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
-[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; no run to resume"; exit 1; }
-_PIN_SHA=""
-if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s scope '.[$s]'  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]'  # timeout: 5000
 ```
@@ -104,7 +97,7 @@ if [ -z "$RUN_DIR" ]; then
     RUN_DIR=".reports/resolve/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
     [ -z "$_IMPL_DIR" ] || jq -bcn --arg run_dir "$RUN_DIR" '{run_dir: $run_dir}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$_IMPL_DIR" --section scope --value-stdin || { echo "! BLOCKED — run record refused the report directory (reason above)"; exit 1; }  # timeout: 5000
 fi
-printf '%s\n' "$_PR_NUMBER" > "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" && printf '%s\n' "$PUSH_STATUS" > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" && printf '%s\n' "$RUN_DIR" > "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" || { echo "! BLOCKED — cannot restore the final report sentinels"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" -- "$_PR_NUMBER" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" -- "$PUSH_STATUS" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" -- "$RUN_DIR" || { echo "! BLOCKED — cannot restore the final report sentinels"; exit 1; }
 python -I "$PLUGIN_ROOT/bin/resolve_report_stub.py" mark --run-dir "$RUN_DIR" --pr "$_PR_NUMBER" --impl-dir "$_IMPL_DIR" --step "Step 11 — final report being written (push status $PUSH_STATUS)" || { echo "! BLOCKED — report stub not marked; the run record is not advanced"; exit 1; }  # timeout: 5000
 [ -z "$_IMPL_DIR" ] || jq -bcn --arg push_status "$PUSH_STATUS" '{last_step: "step-11", push_status: $push_status}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$_IMPL_DIR" --decision report-stub --step step-11 --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); the report stub stays the live state"; exit 1; }  # timeout: 5000
 # gap ledger identity keyed on the head this run started from, so a rerun on the same head carries its open gaps

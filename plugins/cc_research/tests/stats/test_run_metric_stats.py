@@ -9,6 +9,9 @@ metric, bad arguments).
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -351,3 +354,28 @@ class TestArguments:
         """
         assert rms.main(["status", str(tmp_path), "--iteration", "1"]) == 1
         assert "! BLOCKED" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires FIFO creation capability")
+@pytest.mark.parametrize("name", ["state.json", "metric-runs.jsonl"])
+def test_fifo_in_run_directory_blocks_with_diagnostic(tmp_path: Path, name: str) -> None:
+    """A named pipe in place of a run file stops with ``! BLOCKED`` instead of waiting for a writer.
+
+    A sandboxed metric command can write the run directory. The real script runs in a child process, because opening a
+    pipe would hang the whole test interpreter.
+    """
+    _state(tmp_path)
+    (tmp_path / name).unlink(missing_ok=True)
+    os.mkfifo(tmp_path / name)
+
+    result = subprocess.run(
+        [sys.executable, "-I", rms.__file__, "status", str(tmp_path), "--iteration", "1"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == 1
+    assert result.stdout.startswith("! BLOCKED")

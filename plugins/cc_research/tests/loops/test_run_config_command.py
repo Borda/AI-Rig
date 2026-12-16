@@ -171,6 +171,32 @@ def test_missing_command_is_rejected(tmp_path: Path) -> None:
     assert "metric_cmd" in result.stderr
 
 
+def test_embedded_nul_command_is_rejected(tmp_path: Path) -> None:
+    """A command no process can receive is an input error, not a failed metric run."""
+    result = _run(tmp_path, {"metric_cmd": "printf 1\0"}, "--kind", "metric")
+
+    assert result.returncode == 2
+    assert result.stderr.startswith("run_config_command: ")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires FIFO creation capability")
+def test_fifo_state_is_rejected_before_opening(tmp_path: Path) -> None:
+    """A named pipe at the state path ends with an input error instead of waiting for a writer."""
+    state = tmp_path / "state.json"
+    os.mkfifo(state)
+    result = subprocess.run(
+        [sys.executable, str(_SCRIPT), "--state-json", str(state), "--kind", "metric"],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == 2
+    assert "not a regular file" in result.stderr
+
+
 @pytest.mark.parametrize(
     ("config", "expected"),
     [
@@ -196,7 +222,7 @@ def test_positive_timeout_environment_override_wins(monkeypatch: pytest.MonkeyPa
 
 
 @mock.patch.object(runner, "os", SimpleNamespace(name="nt"))
-@mock.patch("run_config_command.shutil.which", autospec=True, return_value="resolved-bash")
+@mock.patch("run_config_command.find_on_path", autospec=True, return_value="resolved-bash")
 @mock.patch("run_config_command.subprocess.Popen", autospec=True)
 def test_timeout_without_process_groups_kills_direct_child(
     popen: mock.MagicMock, mock_which: mock.MagicMock, capsys: pytest.CaptureFixture[str]
@@ -211,7 +237,7 @@ def test_timeout_without_process_groups_kills_direct_child(
 
 
 @mock.patch.object(runner, "os", SimpleNamespace(name="nt"))
-@mock.patch("run_config_command.shutil.which", autospec=True, return_value="resolved-bash")
+@mock.patch("run_config_command.find_on_path", autospec=True, return_value="resolved-bash")
 @mock.patch("run_config_command.subprocess.Popen", autospec=True)
 def test_timeout_cleanup_wait_is_bounded(
     popen: mock.MagicMock, mock_which: mock.MagicMock, capsys: pytest.CaptureFixture[str]

@@ -36,7 +36,7 @@ Output (stdout):
 Exit codes:
     0   improvement is statistically significant at the given alpha.
     1   not significant (or insufficient data / scipy unavailable).
-    2   input error (missing file, malformed JSON, no baseline record).
+    2   input error (missing or unreadable file, malformed JSON, a row that is not an object, no baseline record).
 """
 
 from __future__ import annotations
@@ -243,8 +243,10 @@ def _load_jsonl(path: Path) -> list[dict[str, Any]]:
     """Read a JSONL file; return list of parsed records.
 
     Tolerates a trailing truncated line by silently skipping it (matches retro SKILL.md behaviour). Raises
-    ``ValueError`` on the first non-final malformed line, and on a file larger than :data:`MAX_JSONL_BYTES` — a run
-    ledger holds at most a few hundred records, so anything that size is not one and would only exhaust memory.
+    ``ValueError`` on the first non-final malformed line, on a line holding valid JSON that is not an object (``null``,
+    a number, a list), on a line nested deeper than the JSON parser's recursion limit (any line, the last included), and
+    on a file larger than :data:`MAX_JSONL_BYTES` — a run ledger holds at most a few hundred records, so anything that
+    size is not one and would only exhaust memory.
 
     The file is streamed line by line rather than read whole. A malformed line is held back until the next line is
     seen: only when no line at all (blank lines included) follows it is it the tolerated trailing truncation.
@@ -261,9 +263,19 @@ def _load_jsonl(path: Path) -> list[dict[str, Any]]:
             if not stripped:
                 continue
             try:
-                records.append(json.loads(stripped))
+                record = json.loads(stripped)
             except json.JSONDecodeError as exc:
                 pending = (number, exc)
+                continue
+            except RecursionError as exc:
+                # The interpreter's own wording changes between versions (3.14 reports "Stack overflow (used N kB)"),
+                # so the caller gets one stable message; deep nesting is never a truncated trailing line.
+                raise ValueError(
+                    f"malformed JSON at line {number}: nesting exceeds the parser recursion limit"
+                ) from exc
+            if not isinstance(record, dict):
+                raise ValueError(f"line {number} is not a JSON object")
+            records.append(record)
     return records
 
 
@@ -353,7 +365,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         records = _load_jsonl(path)
         baseline_metric, candidate_scores = _extract_scores(records, args.baseline)
-    except ValueError as exc:
+    except (OSError, ValueError, RecursionError) as exc:
+        # An uncaught exception would end in exit 1, which callers read as "not significant".
         print(json.dumps({"error": str(exc)}))
         return 2
 

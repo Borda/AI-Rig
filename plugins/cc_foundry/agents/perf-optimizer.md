@@ -159,30 +159,15 @@ Codemap pre-flight for structural perf analysis — run alongside step 1a+1b (se
 
 Before running the block, prepend explicit `TARGET_MODULE` and `TARGET_FN` assignments to the same Bash call: use the exact module name from the current index and function name from the reviewed target; set both to empty strings for an untargeted review, when codemap or its index is unavailable, or when the target is unindexed; set only `TARGET_FN` to an empty string for a module-only review. Never rely on variables from an earlier tool call or guess an unindexed module name.
 
+`SKIP_QUERIES`: prepend it to the same Bash call as the comma-separated queries a supplied answer already settles under the reuse gate below, each named with the exact target that answer was verified for: `central`, else `<query>=<target>` (e.g. `rdeps=pkg.a`); else an empty string. Keep spaces in targets. Omit targets containing a comma from `SKIP_QUERIES` and rerun those queries with the original quoted targets. Keep other valid skips. The helper runs every other query, including the same query for any other module; a bare per-target name is refused.
+
 ```bash
-# index dir anchors at git root, not cwd — subdir invocation else reports no_index despite an existing index. PROJ = raw basename, unsanitized (space/+/non-ASCII survive).
-_ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$PWD"
-PROJ=$(basename "$_ROOT")
-_IDX="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}"
-if command -v codemap-py >/dev/null 2>&1 && [ -f "${_IDX}/${PROJ}.json" ]; then
-    codemap-py query central --top 5 2>/dev/null;  # always run; highest fan-in = highest optimization ROI
-    if [ -n "$TARGET_MODULE" ]; then
-        codemap-py query subprocess-deps "$TARGET_MODULE" 2>/dev/null
-        [ -n "$TARGET_FN" ] && codemap-py query fn-blast "${TARGET_MODULE}::${TARGET_FN}" 2>/dev/null
-    else
-        # module names from index `name` field, never sed: `pkg/__init__.py` → `pkg`, not `pkg.__init__`. Unindexed files resolve to nothing, never a guessed name.
-        for _MOD in $(python -I "${CLAUDE_PLUGIN_ROOT}/bin/codemap_changed_modules.py"); do
-            codemap-py query subprocess-deps "$_MOD" 2>/dev/null
-        done
-    fi
-    [ -n "$TARGET_FIXTURE" ] && codemap-py query fixture-rdeps "$TARGET_FIXTURE" 2>/dev/null
-    [ -n "$TARGET_TEST_FILE" ] && codemap-py query fixture-graph "$TARGET_TEST_FILE" 2>/dev/null
-fi
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/codemap_preflight.py" --profile perf-optimizer --module "$TARGET_MODULE" --fn "$TARGET_FN" --fixture "$TARGET_FIXTURE" --test-file="$TARGET_TEST_FILE" --skip "$SKIP_QUERIES"
 ```
 
-> `fixture-graph` shows `scope` per fixture. `scope: "function"` fixtures holding expensive objects (model weights, DB connections) across many test files → scope-upgrade candidates, listed under `Additional options (not defects)`. Run `fixture-rdeps` first — high usage + function scope + mutable state = isolation risk; flag mutation risk explicitly above 20 rdeps. `fn-blast` gives caller count before recommending signature changes; high blast radius = higher severity.
+> `central` runs unless a supplied answer passes the reuse gate: highest fan-in = highest optimization ROI. `fixture-graph` shows `scope` per fixture. `scope: "function"` fixtures holding expensive objects (model weights, DB connections) across many test files → scope-upgrade candidates, listed under `Additional options (not defects)`. Run `fixture-rdeps` first — high usage + function scope + mutable state = isolation risk; flag mutation risk explicitly above 20 rdeps. `fn-blast` gives caller count before recommending signature changes; high blast radius = higher severity.
 
-> Reuse gate: reuse a supplied answer only for the same project, current index, target, query and flags; skip its duplicate pre-flight call. Require success and direction-complete metadata. For batch children require `ok: true` and inspect `result.index`; `ok: false` is a failure, never an empty answer. Missing metadata, `stale`, root mismatch, degraded or incomplete results need targeted fallback. Use legacy `exhaustive: true` only when `query_complete` is absent. A valid empty list settles that scoped query; truncation does not enumerate all matches. Necessary source-body reads, test-quality checks, dynamic behavior and required independent verification remain allowed.
+> Reuse gate: reuse a supplied answer only for the same project, current index, target, query and flags; skip its duplicate pre-flight call only when the target is representable. Require success and direction-complete metadata. For batch children require `ok: true` and inspect `result.index`; `ok: false` is a failure, never an empty answer. Missing metadata, `stale`, root mismatch, degraded or incomplete results need targeted fallback. Use legacy `exhaustive: true` only when `query_complete` is absent. A valid empty list settles that scoped query; truncation does not enumerate all matches. Necessary source-body reads, test-quality checks, dynamic behavior and required independent verification remain allowed.
 
 **Bounded call budget**: module/fixture not covered above → ≤3 more `codemap-py query` calls this task. **Hard stop on `query_complete: true`** (legacy `exhaustive: true` only when `query_complete` is absent) — a result passing the reuse gate settles that direction; no follow-up Grep/Read/query to re-confirm it.
 
@@ -226,11 +211,14 @@ time python "$WORKLOAD_SCRIPT" "${WORKLOAD_ARGS[@]}"
 command -v nvidia-smi &>/dev/null && {
   [ -n "${TMPDIR:-}" ] || TMPDIR=$(python -c "import tempfile; print(tempfile.gettempdir())")
   export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+  PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
   GPU_PID_FILE="$TMPDIR/gpu_util-pid-${CSID}"
   GPU_LOG_FILE="$TMPDIR/gpu_util-log-${CSID}"
-  nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv -l 1 > "$GPU_LOG_FILE" &
+  # writer resets the log to a fresh private file; the streamed samples then append to it
+  python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$GPU_LOG_FILE" || exit $?
+  nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv -l 1 >> "$GPU_LOG_FILE" &
   GPU_PID=$!
-  echo "$GPU_PID" > "$GPU_PID_FILE"
+  python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$GPU_PID_FILE" "$GPU_PID" || { kill "$GPU_PID" 2>/dev/null; exit 1; }
   trap 'IFS= read -r _P < "$GPU_PID_FILE" 2>/dev/null && kill "$_P" 2>/dev/null' EXIT
   python "$WORKLOAD_SCRIPT" "${WORKLOAD_ARGS[@]}"
   IFS= read -r GPU_PID < "$GPU_PID_FILE" 2>/dev/null || GPU_PID=""
@@ -292,24 +280,34 @@ Checkpoint before each change, restore only on regression. The baseline is measu
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 [ "${#PERF_PATHS[@]}" -gt 0 ] || { echo "! BLOCKED — no iteration paths"; exit 1; }
 git ls-files --error-unmatch -- "${PERF_PATHS[@]}" >/dev/null || { echo "! BLOCKED — targets must be tracked"; exit 1; }
-printf '%s\0' "${PERF_PATHS[@]}" > "${TMPDIR:-/tmp}/perf-paths-${CSID}"
-: > "${TMPDIR:-/tmp}/perf-candidate-${CSID}"
+# Map each byte to one Latin-1 code point for the UTF-8 writer. NUL still separates paths.
+set -o pipefail
+printf '%s\0' "${PERF_PATHS[@]}" | iconv -f ISO-8859-1 -t UTF-8 | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/perf-paths-${CSID}" - || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/perf-candidate-${CSID}" || exit $?
 _REF=$(git stash create 2>/dev/null); [ -n "$_REF" ] || _REF=$(git rev-parse HEAD)
-echo "$_REF" > "${TMPDIR:-/tmp}/perf-checkpoint-ref-${CSID}"
-git ls-files --others --exclude-standard > "${TMPDIR:-/tmp}/perf-checkpoint-untracked-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/perf-checkpoint-ref-${CSID}" "$_REF" || exit $?
+_UNTRACKED=$(git ls-files --others --exclude-standard) || exit $?
+{ [ -z "$_UNTRACKED" ] || printf '%s\n' "$_UNTRACKED"; } | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/perf-checkpoint-untracked-${CSID}" - || exit $?
 ```
 
 After editing, record candidate hashes from the saved path list before measuring:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 PERF_PATHS=()
 n=1
-while IFS= read -r -d '' _PATH; do PERF_PATHS[n]=$_PATH; n=$((n+1)); done < "${TMPDIR:-/tmp}/perf-paths-${CSID}"
+while IFS= read -r -d '' _PATH; do
+    # Protect trailing newlines from command substitution.
+    _PATH=$(printf '%s.' "$_PATH" | iconv -f UTF-8 -t ISO-8859-1) || exit $?
+    PERF_PATHS[n]=${_PATH%.}; n=$((n+1))
+done < "${TMPDIR:-/tmp}/perf-paths-${CSID}"
 [ "${#PERF_PATHS[@]}" -gt 0 ] || { echo "! BLOCKED — no iteration paths"; exit 1; }
-git hash-object -- "${PERF_PATHS[@]}" > "${TMPDIR:-/tmp}/perf-candidate-${CSID}" || { echo "! BLOCKED — cannot record candidate"; exit 1; }
+_HASHES=$(git hash-object -- "${PERF_PATHS[@]}") || { echo "! BLOCKED — cannot record candidate"; exit 1; }
+printf '%s\n' "$_HASHES" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/perf-candidate-${CSID}" - || exit $?
 ```
 
 On regression, revert only files the change touched — never whole tree, never pop:
@@ -320,12 +318,16 @@ IFS= read -r _REF < "${TMPDIR:-/tmp}/perf-checkpoint-ref-${CSID}" 2>/dev/null ||
 [ -n "$_REF" ] || { echo "! BLOCKED — no checkpoint ref; revert the change by hand"; exit 1; }
 PERF_PATHS=()
 n=1
-while IFS= read -r -d '' _PATH; do PERF_PATHS[n]=$_PATH; n=$((n+1)); done < "${TMPDIR:-/tmp}/perf-paths-${CSID}"
+while IFS= read -r -d '' _PATH; do
+    # Protect trailing newlines from command substitution.
+    _PATH=$(printf '%s.' "$_PATH" | iconv -f UTF-8 -t ISO-8859-1) || exit $?
+    PERF_PATHS[n]=${_PATH%.}; n=$((n+1))
+done < "${TMPDIR:-/tmp}/perf-paths-${CSID}"
 [ "${#PERF_PATHS[@]}" -gt 0 ] || { echo "! BLOCKED — no iteration paths"; exit 1; }
 _CANDIDATE="${TMPDIR:-/tmp}/perf-candidate-${CSID}"
 [ -s "$_CANDIDATE" ] || { echo "! BLOCKED — no candidate hashes"; exit 1; }
-git hash-object -- "${PERF_PATHS[@]}" > "${_CANDIDATE}.current" || { echo "! BLOCKED — cannot hash current files"; exit 1; }
-cmp -s "$_CANDIDATE" "${_CANDIDATE}.current" || { echo "! BLOCKED — concurrent edits changed iteration paths"; exit 1; }
+_CURRENT=$(git hash-object -- "${PERF_PATHS[@]}") || { echo "! BLOCKED — cannot hash current files"; exit 1; }
+printf '%s\n' "$_CURRENT" | cmp -s "$_CANDIDATE" - || { echo "! BLOCKED — concurrent edits changed iteration paths"; exit 1; }
 git restore --source="$_REF" --worktree -- "${PERF_PATHS[@]}" || exit 1
 git ls-files --others --exclude-standard | grep -vxFf "${TMPDIR:-/tmp}/perf-checkpoint-untracked-${CSID}" || [ "$?" -eq 1 ]  # files the change created — delete by hand, never bulk-clean
 ```

@@ -29,7 +29,7 @@ NOT for single-file edits or quality checks — use `/foundry:audit` for config 
 </inputs>
 
 <compaction>
-- Key boundary 1: end of Step 2 frequency heuristics (default mode only — prune/memory/external/executables exit early), before Step 3 gap analysis.
+- Key boundary 1: Step 2 work-pattern scan, contract written after the git scan, the task-file reads and the lessons read (default mode only — prune/memory/external/executables exit early), before Step 3 gap analysis.
 - Preserve at boundary 1: EAGER flag, ARGUMENTS_FINAL (stripped), no run-dir (default mode is stateless).
 - Terminal paths: end of Step 5 report (default mode); end of Memory Pruning mode (both eager and standard branches).
 </compaction>
@@ -41,10 +41,11 @@ NOT for single-file edits or quality checks — use `/foundry:audit` for config 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags eager,project --keep-state distill-state --out-file "${TMPDIR:-/tmp}/distill-state-${CSID}/keep-items" -- "$ARGUMENTS" >/dev/null;  # timeout: 5000 — no eval; distill-state-<flag>-${CSID} sentinels, keep-items into the state dir it makes, clears stale contract
-IFS= read -r EAGER < "${TMPDIR:-/tmp}/distill-state-eager-${CSID}" 2>/dev/null || EAGER=false
-IFS= read -r PROJECT_FLAG < "${TMPDIR:-/tmp}/distill-state-project-${CSID}" 2>/dev/null || PROJECT_FLAG=false
-IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/distill-state-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
+export TMPDIR="${TMPDIR:-/tmp}"
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags eager,project --keep-state distill-state --out-file "${TMPDIR:-/tmp}/distill-state-${CSID}/keep-items" -- "$ARGUMENTS" >/dev/null || exit $?  # timeout: 5000 — no eval; distill-state-<flag>-${CSID} sentinels, keep-items into the state dir it makes, clears stale contract
+IFS= read -r EAGER < "${TMPDIR:-/tmp}/distill-state-eager-${CSID}" 2>/dev/null || exit 1
+IFS= read -r PROJECT_FLAG < "${TMPDIR:-/tmp}/distill-state-project-${CSID}" 2>/dev/null || exit 1
+IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/distill-state-clean-args-${CSID}" 2>/dev/null || exit 1
 echo "EAGER=$EAGER"  # shell vars don't persist across Bash calls — read from stdout
 echo "PROJECT_FLAG=$PROJECT_FLAG"
 echo "ARGUMENTS_FINAL=$CLEAN_ARGS"
@@ -80,13 +81,13 @@ echo "ARGUMENTS_FINAL=$CLEAN_ARGS"
 
 **`--project` scope check** (run before the mode checks below): if `PROJECT_FLAG` (read from stdout above) is `true` and the first token is not `prune` or `memory`, print `` ⚠ `--project` ignored — it applies only to `prune` and `memory` modes. `` once and repeat it in the final reply (a mid-run print can arrive as an empty progress update), then continue with normal dispatch below.
 
-**If first token equals `executables`** (i.e. `executables` alone or `executables <path>`, NOT a path or word that merely starts with the string `executables`): skip Steps 1–5 entirely and go to "Mode: Executables Extraction" below.
+**If first token equals `executables`** (i.e. `executables` alone or `executables <path>`, NOT a path or word that merely starts with the string `executables`): skip Step 1 (it also loads the default-mode Steps 2–5) and go to "Mode: Executables Extraction" below.
 
-**If first token equals `prune`**: skip Steps 1–5 entirely and go to "Mode: Memory Pruning" below.
+**If first token equals `prune`**: skip Step 1 (it also loads the default-mode Steps 2–5) and go to "Mode: Memory Pruning" below.
 
-**If first token equals `memory`**: skip Steps 1–5 entirely and go to "Mode: Memory Distillation" below.
+**If first token equals `memory`**: skip Step 1 (it also loads the default-mode Steps 2–5) and go to "Mode: Memory Distillation" below.
 
-**If first token equals `external`** (i.e. `external <source>`, NOT a word that merely starts with the string `external`): a second token is **required** — it is the source to analyse. No second token: print `` ! MISSING — `external` needs a source: `/foundry:distill external <url-or-path>`. `` and stop; do not enter the mode, do not guess a source, do not fall back to default-mode analysis. Second token present: skip Steps 1–5 entirely and go to "Mode: External Distillation" below; that mode collects the live inventory at E7.
+**If first token equals `external`** (i.e. `external <source>`, NOT a word that merely starts with the string `external`): a second token is **required** — it is the source to analyse. No second token: print `` ! MISSING — `external` needs a source: `/foundry:distill external <url-or-path>`. `` and stop; do not enter the mode, do not guess a source, do not fall back to default-mode analysis. Second token present: skip Step 1 (it also loads the default-mode Steps 2–5) and go to "Mode: External Distillation" below; that mode collects the live inventory at E7.
 
 ## Step 1: Inventory existing agents and skills
 
@@ -109,131 +110,11 @@ Then use Glob tool on each printed root for pattern `agents/*.md` and `skills/*/
 
 For each agent/skill found, extract: name, description, tools, purpose. Tag each entry with plugin namespace (e.g. `foundry:sw-engineer`, `oss:resolve`) — used in Step 3 gap analysis to prevent recommending duplicates of plugin-namespaced agents/skills.
 
-## Step 2: Analyze work patterns
-
-Look for signals of repetitive or specialist work. Guard each independent git command with `git rev-parse --is-inside-work-tree >/dev/null 2>&1` before running it; outside a repository, report git history unavailable and continue with task and lesson evidence. First three git commands independent — run in parallel:
-
-```bash
-# timeout: 3000
-# --- run these three in parallel ---
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git log --oneline -50; else echo "git history unavailable"; fi
-
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git log --name-only --pretty="" -30 | sort | uniq -c | sort -rn | head -20; else echo "git history unavailable"; fi
-
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git log --oneline -100 | cut -d' ' -f2 | sort | uniq -c | sort -rn | head -15; else echo "git history unavailable"; fi
-```
-
-Then use Glob tool (pattern `todo_*.md`, path `.plans/active/`) to list active task files; read each with Read tool. Also read `.notes/lessons.md` (if exists) for task history and conversation hints.
-
-If `ARGUMENTS_FINAL` from the parse stdout is non-empty, use it as additional context for pattern analysis.
-
-### Frequency Heuristics
-
-- **3+ occurrences** of pattern in recent history: candidate for automation
-- **2+ different projects** using same manual process: cross-project skill
-- **significant manual effort** per occurrence (subjective — use git history context): high-value automation target
-- **Domain-specific knowledge** required: candidate for specialist agent (not just skill)
-
-With `--eager` (lower thresholds):
-
-- **2+ occurrences**: candidate for automation
-- **1 occurrence** with significant manual effort: qualifies as high-value candidate
-- Domain-specific threshold unchanged
+Load Steps 2–5 (work-pattern scan, gap analysis, duplication check, report) with the block below, issued in the same response as the inventory block above; it is a separate block because `modes/external.md` re-runs the inventory block alone. Execute the loaded steps after this inventory, in order.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-_PRESERVE="run-dir=n/a"
-python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-file "${TMPDIR:-/tmp}/distill-state-${CSID}/keep-items" "foundry:distill" "gap-analysis (after work-pattern scan)" "n/a" "$_PRESERVE" "gap analysis (Step 3) → duplication check (Step 4) → report (Step 5)"  # timeout: 5000
-```
-
-## Step 3: Gap analysis
-
-For each identified pattern, check:
-
-1. **Already covered?** — search existing agent/skill descriptions for overlap
-2. **Frequent enough?** — recurring ≥3 times or clearly domain-specialized (see Step 2 heuristics — combine ≥3 occurrences with effort/frequency signals from Steps 1–2)
-3. **Would specialist add quality?** — needs deep domain knowledge?
-4. **Too narrow?** — single-use task doesn't warrant persistent agent
-
-Thresholds for recommendation:
-
-- **New agent**: recurring specialist role, complex decision-making, 5+ distinct capabilities
-- **New skill**: workflow orchestration, multi-step process with fixed structure
-- **No new file needed**: one-off or already covered by existing agent
-
-## Step 4: Check for duplication
-
-Before recommending anything, run overlap check and anti-pattern checklist:
-
-```markdown
-For each candidate agent/skill:
-- Does any existing agent cover >50% of its scope? → enhance existing instead
-  (with --eager: lower to >30%; any shared single named capability → flag as boundary issue)
-- Is the name/description confusingly similar to an existing one? → rename existing
-```
-
-Anti-pattern checklist — reject candidate if any apply:
-
-1. **Role vs task confusion**: agents are roles, not tasks. Don't create agent per different topic.
-2. **Near-duplicate**: candidate duplicates existing agent, slightly different name. Enhance existing instead.
-3. **Thin wrapper**: candidate skill just calls one agent with fixed args. Not enough value for new skill file. Exception: skills adding measure-first/measure-after bookends, multi-mode dispatch across 3+ agents, or safety breaks (retry limits, validation gates) justify wrapper even if only one agent executes for given invocation.
-
-## Step 5: Report
-
-Print report below in reply, rendered normal Markdown (§Report-first gate: all five parts, empty ones stated). Default mode has no gate: after the report, print next steps as plain-text user-run commands, never as a question (§Report-first gate, default-mode line).
-
-```markdown
-## Agent/Skill Suggestions
-
-**Summary**: [N patterns scanned · N gaps · N recommendations]
-
-**Recommendations** (`none — <reason>` when empty):
-
-### Existing Coverage (no gaps found)
-- [agent/skill]: covers [pattern] well — no new file needed
-
-### Recommend: New Agent — [name]
-**Trigger**: [what recurring pattern or gap justifies this]
-**Gap**: [what existing agents don't cover]
-**Scope**: [what it would do — 3-5 bullet points]
-**Suggested tools**: [Read, Write, Edit, Bash, etc.]
-**Draft description**: "[one-line description for frontmatter]"
-
-### Recommend: New Skill — [name]
-**Trigger**: [what repetitive workflow justifies this]
-**Gap**: [why existing skills don't cover it]
-**Scope**: [what workflow steps it would orchestrate]
-**Draft description**: "[one-line description for frontmatter]"
-
-### Recommend: Enhance Existing — [agent/skill name]
-**Add**: [specific capability missing from current version]
-**Why**: [what recurring task would benefit]
-
-### No Action Needed
-[pattern]: already handled by [existing agent/skill]
-
-**Findings table** (`none — <reason>` when no pattern found):
-
-| Pattern | Occurrences | Covered by | Gap |
-|---------|-------------|------------|-----|
-| [pattern] | [N] | [agent/skill or —] | [yes/no] |
-
-**Review verdict**: none — default mode runs no reviewer
-
-**Open decisions**:
-- [choice needing user input, e.g. which recommendation to scaffold — or `none — <reason>`]
-
-## Confidence
-**Score**: [0.NN]
-**Gaps**:
-- (-0.NN) [e.g., git history too shallow, task files not present, descriptions too generic to compare]
-
-**Refinements**: N passes. [Pass 1: <what improved>. Pass 2: <what improved>.] — omit if 0 passes
-```
-
-```bash
-rm -f .temp/state/skill-contract.md  # clear contract — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/load_mode.py" distill modes default.md --fallback-source  # timeout: 5000
 ```
 
 ## Mode: Memory Pruning — only when first token is `prune`

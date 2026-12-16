@@ -10,10 +10,18 @@ fail closed instead of emitting commands for another version.
 
 Usage:
     PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-    python "$PLUGIN_ROOT/bin/render_plugin_root.py" <document.md> [--plugin-name <name>]
+    python "$PLUGIN_ROOT/bin/render_plugin_root.py" <document.md> [--plugin-name <name>] [SELECTOR]
 
-Outputs: Document bytes on stdout, with only the bootstrap token rendered.
-Failure: Exit 1 for unreadable documents or untrusted roots; no partial output.
+SELECTOR keeps part of the rendered document and is at most one of:
+    --between START END   from the first line starting with START up to, not including, the next line starting with END
+    --from START          from the first line starting with START through end of file
+    --after LINE          everything after the first line equal to LINE (a trailing CR is ignored)
+Anchors are literal strings, never patterns. Lines split on LF only, so a form feed or U+2028 inside a line never
+splits it; kept lines pass through byte for byte.
+
+Outputs: Document bytes on stdout, with only the bootstrap token rendered, cut by the selector when one is given.
+Failure: Exit 1 for unreadable documents, untrusted roots or an anchor that is missing from the document; exit 2 for
+a usage error such as two selectors. Never partial output: stdout stays empty on any non-zero exit.
 Used by: Mode, shared-document and reference loaders, and explicit raw-file loads.
 """  # noqa: W505 - the guarded bootstrap command is intentionally one physical line
 
@@ -169,14 +177,106 @@ def render_file(path: Path, *, plugin_name: str | None = None) -> bytes:
     return render_document(content.decode("utf-8"), selected).encode("utf-8")
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Emit one rendered document, failing before any partial output."""
+def _split_lines(content: bytes) -> list[bytes]:
+    """Split on LF only, keeping each terminator; ``str.splitlines`` would also split on U+2028, ``\\x85`` and FF."""
+    parts = content.split(b"\n")
+    lines = [part + b"\n" for part in parts[:-1]]
+    if parts[-1]:
+        lines.append(parts[-1])
+    return lines
+
+
+def _find_line(lines: list[bytes], anchor: str, begin: int = 0) -> int:
+    """Return the index of the first line from ``begin`` that starts with the literal ``anchor``."""
+    prefix = anchor.encode("utf-8")
+    for index in range(begin, len(lines)):
+        if lines[index].startswith(prefix):
+            return index
+    raise ValueError(f"anchor not found: {anchor}")
+
+
+def slice_between(content: bytes, start: str, end: str) -> bytes:
+    """Keep the first line starting with ``start`` and what follows, up to the next line starting with ``end``.
+
+    Raises:
+        ValueError: ``start`` is missing, or ``end`` is missing after it, so a renamed end heading cannot over-load.
+    """
+    lines = _split_lines(content)
+    first = _find_line(lines, start)
+    return b"".join(lines[first : _find_line(lines, end, first + 1)])
+
+
+def slice_from(content: bytes, start: str) -> bytes:
+    """Keep the lines from the first one starting with ``start`` through the end of the document.
+
+    Raises:
+        ValueError: ``start`` is missing from the document.
+    """
+    lines = _split_lines(content)
+    return b"".join(lines[_find_line(lines, start) :])
+
+
+def slice_after(content: bytes, line: str) -> bytes:
+    """Drop everything through the first line equal to ``line``, ignoring a trailing CR, and keep the rest.
+
+    Raises:
+        ValueError: no line equals ``line``.
+    """
+    lines = _split_lines(content)
+    wanted = line.encode("utf-8")
+    for index, candidate in enumerate(lines):
+        if candidate.removesuffix(b"\n").removesuffix(b"\r") == wanted:
+            return b"".join(lines[index + 1 :])
+    raise ValueError(f"anchor not found: {line}")
+
+
+class _OnceSelector(argparse.Action):
+    """Store a selector value and refuse a second selector of any kind, the same one given twice included."""
+
+    def __call__(self, parser, namespace, values, option_string=None) -> None:
+        """Record the value, or stop with a usage error when a selector was already given."""
+        if getattr(namespace, "selector_seen", False):
+            parser.error("at most one selector")
+        namespace.selector_seen = True
+        setattr(namespace, self.dest, values)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    """Declare the document argument, the plugin guard and the at-most-one line selector."""
     parser = argparse.ArgumentParser(description="Render a document's validated plugin bootstrap token.")
     parser.add_argument("file", type=Path)
     parser.add_argument("--plugin-name")
+    parser.add_argument(
+        "--between",
+        nargs=2,
+        metavar=("START", "END"),
+        action=_OnceSelector,
+        help="keep START up to, not including, END",
+    )
+    parser.add_argument(
+        "--from", dest="start_from", metavar="START", action=_OnceSelector, help="keep START through end of file"
+    )
+    parser.add_argument(
+        "--after", metavar="LINE", action=_OnceSelector, help="keep what follows the first line equal to LINE"
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Emit one rendered document, optionally cut to a line range, failing before any partial output."""
+    parser = _build_parser()
     args = parser.parse_args(argv)
+    anchors = [*(args.between or []), *(item for item in (args.start_from, args.after) if item is not None)]
+    if "" in anchors:
+        parser.error("selector anchors must not be empty")
     try:
         content = render_file(args.file, plugin_name=args.plugin_name)
+        if args.between:
+            content = slice_between(content, *args.between)
+        elif args.start_from is not None:
+            content = slice_from(content, args.start_from)
+        elif args.after is not None:
+            content = slice_after(content, args.after)
     except (OSError, ValueError) as exc:
         print(f"render_plugin_root: {exc}", file=sys.stderr)
         return 1

@@ -23,6 +23,8 @@ Usage: Run a record command with ``--run-dir``.
          provide JSON inline (``--value``), from a staged file (``--value-file``), or on stdin (``--value-stdin``)
   read   print the record, or one top-level field (``--section``), as JSON
   check  exit 0 for a valid version 1 record matching the supplied ``--skill`` and ``--head``, or 1 with one reason
+  resume resolve resume gate: one process checks the record against the Step 4 head pin (``--pin-file``) and the
+         recorded checkout head, then prints it as ``read`` does (whole, or each ``--section`` given, in order)
 
 The resolve suite gate runs ``suite-tree`` from the checkout to print its candidate identity.
 ``qa-commit-policy`` prints the fix action or, with ``--report``, the policy for reporting and restoring the checkout.
@@ -121,6 +123,8 @@ _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _TEXT_MAX = 4096
 #: Read without following a symlink at the final component; ``O_BINARY`` keeps Windows from translating bytes.
 _READ_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+#: Bytes read from a head pin file: one 64-character commit id plus its line ending, with room to spare.
+_PIN_READ_MAX = 256
 
 
 class Reason(str, Enum):
@@ -642,7 +646,14 @@ def check_record(run_dir: Path, *, skill: Skill | str | None = None, head: str |
         ...         exc.reason.value
         'run-record-stale-head'
     """
-    record = load_record(run_dir)
+    return _verified(load_record(run_dir), skill=skill, head=head)
+
+
+def _verified(record: RunRecord, *, skill: Skill | str | None, head: str | None) -> RunRecord:
+    """Confirm an already loaded ``record`` matches the expected skill and head, as ``check_record`` does.
+
+    Split out so ``resume`` checks the one snapshot it loaded instead of reading the record a second time.
+    """
     expected_skill = None if skill is None else _enum_value(skill)
     if expected_skill is not None and record["skill"] != expected_skill:
         raise RunRecordError(Reason.WRONG_SKILL, f"record belongs to a {record['skill']} run, not {expected_skill}")
@@ -850,23 +861,132 @@ def _run_set(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run_read(args: argparse.Namespace) -> int:
-    """Handle ``read``: print the whole record or one top-level field as JSON."""
-    record = load_record(args.run_dir)
-    if args.section is not None and args.section not in record:
-        raise RunRecordError(
-            Reason.UNKNOWN_SECTION, f"{args.section!r} is not a record field; use one of {', '.join(sorted(record))}"
-        )
-    payload = record if args.section is None else record[args.section]
+def _payloads(record: RunRecord, sections: list[str] | None) -> list[Any]:
+    """Return the record, or each named top-level field in order, refusing an unknown name before anything prints."""
+    if not sections:
+        return [record]
+    for name in sections:
+        if name not in record:
+            raise RunRecordError(
+                Reason.UNKNOWN_SECTION, f"{name!r} is not a record field; use one of {', '.join(sorted(record))}"
+            )
+    return [record[name] for name in sections]
+
+
+def _print_payloads(payloads: list[Any]) -> None:
+    """Print each payload as strict, ASCII-escaped, LF-ended JSON."""
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(newline="\n")  # LF on Windows too; ASCII-escaped output needs no encoding change
-    sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True, allow_nan=False) + "\n")
+    for payload in payloads:
+        sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True, allow_nan=False) + "\n")
+
+
+def _run_read(args: argparse.Namespace) -> int:
+    """Handle ``read``: print the whole record or one top-level field as JSON."""
+    _print_payloads(_payloads(load_record(args.run_dir), None if args.section is None else [args.section]))
     return 0
 
 
 def _run_check(args: argparse.Namespace) -> int:
     """Handle ``check``; success prints nothing."""
     check_record(args.run_dir, skill=args.skill, head=args.head)
+    return 0
+
+
+def _read_head_pin(pin_file: Path) -> str:
+    """Return the first line of the Step 4 head pin, or an empty string when no pin was written yet.
+
+    A pin that exists but cannot be used is refused, never read as absent: a symlink to anything but a regular file (a
+    link to one is followed, as the shell read it), a directory, FIFO or device, an unreadable or non-ASCII file, a
+    first line without its line feed (an unfinished write, which the shell's ``read`` refused), a carriage return, an
+    empty line, or anything but a full 40- or 64-character commit id. A FIFO or device is refused before it is opened
+    for reading, and the open itself never waits for a writer. A path running through a regular file is refused too,
+    never read as a pin not written yet. Letter case is kept, so the caller compares the pin to the checkout head
+    exactly.
+    """
+    try:
+        os.lstat(pin_file)
+    except FileNotFoundError as exc:
+        if _below_non_directory(pin_file):
+            raise RunRecordError(Reason.STALE_HEAD, "Step 4 head pin unreadable") from exc
+        return ""
+    except OSError as exc:  # ENOTDIR (pin below a regular file), EACCES (directory not searchable): not "absent"
+        raise RunRecordError(Reason.STALE_HEAD, "Step 4 head pin unreadable") from exc
+    try:
+        line = _read_pin_line(pin_file).decode("ascii")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RunRecordError(Reason.STALE_HEAD, "Step 4 head pin unreadable") from exc
+    pin = line.removesuffix("\n")
+    if not line.endswith("\n") or not _SHA_RE.fullmatch(pin.lower()):
+        raise RunRecordError(Reason.STALE_HEAD, "Step 4 head pin unreadable")
+    return pin
+
+
+def _below_non_directory(path: Path) -> bool:
+    """Tell whether the nearest existing ancestor of a missing ``path`` is something other than a directory.
+
+    POSIX refuses a path that runs through a regular file with ``ENOTDIR``. Native Windows reports the same path as
+    missing (``ERROR_PATH_NOT_FOUND``), so a missing entry counts as not written yet only when the closest ancestor that
+    exists is a directory. An ancestor that cannot be inspected also counts, so the caller refuses rather than guesses.
+
+    Examples:
+        >>> import tempfile
+        >>> with tempfile.TemporaryDirectory() as d:
+        ...     blocker = Path(d) / "blocker"
+        ...     _ = blocker.write_text("file", encoding="utf-8")
+        ...     (_below_non_directory(blocker / "a" / "pin"), _below_non_directory(Path(d) / "missing" / "pin"))
+        (True, False)
+    """
+    for ancestor in path.parents:
+        try:
+            info = os.stat(ancestor)
+        except FileNotFoundError:
+            continue
+        except OSError:  # ENOTDIR on POSIX, EACCES: the path cannot lead to a pin
+            return True
+        return not stat.S_ISDIR(info.st_mode)
+    return False
+
+
+def _read_pin_line(pin_file: Path) -> bytes:
+    """Read the first line of a regular pin file, following a symlink to one, never blocking on a FIFO or device.
+
+    Raises:
+        OSError: The entry, or what a symlink points to, is missing, not a regular file, or unreadable.
+    """
+    if not stat.S_ISREG(os.stat(pin_file).st_mode):
+        raise OSError(f"{pin_file.name} is not a regular file")
+    # non-blocking open: a FIFO swapped in after the check above still never waits for a writer
+    descriptor = os.open(pin_file, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError(f"{pin_file.name} is not a regular file")
+        return handle.readline(_PIN_READ_MAX)
+
+
+def _checkout_head(record: RunRecord) -> str:
+    """Return the head the checkout recorded, or an empty string when the run has not reached its checkout.
+
+    Mirrors the jq expression the resume blocks used: a ``checkout-head`` decision whose value is neither null nor
+    false wins; otherwise the frozen head counts when the run recorded a ``pr-ref`` decision.
+    """
+    decisions = record["decisions"]
+    value = decisions["checkout-head"]["value"] if "checkout-head" in decisions else None
+    if value is None or value is False:  # jq's ``//`` falls through on exactly these two, never on 0 or ""
+        return record["frozen_head"] if "pr-ref" in decisions else ""
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _run_resume(args: argparse.Namespace) -> int:
+    """Handle ``resume``: check the record against the Step 4 head pin and print it, in one process and one snapshot."""
+    if not args.run_dir:
+        raise RunRecordError(Reason.MISSING, "no run directory recorded for this session")
+    pin = _read_head_pin(args.pin_file)
+    record = _verified(load_record(Path(args.run_dir)), skill=args.skill, head=pin)
+    checkout = _checkout_head(record)
+    if checkout and checkout != pin:
+        raise RunRecordError(Reason.STALE_HEAD, "Step 4 head pin missing or inconsistent with the run record")
+    _print_payloads(_payloads(record, args.section))
     return 0
 
 
@@ -1936,6 +2056,26 @@ def _build_parser() -> argparse.ArgumentParser:
         help="full frozen commit SHA, or empty before the resolve checkout is pinned",
     )
     check.set_defaults(handler=_run_check)
+
+    resume = commands.add_parser(
+        "resume",
+        help="check a resolve record against the Step 4 head pin, then print it",
+        description=(
+            "Resolve resume gate in one process: refuse an empty run directory, an unusable head pin, an unusable "
+            f"record (not a version {VERSION} resolve record frozen at the pin) or a pin that differs from the recorded "
+            "checkout head. Otherwise print the record exactly as read does, or each --section given, in order. "
+            "A refusal prints nothing on stdout."
+        ),
+    )
+    resume.add_argument("--run-dir", required=True, help="run directory holding run-record.json; empty is refused")
+    resume.add_argument("--skill", choices=[Skill.RESOLVE.value], required=True, help="skill the record must belong to")
+    resume.add_argument(
+        "--pin-file", type=Path, required=True, help="Step 4 head pin file; an absent file means no pin yet"
+    )
+    resume.add_argument(
+        "--section", action="append", help="top-level field to print instead of the whole record; repeat to print more"
+    )
+    resume.set_defaults(handler=_run_resume)
 
     suite_tree = commands.add_parser("suite-tree", help="print the content identity of the resolve suite checkout")
     suite_tree.add_argument("--run-dir", type=Path, help="run directory holding the suite snapshot")

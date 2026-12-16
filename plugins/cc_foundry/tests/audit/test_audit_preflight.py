@@ -6,15 +6,18 @@ failure exits and the refusal to write state through links into the instruction 
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
+import _sentinel_io
 import audit_preflight as ap
 import pytest
 from _hook_env import _symlinks_supported
 
 _skip_no_posix_symlinks = pytest.mark.skipif(ap.os.name != "posix", reason="creating symlinks needs POSIX permissions")
+_needs_symlinks = pytest.mark.skipif(not _symlinks_supported(), reason="directory symlinks unavailable")
 
 
 @pytest.fixture
@@ -584,6 +587,43 @@ class TestStateDirectoryLinks:
 
 class TestStateChildLinks:
     """A link at a state path below ``.temp`` or ``.reports``, not only at ``.temp/state`` itself."""
+
+    @staticmethod
+    def _publish_reset(physical: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """Publish run-dir through a link while native lookups collapse parent segments first."""
+        (physical / "child").mkdir(parents=True)
+        link = physical.parent / "link"
+        link.symlink_to(physical / "child", target_is_directory=True)
+        spelling = link / ".."
+        monkeypatch.setenv("TMPDIR", str(spelling))
+        monkeypatch.setattr(_sentinel_io, "_COLLAPSES_PARENT_SEGMENTS", True)
+        realpath = os.path.realpath
+        monkeypatch.setattr(os.path, "realpath", lambda path, **kw: realpath(os.path.normpath(path), **kw))
+        state = physical / "audit-state-sess"
+        state.mkdir()
+        _sentinel_io.write_private_text(spelling / state.name / "run-dir", "prior\n")
+        return state / "run-dir"
+
+    @_needs_symlinks
+    def test_lexical_host_inspects_published_reset_sentinel(
+        self, tmp_path: Path, cli: Callable[..., tuple[int, str]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A hard link in the writer's directory blocks the reset before any probes."""
+        sentinel = self._publish_reset(tmp_path / "physical", monkeypatch)
+        (tmp_path / "other").hardlink_to(sentinel)
+        code, out = cli("--arguments", "plugins")
+        assert (code, "linked sentinel" in out) == (1, True)
+        ap.probe_tool.assert_not_called()
+
+    @_needs_symlinks
+    def test_lexical_host_refuses_reset_in_sources(
+        self, tmp_path: Path, cli: Callable[..., tuple[int, str]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An ordinary run-dir inside the source tree is refused even when the native state path is elsewhere."""
+        self._publish_reset(tmp_path / "plugins", monkeypatch)
+        code, out = cli("--arguments", "plugins")
+        assert (code, "inside the instruction sources" in out) == (1, True)
+        ap.probe_tool.assert_not_called()
 
     def test_regular_reset_sentinels_allow_preflight(self, tmp_path: Path, cli: Callable[..., tuple[int, str]]) -> None:
         """Ordinary stale sentinel files remain valid until the successful preflight's shell reset."""

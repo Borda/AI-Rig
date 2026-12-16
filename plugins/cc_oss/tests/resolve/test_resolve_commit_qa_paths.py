@@ -12,7 +12,7 @@ from _suite_fences import SuiteFences
 def case(tmp_path: Path) -> SuiteFences:
     """Install the real commit helper beside the real record helper."""
     repo = SuiteFences(tmp_path)
-    for name in ("commit_action_item.py", "resolve_commit_hooks.py"):
+    for name in ("commit_action_item.py", "resolve_commit_hooks.py", "_sentinel_io.py"):
         shutil.copy2(PLUGIN / "bin" / name, repo.harness.root / "bin" / name)
     (repo.impl / "qa-commit-message.txt").write_text("fix: QA changes\n", encoding="utf-8", newline="\n")
     return repo

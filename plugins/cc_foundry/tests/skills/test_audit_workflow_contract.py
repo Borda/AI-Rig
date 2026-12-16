@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
-from _hook_env import _bash_runs_posix_script
+from _hook_env import _bash_runs_posix_script, _symlinks_supported
+from _plugin_payload import install_foundry
 
 _SKILL = Path(__file__).resolve().parents[2] / "skills" / "audit" / "SKILL.md"
 _BASH = pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX bash unavailable")
+_LINK = pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
 
 
 def _section(heading: str) -> str:
@@ -24,6 +28,27 @@ def _section(heading: str) -> str:
 def _bash_block(section: str) -> str:
     """Extract the first executable bash block from a workflow section."""
     return section.split("```bash\n", 1)[1].split("```", 1)[0]
+
+
+_REAL_PYTHON = 'python() { "$TEST_PYTHON" "$@"; }\n'
+#: Only the pre-flight helper is stubbed: every other ``python`` call, the sentinel writer included, stays real.
+_PREFLIGHT_STUB = (
+    'python() { case "$*" in *audit_preflight.py*) return "$PREFLIGHT_EXIT";; esac; "$TEST_PYTHON" "$@"; }\n'
+)
+
+
+def _payload_env(tmp_path: Path, **extra: str) -> dict[str, str]:
+    """Return an environment whose ``CLAUDE_PLUGIN_ROOT`` holds foundry's real helpers, resolver and sentinel writer."""
+    return {
+        **os.environ,
+        "TMPDIR": str(tmp_path),
+        "HOME": str(tmp_path),
+        "USERPROFILE": str(tmp_path),
+        "CLAUDE_PLUGIN_ROOT": str(install_foundry(tmp_path)),
+        "CLAUDE_CODE_SESSION_ID": "test",
+        "TEST_PYTHON": sys.executable,
+        **extra,
+    }
 
 
 @_BASH
@@ -43,16 +68,12 @@ def test_precommit_only_validates_config_without_rewriting_sources(tmp_path: Pat
     )
     result = subprocess.run(
         ["bash"],
-        input=script + _bash_block(_section("## Step 1:")),
+        input=_REAL_PYTHON + script + _bash_block(_section("## Step 1:")),
         text=True,
         capture_output=True,
         cwd=tmp_path,
-        env={
-            **os.environ,
-            "HOOK_EXIT": str(hook_exit),
-            "TMPDIR": str(tmp_path),
-            "CLAUDE_CODE_SESSION_ID": "test",
-        },
+        env=_payload_env(tmp_path, HOOK_EXIT=str(hook_exit)),
+        timeout=60,
         check=False,
     )
     assert (tmp_path / "calls").read_text().splitlines() == ["validate-config .pre-commit-config.yaml"]
@@ -71,14 +92,15 @@ def test_no_precommit_config_clears_prior_validation_output(tmp_path: Path) -> N
     validation.write_text("stale failure\n", encoding="utf-8")
     result = subprocess.run(
         ["bash"],
-        input=_bash_block(_section("## Step 1:")),
+        input=_REAL_PYTHON + _bash_block(_section("## Step 1:")),
         text=True,
         capture_output=True,
         cwd=tmp_path,
-        env={**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "test"},
+        env=_payload_env(tmp_path),
+        timeout=60,
         check=False,
     )
-    assert result.returncode == 0
+    assert result.returncode == 0, result.stderr
     assert validation.read_text() == ""
 
 
@@ -92,21 +114,185 @@ def test_new_invocation_resets_stale_state_only_after_success(tmp_path: Path, pr
     (state / "run-dir").write_text("old-run\n", encoding="utf-8")
     result = subprocess.run(
         ["bash"],
-        input='python() { return "$PREFLIGHT_EXIT"; }\n' + _bash_block(_section("## Pre-flight checks")),
+        input=_PREFLIGHT_STUB + _bash_block(_section("## Pre-flight checks")),
+        text=True,
+        capture_output=True,
+        cwd=tmp_path,
+        env=_payload_env(tmp_path, PREFLIGHT_EXIT=str(preflight_exit)),
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == preflight_exit
+    assert (state / "run-dir").read_text() == ("old-run\n" if preflight_exit else "")
+    assert (state / "unscanned-plugins").read_text() == ("stale plugin\n" if preflight_exit else "")
+
+
+@_BASH
+def test_single_plugin_layout_ignores_full_inventory(tmp_path: Path) -> None:
+    """A blocked full-sweep destination cannot prevent a single plugin's layout discovery."""
+    manifest = tmp_path / "plugins/cc_alpha/.claude-plugin/plugin.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text('{"name":"alpha"}', encoding="utf-8", newline="\n")
+    (tmp_path / "audit-state-test/all-plugins").mkdir(parents=True)
+    result = _run_step_two_block(tmp_path, "plugin_layout.py")
+    assert result.returncode == 0, result.stderr
+    assert "PLUGIN_LAYOUT: cc_alpha" in result.stdout
+    instructions = next(line for line in _section("## Step 2:").splitlines() if "**Full coverage inventory**" in line)
+    assert "narrower scope skips" in instructions
+    assert "`plugins <name>`" in instructions
+
+
+def _block_containing(section: str, needle: str) -> str:
+    """Extract the first executable bash block of a workflow section that holds ``needle``."""
+    lines = section.splitlines()
+    starts = [i + 1 for i, line in enumerate(lines) if line == "```bash"]
+    blocks = ["\n".join(lines[i : lines.index("```", i)]) for i in starts]
+    return next(block for block in blocks if needle in block)
+
+
+def _run_step_two_block(tmp_path: Path, needle: str, local_mode: str = "true") -> subprocess.CompletedProcess[str]:
+    """Run a shipped Step 2 block against an isolated audit state, with the real helpers from an installed payload."""
+    state = tmp_path / "audit-state-test"
+    state.mkdir(exist_ok=True)
+    (state / "local-mode").write_text(f"{local_mode}\n", encoding="utf-8")
+    return subprocess.run(
+        ["bash"],
+        input='python() { "$TEST_PYTHON" "$@"; }\n' + _block_containing(_section("## Step 2:"), needle),
         text=True,
         capture_output=True,
         cwd=tmp_path,
         env={
             **os.environ,
             "TMPDIR": str(tmp_path),
+            "HOME": str(tmp_path),
+            "USERPROFILE": str(tmp_path),
+            "CLAUDE_PLUGIN_ROOT": str(install_foundry(tmp_path)),
             "CLAUDE_CODE_SESSION_ID": "test",
-            "PREFLIGHT_EXIT": str(preflight_exit),
+            "TEST_PYTHON": sys.executable,
         },
+        timeout=60,
         check=False,
     )
-    assert result.returncode == preflight_exit
-    assert (state / "run-dir").read_text() == ("old-run\n" if preflight_exit else "")
-    assert (state / "unscanned-plugins").read_text() == ("stale plugin\n" if preflight_exit else "")
+
+
+@_BASH
+@pytest.mark.parametrize(
+    ("local_mode", "skills_value", "exit_code", "layout", "listed"),
+    [
+        pytest.param(
+            "true",
+            "skills",
+            0,
+            "PLUGIN_LAYOUT: cc_alpha | skills=skills | agents=agents\n",
+            "cc_alpha\ncc_beta\n",
+            id="local",
+        ),
+        pytest.param("true", "../escape", 1, "", "cc_alpha\ncc_beta\n", id="local-invalid-skills-value"),
+        pytest.param("false", "skills", 0, "", None, id="installed"),
+    ],
+)
+def test_full_inventory_lists_plugin_directories_and_preserves_layout_exit(
+    tmp_path: Path, local_mode: str, skills_value: str, exit_code: int, layout: str, listed: str | None
+) -> None:
+    """Full sweeps collect coverage before a separate layout call that reports its own exit code."""
+    manifest = tmp_path / "plugins/cc_alpha/.claude-plugin/plugin.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"name": "alpha", "skills": skills_value}), encoding="utf-8")
+    (tmp_path / "plugins/cc_beta").mkdir()
+    (tmp_path / "plugins/.hidden").mkdir()
+    coverage = _run_step_two_block(tmp_path, "ALL_PLUGINS=", local_mode)
+    assert coverage.returncode == 0, coverage.stderr
+    result = _run_step_two_block(tmp_path, "plugin_layout.py", local_mode)
+    assert result.returncode == exit_code, result.stderr
+    assert result.stdout == layout
+    all_plugins = tmp_path / "audit-state-test/all-plugins"
+    if listed is None:
+        assert not all_plugins.exists()
+    else:
+        assert all_plugins.read_text(encoding="utf-8") == listed
+
+
+@_BASH
+@_LINK
+@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
+def test_layout_block_replaces_linked_coverage_file(tmp_path: Path, link_kind: str) -> None:
+    """A link at the coverage base set is replaced by a private file; the linked file keeps its text."""
+    (tmp_path / "plugins/cc_beta").mkdir(parents=True)
+    state = tmp_path / "audit-state-test"
+    state.mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    if link_kind == "symlink":
+        (state / "all-plugins").symlink_to(victim)
+    else:
+        os.link(victim, state / "all-plugins")
+    _run_step_two_block(tmp_path, "ALL_PLUGINS=")
+    assert victim.read_text(encoding="utf-8") == "keep"
+    assert not (state / "all-plugins").is_symlink()
+    assert (state / "all-plugins").read_text(encoding="utf-8") == "cc_beta\n"
+
+
+@_BASH
+def test_layout_block_fails_when_coverage_file_cannot_be_written(tmp_path: Path) -> None:
+    """A directory at the coverage file name fails the call instead of leaving reconciliation without its base set."""
+    (tmp_path / "plugins/cc_beta").mkdir(parents=True)
+    (tmp_path / "audit-state-test/all-plugins").mkdir(parents=True)
+    result = _run_step_two_block(tmp_path, "ALL_PLUGINS=")
+    assert result.returncode != 0
+    assert "! BLOCKED — plugin inventory not written" in result.stdout
+    assert "PLUGIN_LAYOUT" not in result.stdout
+
+
+@_BASH
+def test_default_scope_guard_fails_when_coverage_warning_cannot_be_written(tmp_path: Path) -> None:
+    """The default-scope warning cannot be lost behind a successful exit."""
+    (tmp_path / "audit-state-test/unscanned-plugins").mkdir(parents=True)
+    result = _run_step_two_block(tmp_path, "_UNSCANNED=", "false")
+    assert result.returncode != 0
+    assert "! BLOCKED" in result.stdout
+
+
+@_BASH
+@_LINK
+@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
+def test_preflight_reset_replaces_linked_state_entries(tmp_path: Path, link_kind: str) -> None:
+    """The pre-flight reset replaces a link at a state file instead of truncating the file it points at."""
+    state = tmp_path / "audit-state-test"
+    state.mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    if link_kind == "symlink":
+        (state / "run-dir").symlink_to(victim)
+    else:
+        os.link(victim, state / "run-dir")
+    result = subprocess.run(
+        ["bash"],
+        input=_PREFLIGHT_STUB + _bash_block(_section("## Pre-flight checks")),
+        text=True,
+        capture_output=True,
+        cwd=tmp_path,
+        env=_payload_env(tmp_path, PREFLIGHT_EXIT="0"),
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert victim.read_text(encoding="utf-8") == "keep"
+    assert not (state / "run-dir").is_symlink()
+    assert (state / "run-dir").read_text(encoding="utf-8") == ""
+
+
+@_BASH
+def test_default_scope_guard_replaces_stale_coverage_lines_in_one_call(tmp_path: Path) -> None:
+    """An empty installed-scope inventory resets the sentinel and records its warning in the same call."""
+    state = tmp_path / "audit-state-test"
+    state.mkdir()
+    (state / "unscanned-plugins").write_text("⚠ UNSCANNED: stale — earlier line\n", encoding="utf-8")
+    result = _run_step_two_block(tmp_path, "_UNSCANNED=", "false")
+    assert result.returncode == 0, result.stderr
+    lines = (state / "unscanned-plugins").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("⚠ UNSCANNED: .claude/ agents and skills")
+    assert result.stdout.splitlines() == lines
 
 
 def test_breaking_acknowledgment_has_an_automation_exception() -> None:
@@ -223,17 +409,18 @@ def test_named_skills_use_declared_layout_and_keep_multiple_matches() -> None:
     assert "`.claude/agents/`" in resolution
 
 
-def test_mode_exclusions_agree_at_all_three_entry_points() -> None:
-    """Flag descriptions and the combination summary cannot send the same invocation down conflicting routes."""
+def test_mode_exclusions_are_stated_once_and_pointed_to() -> None:
+    """One canonical combination rule serves every mode flag line, so the entry points cannot disagree."""
     lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    upgrade = next(line for line in lines if line.startswith("  - `--upgrade`"))
-    adversarial = next(line for line in lines if line.startswith("  - `--adversarial`"))
-    combinations = next(line for line in lines if line.startswith("  - Among `--upgrade`"))
     expected = (
         "Among `--upgrade`, `--adversarial`, `--efficiency`, `--consolidate`: "
         "`--upgrade` and `--consolidate` each exclude all others; "
         "`--adversarial` and `--efficiency` may combine; error on all other mode combinations."
     )
-    assert expected in upgrade
-    assert expected in adversarial
-    assert expected in combinations
+    holders = [line for line in lines if expected in line]
+    assert len(holders) == 1
+    assert holders[0].startswith("  - Among `--upgrade`")
+    for flag in ("--upgrade", "--adversarial", "--efficiency", "--consolidate"):
+        line = next(line for line in lines if line.startswith(f"  - `{flag}`"))
+        assert "Mode combinations: **Valid combinations** below." in line
+        assert not any(text in line for text in ("exclude", "Mutually exclusive", "error if combined"))

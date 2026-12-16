@@ -34,9 +34,16 @@ from __future__ import annotations
 
 import argparse
 import re
-import shutil
 import subprocess
 import sys
+from pathlib import Path
+
+#: Sibling import: bin/ is not a package, and ``python -I`` drops the script directory from the path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path  # noqa: E402
 
 #: Subject prefix of an iteration's experiment commit; ``{iteration}`` is substituted before comparison.
 _SUBJECT_PREFIX = "experiment(optimize/i{iteration}):"
@@ -64,7 +71,7 @@ def head_subject(git: str) -> str | None:
         The subject, decoded with replacement characters for non-UTF-8 bytes, or ``None``.
     """
     try:
-        result = subprocess.run(  # noqa: S603 - fixed argv, git resolved via shutil.which
+        result = subprocess.run(  # noqa: S603 - fixed argv, git resolved via find_on_path
             [git, "log", "-1", "--format=%s"],
             capture_output=True,
             text=True,
@@ -144,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.iteration:
         print(f"! BLOCKED — Phase {args.phase}: iteration number unset, cannot scope revert guard")
         return 1
-    git = shutil.which("git")
+    git = find_on_path("git")
     if git is None:
         print("revert_iteration_commit: git not on PATH", file=sys.stderr)
         return 2

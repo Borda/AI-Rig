@@ -84,7 +84,7 @@ def test_auto_requires_the_exact_check_answer_and_a_successful_bind(decide: list
     bind_line = _auto_bind(decide)
     assert '[ "$_CHECK" = auto ]' in bind_line
     assert bind_line.rstrip().endswith("; then")
-    writes = [i for i, line in enumerate(decide) if "echo auto >" in line]
+    writes = [i for i, line in enumerate(decide) if 'pr-code-decision.txt" auto' in line]
     assert len(writes) == 1
     assert writes[0] > decide.index(bind_line)
     assert "code_safety_status.py" in "\n".join(decide[: decide.index(bind_line)])
@@ -119,7 +119,7 @@ def test_an_earlier_ask_is_kept_not_recomputed(decide: list[str]) -> None:
 def test_sidecar_is_read_only_beside_the_report(decide: list[str]) -> None:
     """The sidecar path is derived only when ``REPORT_FILE`` holds a directory part; otherwise nothing is read."""
     guard = _index(decide, "*/*)")
-    fallback = _index(decide, 'echo "ask reason=no-review-status"')
+    fallback = _index(decide, '"$IMPL_DIR/code-safety-check.txt" "ask reason=no-review-status"')
     assert guard < fallback
     assert not any("${REPORT_FILE%/*}" in line for line in decide[:guard])
 
@@ -134,7 +134,7 @@ def test_failed_helpers_ask_at_the_gate_instead_of_deferring(decide: list[str]) 
     """A failed scan shows an unavailable note and asks; a failed hook inspection keeps hooks disabled."""
     text = "\n".join(decide)
     assert "scan unavailable" in text
-    assert ': > "$IMPL_DIR/approved-hooks.txt"; _HOOKS=disabled' in text
+    assert 'write_sentinel.py" "$IMPL_DIR/approved-hooks.txt" || exit $?; _HOOKS=disabled' in text
     assert "_PRCODE=deferred" not in text.split('if [ "$_XREPO" = false ]')[1]
 
 
@@ -144,7 +144,7 @@ def _answer_block(word: str) -> list[str]:
         block
         for block in _bash_blocks("modes/exec-approval.md")
         if not any("exec-plan.txt" in line for line in block)
-        and any(f'echo {word} > "$IMPL_DIR/pr-code-decision.txt"' in line for line in block)
+        and any(f'write_sentinel.py" "$IMPL_DIR/pr-code-decision.txt" {word}' in line for line in block)
         and not any("git rev-parse" in line for line in block)  # the stale block denies and renews too
     ]
     assert len(found) == 1, f"expected one {word} block, found {len(found)}"
@@ -157,7 +157,7 @@ def test_sandbox_answer_binds_without_unsandboxed() -> None:
     assert not any(flag in bind for flag in ("--tier", "--decision", "unsandboxed"))
     assert '|| { echo "! BLOCKED' in bind
     block = _answer_block("sandbox")
-    assert _index(block, " record ") < _index(block, "echo sandbox >")
+    assert _index(block, " record ") < _index(block, 'pr-code-decision.txt" sandbox')
 
 
 def test_unsandboxed_answer_records_the_explicit_decision() -> None:
@@ -165,7 +165,7 @@ def test_unsandboxed_answer_records_the_explicit_decision() -> None:
     block = _answer_block("unsandboxed")
     bind = next(line for line in block if " record " in line)
     assert "--tier env-only --decision unsandboxed" in bind
-    assert _index(block, " record ") < _index(block, "echo unsandboxed >")
+    assert _index(block, " record ") < _index(block, 'pr-code-decision.txt" unsandboxed')
 
 
 def test_deny_answer_records_no_approval() -> None:
@@ -233,14 +233,18 @@ def test_decide_runs_wherever_step_4_checks_out_a_pr_and_the_prelude_reads_an_em
 
 
 def test_every_approved_hooks_read_keeps_an_unterminated_digest() -> None:
-    """The digest file may lack a trailing newline, so each reader keeps what it read instead of clearing it."""
+    """The digest file may lack a trailing newline, so each shell reader keeps what it read instead of clearing it.
+
+    The merge-commit blocks no longer read the file in shell: ``--commit-merge --run-dir`` does, and its unterminated
+    digest is covered by the merge-commit end-to-end tests that write the digest without a newline.
+    """
     readers = [
         (path.name, line)
         for path in sorted((_SKILL / "modes").glob("*.md"))
         for line in path.read_text(encoding="utf-8").splitlines()
         if "read -r RESOLVE_APPROVED_HOOKS" in line
     ]
-    assert len(readers) >= 7
+    assert len(readers) >= 6
     for name, line in readers:
         assert '[ -n \\"$RESOLVE_APPROVED_HOOKS\\" ]' in line or '[ -n "$RESOLVE_APPROVED_HOOKS" ]' in line, name
 
@@ -292,8 +296,8 @@ def test_a_stale_refusal_rebinds_at_the_commit_it_was_about() -> None:
     """The stale block saves the current HEAD and the sandbox and unsandboxed answers bind it, so the re-asked approval
     is not stale again by construction."""
     blocks = _bash_blocks("modes/exec-approval.md")
-    stale = _block_with(blocks, "echo stale >")
-    assert _index(stale, "git rev-parse HEAD > ") < _index(stale, "echo stale >")
+    stale = _block_with(blocks, 'pr-code-decision.txt" stale')
+    assert _index(stale, "_HEAD_NOW=$(git rev-parse HEAD)") < _index(stale, 'pr-code-decision.txt" stale')
     for word in ("sandbox", "unsandboxed"):
         block = _answer_block(word)
         bind = next(line for line in block if " record " in line)

@@ -69,14 +69,15 @@ python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/clai
 In PR mode, select a separate destination for the final CI observation. Run the loaded `modes/ci-status.md` block once, even when the initial observation was green. Bind its printed `CI_STATUS` and `CI_GATE` to the report. A user-triggered rerun on the reviewed head supersedes the previous observation. An unavailable refresh is reported as unavailable and keeps a failure the initial observation established (`CI_GATE=BLOCK`). It also blocks when the initial observation left no complete gate record, including when the destination switch below fails: the block first withdraws the initial-observation grant. With a recorded pass it prints `PASS`. Continue with validated source findings in every case. A direct report path skips the CI block and uses `CI_STATUS=not applicable` and `GATE=PASS` if consolidation is needed.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 BRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')  # timeout: 3000
 DATE=$(date -u +%Y-%m-%d)  # timeout: 5000
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _PR_TAG < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || _PR_TAG=""
 # final observation never starts without a record: withdraw any initial-observation grant Step 0 left unconsumed
-printf 'consumed\n' > "${TMPDIR:-/tmp}/oss-review-ci-initial-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-ci-initial-${CSID}" consumed || exit $?
 if [[ "$_PR_TAG" =~ ^[0-9]+$ ]] && IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}"; then
-    printf '%s\n' "$SNAP_DIR/ci-final" > "${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}" -- "$SNAP_DIR/ci-final" || exit $?
 fi
 IFS= read -r IMPACT_LINE < "${TMPDIR:-/tmp}/oss-review-impact-${_PR_TAG}-${CSID}" 2>/dev/null || IMPACT_LINE="FULL · impact unknown: codemap unavailable"
 echo "IMPACT=$IMPACT_LINE"
@@ -142,6 +143,7 @@ printf 'Consolidator instructions: %s\n' "$_CONSOLIDATOR_INSTRUCTIONS"  # timeou
 Before the first dispatch, check the Step 2 report directory against its run record and mark the publication pending. Run this for every PR consolidation, including fill-gaps runs that skip fan-out. Keep the original directory record for retries. Resolve intake and review reuse refuse the run until the parent gates release it.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
 IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || _REPORT_DIR=""
@@ -154,7 +156,7 @@ if ! IFS= read -r _ORIGINAL_DIR < "$_REPORT_RECORD" || [[ "$_REPORT_DIR" != "$_O
     echo "! BLOCKED — report directory disagrees with the Step 2 run record"
     exit 1
 fi
-if [[ -L "$_REPORT_DIR/review-publication.pending" ]] || ! : > "$_REPORT_DIR/review-publication.pending"; then
+if ! python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_REPORT_DIR/review-publication.pending"; then
     echo "! BLOCKED — cannot mark the publication pending"
     exit 1
 fi
@@ -284,7 +286,7 @@ _CR=$'\r'
 _RUN_DIR=""; IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || [ -n "$_RUN_DIR" ] || _RUN_DIR=""
 _RUN_DIR=${_RUN_DIR%$_CR}
 # one line with a final newline again, so every later reader of the locator sees the same text
-[ -z "$_RUN_DIR" ] || printf '%s\n' "$_RUN_DIR" > "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit 1
+[ -z "$_RUN_DIR" ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" -- "$_RUN_DIR" || exit $?
 _REPORT_RECORD="$_RUN_DIR/report-dir.txt"
 if [[ -z "$_RUN_DIR" || ! -f "$_REPORT_RECORD" || -L "$_REPORT_RECORD" ]] || ! IFS= read -r _REPORT_DIR < "$_REPORT_RECORD"; then
     echo "! BLOCKED — original report-dir record unavailable"
@@ -317,8 +319,8 @@ if [[ -e "$_RUN_DIR/run-record.json" || -L "$_RUN_DIR/run-record.json" ]]; then
     if [ -n "$_WORKTREE" ]; then
         _ORIG_ROOT=$(jq -ber '.scope.orig_root | strings | select(length > 0)' <<< "$_RECORD") ||
             { echo "! BLOCKED — original review checkout missing from run record"; exit 1; }
-        printf '%s\n' "$_ORIG_ROOT" > "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" &&
-            printf '%s\n' "$_WORKTREE" > "${TMPDIR:-/tmp}/oss-review-wt-${CSID}" || exit 1
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" -- "$_ORIG_ROOT" &&
+            python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-wt-${CSID}" -- "$_WORKTREE" || exit $?
     fi
 fi
 if [[ "$_RUN_MODE" == fill-gaps ]]; then
@@ -332,13 +334,13 @@ if [[ -e "$_RUN_DIR/lineup.launch.md" || -e "$_REPORT_DIR/lineup.launch.md" || -
     python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$_REPORT_DIR/review-report.md" --restore-lineup || exit 1  # timeout: 5000
 fi
 cp "$_RUN_DIR/head-sha.txt" "$_REPORT_DIR/head-sha.txt" &&
-    printf '%s\n' "${_REPORT_DIR%$_CR}" > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" || exit 1
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" -- "${_REPORT_DIR%$_CR}" || exit $?
 if [[ -s "$_RUN_DIR/snapshot-dir.txt" ]]; then
     IFS= read -r _SNAP_DIR < "$_RUN_DIR/snapshot-dir.txt" || exit 1
     _SNAP_HEAD=$(jq -er --arg pr "${_PR_REPORT_DIR##*/pr-}" 'select((.number | tostring) == $pr) | .headRefOid | select(test("^([0-9a-f]{40}|[0-9a-f]{64})$"))' "$_SNAP_DIR/pr-meta.json") ||
         { echo "! BLOCKED — original PR snapshot unavailable or mismatched"; exit 1; }
     [[ "$_SNAP_HEAD" == "$_HEAD"* ]] || { echo "! BLOCKED — original snapshot disagrees with the frozen review head"; exit 1; }
-    printf '%s\n' "$_SNAP_DIR" > "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" || exit 1
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" -- "$_SNAP_DIR" || exit $?
 fi
 FILL_GAPS_MODE=false
 [[ "$_RUN_MODE" == fill-gaps ]] && FILL_GAPS_MODE=true
@@ -405,8 +407,9 @@ mv -f "$_REPORT_DIR/review-report.md" "$_REPORT_DIR/review-report.refused.md"  #
 Truncation block — leave the pending marker in the durable report directory so a terminal refusal stays ineligible:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-: > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}";  # refused publication: the Stop delivery hook must not demand it  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" || exit $?;  # refused publication: the Stop delivery hook must not demand it  # timeout: 3000
 ```
 
 After parsing confidence: agent < 0.7 → prepend **⚠ LOW CONFIDENCE** to findings section, state gap explicitly. Never drop uncertain findings.

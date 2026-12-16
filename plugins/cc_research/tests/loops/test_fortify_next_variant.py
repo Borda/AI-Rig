@@ -10,8 +10,14 @@ Covers:
 
 from __future__ import annotations
 
+import errno
 import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _research_text import load_module
@@ -77,6 +83,14 @@ class TestNormaliseVariantName:
 class TestReadVariantName:
     """The variant name at a 1-based ``variants.jsonl`` line."""
 
+    @mock.patch.object(Path, "is_file", autospec=True, side_effect=OSError("metadata unavailable"))
+    def test_variant_probe_failure_returns_no_name(self, probe: mock.Mock, tmp_path: Path) -> None:
+        """A failed ledger probe must leave the cursor without a matching variant."""
+        target = tmp_path / "variants.jsonl"
+        target.write_bytes(b'{"variant_name":"full"}\n')
+        assert read_variant_name(target, 1) == ""
+        probe.assert_called_once_with(target)
+
     @pytest.mark.parametrize(
         ("line", "index", "expected"),
         [
@@ -138,6 +152,38 @@ class TestMainBlocked:
 
     BLOCKED`` and exit 1.
     """
+
+    @pytest.mark.parametrize(
+        "create_entry",
+        [
+            pytest.param(Path.mkdir, id="directory"),
+            pytest.param(
+                getattr(os, "mkfifo", None),
+                id="fifo",
+                marks=pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires FIFO creation"),
+            ),
+        ],
+    )
+    def test_nonregular_variants_block_completion(
+        self, env: tuple[Path, Path], create_entry: Callable[[Path], None]
+    ) -> None:
+        """A nonregular ledger must stop the loop without waiting for a writer or reporting exhaustion."""
+        sentinels, fortify = env
+        create_entry(fortify / "variants.jsonl")
+
+        result = subprocess.run(
+            [sys.executable, "-I", _mod.__file__, str(fortify)],
+            cwd=fortify.parent,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+
+        assert result.returncode == 1
+        assert b"! BLOCKED" in result.stdout
+        assert b"variants.jsonl" in result.stdout
+        assert b"FORTIFY_LOOP_DONE" not in result.stdout
+        assert not list(sentinels.iterdir())
 
     def test_unreadable_name(self, env: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
         """A ``variants.jsonl`` line without a readable ``variant_name`` blocks the loop and names the line."""
@@ -293,6 +339,65 @@ class TestMainResumeGuard:
         assert "→ alpha already terminal (non-timeout) in results.jsonl — skipping (resume)" in out
         assert "FORTIFY_SKIP_VARIANT=1" in out
         assert (sentinels / "fortify-variant-idx-testsess").read_text(encoding="utf-8") == "3\n"
+
+    @pytest.mark.parametrize("operation", ["advance", "resume"])
+    def test_cursor_survives_storage_exhaustion(
+        self, env: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, operation: str
+    ) -> None:
+        """Failure preparing the next cursor after a terminal record leaves the old index readable."""
+        sentinels, fortify = env
+        _after_full(sentinels, fortify, ["alpha", "beta"], '{"variant":"beta","status":"completed"}\n')
+        cursor = sentinels / "fortify-variant-idx-testsess"
+        cursor.write_bytes(b"3\n")
+        (sentinels / "fortify-variant-name-testsess").write_bytes(b"variant-beta\n")
+        real_open = os.open
+
+        def reserve_file(path: str, flags: int, *args: object, **kwargs: object) -> int:
+            """Refuse creating the cursor's staging file beside it, as a full disk would."""
+            if flags & os.O_CREAT and Path(path).name.startswith(f".{cursor.name}."):
+                raise OSError(errno.ENOSPC, "disk full")
+            return real_open(path, flags, *args, **kwargs)
+
+        monkeypatch.setattr(os, "open", reserve_file)
+        flags = ["--cursor", "advance"] if operation == "advance" else []
+        assert main([*flags, "--", str(fortify)]) == 1
+        assert cursor.read_bytes() == b"3\n"
+
+    def test_failed_resume_never_requests_worktree_teardown(
+        self, env: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A terminal result with a blocked cursor must halt before issuing any teardown or retry marker."""
+        sentinels, fortify = env
+        _write_variants(fortify, ["full"])
+        (fortify / "results.jsonl").write_bytes(_FULL_DONE.encode("utf-8"))
+        (fortify / "worktrees" / "variant-full").mkdir(parents=True)
+        (sentinels / "fortify-variant-idx-testsess").mkdir()
+
+        assert main([str(fortify)]) == 1
+        output = capsys.readouterr()
+        assert "cannot advance cursor" in output.err
+        assert "! BLOCKED" in output.out
+        assert "FORTIFY_SKIP_VARIANT" not in output.out
+        assert "FORTIFY_STALE_WORKTREE" not in output.out
+
+    def test_skipped_variant_with_occupied_worktree_asks_for_teardown(
+        self, env: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A run interrupted between recording a variant and cleaning it up still names its checkout for teardown.
+
+        The skip moves the cursor on, so no later step would mention the abandoned tree.
+        """
+        sentinels, fortify = env
+        _after_full(sentinels, fortify, ["alpha", "beta"], '{"variant":"alpha","status":"revert-missing"}\n')
+        fortify.joinpath("worktrees", "variant-alpha").mkdir(parents=True)
+
+        code = main(["--", str(fortify)])
+
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "FORTIFY_SKIP_VARIANT=1" in out
+        assert "FORTIFY_STALE_WORKTREE=1" in out
+        assert (sentinels / "fortify-variant-name-testsess").read_text(encoding="utf-8") == "variant-alpha\n"
 
     def test_retries_timeout_status(self, env: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
         """A timed-out variant is deliberately retried, unlike the terminal statuses."""

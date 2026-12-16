@@ -52,12 +52,18 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable
 from enum import Enum
 from pathlib import Path, PurePosixPath
+
+# Isolated Python omits the script directory; resolve the sibling shipped with this CLI.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, launch_command  # noqa: E402
 
 #: Path segments marking a module as a leaf: code users look at, not code the product runs on.
 LEAF_SEGMENTS = frozenset(
@@ -318,7 +324,7 @@ def run_fn_blast(qname: str, index_args: tuple[str, ...] = ()) -> dict | None:
     ``index_args`` (``--index <file> --root <dir> --no-heal``) pins the query to one exact index, such as the one a
     ``codemap-py context`` record names; empty means the invoking checkout's own index.
     """
-    exe = shutil.which("codemap-py")
+    exe = find_on_path("codemap-py")
     if exe is None:
         return None
     # qname derives from PR file names: a leading "-" would parse as a codemap-py option; unknown impact reads as FULL
@@ -326,9 +332,12 @@ def run_fn_blast(qname: str, index_args: tuple[str, ...] = ()) -> dict | None:
         return None
     # Codemap accepts an external per-head file only when its index resolver selects that same file.
     env = os.environ | {"CODEMAP_INDEX_DIR": str(Path(index_args[1]).parent)} if index_args else None
+    command = launch_command(exe, ["query", *index_args, "--timeout", "8", "fn-blast", qname])
+    if command is None:
+        return None
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell
-            [exe, "query", *index_args, "--timeout", "8", "fn-blast", qname],
+        proc = subprocess.run(  # noqa: S603 - no shell, arguments kept literal by launch_command
+            command,
             capture_output=True,
             env=env,
             timeout=30,

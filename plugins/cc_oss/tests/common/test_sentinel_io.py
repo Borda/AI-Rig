@@ -89,16 +89,17 @@ class TestWritePrivateText:
     def test_refuses_entry_it_cannot_remove(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """An entry owned by another user in a sticky ``/tmp`` stops the write and stays untouched.
 
-        Removal fails with ``EPERM`` there; the exclusive create must then never fall back to writing into that entry.
-        The removal failure is simulated, since producing a second user's file needs root.
+        Replacing or removing it fails with ``EPERM`` there; the writer must then never fall back to writing into that
+        entry. The failures are simulated, since producing a second user's file needs root.
         """
         target = tmp_path / "resolve-preflight-GH_OK-shared"
         target.write_text("planted\n", encoding="utf-8")
 
-        def deny_unlink(self: Path, missing_ok: bool = False) -> None:
-            raise PermissionError(1, "Operation not permitted", str(self))
+        def deny(*_args: object, **_kwargs: object) -> None:
+            raise PermissionError(1, "Operation not permitted")
 
-        monkeypatch.setattr(Path, "unlink", deny_unlink)
+        monkeypatch.setattr(Path, "unlink", deny)
+        monkeypatch.setattr(sio.os, "replace", deny)
         with pytest.raises(PermissionError, match="refusing to write sentinel"):
             sio.write_private_text(target, "true\n")
         assert target.read_text(encoding="utf-8") == "planted\n"

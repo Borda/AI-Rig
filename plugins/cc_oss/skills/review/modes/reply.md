@@ -57,7 +57,7 @@ mkdir -p "$_REPLY_ROOT/.temp" || exit $?
 REPLY_DATE=$(date -u +%Y-%m-%d) || exit $?
 REPLY_DIR=$(mktemp -d "$_REPLY_ROOT/.temp/reply-run-XXXXXX") || exit $?
 REPLY_OUT="$REPLY_DIR/output-reply-${PR_NUM}-${REPLY_DATE}.md"
-printf '%s\n' "$REPLY_OUT" > "${TMPDIR:-/tmp}/oss-review-reply-out-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-reply-out-${CSID}" -- "$REPLY_OUT" || exit $?
 ```
 
 Mirror the frozen path into the run record (`bin/run_record.py`) beside that sentinel, never instead of it; run this block before the shepherd spawn. A reply that reuses a saved report has no run dir and records nothing.

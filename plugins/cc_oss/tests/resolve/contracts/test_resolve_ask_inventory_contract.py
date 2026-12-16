@@ -135,14 +135,18 @@ def test_preloop_codemap_scan_reloads_disabled_and_stale_state() -> None:
     """The next resolve consumer read suppresses queries after Skip and freezes accepted stale data.
 
     A user who skipped Codemap, or accepted a stale index, made a decision that the dispatch prelude must reload from
-    the persisted sentinels instead of silently querying again.
+    the persisted sentinels instead of silently querying again. The scan lives in ``codemap-prescan.md`` (loaded with
+    the prelude only when codemap is enabled); the prelude keeps the pointer that runs it.
     """
+    prescan = (_RESOLVE / "modes" / "codemap-prescan.md").read_text(encoding="utf-8")
+    assert 'IFS= read -r CODEMAP_ENABLED  2>/dev/null < "${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}"' in prescan
+    assert 'IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/resolve-codemap-currency-${CSID}"' in prescan
+    assert 'if [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py' in prescan
+    assert "codemap-py query --timeout 15 $_CODEMAP_NO_HEAL central" in prescan
+    assert "codemap-py query $_CODEMAP_NO_HEAL rdeps" in prescan
     prelude = (_RESOLVE / "modes" / "dispatch-prelude.md").read_text(encoding="utf-8")
-    assert 'IFS= read -r CODEMAP_ENABLED  2>/dev/null < "${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}"' in prelude
-    assert 'IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/resolve-codemap-currency-${CSID}"' in prelude
-    assert 'if [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py' in prelude
-    assert "codemap-py query --timeout 15 $_CODEMAP_NO_HEAL central" in prelude
-    assert "codemap-py query $_CODEMAP_NO_HEAL rdeps" in prelude
+    assert "codemap-py query" not in prelude
+    assert "`codemap-prescan.md` §Pre-loop blast-radius scan" in prelude
 
 
 @pytest.mark.parametrize(

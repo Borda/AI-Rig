@@ -61,11 +61,18 @@ def test_plan_check_uses_only_first_sentinel_line(
 
 
 def test_plan_record_sanitizes_session_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Plan hashing names session files by the same sanitization as the shared state helper."""
+    """Plan hashing names session files by the same sanitization as the shared state helper.
+
+    A plain identifier, dots included, is the shell's own ``${CSID}`` spelling; one that could leave the directory is
+    stripped.
+    """
     monkeypatch.setenv("TMPDIR", str(tmp_path))
-    monkeypatch.setenv("CSID", "raw.session")
     plan = tmp_path / "plan.md"
     plan.write_text("steps", encoding="utf-8")
+    monkeypatch.setenv("CSID", "raw.session")
     plan_hash.record(str(plan))
+    assert (tmp_path / "dev-plan-sha-raw.session").is_file()
+    monkeypatch.setenv("CSID", "raw/../session")
+    plan_hash.record(str(plan))
+    assert dev_run_dir.sentinel_path("dev-plan-sha").name == "dev-plan-sha-rawsession"
     assert dev_run_dir.sentinel_path("dev-plan-sha").is_file()
-    assert not (tmp_path / "dev-plan-sha-raw.session").exists()

@@ -10,13 +10,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import sys
 from functools import cache
 from pathlib import Path
 
 import pytest
 from _oss_shell_plugin import render_shell
+from _process import run_shell_script
 from _skill_source import read_skill_source
 from _text_io import bash_path
 
@@ -143,8 +143,9 @@ class TestNoPolling:
         (tmp_path / f"oss-review-run-dir-{session}").write_text(
             f"{bash_path(run_dir)}\n", encoding="utf-8", newline="\n"
         )
-        result = subprocess.run(
-            [_BASH, "-c", render_shell(block, _PLUGIN, "oss")],
+        result = run_shell_script(
+            str(_BASH),
+            render_shell(block, _PLUGIN, "oss"),
             cwd=tmp_path,
             env=os.environ
             | {
@@ -216,7 +217,7 @@ def test_fix_scope_trim_is_gated_on_impact_tier() -> None:
     """
     skill = _skill()
     assert "skip Agent 3 (perf-optimizer), Agent 6 (solution-architect) **only when `IMPACT_TIER=LIGHT`**" in skill
-    assert 'echo "FULL · impact unknown: codemap unavailable"' in skill
+    assert 'oss-review-impact-${CLEAN_ARGS}-${CSID}" "FULL · impact unknown: codemap unavailable" || exit $?' in skill
     assert 'IFS= read -r IMPACT_LINE < "${TMPDIR:-/tmp}/oss-review-impact-' in skill
     assert "review_impact_tier.py" in (_REVIEW / "modes" / "codemap-context.md").read_text(encoding="utf-8")
 
@@ -257,12 +258,14 @@ git() {
     *) return 91 ;;
   esac
 }
-python() { printf '%s\\n' "$*" > "$TMPDIR/detected"; }
+python() { case "$2" in */write_sentinel.py) shift 2; command python -I "@WRITER@" "$@"; return;; esac; printf '%s\\n' "$*" > "$TMPDIR/detected"; }
 """
     section = _skill().split("## Step 1:", 1)[1].split("### File scope detection", 1)[0]
     script += _preparation_fences(section)
-    result = subprocess.run(
-        [_BASH, "-c", render_shell(script, _PLUGIN, "oss")],
+    script = script.replace("@WRITER@", (_PLUGIN / "bin" / "write_sentinel.py").as_posix())
+    result = run_shell_script(
+        str(_BASH),
+        render_shell(script, _PLUGIN, "oss"),
         cwd=tmp_path,
         env=os.environ
         | {

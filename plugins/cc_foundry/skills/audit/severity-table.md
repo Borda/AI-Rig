@@ -1,6 +1,6 @@
 Severity order: **security** → **critical** → **high** → **medium** → **low** → **nit**
 
-`Weight` is the score each finding contributes in the Adversarial Convergence Loop (`quality-gates.md`), which decides when a review → fix cycle has converged, plateaued, or gone backwards.
+`Weight` is the score each finding contributes in the Adversarial Convergence Loop (`quality-gates.md`). Apply `_full/adversarial-loop.md` for the weighted ratio, share tactics and stop decisions.
 
 | Severity | Weight | Examples |
 | -- | -- | -- |

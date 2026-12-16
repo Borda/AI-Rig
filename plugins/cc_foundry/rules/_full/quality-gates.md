@@ -126,11 +126,11 @@ A request to repeat review and fix until a reviewer reports no findings or no se
 
 <!-- policy-sibling: plugins/cc_foundry/rules/quality-gates.md (canonical), plugins/cc_develop/rules/quality-gates.md, plugins/cc_oss/rules/quality-gates.md, plugins/cc_research/rules/quality-gates.md, plugins/cc_develop/bin/sync_rules.py (anchors), plugins/cc_oss/bin/sync_rules.py (anchors), plugins/cc_research/bin/sync_rules.py (anchors), AGENTS.md -->
 
-The mandatory procedure is `_full/adversarial-loop.md`. This example demonstrates continued strictly decreasing scores beyond three reviews.
+The mandatory procedure is `_full/adversarial-loop.md`. With the review oracle fixed before baseline and a mandatory revert at generation 2, report OLD/INDUCED/MISSED shares every round and stop patching for the user's structural decision if the last fix caused a regression or two consecutive rounds show `whack-a-mole`. A weighted ratio `0 < r_n <= 0.5` is converging, `0.5 < r_n < 1` is `slow` (apply the triggered share's tactic before fixing), and a second consecutive `slow` stops like a plateau.
 
 ### Worked example
 
-A refactor stays within unchanged scope and reviewed coverage. Each later review verifies the prior signatures fixed and discovers distinct additional signatures; none reaches a third open occurrence:
+A refactor stays within unchanged scope and reviewed coverage. The first and third follow-ups find only new issues in the original change. The intervening review carries one low finding from the first follow-up, so the two `whack-a-mole` rounds are not consecutive. OLD is one finding divided by the previous six open findings (16.7%), above 15%, so obtain shared-root-cause evidence and change the approach before fixing. No resolver edit introduces a regression.
 
 | Iteration | Findings | `W_n` | `r_n` | Reading |
 | -- | -- | -- | -- | -- |
@@ -140,7 +140,7 @@ A refactor stays within unchanged scope and reviewed coverage. Each later review
 | 3 | 1 low | 2 | 0.40 | converging — continue, or stop early (eligible; not clean) |
 | 4 | none | 0 | 0 | independently clean — complete remaining caller gates |
 
-The third review has open findings but still decreases the total integer score, so it does not trigger a generic round cap. Continue only with valid authority, independence, current snapshots and caller budgets; plateau, increase or a third occurrence of the same invariant (same signature or same invariant evidence) still stops the affected route. The final zero needs current independent coverage and the owning workflow's post-clean gates. Preserve every completed row and any earlier stopped history.
+There is no generic round cap. Continue only with valid authority, independence, current snapshots and caller budgets; plateau, increase or a third occurrence of the same invariant (same signature, invariant evidence or `class@component`) still stops the affected route. The final zero needs current independent coverage and the owning workflow's post-clean gates. Preserve every completed row and any earlier stopped history.
 
 ### Challenger Rounds
 

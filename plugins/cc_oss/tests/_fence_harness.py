@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _process import run_shell_script
 
 PLUGIN = Path(__file__).resolve().parent.parent
 RECORD_SCRIPT = PLUGIN / "bin" / "run_record.py"
@@ -119,16 +120,20 @@ RESUME_FENCES = {
 
 
 def resume_fences(*, requires_read: bool) -> dict[str, tuple[str, str]]:
-    """Find resume fences separately from the expected inventory."""
+    """Find resume fences separately from the expected inventory.
+
+    A fence resumes through ``resume`` (check and read in one process) or through ``check`` followed by ``read``.
+    """
     cases = {}
     for path in sorted([*RESOLVE_MODES.glob("*.md"), *REVIEW_MODES.glob("*.md")]):
         skill = path.parent.parent.name
         for index, fence in enumerate(bash_fences(path)):
-            if 'run_record.py" check --run-dir' not in fence:
+            resumes = 'run_record.py" resume --run-dir' in fence
+            if not resumes and 'run_record.py" check --run-dir' not in fence:
                 continue
             if path.stem == "checkout" or "_RR_CHECK=$(" in fence:
                 continue  # These checks bind or initialize a run, rather than resume it.
-            if requires_read and 'run_record.py" read --run-dir' not in fence:
+            if requires_read and not resumes and 'run_record.py" read --run-dir' not in fence:
                 continue
             cases[f"{skill}-{path.stem}-{index}"] = (skill, fence)
     return cases
@@ -147,6 +152,8 @@ class FenceHarness:
         self.root = tmp_path / "plugin"
         (self.root / "bin").mkdir(parents=True)
         shutil.copy2(RECORD_SCRIPT, self.root / "bin" / "run_record.py")
+        for shipped in ("write_sentinel.py", "_sentinel_io.py"):
+            shutil.copy2(RECORD_SCRIPT.parent / shipped, self.root / "bin" / shipped)
         (self.root / "bin" / "resolve_plugin_root.py").write_text(_RESOLVER, encoding="utf-8", newline="\n")
         self.tmpdir = tmp_path / "tmpdir"
         self.tmpdir.mkdir()
@@ -187,8 +194,9 @@ class FenceHarness:
 
     def run(self, fence: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         """Run ``fence`` under bash with this harness's environment, in ``cwd`` when given."""
-        return subprocess.run(
-            [str(BASH), "-c", fence],
+        return run_shell_script(
+            str(BASH),
+            fence,
             cwd=cwd,
             capture_output=True,
             text=True,

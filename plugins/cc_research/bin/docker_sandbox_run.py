@@ -24,9 +24,16 @@ falls back to its default; the quotas can be loosened or tightened, never disabl
 Usage:
     docker_sandbox_run.py --mode explore <script-path>
     docker_sandbox_run.py --mode verify  <metric-cmd>
+    docker_sandbox_run.py --mode verify  --state-json <state.json> --kind guard|metric
+
+The ``--state-json`` form reads ``config.guard_cmd`` / ``config.metric_cmd`` from a run's ``state.json``
+itself, so the caller never expands the command into its own shell line. The command then passes the
+same verify-mode filters and builds the same docker argv as the positional form; it is never combined
+with a positional command.
 
 Exit codes:
-    Forwarded from ``docker run``; ``2`` = bad CLI args; ``124`` = timeout; ``127`` = no docker.
+    Forwarded from ``docker run``; ``2`` = bad CLI args or unusable state command; ``124`` = timeout;
+    ``127`` = no docker.
 """
 
 from __future__ import annotations
@@ -46,6 +53,13 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+#: Sibling import: bin/ is not a package, and ``python -I`` drops the script directory from the module search path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+import run_config_command  # noqa: E402
 
 #: Docker image every sandbox container runs.
 IMAGE = "python:3.11-slim"
@@ -416,35 +430,143 @@ def build_verify_command(
     ]
 
 
-def _parse_args(argv: list[str]) -> tuple[str, str]:
-    """Parse ``--mode`` and the single positional argument; mirrors the bash interface.
+#: Flags that take a value, in both ``--flag VALUE`` and ``--flag=VALUE`` spelling.
+_VALUE_FLAGS = frozenset({"--mode", "--state-json", "--kind"})
+#: Outside verify mode only ``--mode`` takes a value: the state flags belong to verify mode, so an explore script whose
+#: name merely looks like ``--kind=…`` stays the positional it was before those flags existed.
+_MODE_FLAG = frozenset({"--mode"})
+#: ``--kind`` values and the ``state.json`` ``config`` key each one reads its command from.
+_STATE_KINDS: dict[str, str] = {"guard": "guard_cmd", "metric": "metric_cmd"}
 
-    Bash accepts ``--mode X`` and ``--mode=X``; the final non-flag token becomes ``ARG``.
+
+@dataclass(frozen=True, slots=True)
+class _Invocation:
+    """Parsed command line of one wrapper call.
+
+    Attributes:
+        mode: Value of ``--mode``; empty when absent.
+        arg: Last positional token (script path or verify command), or ``None`` when no positional was given. An
+            empty token is still a positional, so it stays distinguishable from an absent one.
+        state_json: Value of ``--state-json``, or ``None`` when the flag is absent.
+        kind: Value of ``--kind``, or ``None`` when the flag is absent.
+    """
+
+    mode: str = ""
+    arg: str | None = None
+    state_json: str | None = None
+    kind: str | None = None
+
+
+def _parse_args(argv: list[str]) -> _Invocation:
+    """Parse the flags and the single positional argument; mirrors the bash interface.
+
+    Bash accepts ``--mode X`` and ``--mode=X``; the final non-flag token becomes ``ARG``. The
+    ``--state-json`` and ``--kind`` flags take a value in the same two spellings, so their values
+    are never mistaken for the positional argument.
     Unrecognised flags are not supported — we mirror bash's catch-all positional capture.
 
     Args:
         argv: Raw argv tokens (without program name).
 
     Returns:
-        ``(mode, arg)`` tuple; empty strings when absent.
+        The parsed invocation; an empty string for an absent mode, ``None`` for an absent
+        positional, ``--state-json`` or ``--kind``.
+
+    Examples:
+        >>> _parse_args(["--mode", "verify", "pytest -q"])
+        _Invocation(mode='verify', arg='pytest -q', state_json=None, kind=None)
+        >>> _parse_args(["--mode=verify", "--state-json", "s.json", "--kind=guard"])
+        _Invocation(mode='verify', arg=None, state_json='s.json', kind='guard')
+        >>> _parse_args(["--mode", "explore", "--kind=probe.py"])
+        _Invocation(mode='explore', arg='--kind=probe.py', state_json=None, kind=None)
     """
-    mode = ""
-    arg = ""
+    # Consume option values before deciding the mode. Only unambiguous explore calls use the
+    # legacy positional grammar, where a script name may look like a state option.
+    invocation = _scan_tokens(argv, _VALUE_FLAGS)
+    if invocation.mode == "explore":
+        mode_only = _scan_tokens(argv, _MODE_FLAG)
+        if mode_only.mode == invocation.mode:
+            return mode_only
+    return invocation
+
+
+def _scan_tokens(argv: list[str], value_flags: frozenset[str]) -> _Invocation:
+    """Read ``argv`` with ``value_flags`` as the only flags taking a value; every other token is the positional."""
+    values: dict[str, str] = {}
+    arg: str | None = None
     i = 0
     while i < len(argv):
-        tok = argv[i]
-        if tok == "--mode":
-            mode = argv[i + 1] if i + 1 < len(argv) else ""
-            i += 2
+        flag, equals, inline = argv[i].partition("=")
+        if flag in value_flags:
+            if equals:
+                values[flag] = inline
+                i += 1
+            else:
+                values[flag] = argv[i + 1] if i + 1 < len(argv) else ""
+                i += 2
             continue
-        if tok.startswith("--mode="):
-            mode = tok[len("--mode=") :]
-            i += 1
-            continue
-        # Bash assigns ARG=$1 for every non-mode token, so the *last* one wins.
-        arg = tok
+        # Bash assigns ARG=$1 for every non-flag token, so the *last* one wins.
+        arg = argv[i]
         i += 1
-    return mode, arg
+    return _Invocation(
+        mode=values.get("--mode", ""), arg=arg, state_json=values.get("--state-json"), kind=values.get("--kind")
+    )
+
+
+def _command_arg(invocation: _Invocation, workdir: str) -> str:
+    """Return the command or script to run: the positional, or the command stored in ``state.json``.
+
+    Without ``--state-json`` and ``--kind`` this is the positional argument unchanged. With them, the
+    command is ``config.<kind>_cmd`` read through :func:`run_config_command.read_config`, with trailing
+    newlines removed as shell command substitution does.
+
+    Args:
+        invocation: Parsed command line.
+        workdir: Host directory a relative ``--state-json`` path resolves against.
+
+    Returns:
+        The positional argument (empty when absent), or the non-blank command read from the state file.
+
+    Raises:
+        ValueError: Flags misused (one without the other, outside verify mode, beside any positional
+            token, unknown kind) or the state file has no usable command, including one no process can
+            receive as an argument (a NUL character, or text the host cannot encode).
+
+    Examples:
+        >>> _command_arg(_Invocation(mode="verify", arg="pytest -q"), "/proj")
+        'pytest -q'
+        >>> _command_arg(_Invocation(mode="verify", state_json="s.json"), "/proj")
+        Traceback (most recent call last):
+        ValueError: state command options invalid: --state-json and --kind must be given together
+    """
+    if invocation.state_json is None and invocation.kind is None:
+        return invocation.arg or ""
+    if invocation.state_json is None or invocation.kind is None:
+        raise ValueError("state command options invalid: --state-json and --kind must be given together")
+    if invocation.mode != "verify" or invocation.arg is not None:
+        raise ValueError(
+            "state command options invalid: --state-json is valid only with --mode verify and no positional command"
+        )
+    if invocation.kind not in _STATE_KINDS:
+        raise ValueError(f"state command options invalid: --kind must be one of {sorted(_STATE_KINDS)}")
+    key = _STATE_KINDS[invocation.kind]
+    try:
+        config = run_config_command.read_config(Path(workdir) / invocation.state_json)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ValueError(f"state command unreadable: {exc}") from exc
+    command = config.get(key)
+    if not isinstance(command, str) or not command.rstrip("\n").strip():
+        raise ValueError(f"state command missing: config.{key} must be a non-empty string in {invocation.state_json}")
+    command = command.rstrip("\n")
+    # JSON can spell characters no process argument carries; without this check subprocess raises past the exit-2 route.
+    if "\0" in command:
+        raise ValueError(f"state command invalid: config.{key} contains a NUL character")
+    try:
+        # Strict encoding keeps escaped surrogates from turning into different argv bytes via surrogateescape.
+        command.encode(sys.getfilesystemencoding(), errors="strict")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"state command invalid: config.{key} cannot be encoded for a process: {exc.reason}") from exc
+    return command
 
 
 def _resolve_positive_float(raw: str | float, default: float) -> float:
@@ -616,7 +738,8 @@ def _run_docker(cmd: list[str], timeout: float, cidfile: str) -> int:
         cidfile: Path docker writes the container id to; removed before returning.
 
     Returns:
-        Exit code from ``docker run``; ``124`` on timeout, ``127`` when docker is not installed.
+        Exit code from ``docker run``; ``124`` on timeout, ``127`` when docker is not installed, ``2`` when docker
+        cannot be started with this command line (for example a command too long for one process argument).
     """
     try:
         result = subprocess.run(cmd, check=False, timeout=timeout)  # noqa: S603 — fixed binary, argv-controlled args.
@@ -624,6 +747,10 @@ def _run_docker(cmd: list[str], timeout: float, cidfile: str) -> int:
     except FileNotFoundError:
         print("docker_sandbox_run.py: 'docker' binary not found in PATH", file=sys.stderr)
         return 127
+    except OSError as exc:
+        # Nothing ran (E2BIG for an overlong command, among others): a configuration stop, never a measured failure.
+        print(f"docker_sandbox_run.py: state command invalid: cannot start the sandbox: {exc}", file=sys.stderr)
+        return 2
     except subprocess.TimeoutExpired:
         print(f"docker_sandbox_run.py: sandbox exceeded {timeout:g}s timeout; killing container", file=sys.stderr)
         _kill_container(cidfile)
@@ -653,18 +780,26 @@ def main(argv: list[str] | None = None, env: dict[str, str] | None = None, cwd: 
     # _parse_args below, which mirrors the bash interface (last non-flag token wins,
     # --mode=X form, bad mode/arg → exit 2). argparse's own positional/choices errors
     # would change the exit-2 message and the last-token-wins capture — keep the
-    # manual parser as the sole argv authority so the observable contract is unchanged.
+    # manual parser as the sole argv authority, and teach it each new flag explicitly: a
+    # flag it does not know is captured as the positional, last token winning.
     if raw_argv in (["-h"], ["--help"]):
         argparse.ArgumentParser(
             prog="docker_sandbox_run.py",
             description="Run a command inside a sandboxed python:3.11-slim Docker container.",
         ).parse_args(["-h"])
 
-    mode, arg = _parse_args(raw_argv)
+    invocation = _parse_args(raw_argv)
+    mode = invocation.mode
+    try:
+        arg = _command_arg(invocation, workdir)
+    except ValueError as exc:
+        print(f"docker_sandbox_run.py: {exc}", file=sys.stderr)
+        return 2
 
     if not mode or not arg:
         print(
-            "usage: docker_sandbox_run.py --mode <explore|verify> <script-path-or-metric-cmd>",
+            "usage: docker_sandbox_run.py --mode <explore|verify> <script-path-or-metric-cmd>\n"
+            "       docker_sandbox_run.py --mode verify --state-json <state.json> --kind <guard|metric>",
             file=sys.stderr,
         )
         return 2

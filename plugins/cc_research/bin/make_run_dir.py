@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """make_run_dir.py — create a slug-prefixed UTC-timestamped run directory.
 
-Prints the created directory path to stdout (LF-terminated, no CRLF).
+Prints the created directory path to stdout with ``/`` separators on every OS (LF-terminated, no CRLF).
 
 Usage:
     make_run_dir.py <skill-slug> <base-dir>
@@ -76,7 +76,9 @@ def main(argv: list[str] | None = None) -> int:
     if not _BASE_RE.fullmatch(base_dir) or ".." in base_dir or os.path.isabs(base_dir):
         print(f"make_run_dir: invalid BASE_DIR: {base_dir!r}", file=sys.stderr)
         return 2
-    sys.stdout.write(str(make_run_dir(skill_slug, base_dir)) + "\n")
+    # ``/`` on every OS: shells and spawn prompts join more path parts to this value, and a native Windows ``\`` would
+    # leave mixed separators behind.
+    sys.stdout.write(make_run_dir(skill_slug, base_dir).as_posix() + "\n")
     return 0
 
 

@@ -33,7 +33,7 @@ _LINT_GIT_LINES = {
     "{ ! { IFS= read -r -d '' _TRACKED; } < <(git --literal-pathspecs ls-files -z -- \"$_FILE\") "
     '|| [ "$_TRACKED" != "${_FILE#./}" ]; }; }; then',
     # Step 9 binds its PR-code approval to the commit it is about to test
-    'git rev-parse HEAD > "$IMPL_DIR/pr-code-rebind-head.txt" || { echo "! BLOCKED — could not read HEAD"; exit 1; }  '
+    '_HEAD_NOW=$(git rev-parse HEAD) || { echo "! BLOCKED — could not read HEAD"; exit 1; }  '
     "# an answer block binds this commit",
     # a stale refusal is counted per commit, so Step 9 stops after the second
     'git rev-parse HEAD >> "$IMPL_DIR/final-gate-stale-heads.txt" '

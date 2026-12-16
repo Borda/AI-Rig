@@ -3807,7 +3807,9 @@ def _validate_code_remediate_merge_resolution(
         raise SystemExit("code-remediate-merge-resolution-metadata-mismatch")
 
 
-def _validate_release_communication(result: dict[str, Any], out_dir: Path, gates: dict[str, Any]) -> None:
+def _validate_release_communication(
+    result: dict[str, Any], out_dir: Path, gates: dict[str, Any], *, candidate: bool
+) -> None:
     """Reject incomplete new release communication while retaining historical report readability.
 
     The versioned contract checks output selection, evidence presence and draft structure. Semantic release membership,
@@ -3815,10 +3817,10 @@ def _validate_release_communication(result: dict[str, Any], out_dir: Path, gates
     Failed runs retain their requested output list without being forced to manufacture unfinished deliverables.
     """
     metadata = result.get("metadata", {})
-    if "release_contract_version" not in metadata:
+    if not candidate and "release_contract_version" not in metadata:
         return
-    version = metadata["release_contract_version"]
-    if type(version) is not int or version != 1:
+    version = metadata.get("release_contract_version")
+    if type(version) is not int or version not in {1, 2} or (candidate and version != 2):
         raise SystemExit("release-contract-version")
     if result.get("schema_version") != RESULT_SCHEMA_VERSION:
         raise SystemExit("release-contract-requires-schema-v2")
@@ -3850,7 +3852,9 @@ def _validate_release_communication(result: dict[str, Any], out_dir: Path, gates
         "draft-review.md": ["Claims", "Contributors", "Changelog preservation", "Examples", "Deliverables", "Limits"],
     }.items():
         _require_file_sections(out_dir / name, sections)
-    _validate_release_readiness(result, out_dir)
+    _validate_release_readiness(result, out_dir, version)
+    if version == 2:
+        _validate_failed_gates_counted(result["findings"], gates)
     if result["status"] != "pass":
         return
     repository = _validate_release_gate_source(metadata, gates)
@@ -3895,7 +3899,46 @@ def _validate_release_gate_source(metadata: dict[str, Any], gates: dict[str, Any
     return repository
 
 
-def _validate_release_readiness(result: dict[str, Any], out_dir: Path) -> None:
+def _validate_release_finding_counts(rows: dict[str, list[str]], totals: dict[str, int]) -> None:
+    """Bind both finding rows to their severity counts, so a row cannot contradict the totals or its own status.
+
+    The whole Evidence cell must be the count clauses in order; any other text in it is refused.
+    """
+    severities = ("critical", "high", "medium", "low")
+    pattern = r":\s*" + r",\s*".join(rf"(\d+) {severity}" for severity in severities)
+    for name, labels in (
+        ("release-scope findings", ("resolved", "waived", "open")),
+        ("pre-existing findings", ("deferred",)),
+    ):
+        label = labels[-1]
+        grammar = r";\s*".join(rf"{part}{pattern}" for part in labels)
+        match = re.fullmatch(grammar, rows[name][2].strip(), re.IGNORECASE)
+        if match is None:
+            raise SystemExit(f"release-finding-counts-format:{label}")
+        counts = [int(value) for value in match.groups()][-len(severities) :]
+        if label == "open" and counts != [totals[severity] for severity in severities]:
+            raise SystemExit("release-finding-counts-mismatch")
+        expected = (
+            ("fail" if any(counts) else "pass") if label == "open" else ("pass" if any(counts) else "not-applicable")
+        )
+        if rows[name][1] != expected:
+            raise SystemExit(f"release-finding-counts-status:{label}")
+
+
+def _validate_failed_gates_counted(findings: dict[str, int], gates: dict[str, Any]) -> None:
+    """Require at least one open release-scope finding per failed command.
+
+    Gates that could not run (timeout, missing tool or package, refused sandbox) are unavailable checks, not findings.
+    """
+    failed = sum(
+        isinstance(check, dict) and check.get("status") == "fail" and check.get("cause") == "command-failed"
+        for check in gates.get("checks", [])
+    )
+    if sum(findings.values()) < failed:
+        raise SystemExit("release-failed-gate-not-counted")
+
+
+def _validate_release_readiness(result: dict[str, Any], out_dir: Path, version: int) -> None:
     """Bind release readiness rows to the report and, when present, the rendered final handoff."""
     try:
         columns, rows = _parse_markdown_table(out_dir / "release-readiness.md", "Checks")
@@ -3914,9 +3957,14 @@ def _validate_release_readiness(result: dict[str, Any], out_dir: Path) -> None:
         "artifacts",
     }
     names = [row[0].casefold() for row in rows]
+    # Historical v1 reports have eight checks and no reserved finding rows.
+    if version == 2:
+        required.update({"release-scope findings", "pre-existing findings"})
+        if any("finding" in name and name not in required for name in names):
+            raise SystemExit("release-unexpected-findings-row")
     if len(names) != len(set(names)) or not required.issubset(names):
         raise SystemExit("release-readiness-checks-missing-or-duplicate")
-    for row in rows:
+    for name, row in zip(names, rows, strict=True):
         if any(not cell.strip() for cell in row) or row[1] not in {
             "pass",
             "fail",
@@ -3925,8 +3973,14 @@ def _validate_release_readiness(result: dict[str, Any], out_dir: Path) -> None:
             "unavailable",
         }:
             raise SystemExit("release-readiness-row-invalid")
+        if version == 2 and name == "pre-existing findings" and row[1] not in {"pass", "not-applicable"}:
+            raise SystemExit("release-pre-existing-findings-status")
+        if version == 2 and name == "release-scope findings" and row[1] not in {"pass", "fail"}:
+            raise SystemExit("release-scope-findings-status")
         if result["status"] == "pass" and row[1] in {"fail", "unavailable"}:
             raise SystemExit("release-pass-with-readiness-blocker")
+    if version == 2:
+        _validate_release_finding_counts(dict(zip(names, rows, strict=True)), result["findings"])
     binding = result["metadata"].get("final_handoff")
     if binding is not None:
         path = _resolve_final_handoff_path(out_dir, binding.get("handoff_path"), "handoff_path")
@@ -4561,7 +4615,9 @@ def _validation_steps(
         steps.append(
             _ValidationStep(
                 "release",
-                lambda: _validate_release_communication(state["result"], out_dir, state["gates"]),
+                lambda: _validate_release_communication(
+                    state["result"], out_dir, state["gates"], candidate=state["candidate"]
+                ),
                 gated,
             )
         )

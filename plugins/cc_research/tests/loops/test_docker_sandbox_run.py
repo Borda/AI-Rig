@@ -6,14 +6,19 @@ Covers:
       missing-docker handling, ``SANDBOX_TIMEOUT_SEC`` cap and the post-timeout container kill.
     - Resource quotas: default ``--cpus``/``--memory``/``--pids-limit`` in both modes, their
       ``SANDBOX_*`` overrides, and the fallback that keeps a malformed override from disabling them.
+    - ``--state-json``/``--kind``: the guard or metric command read from ``state.json`` flows through the same
+      verify-mode filters and docker argv as the positional command, and an unusable state exits 2 before docker.
 
 Docker is never started: ``subprocess.run`` is mocked at the boundary the wrapper calls it through.
 """
 
 from __future__ import annotations
 
+import errno
+import json
 import os
 import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -390,3 +395,261 @@ class TestMain:
         assert rc == 124
         assert mock_run.call_count == 1
         assert "killing container" in capsys.readouterr().err
+
+
+def _write_state(directory: Path, config: object) -> str:
+    """Write a ``state.json`` holding ``config`` under ``directory`` and return its path relative to ``directory``."""
+    relative = ".experiments/state/run-1/state.json"
+    target = directory / relative
+    target.parent.mkdir(parents=True)
+    target.write_text(json.dumps({"config": config}), encoding="utf-8", newline="\n")
+    return relative
+
+
+class TestStateCommand:
+    """The ``--state-json``/``--kind`` form: the command is read from run state, never from the caller's shell."""
+
+    @pytest.mark.parametrize(
+        ("kind", "key"),
+        [pytest.param("guard", "guard_cmd", id="guard"), pytest.param("metric", "metric_cmd", id="metric")],
+    )
+    def test_state_command_builds_the_positional_docker_argv(
+        self, captured_run: list[list[str]], tmp_path: Path, kind: str, key: str
+    ) -> None:
+        """The command read from state yields the same docker argv as passing that command positionally."""
+        command = "python guard.py --label 'validation guard'"
+        state = _write_state(tmp_path, {"guard_cmd": "decoy-guard", "metric_cmd": "decoy-metric", key: command})
+
+        assert ds.main(["--mode", "verify", "--state-json", state, "--kind", kind], env={}, cwd=str(tmp_path)) == 0
+        assert ds.main(["--mode", "verify", command], env={}, cwd=str(tmp_path)) == 0
+
+        from_state, positional = captured_run
+        assert _split_cidfile(from_state)[0] == _split_cidfile(positional)[0]
+        assert from_state[-3:] == ["sh", "-c", command]
+
+    def test_equals_spelling_reads_the_same_state(self, captured_run: list[list[str]], tmp_path: Path) -> None:
+        """``--state-json=PATH`` and ``--kind=KIND`` select the command like the spaced spelling."""
+        state = _write_state(tmp_path, {"metric_cmd": "pytest -q metric.py"})
+
+        assert ds.main([f"--state-json={state}", "--kind=metric", "--mode=verify"], env={}, cwd=str(tmp_path)) == 0
+
+        assert captured_run[0][-3:] == ["sh", "-c", "pytest -q metric.py"]
+
+    def test_trailing_newlines_are_stripped_like_command_substitution(
+        self, captured_run: list[list[str]], tmp_path: Path
+    ) -> None:
+        """A command stored with trailing newlines passes the metacharacter filter, as it did through ``$(jq ...)``."""
+        state = _write_state(tmp_path, {"guard_cmd": "pytest -q\n\n"})
+
+        assert ds.main(["--mode", "verify", "--state-json", state, "--kind", "guard"], env={}, cwd=str(tmp_path)) == 0
+
+        assert captured_run[0][-3:] == ["sh", "-c", "pytest -q"]
+
+    @pytest.mark.parametrize(
+        ("config", "diagnostic"),
+        [
+            pytest.param({}, "config.guard_cmd", id="key-absent"),
+            pytest.param({"guard_cmd": ""}, "config.guard_cmd", id="empty"),
+            pytest.param({"guard_cmd": "  \n"}, "config.guard_cmd", id="blank"),
+            pytest.param({"guard_cmd": None}, "config.guard_cmd", id="null"),
+            pytest.param({"guard_cmd": ["pytest"]}, "config.guard_cmd", id="not-a-string"),
+            pytest.param({"guard_cmd": "pytest\0 -q"}, "config.guard_cmd", id="embedded-nul"),
+            pytest.param({"guard_cmd": "pytest \ud800"}, "config.guard_cmd", id="lone-surrogate"),
+            pytest.param({"guard_cmd": "python \udcc3\udca9.py"}, "config.guard_cmd", id="surrogateescape"),
+            pytest.param([], "state.config must be an object", id="config-is-a-list"),
+            pytest.param(None, "state.config must be an object", id="config-is-null"),
+        ],
+    )
+    def test_unusable_state_command_exits_2_before_docker(
+        self,
+        captured_run: list[list[str]],
+        capsys: pytest.CaptureFixture[str],
+        tmp_path: Path,
+        config: object,
+        diagnostic: str,
+    ) -> None:
+        """A missing, empty, mistyped or unpassable command, or a non-object ``config``, stops before docker.
+
+        The state diagnostic must not read as a verify-mode rejection: the run skill routes that text to
+        ``! UNSUPPORTED`` while a state problem has to stop as ``! BLOCKED``.
+        """
+        state = _write_state(tmp_path, config)
+
+        assert ds.main(["--mode", "verify", "--state-json", state, "--kind", "guard"], env={}, cwd=str(tmp_path)) == 2
+
+        err = capsys.readouterr().err
+        assert err.startswith("docker_sandbox_run.py: state command ")
+        assert diagnostic in err
+        assert "verify-mode command" not in err
+        assert captured_run == []
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param(None, id="file-absent"),
+            pytest.param("{not json", id="malformed-json"),
+            pytest.param(b"\xff\xfe", id="not-utf8"),
+        ],
+    )
+    def test_unreadable_state_file_exits_2_before_docker(
+        self,
+        captured_run: list[list[str]],
+        capsys: pytest.CaptureFixture[str],
+        tmp_path: Path,
+        content: str | bytes | None,
+    ) -> None:
+        """An absent or corrupt ``state.json`` is a state diagnostic with exit 2, never a docker call or a traceback."""
+        state = ".experiments/state/run-1/state.json"
+        if content is not None:
+            (tmp_path / state).parent.mkdir(parents=True)
+            (tmp_path / state).write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+
+        assert ds.main(["--mode", "verify", "--state-json", state, "--kind", "guard"], env={}, cwd=str(tmp_path)) == 2
+
+        err = capsys.readouterr().err
+        assert err.startswith("docker_sandbox_run.py: state command unreadable: ")
+        assert "verify-mode command" not in err
+        assert captured_run == []
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires FIFO creation capability")
+    @pytest.mark.parametrize("state", ["pipe", "link-to-pipe"])
+    def test_fifo_state_file_exits_2_without_waiting_for_writer(self, tmp_path: Path, state: str) -> None:
+        """A named pipe in place of ``state.json`` is a state diagnostic, not an unbounded wait before the timeout cap.
+
+        Runs the real script in a child process: opening a pipe blocks the whole interpreter, so an in-process call
+        would hang the test run instead of failing it.
+        """
+        os.mkfifo(tmp_path / "pipe")
+        (tmp_path / "link-to-pipe").symlink_to(tmp_path / "pipe")
+
+        result = subprocess.run(
+            [sys.executable, "-I", ds.__file__, "--mode", "verify", "--state-json", state, "--kind", "guard"],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=30,
+        )
+
+        assert result.returncode == 2
+        assert result.stderr.startswith("docker_sandbox_run.py: state command unreadable: ")
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            pytest.param(
+                ["--mode", "verify", "--state-json", "STATE", "--kind", "guard", "pytest -q"], id="beside-positional"
+            ),
+            pytest.param(
+                ["--mode", "verify", "--state-json", "STATE", "--kind", "guard", "pytest -q", ""],
+                id="positional-then-empty-token",
+            ),
+            pytest.param(["--mode", "verify", "--state-json", "STATE", "--kind", "guard", ""], id="empty-positional"),
+            pytest.param(["--mode", "verify", "--state-json", "STATE"], id="no-kind"),
+            pytest.param(["--mode", "verify", "--kind", "guard"], id="no-state-json"),
+            pytest.param(["--state-json", "STATE", "--kind", "guard"], id="no-mode"),
+            pytest.param(["--mode", "verify", "--state-json", "STATE", "--kind", "other"], id="unknown-kind"),
+            pytest.param(["--mode", "verify", "--state-json", "STATE", "--kind"], id="kind-without-value"),
+        ],
+    )
+    def test_misused_state_flags_exit_2_before_docker(
+        self, captured_run: list[list[str]], capsys: pytest.CaptureFixture[str], tmp_path: Path, argv: list[str]
+    ) -> None:
+        """The two flags come as a pair, only with ``--mode verify`` and never beside a positional command."""
+        state = _write_state(tmp_path, {"guard_cmd": "pytest -q"})
+
+        assert ds.main([state if part == "STATE" else part for part in argv], env={}, cwd=str(tmp_path)) == 2
+
+        assert "verify-mode command" not in capsys.readouterr().err
+        assert captured_run == []
+
+    def test_state_filename_cannot_switch_verify_to_explore(
+        self, captured_run: list[list[str]], tmp_path: Path
+    ) -> None:
+        """A mode-shaped state path selects the recorded guard command even when a guard script exists."""
+        (tmp_path / "guard").write_bytes(b"pass\n")
+        (tmp_path / "--mode=explore").write_bytes(b'{"config":{"guard_cmd":"pytest -q"}}')
+        argv = ["--mode", "verify", "--state-json", "--mode=explore", "--kind", "guard"]
+        assert ds.main(argv, env={}, cwd=str(tmp_path)) == 0
+        assert captured_run[0][-3:] == ["sh", "-c", "pytest -q"]
+
+    def test_explore_mode_keeps_state_flag_lookalike_script(
+        self, captured_run: list[list[str]], tmp_path: Path
+    ) -> None:
+        """Explore mode reads only ``--mode``: a script named like a state flag stays its positional, as before."""
+        assert ds.main(["--mode", "explore", "--kind=probe.py"], env={}, cwd=str(tmp_path)) == 0
+
+        assert len(captured_run) == 1
+        assert captured_run[0][-1].endswith("--kind=probe.py")
+
+    def test_unstartable_command_exits_2(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ) -> None:
+        """A command line no process can receive (E2BIG) is a configuration stop, never a failed measurement."""
+
+        def refuse(*_args: object, **_kwargs: object) -> None:
+            raise OSError(errno.E2BIG, "Argument list too long")
+
+        monkeypatch.setattr(_RUN, refuse)
+
+        assert ds.main(["--mode", "verify", "pytest -q"], env={}, cwd=str(tmp_path)) == 2
+        assert "cannot start the sandbox" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("command", "reason"),
+        [
+            pytest.param("pytest -q; echo done", "shell metacharacters", id="metacharacter"),
+            pytest.param("pytest -q | tee out", "shell metacharacters", id="pipe"),
+            pytest.param("rm -rf /workspace/.experiments/state", "destructive binaries", id="destructive"),
+        ],
+    )
+    def test_state_command_keeps_the_verify_filters(
+        self,
+        captured_run: list[list[str]],
+        capsys: pytest.CaptureFixture[str],
+        tmp_path: Path,
+        command: str,
+        reason: str,
+    ) -> None:
+        """A command read from state meets the same metacharacter and destructive-binary rejection as a positional."""
+        state = _write_state(tmp_path, {"guard_cmd": command})
+
+        assert ds.main(["--mode", "verify", "--state-json", state, "--kind", "guard"], env={}, cwd=str(tmp_path)) == 2
+
+        err = capsys.readouterr().err
+        assert "verify-mode command" in err
+        assert reason in err
+        assert captured_run == []
+
+    def test_state_command_without_override_uses_the_none_network(
+        self, captured_run: list[list[str]], tmp_path: Path
+    ) -> None:
+        """No ``SANDBOX_NETWORK`` keeps the isolated ``none`` network for a command read from state."""
+        state = _write_state(tmp_path, {"guard_cmd": "pytest -q"})
+
+        assert ds.main(["--mode", "verify", "--state-json", state, "--kind", "guard"], env={}, cwd=str(tmp_path)) == 0
+
+        cmd = captured_run[0]
+        assert cmd[cmd.index("--network") + 1] == "none"
+
+    @pytest.mark.parametrize(
+        ("network", "rc"),
+        [pytest.param("bridge", 0, id="bridge"), pytest.param("host", 2, id="host-rejected")],
+    )
+    def test_state_command_network_override_is_validated(
+        self, captured_run: list[list[str]], tmp_path: Path, network: str, rc: int
+    ) -> None:
+        """``SANDBOX_NETWORK`` still selects an allowed network and still rejects ``host`` in the state form."""
+        state = _write_state(tmp_path, {"guard_cmd": "pytest -q"})
+        argv = ["--mode", "verify", "--state-json", state, "--kind", "guard"]
+
+        assert ds.main(argv, env={"SANDBOX_NETWORK": network}, cwd=str(tmp_path)) == rc
+
+        assert [call[call.index("--network") + 1] for call in captured_run] == (["bridge"] if rc == 0 else [])
+
+    def test_positional_form_is_unchanged(self, captured_run: list[list[str]], tmp_path: Path) -> None:
+        """The legacy ``--mode=verify`` spelling with several positional tokens keeps the last-token-wins capture."""
+        assert ds.main(["--mode=verify", "first", "second"], env={}, cwd=str(tmp_path)) == 0
+
+        assert captured_run[0][-3:] == ["sh", "-c", "second"]

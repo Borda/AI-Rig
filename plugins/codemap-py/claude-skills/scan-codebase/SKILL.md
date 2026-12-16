@@ -27,13 +27,14 @@ Build invocation from `$ARGUMENTS`. Pass supplied `--root <path>` and/or `--incr
 
 **Unknown-flag check**: `setup_scan_env.py` validates `$ARGUMENTS` with the same tokenizer that extracts `--root` (quoted paths stay one token). Any `--` token except `--root <path>` and `--incremental` → it prints `! Unknown flag(s): <tokens>` then `Supported: --root <path>, --incremental` and exits 5; the block prints that stderr unchanged and exits 1. Never AskUserQuestion: disable-model-invocation:true makes it unreachable. `--root` with no value (would silently fall back to default-root scan): `! --root requires a value` + same `Supported:` line; exit 1 — distinct message, never the `Unknown flag(s)` wording.
 
-Step 1 exits non-zero → report its error and stop; never run Step 2 or Step 3.
+The block also reports stats (Step 2 notes below); its last stdout is the report. Any non-zero exit (failed scan, failed stats, missing index) → report its error and stop; never run Step 3 or print `Index ready`.
 
 ```bash
 # timeout: 400000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-_CM_PROJ_SLUG=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")
+_GIT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+_CM_PROJ_SLUG=$(basename "$_GIT_ROOT")
 SETUP_STDERR=$(mktemp "${TMPDIR:-/tmp}/codemap-setup-err-XXXXXXXX") || exit 1
 SCAN_STATE_FILE=$(python -I "$PLUGIN_ROOT/bin/setup_scan_env.py" --arguments "$ARGUMENTS" 2>"$SETUP_STDERR")
 _SETUP_RC=$?
@@ -45,9 +46,6 @@ if [ "$_SETUP_RC" -ne 0 ] || [ -z "$SCAN_STATE_FILE" ]; then
 fi
 # the helper validates this private 0700 user-owned directory before writing state
 _SCAN_TMP=$(dirname "$SCAN_STATE_FILE")
-# clear before the scan so a failed run never inherits earlier success
-rm -f "${_SCAN_TMP}/codemap-scan-ok-${_CM_PROJ_SLUG}-${CSID}"
-printf 'SCAN_STATE_FILE=%s\n' "$SCAN_STATE_FILE"
 # -O owned-by-uid, ! -L not-symlink — defense-in-depth on mktemp; last check before reading, fails closed on shared-TMPDIR collision
 [ -O "$SCAN_STATE_FILE" ] && [ ! -L "$SCAN_STATE_FILE" ] || { printf "! codemap state file failed ownership/symlink check — aborting\n" >&2; exit 1; }
 unset PROJ_SLUG SCAN_BIN SCAN_ARGS_RAW PROJ_NAME
@@ -82,64 +80,19 @@ codemap-py index --timeout 360 "${SCAN_ARGS[@]}"
 _SCAN_RC=$?
 if [ "$_SCAN_RC" -ne 0 ]; then
     printf "! codemap-py index failed (exit %d) — index may be stale or incomplete\n" "$_SCAN_RC"
-    # rm sentinel on failure — stale one misleads Step 2
+    # rm sentinel on failure — stale one misleads the next run's report
     rm -f "${_SCAN_TMP}/codemap-incremental-noop-${PROJ_SLUG}-${CSID}"
     exit 1
 fi
-printf 'ok\n' > "${_SCAN_TMP}/codemap-scan-ok-${_CM_PROJ_SLUG}-${CSID}"
-```
-
-**`--root` naming**: index uses `basename(<path>)`, unlike default git-root basename. After a custom-root scan, retain exact path printed by scanner as `<emitted-index-path>`. A later query may pass `--root <same-root>` to select that root's canonical index; pass `--index <emitted-index-path> --root <same-root>` to pin the emitted file. `--root` also sets query path resolution and the accepted custom-index boundary. After custom-root scan, verify path via `resolve_index_env.py`. `--root .` handled specially — `setup_scan_env.py` falls back to git-root basename, same as omitting `--root`.
-
-Writes `<root>/.cache/codemap/<project>.json`, or `$CODEMAP_INDEX_DIR/<project>.json` when set; prints:
-
-```text
-[codemap] ✓ .cache/codemap/<project>.json
-[codemap]   N modules indexed, M degraded
-```
-
-## Step 2: Report
-
-Retain the exact `SCAN_STATE_FILE` path printed by Step 1; substitute it into the next block before execution (shell variables do not persist). All scan handoff/fallback sentinels live beside that state file in the helper-validated private per-user directory, never directly in shared temporary storage. After scan, read index and report compact summary. Step 2 exits non-zero → report its error and stop; never run Step 3 or print `Index ready`.
-
-```bash
-# timeout: 15000
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-_GIT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-_CM_PROJ_SLUG=$(basename "$_GIT_ROOT")
-SCAN_STATE_FILE="<state-file-path-from-Step-1>"
-[ "$SCAN_STATE_FILE" != "<state-file-path-from-Step-1>" ] || { printf "! Substitute the retained Step 1 state path before running this block\n"; exit 1; }
-_SCAN_TMP=$(dirname "$SCAN_STATE_FILE")
-[ -d "$_SCAN_TMP" ] && [ -O "$_SCAN_TMP" ] && [ ! -L "$_SCAN_TMP" ] || { printf "! scan directory failed ownership/symlink check — aborting\n"; exit 1; }
-# Step 1 failed → no success marker → stop; index may not exist
-IFS= read -r _SCAN_OK < "${_SCAN_TMP}/codemap-scan-ok-${_CM_PROJ_SLUG}-${CSID}" 2>/dev/null || _SCAN_OK=""
-[ "$_SCAN_OK" = "ok" ] || { printf "! Step 1 scan did not succeed — not reporting stats\n"; exit 1; }
-[ -n "$SCAN_STATE_FILE" ] && [ -f "$SCAN_STATE_FILE" ] || { printf "! codemap state missing — re-run /codemap-py:scan-codebase\n"; exit 1; }
-[ -O "$SCAN_STATE_FILE" ] && [ ! -L "$SCAN_STATE_FILE" ] || { printf "! codemap state file failed ownership/symlink check — aborting\n" >&2; exit 1; }
-unset PROJ_SLUG SCAN_BIN SCAN_ARGS_RAW PROJ_NAME
-# quote + backslash via vars in [..] classes: host parser refuses \ inside ${}; [\\] = one \ in bash and zsh
-_SQ="'"; _BS='\\'
-while IFS='=' read -r _SK _SV; do
-  case "$_SV" in \'*\') ;; *) printf "! codemap state incomplete — re-run /codemap-py:scan-codebase\n" >&2; exit 1;; esac
-  _SV=${_SV#$_SQ}; _SV=${_SV%$_SQ}; _SV=${_SV//[$_SQ][$_BS][$_SQ][$_SQ]/$_SQ}
-  case "$_SK" in
-    PROJ_SLUG) PROJ_SLUG=$_SV;;
-    SCAN_BIN) SCAN_BIN=$_SV;;
-    SCAN_ARGS_RAW) SCAN_ARGS_RAW=$_SV;;
-    PROJ_NAME) PROJ_NAME=$_SV;;
-  esac
-done < "$SCAN_STATE_FILE"
-[ "${PROJ_SLUG+x}${SCAN_BIN+x}${SCAN_ARGS_RAW+x}${PROJ_NAME+x}" = "xxxx" ] || { printf "! codemap state incomplete — re-run /codemap-py:scan-codebase\n" >&2; exit 1; }
 [ -n "$PROJ_NAME" ] || PROJ_NAME=$(basename "$_GIT_ROOT")
 # scanner writes <scan-root>/.cache/codemap (graph._resolve_out_path); no --root (or ".") = git root
-# sentinel, not $(…) capture — `>` truncates first, so a failed call never leaves an earlier root
-_ROOT_FILE="${_SCAN_TMP}/codemap-scan-root-${_CM_PROJ_SLUG}-${CSID}"
-python -I "$PLUGIN_ROOT/bin/parse_scan_args.py" "$SCAN_ARGS_RAW" --print-root > "$_ROOT_FILE" 2>/dev/null && IFS= read -r _SCAN_ROOT < "$_ROOT_FILE" || _SCAN_ROOT="."
+# captured, no file: a failed or empty answer falls back to the git root, never to an earlier run's root
+_SCAN_ROOT=$(python -I "$PLUGIN_ROOT/bin/parse_scan_args.py" "$SCAN_ARGS_RAW" --print-root 2>/dev/null) && [ -n "$_SCAN_ROOT" ] || _SCAN_ROOT="."
 [ "$_SCAN_ROOT" = "." ] && _SCAN_ROOT="$_GIT_ROOT"
 _IDX="${CODEMAP_INDEX_DIR:-$_SCAN_ROOT/.cache/codemap}"
 if [ -f "${_IDX}/${PROJ_NAME}.json" ]; then
-    # scan-stats.py reads SCAN_ARGS env (e.g. --root src/mypackage) for project root
+    # array above; scan-stats.py reads SCAN_ARGS as an env string (e.g. --root src/mypackage) for project root
+    unset SCAN_ARGS
     SCAN_ARGS="$SCAN_ARGS_RAW" python -I "$PLUGIN_ROOT/bin/scan-stats.py"
     # rc before noop block — exit 2 (CODEMAP_INDEX_DIR outside allowed roots) previously reported as success
     _STATS_RC=$?
@@ -155,9 +108,22 @@ else
 fi
 ```
 
+**`--root` naming**: index uses `basename(<path>)`, unlike default git-root basename. After a custom-root scan, retain exact path printed by scanner as `<emitted-index-path>`. A later query may pass `--root <same-root>` to select that root's canonical index; pass `--index <emitted-index-path> --root <same-root>` to pin the emitted file. `--root` also sets query path resolution and the accepted custom-index boundary. After custom-root scan, verify path via `resolve_index_env.py`. `--root .` (or `./`) means the git root, same as omitting `--root`: `parse_scan_args.py` drops it, so the scanner, the index check and `scan-stats.py` all use the git root and its basename. A root ending in `..` reaches the scanner as the absolute directory it names, because the index is named after the root's last component.
+
+Writes `<root>/.cache/codemap/<project>.json`, or `$CODEMAP_INDEX_DIR/<project>.json` when set; prints:
+
+```text
+[codemap] ✓ .cache/codemap/<project>.json
+[codemap]   N modules indexed, M degraded
+```
+
+## Step 2: Report (runs inside the Step 1 block)
+
+The Step 1 block ends with the stats report, after a successful scan; no second block, no state path to carry. All scan handoff/fallback sentinels live beside the state file in the helper-validated private per-user directory, never directly in shared temporary storage.
+
 Degraded count is informational. `scan-stats.py` reports module counts, no per-file list; index remains useful.
 
-If `--incremental` has no prior index, Step 1 sets `codemap-incremental-noop-${PROJ_SLUG}-${CSID}` before scan. Step 2 detects/removes after stats; logs `--incremental had no prior index — full scan ran instead`. On scan failure, Step 1 removes sentinel to prevent false next-run state.
+If `--incremental` has no prior index, Step 1 sets `codemap-incremental-noop-${PROJ_SLUG}-${CSID}` before scan. The report detects/removes it after stats; logs `--incremental had no prior index — full scan ran instead`. On scan failure, Step 1 removes sentinel to prevent false next-run state.
 
 **Sentinel hostname limit**: `PROJ_SLUG` includes hostname short-name. Dynamic container/cloud hostnames change sentinel key; incremental-noop detection may miss stale sentinel. Only Step 2 message affected, not scan correctness.
 

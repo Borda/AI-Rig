@@ -11,12 +11,13 @@ IFS= read -r BATCH_ID < "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" 2>/dev/null || BA
 IFS= read -r _N_TOTAL < "${TMPDIR:-/tmp}/dev-batch-n-${CSID}" 2>/dev/null || _N_TOTAL=0
 [ "$_N_TOTAL" -ge 1 ] || { echo "! bisect: batch-n sentinel missing or zero, cannot derive edit count"; exit 1; }
 _BATCH_EDITS=$((_N_TOTAL - 1))   # N_total counts every snapshot incl. the closing one — see Batch run
-echo "$_BATCH_EDITS" > "${TMPDIR:-/tmp}/dev-batch-edits-${BATCH_ID}-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-edits-${BATCH_ID}-${CSID}" "$_BATCH_EDITS" || exit $?
 for N in $(seq 1 "$_BATCH_EDITS"); do
     IFS= read -r PRE_N < "${TMPDIR:-/tmp}/dev-batch-pre-${BATCH_ID}-${N}-${CSID}" 2>/dev/null || PRE_N=""
     IFS= read -r PRE_N_PLUS_1 < "${TMPDIR:-/tmp}/dev-batch-pre-${BATCH_ID}-$((N + 1))-${CSID}" 2>/dev/null || PRE_N_PLUS_1=""
     [ -n "$PRE_N" ] && [ -n "$PRE_N_PLUS_1" ] || { echo "! bisect: snapshot $N missing, aborting rather than diffing against an empty path"; exit 1; }
-    git diff "$PRE_N" "$PRE_N_PLUS_1" > "${TMPDIR:-/tmp}/dev-batch-patch-${BATCH_ID}-${N}-${CSID}.diff";  # timeout: 5000
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-patch-${BATCH_ID}-${N}-${CSID}.diff" || exit $?
+    git diff "$PRE_N" "$PRE_N_PLUS_1" >> "${TMPDIR:-/tmp}/dev-batch-patch-${BATCH_ID}-${N}-${CSID}.diff" || exit 1;  # timeout: 5000
 done
 IFS= read -r _SKILL < "${TMPDIR:-/tmp}/dev-batch-skill-${CSID}" 2>/dev/null || _SKILL="feature"
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-${_SKILL}-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
@@ -55,14 +56,18 @@ run_prefix() {
     done
     _HALF_DIR="${DEV_DIR:-.developments}/bisect-${BATCH_ID}-${_LIMIT}"
     _TRIAL_EXIT=2
-    if mkdir -p "$_HALF_DIR" && : > "$_HALF_DIR/test-targets.jsonl"; then
+    if mkdir -p "$_HALF_DIR" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_HALF_DIR/test-targets.jsonl"; then
         python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill "$_SKILL" --tests-from "$_TARGETS" --run --record-dir "$_HALF_DIR"
         _TRIAL_EXIT=$?
     fi
     while [ -s "$_REVERTED" ]; do
         N=$(tail -n 1 "$_REVERTED")
+        _KEEP=$(sed '$d' "$_REVERTED") || return 2
+        # Stage before restoring so an interrupted writer leaves every outstanding edit recorded.
+        if [ -n "$_KEEP" ]; then python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_REVERTED.next" "$_KEEP" || return 2
+        else python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_REVERTED.next" || return 2; fi
         git apply < "${TMPDIR:-/tmp}/dev-batch-patch-${BATCH_ID}-${N}-${CSID}.diff" || { echo "! bisect: re-apply failed for edit $N; inspect $_REVERTED"; return 2; }
-        sed '$d' "$_REVERTED" > "$_REVERTED.next" && mv "$_REVERTED.next" "$_REVERTED" || return 2
+        mv -f "$_REVERTED.next" "$_REVERTED" || { echo "! bisect: edit $N restored but still recorded; inspect $_REVERTED"; return 2; }
     done
     case "$_TRIAL_EXIT" in 0|1) ;; *) echo "! bisect: runner error $_TRIAL_EXIT; all edits restored"; return 2;; esac
     python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --check-record "$_HALF_DIR/test-targets.jsonl" --expect-exit "$_TRIAL_EXIT" || return 2
@@ -74,8 +79,8 @@ if [ "$_LOW" -lt "$_HIGH" ]; then
     _HALF_EXIT=$?
     case "$_HALF_EXIT" in 0) _LOW=$((_MID + 1));; 1) _HIGH="$_MID";; *) exit 1;; esac
 fi
-echo "$_LOW" > "${TMPDIR:-/tmp}/dev-batch-low-${BATCH_ID}-${CSID}"
-echo "$_HIGH" > "${TMPDIR:-/tmp}/dev-batch-high-${BATCH_ID}-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-low-${BATCH_ID}-${CSID}" "$_LOW" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-high-${BATCH_ID}-${CSID}" "$_HIGH" || exit $?
 if [ "$_LOW" -eq "$_HIGH" ]; then
     run_prefix "$_LOW"
     _RED_EXIT=$?
@@ -90,14 +95,18 @@ fi
 Recover a partially restored trial with this fence. Re-apply only the last listed edit when `git apply --check` succeeds, and remove its ledger line immediately after success. A failed check preserves the remaining ledger for inspection.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r BATCH_ID < "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" 2>/dev/null || BATCH_ID=""
 _REVERTED="${TMPDIR:-/tmp}/dev-batch-reverted-${BATCH_ID}-${CSID}"
 while [ -s "$_REVERTED" ]; do
     N=$(tail -n 1 "$_REVERTED")
     git apply --check < "${TMPDIR:-/tmp}/dev-batch-patch-${BATCH_ID}-${N}-${CSID}.diff" || { echo "! bisect: inspect edit $N before recovery"; exit 1; }
+    _KEEP=$(sed '$d' "$_REVERTED") || exit 1
+    if [ -n "$_KEEP" ]; then python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_REVERTED.next" "$_KEEP" || exit 1
+    else python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_REVERTED.next" || exit 1; fi
     git apply < "${TMPDIR:-/tmp}/dev-batch-patch-${BATCH_ID}-${N}-${CSID}.diff" || exit 1
-    sed '$d' "$_REVERTED" > "$_REVERTED.next" && mv "$_REVERTED.next" "$_REVERTED" || exit 1
+    mv -f "$_REVERTED.next" "$_REVERTED" || { echo "! bisect: edit $N restored but still recorded; inspect $_REVERTED"; exit 1; }
 done
 ```
 
@@ -105,6 +114,7 @@ Restart isolation after a repair with all edits restored. This fence rebuilds ea
 
 ```bash
 # timeout: 30000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r BATCH_ID < "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" 2>/dev/null || BATCH_ID=""
 IFS= read -r _BATCH_EDITS < "${TMPDIR:-/tmp}/dev-batch-edits-${BATCH_ID}-${CSID}" 2>/dev/null || _BATCH_EDITS=0
@@ -113,7 +123,7 @@ _REVERTED="${TMPDIR:-/tmp}/dev-batch-reverted-${BATCH_ID}-${CSID}"
 [ ! -s "$_REVERTED" ] || { echo "! bisect: recover removed patches before restart"; exit 1; }
 IFS= read -r _EPOCH < "${TMPDIR:-/tmp}/dev-batch-epoch-${CSID}" 2>/dev/null || _EPOCH=0
 _EPOCH=$((_EPOCH + 1))
-echo "$_EPOCH" > "${TMPDIR:-/tmp}/dev-batch-epoch-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-epoch-${CSID}" "$_EPOCH" || exit $?
 _NEXT_BATCH="${BATCH_ID}-r${_EPOCH}"
 _TMP_IDX="${TMPDIR:-/tmp}/dev-batch-restart-idx-${_NEXT_BATCH}-${CSID}"
 GIT_INDEX_FILE="$_TMP_IDX" git read-tree HEAD || exit 1
@@ -127,7 +137,7 @@ retake_snapshot() {
     N=$((N + 1))
     _TREE=$(GIT_INDEX_FILE="$_TMP_IDX" git write-tree) || return 1
     _PRE=$(git commit-tree "$_TREE" -p HEAD -m "batch snapshot") || return 1
-    echo "$_PRE" > "${TMPDIR:-/tmp}/dev-batch-pre-${_NEXT_BATCH}-${N}-${CSID}"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-pre-${_NEXT_BATCH}-${N}-${CSID}" "$_PRE" || return 1
 }
 retake_snapshot || exit 1
 for _EDIT in $(seq 1 "$_BATCH_EDITS"); do
@@ -135,8 +145,9 @@ for _EDIT in $(seq 1 "$_BATCH_EDITS"); do
     IFS= read -r PRE_N_PLUS_1 < "${TMPDIR:-/tmp}/dev-batch-pre-${BATCH_ID}-$((_EDIT + 1))-${CSID}" || exit 1
     _PATHS="${TMPDIR:-/tmp}/dev-batch-paths-${_NEXT_BATCH}-${_EDIT}-${CSID}"
     _PATCH="${TMPDIR:-/tmp}/dev-batch-patch-${_NEXT_BATCH}-${_EDIT}-${CSID}.diff"
-    git diff --name-only --no-renames -z "$PRE_N" "$PRE_N_PLUS_1" > "$_PATHS" || exit 1
-    : > "$_PATCH"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_PATHS" || exit 1
+    git diff --name-only --no-renames -z "$PRE_N" "$PRE_N_PLUS_1" >> "$_PATHS" || exit 1
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_PATCH" || exit $?
     while IFS= read -r -d '' _EDIT_PATH; do
         git diff --binary --no-renames "$PRE_N" "$_REPAIRED" -- "$_EDIT_PATH" >> "$_PATCH" || exit 1
     done < "$_PATHS"
@@ -144,12 +155,12 @@ for _EDIT in $(seq 1 "$_BATCH_EDITS"); do
     retake_snapshot || exit 1
 done
 git diff --quiet "$_REPAIRED" "$_PRE" || { echo "! bisect: rebuilt snapshots omit repair paths or overlap; keep prior identity"; exit 1; }
-: > "${TMPDIR:-/tmp}/dev-batch-low-${BATCH_ID}-${CSID}"
-: > "${TMPDIR:-/tmp}/dev-batch-high-${BATCH_ID}-${CSID}"
-: > "$_REVERTED"
-echo "$_NEXT_BATCH" > "${TMPDIR:-/tmp}/dev-batch-id-${CSID}"
-echo "$N" > "${TMPDIR:-/tmp}/dev-batch-n-${CSID}"
-echo "$_BATCH_EDITS" > "${TMPDIR:-/tmp}/dev-batch-edits-${_NEXT_BATCH}-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-low-${BATCH_ID}-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-high-${BATCH_ID}-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_REVERTED" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" "$_NEXT_BATCH" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-n-${CSID}" "$N" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-edits-${_NEXT_BATCH}-${CSID}" "$_BATCH_EDITS" || exit $?
 echo "Restarted isolation: $_NEXT_BATCH; $N fresh snapshots"
 ```
 
@@ -164,10 +175,10 @@ IFS= read -r _SKILL < "${TMPDIR:-/tmp}/dev-batch-skill-${CSID}" 2>/dev/null || _
 [ ! -s "${TMPDIR:-/tmp}/dev-batch-reverted-${BATCH_ID}-${CSID}" ] || { echo "! bisect: removed patches still need recovery"; exit 1; }
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-${_SKILL}-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
 _VERIFY_DIR="${DEV_DIR:-.developments}/bisect-${BATCH_ID}-full"
-mkdir -p "$_VERIFY_DIR" && : > "$_VERIFY_DIR/test-targets.jsonl" || exit 1
+mkdir -p "$_VERIFY_DIR" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_VERIFY_DIR/test-targets.jsonl" || exit 1
 python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill "$_SKILL" --run --record-dir "$_VERIFY_DIR" || { echo "! bisect: complete batch still fails; preserve edits and identity"; exit 1; }
 python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --check-record "$_VERIFY_DIR/test-targets.jsonl" --expect-exit 0 || exit 1
-echo "$_BATCH_EDITS" > "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}" "$_BATCH_EDITS" || exit $?
 ```
 
 ```bash

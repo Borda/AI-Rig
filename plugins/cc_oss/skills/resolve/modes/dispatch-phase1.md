@@ -4,7 +4,7 @@
 
 <!-- Input: prelude state (SELECTED_ITEMS, IMPL_DIR, C1 split); loaded only when NO_CHALLENGE != true -->
 
-<!-- Output: CHALLENGE_LOG populated via the prelude append block; SURVIVING_ITEMS; codemap maps (Structural prep) -->
+<!-- Output: CHALLENGE_LOG populated via the prelude append block; SURVIVING_ITEMS; codemap maps (codemap-prescan.md Structural prep) -->
 
 ### Phase 1: Challenge — parallel by domain (skip when `--no-challenge`)
 
@@ -30,15 +30,8 @@ An empty set skips its wave; Phase 2 starts after the late wave.
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
-[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; the run record cannot be located"; exit 1; }
-_PIN_SHA=""
-if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above): start the run fresh, never guess"; exit 1; }  # timeout: 5000
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]'  # timeout: 5000
 ```
 
@@ -197,7 +190,7 @@ IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null |
 # challenger signal only (envelope field or anchored Cross-Check line), never prose; helper globs, so zsh never aborts
 _CH_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" --challenger "$IMPL_DIR" 'challenge-verdicts-*.json') || _CH_FAULT=none  # timeout: 15000
 # a C1 marker keeps its item id: the partial-edit handoff reads it
-if [ "$_CH_FAULT" = quota-exhausted ] && [ ! -e "$IMPL_DIR/c1-quota-blocked.txt" ]; then echo "codex-blocked:quota source=challenger" > "$IMPL_DIR/c1-quota-blocked.txt"; fi
+if [ "$_CH_FAULT" = quota-exhausted ] && [ ! -e "$IMPL_DIR/c1-quota-blocked.txt" ]; then python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/c1-quota-blocked.txt" "codex-blocked:quota source=challenger" || exit $?; fi
 if [ -e "$IMPL_DIR/c1-quota-blocked.txt" ]; then echo "CHALLENGER_CODEX=off — codex-blocked:quota this run: end every later foundry:challenger prompt with --no-codex; no C1 call"; else echo "CHALLENGER_QUOTA=none"; fi
 ```
 
@@ -214,47 +207,7 @@ jq -bcn --arg v "$_MARK" '$v' |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision c1-quota-blocked --step dispatch-phase1 --value-stdin || { echo "! BLOCKED — run record not updated (reason above); the quota stop stays in c1-quota-blocked.txt only"; exit 1; }  # timeout: 5000
 ```
 
-**Structural prep — fire in this same turn, concurrently with the challenge agents.**
-
-- Why now: the codemap queries below are read-only and depend only on item *files*, known from Step 3b — not on any challenge verdict — so they run under the challenge agents' latency shadow, adding ~0 wall-clock; grouping in Phase 2 then finds its maps already warm.
-- Keyed off all `SELECTED_ITEMS` (not yet-unknown `SURVIVING_ITEMS`) — a few queries for items challenge later drops are cheap and hidden under the agent latency; Phase 2 filters to survivors.
-- Resolve each file to its canonical module name + build the whole-repo centrality map (`resolve_centrality.py`), then capture each module's **forward imports** (`deps`, fan-*out*, naturally small — never the 20-cap that truncates reverse `rdeps`):
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/resolve-codemap-currency-${CSID}" || CODEMAP_CURRENCY="no_index"
-if [ "$CODEMAP_CURRENCY" = "stale" ]; then export SCAN_NO_AUTOBUILD=1; fi
-IFS= read -r CODEMAP_ENABLED  2>/dev/null < "${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}" || CODEMAP_ENABLED="false"
-[ "$CODEMAP_ENABLED" = "true" ] || exit 0
-[ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
-[ -f "$IMPL_DIR/selected-items.txt" ] && IFS= read -r SELECTED_ITEMS < "$IMPL_DIR/selected-items.txt" || SELECTED_ITEMS=""
-CODEMAP_MAPS="$IMPL_DIR/codemap-maps.json"
-DEPS_MAP="$IMPL_DIR/codemap-deps.jsonl"; : > "$DEPS_MAP"
-if command -v codemap-py >/dev/null 2>&1 && [ -f "$IMPL_DIR/action-items.jsonl" ]; then
-    # cmd-substitution splits in both shells — bare `$VAR` is a silent 1-iteration no-op under zsh
-    _FILES=$(for _id in $(printf '%s\n' "$SELECTED_ITEMS"); do
-        jq -b -r "select(.id == $_id) | .file // empty" "$IMPL_DIR/action-items.jsonl"
-    done | paste -sd, -)  # timeout: 5000
-    _ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$PWD"
-    _IDX_FILE="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}/$(basename "$_ROOT").json"
-    _MAP_STAMP=$(python -I -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); s=p.stat(); sys.stdout.write(f"{p.resolve().as_posix()}:{s.st_size}:{s.st_mtime_ns}")' "$_IDX_FILE" 2>/dev/null)
-    _SAVED_STAMP=""
-    [ -f "$IMPL_DIR/codemap-maps.stamp" ] && IFS= read -r _SAVED_STAMP < "$IMPL_DIR/codemap-maps.stamp"
-    if [ -z "$_MAP_STAMP" ] || [ "$_MAP_STAMP" != "$_SAVED_STAMP" ] || ! python -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not set(filter(None,sys.argv[2].split(","))).issubset(d["file_module"]))' "$CODEMAP_MAPS" "$_FILES" 2>/dev/null; then
-        codemap-py query central --top 100000 2>/dev/null \
-            | python -I "$PLUGIN_ROOT/bin/resolve_centrality.py" --files "$_FILES" > "$CODEMAP_MAPS" 2>/dev/null \
-            || : > "$CODEMAP_MAPS"
-        printf '%s\n' "$_MAP_STAMP" > "$IMPL_DIR/codemap-maps.stamp"
-    fi
-    if [ -s "$CODEMAP_MAPS" ]; then
-        for _m in $(python -I -c 'import json,sys; sys.stdout.write(" ".join(sorted({v for v in json.load(open(sys.argv[1]))["file_module"].values() if v})))' "$CODEMAP_MAPS"); do
-            codemap-py query deps "$_m" 2>/dev/null \
-                | python -I -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps({d["module"]: d.get("direct_imports", [])}))' >> "$DEPS_MAP";  # timeout: 5000
-        done
-    fi
-fi
-```
+**Structural prep — fire in this same turn, concurrently with the challenge agents.** Only when `CODEMAP_ENABLED=true`: run `codemap-prescan.md` §Structural prep (loaded with the prelude) in this response, beside the challenge spawns.
 
 Parse each group's per-item verdict array — same granularity as a single-item challenge, never relaxed by grouping:
 

@@ -44,13 +44,14 @@ def _block(relative: str, language: str, marker: str) -> str:
 
 @pytest.mark.integration
 @_shell_available
-@pytest.mark.parametrize("metric", ["python measure.py --label 'validation score'", "", None])
-def test_docker_metric_reloads_config_in_a_fresh_shell(tmp_path: Path, metric: str | None) -> None:
-    """The wrapper gets the saved command as one argument; missing commands never reach it."""
+def test_docker_metric_reloads_config_in_a_fresh_shell(tmp_path: Path) -> None:
+    """The wrapper gets the saved state path and kind in a fresh shell, never the command text."""
     state_dir = tmp_path / ".experiments/state/recovery-run"
     state_dir.mkdir(parents=True)
-    config = {} if metric is None else {"metric_cmd": metric}
-    (state_dir / "state.json").write_text(json.dumps({"config": config}), encoding="utf-8", newline="\n")
+    metric = "python measure.py --label 'validation score'"
+    (state_dir / "state.json").write_text(
+        json.dumps({"config": {"metric_cmd": metric}}), encoding="utf-8", newline="\n"
+    )
     (tmp_path / "research-run-id-fresh-shell").write_text("recovery-run\n", encoding="utf-8", newline="\n")
     (tmp_path / "research-run-verify-timeout-ms-fresh-shell").write_text("120000\n", encoding="utf-8", newline="\n")
     captured = tmp_path / "wrapper-args"
@@ -75,11 +76,17 @@ def test_docker_metric_reloads_config_in_a_fresh_shell(tmp_path: Path, metric: s
         check=False,
     )
 
-    assert result.returncode == (0 if metric else 1), (result.stdout, result.stderr)
-    assert captured.exists() == bool(metric)
-    assert (captured.read_text(encoding="utf-8").splitlines()[-3:] if metric else result.stdout.strip()) == (
-        ["--mode", "verify", metric] if metric else "! BLOCKED — Phase 5: config.metric_cmd missing from state.json"
-    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    args = captured.read_text(encoding="utf-8").splitlines()
+    assert args[-6:] == [
+        "--mode",
+        "verify",
+        "--state-json",
+        ".experiments/state/recovery-run/state.json",
+        "--kind",
+        "metric",
+    ]
+    assert metric not in args
 
 
 def test_single_metric_failure_cannot_reach_guard_or_comparison() -> None:
@@ -139,6 +146,11 @@ def test_team_resume_reconciles_logged_iteration_before_next_iteration() -> None
     assert "even when Phase 8 already advanced" in resume[reconciliation]
     assert "not appended again" in resume[reconciliation]
     assert "active_queue_position" in resume[reconciliation]
+    legacy = next(i for i, line in enumerate(resume) if "Before using" in line and "legacy team" in line)
+    assert recovery < legacy < next(i for i, line in enumerate(resume) if "**Logged outcome first" in line)
+    assert "refresh `RECOVER_ITERATION` and its sentinel" in resume[legacy]
+    assert "persist `team_mode.active_iteration` and `team_mode.active_queue_position` together" in resume[legacy]
+    assert "ambiguous" in resume[legacy]
     assert bind < spawn
     assert "same state write" in finish
     assert "append succeeds" in finish
@@ -233,6 +245,9 @@ def resume_entry(tmp_path: Path) -> Callable[[str], subprocess.CompletedProcess[
     hidden = {"ARGUMENTS", "CSID", "CODEMAP_INDEX_DIR", "CLAUDE_CODE_SESSION_ID"}
     env = {key: value for key, value in os.environ.items() if key not in hidden}
     env.update(TMPDIR=tmp_path.as_posix(), CLAUDE_CODE_SESSION_ID="resume-flags", CLAUDE_PLUGIN_ROOT=_PLUGIN.as_posix())
+    # Only the fixture renderer inherits cp1252 here. Its UTF-8 bytes must preserve ≠.
+    # The shipped renderer runs with python -I and ignores PYTHONIOENCODING.
+    env["PYTHONIOENCODING"] = "cp1252"
 
     def run(typed: str) -> subprocess.CompletedProcess[str]:
         substituted = skill_block.replace('"$ARGUMENTS"', shlex.quote(typed))
@@ -276,6 +291,8 @@ def test_resume_applies_typed_keep_and_codemap_opt_out(
     assert (tmp_path / "research-run-keep-items-resume-flags").read_text(encoding="utf-8").strip() == "alpha, beta"
     assert (tmp_path / "research-run-codemap-enabled-resume-flags").read_text(encoding="utf-8").strip() == "false"
     assert "off" in result.stdout.splitlines()
+    assert "# Resume Mode — run/SKILL.md sidecar" in result.stdout.splitlines()
+    assert "≠" in result.stdout
 
 
 @pytest.mark.integration
@@ -292,6 +309,7 @@ def test_resume_with_strict_codemap_stops_before_restoring_the_run(
 
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert "! BLOCKED — --codemap (strict)" in result.stderr
+    assert "# Resume Mode — run/SKILL.md sidecar" not in result.stdout.splitlines()
     assert not (tmp_path / ".experiments/resume-run").exists()
 
 
@@ -331,12 +349,11 @@ def test_team_prompt_requires_program_and_names_policy_sibling() -> None:
 
 @pytest.mark.integration
 @pytest.mark.skipif(not _BASH, reason="run shell blocks require Bash")
-@pytest.mark.parametrize("relative", ["modes/phase5-metric.md", "modes/resume.md"])
-def test_early_state_reads_report_missing_jq(tmp_path: Path, relative: str) -> None:
+def test_early_state_reads_report_missing_jq(tmp_path: Path) -> None:
     """A missing jq must be diagnosed before state reads or any recovery side effects."""
     (tmp_path / "research-run-id-no-jq").write_text("recovery-run\n", encoding="utf-8", newline="\n")
     env = dict(os.environ, PATH="", TMPDIR=tmp_path.as_posix(), CLAUDE_CODE_SESSION_ID="no-jq")
-    script = _block(relative, "bash", "METRIC_CMD=" if "metric" in relative else "revert_iteration_commit.py")
+    script = _block("modes/resume.md", "bash", "revert_iteration_commit.py")
 
     result = subprocess.run(
         [_BASH, "-c", render_shell(script, Path(env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN))), "research")],

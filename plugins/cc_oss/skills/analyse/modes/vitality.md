@@ -14,6 +14,7 @@ Task rules for this mode:
 **Task tracking**: mark "Step 1 Data Fetch" in_progress before spawning.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload GH_OWNER/GH_REPO (Check 41, set by analyse/SKILL.md)
 IFS= read -r GH_OWNER < "${TMPDIR:-/tmp}/analyse-gh-owner-${CSID}" 2>/dev/null || GH_OWNER=""
@@ -27,14 +28,14 @@ PARTIAL_B=".reports/analyse/vitality/partial-B-${GH_OWNER}-${GH_REPO}-${RUN_TS}.
 PARTIAL_C=".reports/analyse/vitality/partial-C-${GH_OWNER}-${GH_REPO}-${RUN_TS}.json"
 SCORES_FILE=".reports/analyse/vitality/scores-${GH_OWNER}-${GH_REPO}-${RUN_TS}.json"
 # persist (Check 41)
-echo "$GH_OWNER" > "${TMPDIR:-/tmp}/vitality-gh-owner-${CSID}"
-echo "$GH_REPO" > "${TMPDIR:-/tmp}/vitality-gh-repo-${CSID}"
-echo "$DATA_FILE" > "${TMPDIR:-/tmp}/vitality-data-file-${CSID}"
-echo "$PARTIAL_A" > "${TMPDIR:-/tmp}/vitality-partial-a-${CSID}"
-echo "$PARTIAL_B" > "${TMPDIR:-/tmp}/vitality-partial-b-${CSID}"
-echo "$PARTIAL_C" > "${TMPDIR:-/tmp}/vitality-partial-c-${CSID}"
-echo "$SCORES_FILE" > "${TMPDIR:-/tmp}/vitality-scores-file-${CSID}"
-echo "$RUN_TS" > "${TMPDIR:-/tmp}/vitality-run-ts-${CSID}"
+printf '%s\n' "$GH_OWNER" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-gh-owner-${CSID}" - || exit $?
+printf '%s\n' "$GH_REPO" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-gh-repo-${CSID}" - || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-data-file-${CSID}" -- "$DATA_FILE" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-partial-a-${CSID}" -- "$PARTIAL_A" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-partial-b-${CSID}" -- "$PARTIAL_B" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-partial-c-${CSID}" -- "$PARTIAL_C" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-scores-file-${CSID}" -- "$SCORES_FILE" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-run-ts-${CSID}" -- "$RUN_TS" || exit $?
 ```
 
 **Spawn**:
@@ -82,11 +83,12 @@ TaskUpdate "Step 2 Axis Scoring (3 parallel)" completed.
 Read all 3 partial files using Read tool. Merge into unified `$SCORES_FILE`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/analyse-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""
 [ -z "$_OSS_SHARED" ] && _OSS_SHARED="plugins/cc_oss/skills/_shared"
 SCORING_FILE="$_OSS_SHARED/vitality-scoring.md"
-echo "$SCORING_FILE" > "${TMPDIR:-/tmp}/vitality-scoring-file-${CSID}";  # persist (Check 41)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-scoring-file-${CSID}" -- "$SCORING_FILE" || exit $?;  # persist (Check 41)
 ```
 
 ```bash
@@ -256,11 +258,12 @@ REVIEW_DIR=".reports/analyse/vitality/${GH_OWNER}-${GH_REPO}/${RUN_TS}-review"
 REWORK_ITER=0
 REWORK_MAX=2
 CODEX_STATUS=$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo "absent")  # timeout: 5000
+_CR=$'\r'; CODEX_STATUS=${CODEX_STATUS%$_CR}  # native Windows Python ends the line with CR, which command substitution keeps
 [ "$CODEX_STATUS" = "available" ] && CODEX_AVAILABLE=1 || CODEX_AVAILABLE=0
-echo "$REVIEW_DIR" > "${TMPDIR:-/tmp}/vitality-review-dir-${CSID}"
-echo "$REWORK_ITER" > "${TMPDIR:-/tmp}/vitality-rework-iter-${CSID}"
-echo "$REWORK_MAX" > "${TMPDIR:-/tmp}/vitality-rework-max-${CSID}"
-echo "$CODEX_AVAILABLE" > "${TMPDIR:-/tmp}/vitality-codex-available-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-review-dir-${CSID}" -- "$REVIEW_DIR" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-rework-iter-${CSID}" -- "$REWORK_ITER" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-rework-max-${CSID}" -- "$REWORK_MAX" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-codex-available-${CSID}" -- "$CODEX_AVAILABLE" || exit $?
 python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_ANALYSE/modes/vitality-codex-review.md"  # timeout: 5000
 ```
 

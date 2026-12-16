@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -572,6 +573,304 @@ class TestCheck:
         with pytest.raises(rr.RunRecordError) as exc:
             rr.check_record(review_run, skill="resolve", head=_HEAD)
         assert exc.value.reason == rr.Reason.WRONG_SKILL
+
+
+_PIN_NAME = "pr-head-pin.txt"
+
+
+@pytest.fixture
+def resolve_run(run_dir: Path) -> Path:
+    """Create a run directory holding a fresh resolve record frozen at ``_HEAD``."""
+    rr.init_record(run_dir, skill="resolve", frozen_head=_HEAD, now=_STAMP)
+    return run_dir
+
+
+def _resume(run_dir: Path, *extra: str, pin: Path | None = None) -> subprocess.CompletedProcess[bytes]:
+    """Run ``resume`` for a resolve run, reading the pin from the run directory's ``pr-head-pin.txt`` by default."""
+    pin_file = run_dir / _PIN_NAME if pin is None else pin
+    return _cli("resume", "--run-dir", str(run_dir), "--skill", "resolve", "--pin-file", str(pin_file), *extra)
+
+
+def _write_pin(run_dir: Path, content: bytes) -> Path:
+    """Write the head pin bytes exactly as given (no newline translation) and return the file."""
+    pin = run_dir / _PIN_NAME
+    pin.write_bytes(content)
+    return pin
+
+
+def _refusal(result: subprocess.CompletedProcess[bytes]) -> tuple[int, bytes, str]:
+    """Return ``(exit code, stdout, text of the one stderr line)`` of a refused command."""
+    (line,) = result.stderr.decode("utf-8").splitlines()
+    return result.returncode, result.stdout, line
+
+
+class TestResume:
+    """The resolve resume gate: pin, record and checkout head checked in one process, then the record printed."""
+
+    def test_output_is_what_read_prints(self, resolve_run: Path) -> None:
+        """Without ``--section`` the whole record comes out byte for byte as ``read`` prints it.
+
+        Resume blocks pipe that text into ``jq``, so any difference from ``read`` would change what they project.
+        """
+        rr.set_section(resolve_run, "scope", {"pr": "7", "note": "café"})
+        _write_pin(resolve_run, f"{_HEAD}\n".encode("ascii"))
+        resumed = _resume(resolve_run)
+        assert (resumed.returncode, resumed.stderr) == (0, b"")
+        assert resumed.stdout == _cli("read", "--run-dir", str(resolve_run)).stdout
+
+    def test_sections_print_in_the_order_given(self, resolve_run: Path) -> None:
+        """Each ``--section`` prints as ``read --section`` does, one after another in command-line order."""
+        rr.set_section(resolve_run, "scope", {"pr": "7"})
+        rr.set_decision(resolve_run, "pr-ref", "refs/pull/7/head", step="checkout")
+        expected = b"".join(
+            _cli("read", "--run-dir", str(resolve_run), "--section", name).stdout for name in ("decisions", "scope")
+        )
+        resumed = _resume(
+            resolve_run,
+            "--section",
+            "decisions",
+            "--section",
+            "scope",
+            pin=_write_pin(resolve_run, f"{_HEAD}\n".encode("ascii")),
+        )
+        assert (resumed.returncode, resumed.stdout) == (0, expected)
+
+    def test_unknown_section_refuses_before_printing(self, resolve_run: Path) -> None:
+        """A bad section name anywhere in the list refuses the whole command with nothing on stdout."""
+        result = _resume(resolve_run, "--section", "scope", "--section", "nope")
+        code, out, line = _refusal(result)
+        assert (code, out, line.split(":")[0]) == (1, b"", "run-record-unknown-section")
+
+    def test_absent_pin_before_the_checkout_is_allowed(self, resolve_run: Path) -> None:
+        """A run that has not reached its checkout has no pin and no checkout decision; the record still resumes."""
+        assert _resume(resolve_run).returncode == 0
+
+    @pytest.mark.parametrize("decision", ["checkout-head", "pr-ref"])
+    def test_absent_pin_after_the_checkout_is_refused(self, resolve_run: Path, decision: str) -> None:
+        """Once the run recorded its checkout, a missing pin is a stale head, never a pre-checkout resume."""
+        rr.set_decision(resolve_run, decision, _HEAD if decision == "checkout-head" else "ref", step="checkout")
+        code, out, line = _refusal(_resume(resolve_run))
+        assert (code, out, line.split(":")[0]) == (1, b"", "run-record-stale-head")
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param(f"{_HEAD}\n".encode("ascii"), id="lf"),
+            pytest.param(f"{_HEAD}\nsecond line ignored\n".encode("ascii"), id="first-line-only"),
+        ],
+    )
+    def test_pin_first_line_is_read(self, resolve_run: Path, content: bytes) -> None:
+        """Only the first line counts and its line feed is dropped."""
+        rr.set_decision(resolve_run, "checkout-head", _HEAD, step="checkout")
+        _write_pin(resolve_run, content)
+        assert _resume(resolve_run).returncode == 0
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param(_HEAD.encode("ascii"), id="no-line-ending"),
+            pytest.param(f"{_HEAD}\r\n".encode("ascii"), id="crlf"),
+            pytest.param(b"", id="empty-file"),
+            pytest.param(b"\n", id="empty-line"),
+            pytest.param(b"abc1234\n", id="abbreviated-id"),
+            pytest.param(b"z" * 40 + b"\n", id="not-hex"),
+            pytest.param(b" " + _HEAD.encode("ascii") + b"\n", id="leading-space"),
+            pytest.param(b"\xff\xfe\n", id="not-ascii"),
+            pytest.param(b"a" * 300, id="longer-than-any-id"),
+        ],
+    )
+    def test_unusable_pin_is_refused_as_unreadable(self, resolve_run: Path, content: bytes) -> None:
+        """A pin that exists but is not one full, LF-terminated commit id never counts as an absent pin.
+
+        An id without its line feed is an unfinished write, and a carriage return was never written by the LF-only
+        writer: the shell gate refused both, so the helper does too.
+        """
+        _write_pin(resolve_run, content)
+        code, out, line = _refusal(_resume(resolve_run))
+        assert (code, out) == (1, b"")
+        assert line == "run-record-stale-head: Step 4 head pin unreadable"
+
+    def test_pin_directory_is_refused(self, resolve_run: Path) -> None:
+        """A directory where the pin should be is unreadable, not absent."""
+        (resolve_run / _PIN_NAME).mkdir()
+        code, out, line = _refusal(_resume(resolve_run))
+        assert (code, out, line) == (1, b"", "run-record-stale-head: Step 4 head pin unreadable")
+
+    def test_pin_below_a_regular_file_is_refused(self, resolve_run: Path) -> None:
+        """A pin path whose parent is a regular file cannot be read, so it is unreadable and never an absent pin."""
+        blocker = resolve_run / "blocker"
+        blocker.write_text("not a directory\n", encoding="utf-8")
+        code, out, line = _refusal(_resume(resolve_run, pin=blocker / _PIN_NAME))
+        assert (code, out, line) == (1, b"", "run-record-stale-head: Step 4 head pin unreadable")
+
+    @pytest.mark.parametrize("depth", [pytest.param(1, id="direct-parent"), pytest.param(2, id="deeper-ancestor")])
+    def test_pin_below_regular_file_reported_missing_is_refused(
+        self, resolve_run: Path, monkeypatch: pytest.MonkeyPatch, depth: int
+    ) -> None:
+        """Native Windows reports a path through a regular file as missing, not ENOTDIR; the pin is still refused."""
+        blocker = resolve_run / "blocker"
+        blocker.write_text("not a directory\n", encoding="utf-8")
+        pin = blocker.joinpath(*["sub"] * (depth - 1), _PIN_NAME)
+
+        def windows_errno(real: Any) -> Any:
+            """Wrap ``real`` to raise the ``FileNotFoundError`` native Windows gives for a path below a regular file."""
+
+            def probe(path: object, *args: object, **kwargs: object) -> os.stat_result:
+                """Refuse entries below ``blocker`` as missing; leave every other path to the real call."""
+                if blocker in Path(str(path)).parents:
+                    raise FileNotFoundError(2, "The system cannot find the path specified", str(path))
+                return real(path, *args, **kwargs)
+
+            return probe
+
+        monkeypatch.setattr(os, "lstat", windows_errno(os.lstat))
+        monkeypatch.setattr(os, "stat", windows_errno(os.stat))
+        with pytest.raises(rr.RunRecordError) as exc:
+            rr._read_head_pin(pin)
+        assert (exc.value.reason, exc.value.detail) == (rr.Reason.STALE_HEAD, "Step 4 head pin unreadable")
+
+    def test_pin_in_missing_directory_reads_as_absent(self, resolve_run: Path) -> None:
+        """A pin whose directory does not exist yet was never written, so it reads as no pin rather than a refusal."""
+        assert rr._read_head_pin(resolve_run / "not-created" / _PIN_NAME) == ""
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="this OS has no named pipes")
+    @pytest.mark.parametrize("linked", [False, pytest.param(True, marks=_needs_symlinks)])
+    def test_pin_fifo_is_refused_without_waiting(self, resolve_run: Path, tmp_path: Path, linked: bool) -> None:
+        """A named pipe with no writer, directly or behind a symlink, is refused at once instead of blocking resume."""
+        fifo = tmp_path / "pipe" if linked else resolve_run / _PIN_NAME
+        os.mkfifo(fifo)
+        if linked:
+            (resolve_run / _PIN_NAME).symlink_to(fifo)
+        code, out, line = _refusal(_resume(resolve_run))
+        assert (code, out, line) == (1, b"", "run-record-stale-head: Step 4 head pin unreadable")
+
+    @_needs_symlinks
+    def test_dangling_pin_symlink_is_refused(self, resolve_run: Path) -> None:
+        """A symlink with no target exists as a name, so it is an unreadable pin rather than no pin."""
+        (resolve_run / _PIN_NAME).symlink_to(resolve_run / "nowhere")
+        code, out, line = _refusal(_resume(resolve_run))
+        assert (code, out, line) == (1, b"", "run-record-stale-head: Step 4 head pin unreadable")
+
+    @_needs_symlinks
+    def test_pin_symlink_to_a_file_is_followed(self, resolve_run: Path, tmp_path: Path) -> None:
+        """A linked pin reads through to its target, as the shell read it before this helper."""
+        target = tmp_path / "elsewhere.txt"
+        target.write_text(f"{_HEAD}\n", encoding="utf-8", newline="\n")
+        (resolve_run / _PIN_NAME).symlink_to(target)
+        assert _resume(resolve_run).returncode == 0
+
+    def test_pin_for_another_head_is_stale(self, resolve_run: Path) -> None:
+        """A pin that is not the record's frozen head is reported by the shared check as stale."""
+        _write_pin(resolve_run, f"{_OTHER_HEAD}\n".encode("ascii"))
+        code, out, line = _refusal(_resume(resolve_run))
+        assert (code, out, line.split(":")[0]) == (1, b"", "run-record-stale-head")
+
+    @pytest.mark.parametrize(
+        ("value", "accepted"),
+        [
+            pytest.param(_HEAD, True, id="same-head"),
+            pytest.param(_OTHER_HEAD, False, id="other-head"),
+            pytest.param(None, True, id="null-falls-through"),
+            pytest.param(False, True, id="false-falls-through"),
+            pytest.param("", True, id="empty-string-counts-as-unset"),
+            pytest.param(0, False, id="zero-is-a-value"),
+            pytest.param({"sha": _HEAD}, False, id="object"),
+        ],
+    )
+    def test_pin_must_equal_the_recorded_checkout_head(self, resolve_run: Path, value: Any, accepted: bool) -> None:
+        """The pin and the ``checkout-head`` decision must agree; null and false mean no checkout was recorded."""
+        rr.set_decision(resolve_run, "checkout-head", value, step="checkout")
+        _write_pin(resolve_run, f"{_HEAD}\n".encode("ascii"))
+        result = _resume(resolve_run)
+        if accepted:
+            assert result.returncode == 0
+        else:
+            code, out, line = _refusal(result)
+            assert (code, out) == (1, b"")
+            assert line == "run-record-stale-head: Step 4 head pin missing or inconsistent with the run record"
+
+    def test_pr_ref_alone_binds_the_checkout_to_the_frozen_head(self, resolve_run: Path) -> None:
+        """With a ``pr-ref`` decision and no ``checkout-head`` decision, the frozen head is the checkout head."""
+        rr.set_decision(resolve_run, "pr-ref", "refs/pull/7/head", step="checkout")
+        _write_pin(resolve_run, f"{_HEAD}\n".encode("ascii"))
+        assert _resume(resolve_run).returncode == 0
+
+    def test_pr_ref_stands_in_for_the_checkout_head_in_the_pin_comparison(self, resolve_run: Path) -> None:
+        """Only the exact-case comparison reaches the ``pr-ref`` fallback: an uppercase pin passes the folded check.
+
+        Without a ``checkout-head`` decision, a ``pr-ref`` decision makes the frozen head the checkout head, so a pin
+        that differs from it by letter case is inconsistent, while the same pin with no ``pr-ref`` decision resumes.
+        """
+        pin = _write_pin(resolve_run, f"{_HEAD.upper()}\n".encode("ascii"))
+        assert _resume(resolve_run, pin=pin).returncode == 0
+        rr.set_decision(resolve_run, "pr-ref", "refs/pull/7/head", step="checkout")
+        code, out, line = _refusal(_resume(resolve_run, pin=pin))
+        assert (code, out) == (1, b"")
+        assert line == "run-record-stale-head: Step 4 head pin missing or inconsistent with the run record"
+
+    def test_pin_letter_case_is_kept_for_the_checkout_comparison(self, resolve_run: Path) -> None:
+        """An uppercase pin passes the lowercase-folding record check but never equals git's lowercase checkout head."""
+        pin = _write_pin(resolve_run, f"{_HEAD.upper()}\n".encode("ascii"))
+        assert _resume(resolve_run, pin=pin).returncode == 0
+        rr.set_decision(resolve_run, "checkout-head", _HEAD, step="checkout")
+        code, _, line = _refusal(_resume(resolve_run, pin=pin))
+        assert (code, line.split(":")[0]) == (1, "run-record-stale-head")
+
+    def test_empty_run_dir_is_refused_as_missing(self) -> None:
+        """An unset shell variable becomes an empty argument; it never resolves to the working directory."""
+        result = _cli("resume", "--run-dir", "", "--skill", "resolve", "--pin-file", "unused")
+        code, out, line = _refusal(result)
+        assert (code, out, line.split(":")[0]) == (1, b"", "run-record-missing")
+
+    @pytest.mark.parametrize(
+        ("damage", "reason"),
+        [
+            pytest.param(lambda path: path.unlink(), "run-record-missing", id="missing"),
+            pytest.param(lambda path: path.write_bytes(b"{not json"), "run-record-unreadable", id="unreadable"),
+            pytest.param(
+                lambda path: path.write_bytes(_encoded(skill="resolve", version=2)),
+                "run-record-version-unsupported",
+                id="version",
+            ),
+            pytest.param(
+                lambda path: path.write_bytes(_encoded(skill="review")), "run-record-wrong-skill", id="wrong-skill"
+            ),
+        ],
+    )
+    def test_unusable_record_is_refused_with_its_reason(
+        self, resolve_run: Path, damage: Callable[[Path], object], reason: str
+    ) -> None:
+        """Each record state the check refuses ends the resume with that reason on stderr and nothing on stdout."""
+        damage(resolve_run / rr.RECORD_FILE)
+        code, out, line = _refusal(_resume(resolve_run))
+        assert (code, out, line.split(":")[0]) == (1, b"", reason)
+
+    def test_refusal_leaves_the_record_untouched(self, resolve_run: Path) -> None:
+        """A refused resume never rewrites the record."""
+        before = (resolve_run / rr.RECORD_FILE).read_bytes()
+        _write_pin(resolve_run, f"{_OTHER_HEAD}\n".encode("ascii"))
+        assert _resume(resolve_run).returncode == 1
+        assert (resolve_run / rr.RECORD_FILE).read_bytes() == before
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            pytest.param(["--run-dir", "d", "--skill", "resolve"], id="no-pin-file"),
+            pytest.param(["--run-dir", "d", "--pin-file", "p"], id="no-skill"),
+            pytest.param(["--skill", "resolve", "--pin-file", "p"], id="no-run-dir"),
+            pytest.param(["--run-dir", "d", "--skill", "review", "--pin-file", "p"], id="review-not-supported"),
+        ],
+    )
+    def test_incomplete_arguments_exit_two(self, args: list[str]) -> None:
+        """No path drops the head pin check: a missing pin file argument is an argument error, not a pass."""
+        result = _cli("resume", *args)
+        assert (result.returncode, result.stdout) == (2, b"")
+
+    def test_help_describes_the_gate(self) -> None:
+        """The subcommand help names the pin file the gate reads."""
+        result = _cli("resume", "--help")
+        assert result.returncode == 0
+        assert b"--pin-file" in result.stdout
 
 
 class TestAtomicWrite:

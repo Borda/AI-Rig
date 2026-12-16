@@ -24,17 +24,29 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import signal
+import stat
 import subprocess
 import sys
 from pathlib import Path
+
+#: Sibling import: bin/ is not a package, and ``python -I`` drops the script directory from the path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path  # noqa: E402
 
 MAX_STATE_BYTES = 64 * 1024 * 1024
 
 
 def read_config(state_json: Path, *, allow_missing: bool = False) -> dict:
-    """Read bounded configuration, admitting absent legacy config only for an explicit command override."""
+    """Read bounded configuration, admitting absent legacy config only for an explicit command override.
+
+    Only a regular file (or a link to one) is opened: opening a named pipe waits for a writer before any timeout exists.
+    """
+    if not stat.S_ISREG(state_json.stat().st_mode):
+        raise ValueError(f"state is not a regular file: {state_json}")
     with state_json.open("rb") as handle:
         raw = handle.read(MAX_STATE_BYTES + 1)
     if len(raw) > MAX_STATE_BYTES:
@@ -66,7 +78,7 @@ def command_timeout(config: dict, kind: str) -> int:
 
 def execute(command: str, timeout: int) -> int:
     """Run Bash in the inherited working directory and terminate timed-out command groups."""
-    bash = shutil.which("bash")
+    bash = find_on_path("bash")
     if bash is None:
         raise OSError("bash not found on PATH")
     process = subprocess.Popen(  # noqa: S603 - execute the reviewed program command through resolved Bash

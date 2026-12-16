@@ -17,7 +17,6 @@ import debrief_stats
 import find_module_refs
 import gen_deprecation_wrapper
 import join_avoidance
-import locate_scan_query
 import parse_scan_args
 import pytest
 import resolve_index_env
@@ -68,22 +67,6 @@ def test_diagnostic_hides_paths_and_bare_names(field: str) -> None:
     assert "privateuser" not in json.dumps(result)
     assert "privateproject" not in json.dumps(result)
     assert "private_symbol" not in json.dumps(result)
-
-
-@mock.patch.object(locate_scan_query.shutil, "which", autospec=True, return_value=None)
-def test_locator_rejects_foreign_absolute_plugin_root(
-    mock_which, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An absolute environment path cannot nominate a foreign executable."""
-    exe = tmp_path / "foreign" / "bin" / "scan-query"
-    exe.parent.mkdir(parents=True)
-    exe.write_text("fake", encoding="utf-8")
-    exe.chmod(0o755)
-    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(exe.parent.parent))
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    with pytest.raises(FileNotFoundError):
-        locate_scan_query.locate_scan_query()
 
 
 @pytest.mark.parametrize("kind", ["sphinx-symbol", "sphinx-mod"])
@@ -272,14 +255,13 @@ def test_debrief_skips_symlinked_runtime_directory(tmp_path: Path) -> None:
     assert report.kept["cli"] == 0
 
 
-def test_nul_output_checks_owner_before_truncate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_nul_output_checks_owner_before_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A foreign-owned writable sentinel is refused with its original bytes intact."""
     source = tmp_path / "args.nul"
     source.write_bytes(b"keep")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setattr(resolve_index_env, "_resolve_tmpdir", lambda: str(tmp_path))
-    real_fstat = os.fstat
-    monkeypatch.setattr(os, "getuid", lambda: 1000, raising=False)
-    monkeypatch.setattr(os, "fstat", lambda fd: mock.Mock(st_uid=1001, st_mode=real_fstat(fd).st_mode))
+    foreign_uid = source.stat().st_uid + 1
+    monkeypatch.setattr(os, "getuid", lambda: foreign_uid, raising=False)
     assert parse_scan_args.main(["--incremental", "--nul-output", str(source)]) == 1
     assert source.read_bytes() == b"keep"

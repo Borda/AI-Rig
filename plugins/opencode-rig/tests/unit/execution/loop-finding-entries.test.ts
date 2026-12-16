@@ -79,6 +79,23 @@ describe("schema version", () => {
 })
 
 describe("validateFindingEntries", () => {
+  it("binds generation limit to assessment before probe output", () => {
+    const regression = { ...entries, evidence: "generation: 2\nprobe: output\n  generation: 0" }
+    expect(() => validate([fixed("chain", "low", regression)], [])).toThrow(/generation-limit/)
+    expect(() => validate([open("chain", "low", entries)], [open("chain", "low", regression)])).toThrow(
+      /generation-downgrade/,
+    )
+    const output = { ...entries, evidence: "probe: output\ngeneration: 2" }
+    expect(() => validate([fixed("chain", "low", output)], [])).not.toThrow()
+  })
+
+  it("prevents fixing a regression chain even if closure drops generation evidence", () => {
+    const regression = { ...entries, evidence: "origin: resolver-edit\ngeneration: 2" }
+    expect(() => validate([fixed("a", "high", entries)], [open("a", "high", regression)])).toThrow(/generation/)
+    expect(() => validate([fixed("a", "high", regression)], [])).toThrow(/generation/)
+    expect(() => validate([rejected("a", "high", entries)], [open("a", "high", regression)])).not.toThrow()
+  })
+
   it.each([
     ["found", { evidence: entries.evidence, why: entries.why }],
     ["evidence", { found: entries.found, why: entries.why }],
@@ -284,6 +301,40 @@ describe("rig_loop finding entries", () => {
   }
 
   const high = "src/a.ts:null-deref"
+
+  it("blocks reassessment after resolver regression but accepts authority marker", async () => {
+    const { call, harness, records } = await started()
+    await call("start", [open(high, "high", entries)])
+    const closed = fixed(high, "high", entries)
+    const regression = open("queue", "low", { ...entries, evidence: "origin: resolver-edit" })
+    await call("append", [closed, regression])
+    await expect(call("append", [closed, fixed("queue", "low", entries)])).rejects.toThrow(/authority-required/)
+    expect(records()).toHaveLength(2)
+    await harness.call("rig_loop", {
+      action: "finalize",
+      reviewer: "rig-challenger",
+      stop_reason: "authority-required",
+      note: "Request approval for queue redesign",
+    })
+    expect(records().at(-1)).toMatchObject({ round: 2, stop_reason: "authority-required" })
+  })
+
+  it("reports slow progress before accepting a terminal slow stop", async () => {
+    const { call, harness, records } = await started()
+    await call("start", [open(high, "critical", entries)])
+    const first = await call("append", [open(high, "high", entries)])
+    expect(first.content).toContain("no — slow")
+    expect(first.content).toContain("plateau-kind: stuck")
+    expect(first.content).toContain("OLD >15%")
+    await expect(
+      harness.call("rig_loop", { action: "finalize", reviewer: "rig-challenger", stop_reason: "slow" }),
+    ).rejects.toThrow(/slow/)
+    expect(records()).toHaveLength(2)
+    const next = await call("append", [open(high, "medium", entries)])
+    expect(next.content).toContain("no (slow)")
+    await harness.call("rig_loop", { action: "finalize", reviewer: "rig-challenger", stop_reason: "slow" })
+    expect(records().at(-1)).toMatchObject({ schema: 2, stop_reason: "slow" })
+  })
 
   it("rejects a baseline whose new open finding has no entries", async () => {
     const { call } = await started()

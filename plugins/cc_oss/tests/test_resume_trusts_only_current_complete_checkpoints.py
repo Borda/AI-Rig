@@ -165,7 +165,9 @@ class TestFullSuiteResult:
 def test_background_block_truncates_its_result_files_first() -> None:
     """The background block empties ``full-suite.rc`` before the run, so a failed rewrite never reads an old pass."""
     fence = fence_containing(_LINT_QA, 'bash -- "$IMPL_DIR/full-suite.sh"')
-    assert fence.index(': > "$IMPL_DIR/full-suite.rc"') < fence.index('bash -- "$IMPL_DIR/full-suite.sh"')
+    assert fence.index('write_sentinel.py" "$IMPL_DIR/full-suite.rc"') < fence.index(
+        'bash -- "$IMPL_DIR/full-suite.sh"'
+    )
 
 
 @pytest.fixture

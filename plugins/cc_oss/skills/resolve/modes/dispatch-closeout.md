@@ -18,24 +18,18 @@ Step 8 starts inside the Run 2 fan (Step 7b join): its prelude and the Phase 1 e
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
-[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; no run to resume"; exit 1; }
-_PIN_SHA=""
-if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s scope '.[$s]'
 printf '%s\n' "$_RECORD" | jq -bS --arg s roles_spawned '.[$s]' | jq -c 'map("\(.role)=\(.status)")'
 printf '%s\n' "$_RECORD" | jq -bS --arg s roles_returned '.[$s]' | jq -c 'map("\(.role)=\(.status)")'
 printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]' | jq -c '{step_8: (.["step-8"].value // null)}'  # timeout: 5000
 ```
 
-**Codemap index identity (if `CODEMAP_ENABLED=true`)**: resolve the index path the next block reuses. No query runs here — per-item blast radius is dispatch-prelude.md's **Pre-loop blast-radius scan**, which resolves each item's canonical module first and passes it as `rdeps`' positional argument.
+**Codemap index identity (if `CODEMAP_ENABLED=true`)**: resolve the index path the next block reuses. No query runs here — per-item blast radius is `codemap-prescan.md`'s **Pre-loop blast-radius scan** (run from `dispatch-prelude.md`), which resolves each item's canonical module first and passes it as `rdeps`' positional argument.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED="false";  # timeout: 3000
 if [ "$CODEMAP_ENABLED" = "true" ]; then
@@ -43,7 +37,7 @@ if [ "$CODEMAP_ENABLED" = "true" ]; then
     _ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$PWD"
     _PROJ=$(basename "$_ROOT")
     _IDX="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}"
-    echo "${_IDX}/${_PROJ}.json" > "${TMPDIR:-/tmp}/resolve-codemap-index-${CSID}";  # timeout: 3000
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-codemap-index-${CSID}" -- "${_IDX}/${_PROJ}.json" || exit $?;  # timeout: 3000
 fi
 ```
 
@@ -65,7 +59,7 @@ if [ "$CODEMAP_ENABLED" = "true" ]; then
     if [ -n "$_REVIEW_CTX" ] && [ -f "$PLUGIN_ROOT/bin/codemap_cache.py" ]; then
         # .md wraps codemap-py query batch JSON under md headers — extract
         _BATCH_JSON="${TMPDIR:-/tmp}/resolve-review-batch-${CSID}.json"
-        sed -n '/^{/,$p' "$_REVIEW_CTX" | head -1 > "$_BATCH_JSON" 2>/dev/null || true
+        sed -n '/^{/,$p' "$_REVIEW_CTX" 2>/dev/null | head -1 | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_BATCH_JSON" - || exit $?
         if [ -s "$_BATCH_JSON" ] && [ -f "$_IDX_FILE" ]; then
             python -I "$PLUGIN_ROOT/bin/codemap_cache.py" write \
                 --batch "$_BATCH_JSON" --index "$_IDX_FILE" --cache-dir "$CODEMAP_CACHE_DIR" 2>/dev/null || true  # timeout: 5000
@@ -73,30 +67,34 @@ if [ "$CODEMAP_ENABLED" = "true" ]; then
         fi
     fi
 fi
-echo "${CODEMAP_CACHE_DIR}" > "${TMPDIR:-/tmp}/resolve-codemap-cache-dir-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-codemap-cache-dir-${CSID}" -- "${CODEMAP_CACHE_DIR}" || exit $?;  # timeout: 3000
 ```
 
-`dispatch-prelude.md`'s per-item blast-radius scan reads this cache first (freshness-gated `codemap_cache.py read`) and only calls `codemap-py query` on a cache miss — see its **Pre-loop blast-radius scan**. Empty `CODEMAP_CACHE_DIR` (no review artifact, or oss helper absent) → every module is a cache miss and the scan queries live, unchanged from prior behaviour.
+`codemap-prescan.md`'s per-item blast-radius scan reads this cache first (freshness-gated `codemap_cache.py read`) and only calls `codemap-py query` on a cache miss — see its **Pre-loop blast-radius scan**. Empty `CODEMAP_CACHE_DIR` (no review artifact, or oss helper absent) → every module is a cache miss and the scan queries live, unchanged from prior behaviour.
 
-<!-- Step 8 defined in modes/dispatch-prelude.md, dispatch-phase1.md, dispatch-phase2.md, dispatch-phase3.md -->
+<!-- Step 8 defined in modes/dispatch-prelude.md, dispatch-phase1.md, dispatch-phase2.md, dispatch-phase3.md, codemap-prescan.md -->
 
-> loads: dispatch-prelude.md · dispatch-phase1.md · dispatch-phase2.md · dispatch-phase3.md
+> loads: dispatch-prelude.md · dispatch-phase1.md · dispatch-phase2.md · dispatch-phase3.md · codemap-prescan.md (`CODEMAP_ENABLED=true` only)
 
-Read `--no-challenge` from its sentinel, not from the raw argument blob — SKILL.md Step 1 strips every flag token before mode parsing, so `$ARGUMENTS` no longer carries it here. The block loads `dispatch-phase1.md` only without the flag:
+Read `--no-challenge` from its sentinel, not from the raw argument blob — SKILL.md Step 1 strips every flag token before mode parsing, so `$ARGUMENTS` no longer carries it here. The block loads `dispatch-phase1.md` only without the flag, and `codemap-prescan.md` only when `CODEMAP_ENABLED=true` (the pre-loop scan needs it under `--no-challenge` too; a disabled run loads neither codemap section):
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _OSS_RESOLVE < "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" 2>/dev/null || _OSS_RESOLVE=""  # reload (Check 43)
 [ -f "${TMPDIR:-/tmp}/resolve-no-challenge-${CSID}" ] && IFS= read -r NO_CHALLENGE < "${TMPDIR:-/tmp}/resolve-no-challenge-${CSID}" || NO_CHALLENGE="false"
+IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED="false"
 echo "NO_CHALLENGE=$NO_CHALLENGE"
-python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/dispatch-prelude.md"
-[ "$NO_CHALLENGE" = "true" ] || python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/dispatch-phase1.md"  # timeout: 5000
+# every required load stops the block on failure: a later success must never hide a missing procedure
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/dispatch-prelude.md" || exit $?
+[ "$NO_CHALLENGE" = "true" ] || python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/dispatch-phase1.md" || exit $?  # timeout: 5000
+# `!= true ||`, not `= true &&`: the && form exits 1 when disabled and reads as a failed load
+[ "$CODEMAP_ENABLED" != "true" ] || python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/codemap-prescan.md" || exit $?  # timeout: 5000
 ```
 
 `NO_CHALLENGE=true` → skip Phase 1 entirely; `SURVIVING_ITEMS` = all `SELECTED_ITEMS`, every item treated `VALID`, Challenge Log section omitted from the report.
 
-Execute the prelude (IMPL_AGENT routing, IMPL_DIR init, blast-radius scan, plus a branch mutex + HEAD fingerprint so a second concurrent resolve aborts and an external mid-flight write surfaces at merge-back, C1, shared Challenge-log append block), then run the three-phase dispatch directly in the orchestrator. Load each later phase file only when that phase starts — on resume, re-cat the prelude plus the current phase file only:
+Execute the prelude (IMPL_AGENT routing, IMPL_DIR init, blast-radius scan, plus a branch mutex + HEAD fingerprint so a second concurrent resolve aborts and an external mid-flight write surfaces at merge-back, C1, shared Challenge-log append block), then run the three-phase dispatch directly in the orchestrator. Load each later phase file only when that phase starts — on resume, re-cat the prelude plus the current phase file only, plus `codemap-prescan.md` when `CODEMAP_ENABLED=true`:
 
 1. Phase 1 challenge (parallel by domain, read-only) — `dispatch-phase1.md`, loaded above.
 
@@ -131,7 +129,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot verify child tasks before leaving Step 8"; exit 1; }
 if [ -f "$IMPL_DIR/item-tasks.tsv" ]; then
-    : > "$IMPL_DIR/straggler-check-ids.txt";  # the confirmation loop below reads its ids here, never from a placeholder
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/straggler-check-ids.txt" || exit $?;  # the confirmation loop below reads its ids here, never from a placeholder
     _SKIPPED_IDS=$(cut -f1 "$IMPL_DIR/skipped-items.txt" 2>/dev/null)
     # anchored right after id= — resolution= is the field placed there, before any free-text field
     # (dispatch-prelude.md's producer template), so a reviewer's quoted text can never match it

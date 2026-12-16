@@ -14,7 +14,6 @@ import pytest
 from _hook_env import _bash_runs_posix_script
 from _hook_io import CSID, run_hook_json
 from _plugin_payload import install_foundry
-from audit_preflight import write_state
 
 _AUDIT = Path(__file__).resolve().parents[2] / "skills" / "audit"
 _BASH = pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX bash unavailable")
@@ -186,45 +185,111 @@ def test_summary_keys_and_fix_artifacts_distinguish_same_named_skills() -> None:
 
 def test_large_low_confidence_batch_has_a_consumer_and_staged_records() -> None:
     """The fan-out ceiling still merges its batch output into the canonical summary."""
-    consumer = _span("modes/steps-4-5-7.md", "**Batch consumer**", "- The shared append call below")
+    consumer = _span("modes/lowconf-remediation.md", "**Batch consumer**", "- The shared append call below")
     assert "lowconf-batch-rerun.md" in consumer
     assert "summary.jsonl.lowconf-batch.rec" in consumer
     assert "aggregate.md" in consumer
 
 
-@_BASH
-@pytest.mark.parametrize("relative", ["modes/adversarial.md", "modes/fix.md", "modes/steps-4-5-7.md"])
-@pytest.mark.parametrize("probe_exit", [0, 1])
-def test_bridge_probe_reports_one_persisted_status(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: str, probe_exit: int
-) -> None:
-    """Partial stdout on a failed probe cannot concatenate into an invalid availability value."""
-    lines = _lines(relative)
-    probe = next(line for line in lines if "check_bridge.py" in line)
-    status_read = next(line for line in lines if "IFS= read -r CODEX_STATUS" in line)
-    visible = next(line for line in lines if "CODEX_AVAILABLE=%s" in line)
-    monkeypatch.setenv("TMPDIR", str(tmp_path))
-    monkeypatch.setenv("CSID", "test")
-    prepared = write_state({"local-mode": "false"})
-    assert prepared == tmp_path / "audit-state-test"
-    result = subprocess.run(
-        ["bash"],
-        input='python() { printf "available\\n"; return "$PROBE_EXIT"; }\n'
-        + "CSID=test\n"
-        + "\n".join([probe, status_read, visible]),
-        text=True,
+def test_low_confidence_remediation_loads_only_below_threshold() -> None:
+    """Step 5b keeps its threshold gate and load call in always-loaded text, and the passes behind the load."""
+    stub = _span("modes/steps-4-5-7.md", "## Step 5b", "Returns to SKILL.md Step 6")
+    assert "Parse confidence scores" in stub
+    assert "**Skip Step 5b entirely** when no Step 3 files scored below 0.80." in stub
+    assert 'load_mode.py" audit modes lowconf-remediation.md' in stub
+    assert '"--local"' in stub
+    assert not any("Double-reasoning pass" in line for line in _lines("modes/steps-4-5-7.md"))
+    body = _lines("modes/lowconf-remediation.md")
+    assert body[0].startswith("<!-- file: lowconf-remediation.md")
+    assert any(line.startswith("**A — Double-reasoning pass**") for line in body)
+    assert any("`Score` < **0.80**" in line for line in body)
+
+
+_PROBE_SITES = ["modes/adversarial.md", "modes/fix.md", "modes/lowconf-remediation.md"]
+_PROBE_AVAILABLE = "print('available')"
+_PROBE_PARTIAL_FAILURE = "import sys\nsys.stdout.write('available\\npartial')\nsys.exit(9)"
+
+
+def _run_probe_site(
+    tmp_path: Path, relative: str, probe: str, run_dir_record: str | None = None, marker: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run a site's shipped status-probe block through the real helper beside a fake bridge probe.
+
+    ``run_dir_record`` and ``marker`` fill the session's ``run-dir`` sentinel and the run's ``codex-blocked.txt``;
+    ``None`` leaves that file absent. The run directory is the relative ``run``, resolved against the working tree.
+    """
+    root = install_foundry(tmp_path)
+    (root / "bin/check_bridge.py").write_text(probe + "\n", encoding="utf-8")
+    state = tmp_path / "audit-state-test"
+    state.mkdir()
+    (tmp_path / "run").mkdir()
+    if run_dir_record is not None:
+        (state / "run-dir").write_text(run_dir_record, encoding="utf-8")
+    if marker is not None:
+        (tmp_path / "run/codex-blocked.txt").write_text(marker, encoding="utf-8")
+    return subprocess.run(
+        ["bash", "-c", 'python() { "$TEST_PYTHON" "$@"; }\n' + _bash_block(relative, "codex_run_status.py")],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "TMPDIR": str(tmp_path),
+            "HOME": str(tmp_path),
+            "USERPROFILE": str(tmp_path),
+            "CLAUDE_PLUGIN_ROOT": str(root),
+            "CLAUDE_CODE_SESSION_ID": "test",
+            "TEST_PYTHON": sys.executable,
+        },
         capture_output=True,
-        env={**os.environ, "TMPDIR": str(tmp_path), "PROBE_EXIT": str(probe_exit)},
+        text=True,
+        timeout=60,
         check=False,
     )
-    assert result.returncode == 0
-    assert (tmp_path / "audit-state-test/codex-status").read_text().strip() == ("absent" if probe_exit else "available")
-    assert result.stdout.strip() == ("CODEX_AVAILABLE=false" if probe_exit else "CODEX_AVAILABLE=true")
+
+
+@pytest.mark.parametrize("relative", _PROBE_SITES)
+def test_probe_sites_share_one_helper_call(relative: str) -> None:
+    """Every dispatch site takes its Codex verdict from the shared helper, never from a private copy of the probe."""
+    lines = _lines(relative)
+    assert not any("check_bridge.py" in line for line in lines)
+    block = _bash_block(relative, "codex_run_status.py")
+    call = next(line for line in block.splitlines() if "codex_run_status.py" in line)
+    assert '--state-dir "${TMPDIR:-/tmp}/audit-state-${CSID}"' in call
+    assert call.rstrip().endswith("# timeout: 5000")
+    assert "codex-blocked.txt" not in block
+
+
+def test_fix_step_reads_the_persisted_status_before_loading_the_prepass() -> None:
+    """The cross-file check loads codex-prepass.md only after reading the status the helper persisted."""
+    block = _bash_block("modes/fix.md", "codex_run_status.py").splitlines()
+    helper = next(index for index, line in enumerate(block) if "codex_run_status.py" in line)
+    read = next(index for index, line in enumerate(block) if "IFS= read -r CODEX_STATUS" in line)
+    load = next(index for index, line in enumerate(block) if "codex-prepass.md" in line)
+    assert helper < read < load
+    assert '"${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status"' in block[read]
+
+
+@_BASH
+@pytest.mark.parametrize("relative", _PROBE_SITES)
+@pytest.mark.parametrize(
+    ("probe", "status", "visible"),
+    [
+        pytest.param(_PROBE_AVAILABLE, "available", "true", id="probe-available"),
+        pytest.param(_PROBE_PARTIAL_FAILURE, "absent", "false", id="partial-probe-failure"),
+    ],
+)
+def test_bridge_probe_reports_one_persisted_status(
+    tmp_path: Path, relative: str, probe: str, status: str, visible: str
+) -> None:
+    """Partial stdout on a failed probe cannot concatenate into an invalid availability value."""
+    result = _run_probe_site(tmp_path, relative, probe)
+    assert "Traceback" not in result.stderr
+    assert result.stdout.splitlines()[0] == f"CODEX_AVAILABLE={visible}"
+    assert (tmp_path / "audit-state-test/codex-status").read_bytes() == f"{status}\n".encode()
 
 
 def test_upgrade_calibration_binds_source_and_distinct_runs() -> None:
     """Before and after measure the edited source without overwriting baseline evidence."""
-    lines = _lines("modes/upgrade.md")
+    lines = _lines("modes/upgrade-capability-ab.md")
     baseline = next(line for line in lines if "N=3" in line and "Spawn" in line)
     assert "LOCAL_MODE=true" in baseline
     assert "TIMESTAMP" in baseline
@@ -234,6 +299,61 @@ def test_upgrade_calibration_binds_source_and_distinct_runs() -> None:
     assert "after" in after
     assert "RUN_SLUG" in after
     assert any("TARGET_FILE" in line and "unresolved" in line and "reject" in line for line in lines)
+
+
+def test_upgrade_calibration_spawns_pass_the_source_path_the_pipeline_requires() -> None:
+    """The pipeline aborts in local mode without `TARGET_SOURCE_PATH`, so both A/B spawns must supply it."""
+    template = (_AUDIT.parent / "calibrate/templates/pipeline-prompt.md").read_text(encoding="utf-8")
+    assert "no TARGET_SOURCE_PATH supplied by the orchestrator" in template
+    lines = _lines("modes/upgrade-capability-ab.md")
+    baseline = next(line for line in lines if "N=3" in line and "Spawn" in line)
+    after = next(line for line in lines if "**Step c" in line)
+    assert "TARGET_SOURCE_PATH=the proposal's resolved `TARGET_FILE`" in baseline
+    assert "TARGET_SOURCE_PATH" in after.split("RUN_SLUG")[0]
+
+
+@_BASH
+def test_upgrade_calibration_prints_current_problem_set_version(tmp_path: Path) -> None:
+    """The template load also prints the version both spawns must stamp, read from the calibrate constant."""
+    block = "\n".join(_lines("modes/upgrade-capability-ab.md")).split("```bash\n", 1)[1].split("```", 1)[0]
+    plugin = install_foundry(tmp_path)
+    shutil.copytree(_AUDIT.parent / "calibrate", plugin / "skills/calibrate")
+    result = subprocess.run(
+        ["bash", "-c", 'python() { "$TEST_PYTHON" "$@"; }\n' + block],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "HOME": str(tmp_path),
+            "USERPROFILE": str(tmp_path),
+            "CLAUDE_PLUGIN_ROOT": str(plugin),
+            "TEST_PYTHON": sys.executable,
+        },
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    calibrate = (_AUDIT.parent / "calibrate/SKILL.md").read_text(encoding="utf-8").splitlines()
+    constant = next(line for line in calibrate if line.startswith("- PROBLEM_SET_VERSION: "))
+    assert result.stdout.splitlines()[-1] == constant
+    baseline = next(line for line in _lines("modes/upgrade-capability-ab.md") if "N=3" in line and "Spawn" in line)
+    assert "PROBLEM_SET_VERSION=the value the block printed last" in baseline
+
+
+def test_capability_ab_loads_only_for_local_runs_with_proposals() -> None:
+    """Phase 4 keeps its source-only gate and load call in upgrade.md, and the per-proposal steps behind the load."""
+    phase = _span("modes/upgrade.md", "### Phase 4", 'Mark "A/B test capability proposals" completed')
+    gate = next(line for line in phase.splitlines() if "**Source-only gate**" in line)
+    assert "skipped — re-run /foundry:audit --upgrade --local" in gate
+    assert "No capability proposals" in phase
+    assert 'load_mode.py" audit modes upgrade-capability-ab.md' in phase
+    assert '"--local"' in phase
+    assert not any(line.startswith("**Step a") for line in _lines("modes/upgrade.md"))
+    body = _lines("modes/upgrade-capability-ab.md")
+    assert body[0].startswith("<!-- file: upgrade-capability-ab.md")
+    for step in ("**Step a", "**Step b", "**Step c", "**Step d"):
+        assert any(line.startswith(step) for line in body)
 
 
 def test_upgrade_config_validation_uses_a_recoverable_target_snapshot() -> None:
@@ -408,7 +528,7 @@ def test_combined_modes_have_a_reachable_single_writer() -> None:
 @pytest.mark.integration
 def test_remediation_merge_keeps_existing_report_and_source_files(tmp_path: Path) -> None:
     """The shipped append recipe preserves findings without loading them into orchestration context."""
-    block = _bash_block("modes/steps-4-5-7.md", '--from "$_RUN_DIR"/lowconf-')
+    block = _bash_block("modes/lowconf-remediation.md", '--from "$_RUN_DIR"/lowconf-')
     run_dir = tmp_path / ".reports/audit/current"
     run_dir.mkdir(parents=True)
     aggregate = run_dir / "aggregate.md"
@@ -501,10 +621,11 @@ def test_subagent_counter_persists_and_stops_at_the_shared_limit(tmp_path: Path,
     block = _bash_block("templates/audit-fix-prompt.md", "2>/dev/null || PASS_COUNT=0")
     result = subprocess.run(
         ["bash"],
-        input=block + '\nprintf "dispatch=%s\\n" "$PASS_COUNT"\n',
-        env={**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "test"},
+        input=_REAL_PYTHON + block + '\nprintf "dispatch=%s\\n" "$PASS_COUNT"\n',
+        env=_payload_env(tmp_path),
         capture_output=True,
         text=True,
+        timeout=60,
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -546,12 +667,12 @@ def test_parallel_watch_names_include_the_wave_component() -> None:
     assert "fix-pass-<N>/agent-watch-fix-<N>-p1-<wave>.tsv" in launch
 
 
-def _upgrade_block(tmp_path: Path, needle: str) -> subprocess.CompletedProcess[str]:
-    """Run a shipped upgrade recipe with session state isolated from the repository."""
+def _upgrade_block(tmp_path: Path, needle: str, relative: str = "modes/upgrade.md") -> subprocess.CompletedProcess[str]:
+    """Run a shipped upgrade recipe from ``relative`` with session state isolated from the repository."""
     prepared = tmp_path / "audit-state-test"
     prepared.mkdir(exist_ok=True)
     (prepared / "upgrade-run-dir").write_text(str(tmp_path) + "\n", encoding="utf-8")
-    block = _bash_block("modes/upgrade.md", needle)
+    block = _bash_block(relative, needle)
     return subprocess.run(
         ["bash"],
         input=block.replace("python ", shlex.quote(sys.executable) + " "),
@@ -576,11 +697,11 @@ def test_upgrade_after_arm_copies_exact_problems_and_skips_generation(tmp_path: 
     (upgrade / "calibration-state.json").write_text(
         json.dumps({"before_dir": str(baseline), "after_dir": str(after)}), encoding="utf-8"
     )
-    result = _upgrade_block(tmp_path, "calibration-state.json")
+    result = _upgrade_block(tmp_path, "calibration-state.json", "modes/upgrade-capability-ab.md")
     assert result.returncode == 0, result.stderr
     assert (after / "problems.json").read_bytes() == problems
     assert (baseline / "problems.json").read_bytes() == problems
-    after_instruction = next(line for line in _lines("modes/upgrade.md") if "**Step c" in line)
+    after_instruction = next(line for line in _lines("modes/upgrade-capability-ab.md") if "**Step c" in line)
     assert "Phase 2" in after_instruction
     assert "1a–1c" in after_instruction
 
@@ -712,20 +833,26 @@ def test_upgrade_records_a_terminal_result_for_artifact_cleanup() -> None:
     assert "append_ledger.py" in result
 
 
-_QUOTA_PROBE_SITES = ["modes/adversarial.md", "modes/fix.md", "modes/steps-4-5-7.md"]
 _QUOTA_RULE_FILES = ["SKILL.md", "templates/audit-fix-prompt.md"]
-_QUOTA_MARKER_WRITE = '> "$RUN_DIR/codex-blocked.txt"'
+_QUOTA_MARKER_WRITE = 'write_sentinel.py" "$RUN_DIR/codex-blocked.txt"'
+_REAL_PYTHON = 'python() { "$TEST_PYTHON" "$@"; }\n'
 
 
-def _quota_probe(relative: str) -> str:
-    """Return a site's shipped status-probe lines in file order: probe, quota override, status read, verdict."""
-    block = _bash_block(relative, "check_bridge.py").splitlines()
-    needles = ("check_bridge.py", "codex-blocked.txt", "IFS= read -r CODEX_STATUS", "CODEX_AVAILABLE=%s")
-    return "\n".join(next(line for line in block if needle in line) for needle in needles)
+def _payload_env(tmp_path: Path) -> dict[str, str]:
+    """Return an environment whose ``CLAUDE_PLUGIN_ROOT`` holds foundry's real resolver and sentinel writer."""
+    return {
+        **os.environ,
+        "TMPDIR": str(tmp_path),
+        "HOME": str(tmp_path),
+        "USERPROFILE": str(tmp_path),
+        "CLAUDE_PLUGIN_ROOT": str(install_foundry(tmp_path)),
+        "CLAUDE_CODE_SESSION_ID": "test",
+        "TEST_PYTHON": sys.executable,
+    }
 
 
 @_BASH
-@pytest.mark.parametrize("relative", _QUOTA_PROBE_SITES)
+@pytest.mark.parametrize("relative", _PROBE_SITES)
 @pytest.mark.parametrize(
     ("run_dir_record", "marker", "status", "visible"),
     [
@@ -742,23 +869,10 @@ def test_quota_stop_turns_the_bridge_off_for_the_rest_of_the_run(
     The probe still reports the installed bridge as available; only the run's own marker can turn it off. An empty
     marker or a run whose directory was never recorded keeps today's availability, so an older run cannot inherit it.
     """
-    state = tmp_path / "audit-state-test"
-    state.mkdir()
-    (state / "run-dir").write_text(run_dir_record, encoding="utf-8")
-    (tmp_path / "run").mkdir()
-    (tmp_path / "run/codex-blocked.txt").write_text(marker, encoding="utf-8")
-    result = subprocess.run(
-        ["bash"],
-        input='python() { printf "available\\n"; }\nCSID=test\n' + _quota_probe(relative) + "\n",
-        cwd=tmp_path,
-        env={**os.environ, "TMPDIR": str(tmp_path)},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    assert (state / "codex-status").read_text(encoding="utf-8").strip() == status
-    assert result.stdout.strip() == f"CODEX_AVAILABLE={visible}"
+    result = _run_probe_site(tmp_path, relative, _PROBE_AVAILABLE, run_dir_record, marker)
+    assert "Traceback" not in result.stderr
+    assert result.stdout.splitlines()[0] == f"CODEX_AVAILABLE={visible}"
+    assert (tmp_path / "audit-state-test/codex-status").read_bytes() == f"{status}\n".encode()
 
 
 @_BASH
@@ -775,10 +889,11 @@ def test_quota_stop_records_the_marker_in_the_run_directory(tmp_path: Path, rela
     (tmp_path / "run").mkdir()
     result = subprocess.run(
         ["bash"],
-        input=_bash_block(relative, _QUOTA_MARKER_WRITE),
-        env={**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "test"},
+        input=_REAL_PYTHON + _bash_block(relative, _QUOTA_MARKER_WRITE),
+        env=_payload_env(tmp_path),
         capture_output=True,
         text=True,
+        timeout=60,
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -795,11 +910,12 @@ def test_quota_stop_refuses_to_record_without_a_run_directory(tmp_path: Path, re
     (tmp_path / "audit-state-test").mkdir()
     result = subprocess.run(
         ["bash"],
-        input=_bash_block(relative, _QUOTA_MARKER_WRITE),
+        input=_REAL_PYTHON + _bash_block(relative, _QUOTA_MARKER_WRITE),
         cwd=tmp_path,
-        env={**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "test"},
+        env=_payload_env(tmp_path),
         capture_output=True,
         text=True,
+        timeout=60,
         check=False,
     )
     assert result.returncode == 1
@@ -835,7 +951,7 @@ def test_fast_path_uses_a_per_file_agent_after_a_quota_stop(relative: str) -> No
     ("relative", "dispatch"),
     [
         pytest.param("modes/adversarial.md", "to each `bridge:review` result", id="adversarial-phase-b"),
-        pytest.param("modes/steps-4-5-7.md", "pass that entire rendered brief to", id="low-confidence-codex"),
+        pytest.param("modes/lowconf-remediation.md", "pass that entire rendered brief to", id="low-confidence-codex"),
         pytest.param("modes/fix.md", "After the codex-prepass.md call", id="fix-cross-file-check"),
         pytest.param("modes/fix.md", "to each `bridge:implement` result", id="fix-fast-path"),
     ],

@@ -3,7 +3,7 @@ name: plan
 description: Interactive wizard that scans the codebase, proposes a metric/guard/agent config, and writes a program.md run spec. With confirmation, runs cProfile on a Python file path to surface bottlenecks before prompting for optimization goal. Distinct from `/research:topic plan`, which turns prior SOTA research into an implementation roadmap, not a program.md.
 argument-hint: <goal> | <file.py> [out.md] [--team]
 effort: medium
-allowed-tools: Read, Write, Edit, Bash, Grep, Glob, Agent, TaskCreate, TaskUpdate, AskUserQuestion
+allowed-tools: Read, Write, Bash, Grep, Glob, Agent, TaskCreate, TaskUpdate, AskUserQuestion
 disable-model-invocation: true
 ---
 
@@ -54,7 +54,7 @@ Extract first positional token (strip all `--<flag>` tokens from `$ARGUMENTS`, t
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # --keep-state: no eval; --inlined: this step keeps no compaction contract, so it clears none
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags team --keep-state research-plan --inlined -- "$ARGUMENTS" >/dev/null;  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags team --keep-state research-plan --inlined -- "$ARGUMENTS" >/dev/null || exit 1  # timeout: 5000 — unchecked failure would classify an earlier run's arguments
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/research-plan-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 # CLEAN_ARGS has flags and --keep "<items>" removed; sed pair still strips user's own
 # wrapping quotes — no flag parser touches those
@@ -62,9 +62,9 @@ _STRIPPED=$(printf '%s\n' "$CLEAN_ARGS" | sed -E 's/^"(.*)"$/\1/; s/^'\''(.*)'\'
 NONFLAG_TOKEN_COUNT=$(printf '%s\n' "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | wc -l | tr -d ' ')  # timeout: 5000
 FILE_ARG=$(printf '%s\n' "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | head -1)  # timeout: 5000
 SECOND_ARG=$(printf '%s\n' "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | sed -n '2p')  # timeout: 5000
-printf '%s\n' "$FILE_ARG" > "${TMPDIR:-/tmp}/research-plan-file-arg-${CSID}"
+printf '%s\n' "$FILE_ARG" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-plan-file-arg-${CSID}" - || exit $?  # stdin: a user token starting with - is never an option
 OUT_ARG=""; [ "$NONFLAG_TOKEN_COUNT" = "2" ] && case "$FILE_ARG" in *.py) [ -f "$FILE_ARG" ] && case "$SECOND_ARG" in *.md) OUT_ARG="$SECOND_ARG";; esac ;; esac
-printf '%s\n' "$OUT_ARG" > "${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}";  # empty = no override, P-P2b defaults to program.md
+printf '%s\n' "$OUT_ARG" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}" - || exit $?  # empty = no override, P-P2b defaults to program.md
 FILE_EXISTS=false; { [ "$NONFLAG_TOKEN_COUNT" = "1" ] || [ "$NONFLAG_TOKEN_COUNT" = "2" ]; } && case "$FILE_ARG" in *.py) [ -f "$FILE_ARG" ] && FILE_EXISTS=true ;; esac  # 3+ tokens are goal text: never test -f
 echo "NONFLAG_TOKEN_COUNT=$NONFLAG_TOKEN_COUNT FILE_ARG=$FILE_ARG FILE_EXISTS=$FILE_EXISTS OUT_ARG=$OUT_ARG"  # classification rules below read these values
 ```
@@ -91,7 +91,7 @@ If `PROFILE_ELIGIBLE=false`, set `PROFILE_AVAILABLE=false` and go directly to th
 
 **Profiling consent** — only when `PROFILE_ELIGIBLE=true`, before running the block below, invoke `AskUserQuestion`: "Profile `<FILE_ARG>`? This executes the script for up to 600 seconds and can train models, write checkpoints, or perform downloads. To provide a goal without profiling, enter it in Other." Routes: (a) **Provide goal without profiling** — enter the goal as free text through the question's built-in **Other** input, skip execution, and use that text as `<goal>` to proceed directly to P-P1 without another question; (b) **Profile** — authorize this script execution; (c) **Abort** — stop. Supply only **Profile** and **Abort** as predefined options; route (a) uses **Other**. Only after the user selects **Profile** may the cProfile block run. A warning or a supplied file path is not confirmation.
 
-**Module-file guard**: `python -m cProfile` requires executable script (has `if __name__ == "__main__":` guard or runs directly). Library/module files without entry point produce empty cProfile output. One block pre-checks the guard and, when it passes, profiles — a failed guard only skips the profile run. The last line prints `PROFILE_AVAILABLE=true|false`:
+**Module-file guard**: `python -m cProfile` requires executable script (has `if __name__ == "__main__":` guard or runs directly). Library/module files without entry point produce empty cProfile output. The block below runs only after **Profile** consent and re-checks `*.py` and `__main__` as a fail-safe, so a failed guard only skips the profile run. The last line prints `PROFILE_AVAILABLE=true|false`:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
@@ -263,16 +263,17 @@ Advisory review:
   perf:       <issues or "metric/guard look valid">      [only if dispatched]
 ```
 
-**Pre-check output path** before presenting advisor results: resolve output path from the sentinel persisted at P-P0 (goal-string mode never populated it, correctly defaulting below):
+**Pre-check output path** — after every advisor returned and before presenting results, never earlier: the advisor wait is long enough for the file to appear. The path comes from the sentinel persisted at P-P0 (goal-string mode never populated it, correctly defaulting to `program.md`):
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r OUT_ARG < "${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}" 2>/dev/null || OUT_ARG=""
 [ -n "$OUT_ARG" ] || OUT_ARG="program.md"
 test -f "$OUT_ARG" && echo "EXISTS"
+printf 'OUTPUT_PATH=%s\n' "$OUT_ARG"  # last command: keeps exit 0 when the file is absent
 ```
 
-Record result as `OUTPUT_EXISTS`; `$OUT_ARG` is `OUTPUT_PATH` for P-P3.
+Record `OUTPUT_EXISTS` as true when it printed `EXISTS`, else false; its `OUTPUT_PATH=` line is the path P-P3 writes.
 
 Any agent returns `ok: false` → invoke `AskUserQuestion` after Writing the proposed config and full advisor suggestions to `$PLAN_RUN_DIR/advisor-suggestions.md` and printing them once as the last reply text before the question call. The question text carries a plain summary of issue count, headline, and `→ $PLAN_RUN_DIR/advisor-suggestions.md`, plus the overwrite warning if `OUTPUT_EXISTS`, at most 6 plain lines (target 600 characters, hard cap 1,500), no table, pipe layout, or code fence. Options carry labels and one-line descriptions, no previews; preserve order and keep the recommended option second. Combine advisor feedback and (if `OUTPUT_EXISTS`) overwrite decision in one call:
 
@@ -285,7 +286,7 @@ All advisors return `ok: true` AND `OUTPUT_EXISTS`: invoke `AskUserQuestion` aft
 
 ### Step P-P3: Write program.md
 
-Output path: resolved above in P-P2b pre-check. Immediately before the Write call, run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/check_output_within_root.py" "<resolved output_path>" "<project-root>"` with both literal paths substituted (`timeout: 5000`); stop on failure. Do not reuse a containment result from an earlier step.
+Output path: resolved above by the P-P2b output pre-check (`OUTPUT_PATH=`). Immediately before the Write call, run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/check_output_within_root.py" "<resolved output_path>" "<project-root>"` with both literal paths substituted (`timeout: 5000`); stop on failure. Do not reuse a containment result from an earlier step.
 
 Write file using canonical template, pre-populated from wizard findings. Replace defaults with confirmed wizard values; emit one selected scalar per key, never a literal choice set or inline comment. Omit unset optional keys. Add `target` only for a numeric target collected from the user. `accelerator` stays `none` unless the accelerator rule in P-P2 set it; then keep or omit `compute` using the P-P2 accelerator rule, including `colab_auto: false` for an explicit `compute: local`. Add the Colab keys from P-P2 only when the wizard confirmed them, one scalar each. `sandbox_network` is `none` by default; `bridge` requires an explicit selection and manual verification before running (`judge/SKILL.md` C-checks do not validate it). Carry the wizard's `metric_repeats` (1–10, ≥3 for timing or stochastic metrics; run keeps only gains beyond noise) and `min_delta_pct` (smallest kept gain, % of best metric) as comment-free numbers:
 

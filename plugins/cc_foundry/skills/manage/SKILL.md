@@ -110,7 +110,8 @@ python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-audit,local --kee
 IFS= read -r ARGUMENTS < "${TMPDIR:-/tmp}/manage-clean-args-${CSID}" 2>/dev/null || ARGUMENTS=""
 IFS= read -r LOCAL < "${TMPDIR:-/tmp}/manage-local-${CSID}" 2>/dev/null || LOCAL="false"
 printf "Local source mode: %s\n" "$LOCAL"
-echo "${TMPDIR:-/tmp}/manage-skip-audit-${CSID}" > "${TMPDIR:-/tmp}/manage-skip-audit-path-${CSID}"
+IFS= read -r SKIP_AUDIT < "${TMPDIR:-/tmp}/manage-skip-audit-${CSID}" 2>/dev/null || SKIP_AUDIT="false"
+printf "Skip audit: %s\n" "$SKIP_AUDIT"
 ```
 
 **Local operation check** — when `LOCAL=true`, require `update` with a quoted directive or a spec path. Any other operation or argument shape: report `! UNSUPPORTED — --local supports update content-edits only` and stop before permission validation or entity resolution.
@@ -219,21 +220,32 @@ Extract names inline from Glob results — strip `.claude/agents/` prefix and `.
 
 ## Step 4: Execute operation
 
-Load the mode file for `MODE` (`<MODE_FILE>` from the table), then execute the `### Mode:` section matching the resolved entity type — each file holds every type variant of its mode. Then continue per the Step 1 skip rules.
+Load the mode file for `MODE` (`<MODE_FILE>` from the table), then execute the `### Mode:` section matching the resolved entity type — `rename.md`, `content-edit.md` and `delete.md` hold every type variant of their mode; `create` has one file per entity type. Then continue per the Step 1 skip rules.
 
 | `MODE` | Mode file |
 | -- | -- |
-| `create` | `create.md` |
+| `create` agent | `create-agent.md` |
+| `create` skill | `create-skill.md` |
+| `create` rule | `create-rule.md` |
 | `rename` | `rename.md` |
 | `content-edit` | `content-edit.md` |
 | `delete` | `delete.md` |
-| `add-perm`, `remove-perm` | `perm.md` |
+| `remove-perm` | `perm.md` |
+| `add-perm` | `perm.md` + `perm-add.md` (fixed block below) |
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 MODE_FILE='<MODE_FILE>'
-case "$MODE_FILE" in *'<'*'>'*|"") echo "! BLOCKED — <MODE_FILE> not substituted (create.md | rename.md | content-edit.md | delete.md | perm.md)"; exit 1;; esac
+case "$MODE_FILE" in *'<'*'>'*|"") echo "! BLOCKED — <MODE_FILE> not substituted (create-agent.md | create-skill.md | create-rule.md | rename.md | content-edit.md | delete.md | perm.md)"; exit 1;; esac
 python -I "$PLUGIN_ROOT/bin/load_mode.py" manage modes "$MODE_FILE" --fallback-source  # timeout: 5000
+```
+
+`add-perm` instead runs this fixed block, loading validation and the Add Permission mode in one call (no extra turn):
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/load_mode.py" manage modes perm.md --fallback-source || exit $?  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/load_mode.py" manage modes perm-add.md --fallback-source  # timeout: 5000
 ```
 
 ## Step 5: Propagate cross-references
@@ -328,14 +340,7 @@ For **create** and **update (rename)**: verify tool efficiency — cross-check a
 
 ## Step 9: Audit and calibrate
 
-`/foundry:audit` and `/foundry:calibrate` are `disable-model-invocation: true` — this skill cannot invoke them. Validation runs through the direct owner spawn below; both skills are printed as user-run commands. **Skip the targeted spawn and the printed audit command only if invoked with `--skip-audit`** — outer audit covers it.
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r _SKIP_FILE < "${TMPDIR:-/tmp}/manage-skip-audit-path-${CSID}" 2>/dev/null || _SKIP_FILE="${TMPDIR:-/tmp}/manage-skip-audit-${CSID}"
-IFS= read -r SKIP_AUDIT < "$_SKIP_FILE" 2>/dev/null || SKIP_AUDIT="false"  # reload (Check 43)
-[[ "$SKIP_AUDIT" == "true" ]] && { echo "[--skip-audit] skipping Step 9 audit"; }
-```
+`/foundry:audit` and `/foundry:calibrate` are `disable-model-invocation: true` — this skill cannot invoke them. Validation runs through the direct owner spawn below; both skills are printed as user-run commands. **Skip the targeted spawn and the printed audit command only if Step 1 printed `Skip audit: true`** (`--skip-audit`; model-context value, like `LOCAL`) — outer audit covers it. When skipping, report `[--skip-audit] skipping Step 9 audit`.
 
 For targeted check of only affected file, spawn **foundry:curator** directly:
 
@@ -397,7 +402,7 @@ Print challenger's `findings` count and confidence; note any HIGH findings warra
 <notes>
 
 - **Atomic updates**: write-before-delete prevents data loss on interruption; perm ops must update both `settings.json` and `permissions-guide.md`
-- **settings.json format**: atomic jq edit via `bin/jq_write.py` (`perm.md`) — avoids fragile sed/awk on JSON
+- **settings.json format**: atomic jq edit via `bin/jq_write.py` (`perm-add.md`, `perm.md`) — avoids fragile sed/awk on JSON
 - **README.md tables**: agent/skill tables in project `README.md`; rules table in `.claude/README.md` — keep row format consistent with existing rows
 - **No auto-edit for agent/skill/rule operations**: skill doesn't mutate settings.json for these operations; hook deletion deregisters its project path before removing the script
 - **Color pool**: AVAILABLE_COLORS is the candidate pool (in-use colors read live in Step 3); all in use → reuse the least-used color with a note

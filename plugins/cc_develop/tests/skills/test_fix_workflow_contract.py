@@ -89,6 +89,13 @@ def test_only_whole_issue_numbers_fetch(tmp_path: Path, argument: str, fetch: bo
     assert ("ISSUE_FETCH" in result.stdout) is fetch
 
 
+#: Stand-in for the runner: the plugin-root resolver and the sentinel writer also run through ``python`` and must
+#: not count
+_RUNNER_LAUNCH_PYTHON = (
+    'python() { case "${2:-}" in */write_sentinel.py|*/resolve_plugin_root.py) return 0;; esac; echo RUNNER_LAUNCHED; }'
+)
+
+
 @_requires_bash
 @pytest.mark.parametrize(
     "marker",
@@ -104,7 +111,7 @@ def test_only_whole_issue_numbers_fetch(tmp_path: Path, argument: str, fetch: bo
 def test_unresolved_targets_abort_before_launch(tmp_path: Path, marker: str) -> None:
     """An unedited recipe stops explicitly before any runner or shell redirection can consume a stand-in."""
     (tmp_path / f"dev-pytest-cmd-{_SESSION}").write_text("pytest\n", encoding="utf-8", newline="\n")
-    result = _run(_block(marker), tmp_path, "python() { echo RUNNER_LAUNCHED; }")
+    result = _run(_block(marker), tmp_path, _RUNNER_LAUNCH_PYTHON)
     assert result.returncode == 1, result.stderr
     assert "RUNNER_LAUNCHED" not in result.stdout
     assert "unresolved" in result.stdout

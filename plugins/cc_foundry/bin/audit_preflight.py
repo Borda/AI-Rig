@@ -57,6 +57,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _sentinel_io import sentinel_dir  # noqa: E402
 from resolve_skill_subdir import resolve as resolve_subdir  # noqa: E402
 
 #: How long a successful tool probe stays valid, in seconds.
@@ -194,13 +195,24 @@ def _state_dir_problem() -> str:
         if target.is_relative_to(root) and not any(target.is_relative_to(root / top) for top in (".temp", ".reports")):
             return f"{name} resolves to {target}, inside the tree but outside .temp/ and .reports/"
     try:
-        session = (_temp_base() / f"audit-state-{_session_token()}").resolve()
+        state_dir = _temp_base() / f"audit-state-{_session_token()}"
+        native_dir = state_dir.resolve()
     except ValueError:
         return ""  # an unsafe session token is reported where the state is written
-    if any(session.is_relative_to(root / top) for top in _SOURCE_TOPS):
-        return f"the TMPDIR state directory resolves to {session}, inside the instruction sources"
+    # write_state uses native paths, but write_sentinel.py resets these entries in the physical directory.
+    try:
+        reset_dir = sentinel_dir(state_dir).resolve()
+    except FileNotFoundError:
+        reset_dir = None  # The first preflight may still need to create the state directory.
+    except OSError as exc:
+        return f"cannot inspect {state_dir}: {exc}"
+    for session in (native_dir, reset_dir):
+        if session is not None and any(session.is_relative_to(root / top) for top in _SOURCE_TOPS):
+            return f"the TMPDIR state directory resolves to {session}, inside the instruction sources"
+    if reset_dir is None:
+        return ""
     for name in ("run-dir", "unscanned-plugins", "precommit-validate.txt"):
-        sentinel = session / name
+        sentinel = reset_dir / name
         try:
             info = sentinel.lstat()
         except FileNotFoundError:

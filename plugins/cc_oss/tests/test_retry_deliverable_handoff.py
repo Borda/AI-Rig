@@ -126,7 +126,9 @@ def test_allocation_writes_run_dir_for_both_shell_and_native_readers(
     assert result.returncode == 0, result.stdout + result.stderr
 
     raw = (harness.tmpdir / f"oss-review-run-dir-{SESSION}").read_bytes().decode("utf-8")
-    checkout = drive_path if has_cygpath else physical
+    # Without cygpath the sentinel gets the physical path, but Git Bash converts a `/c/...` argument for the native
+    # Windows writer, so it still lands drive-qualified there.
+    checkout = drive_path if has_cygpath else aw.msys_to_native(physical, os.name == "nt")
     timestamp = raw.removesuffix("\n").rsplit("/", 1)[-1]
     assert raw == f"{checkout}/.temp/review/{timestamp}\n"
     run_root = Path(aw.msys_to_native(checkout, os.name == "nt")) / ".temp" / "review"

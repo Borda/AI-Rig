@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _oss_shell_plugin import install_sentinel_writer
 
 _PLUGIN = Path(__file__).resolve().parents[1]
 _BASH = shutil.which("bash")
@@ -322,6 +323,7 @@ def test_downstream_passes_explicit_range_to_extractor(tmp_path: Path, shell_env
     """The caller's two-dot range reaches extraction without falling back to the last local commit."""
     bin_dir = tmp_path / "plugin" / "bin"
     bin_dir.mkdir(parents=True)
+    install_sentinel_writer(bin_dir)
     (bin_dir / "extract_changed_symbols.py").write_text("import sys\nprint(sys.argv[1])\n", encoding="utf-8")
     (bin_dir / "search_downstream_consumers.py").write_text(
         "import sys\nprint('searched=' + sys.stdin.read().strip())\n", encoding="utf-8"
@@ -385,28 +387,53 @@ def test_downstream_real_unchanged_range_still_reports_bounded_coverage(
     assert (tmp_path / "gh-calls").read_text(encoding="utf-8").splitlines() == ["repo view --json name --jq .name"]
 
 
+#: The resolver call is the only boundary replaced: it answers with the test's shared directory, as the real one does.
+_WRITER_CASE = (
+    'case "$2" in */write_sentinel.py) shift 2; command python -I "'
+    + (Path(__file__).resolve().parents[1] / "bin" / "write_sentinel.py").as_posix()
+    + '" "$@"; return;; esac; '
+)
+_SHARED_IS_TMPDIR = "python() { " + _WRITER_CASE + "printf '%s\\n' \"$TMPDIR\"; }"
+_INIT_HEADING = "Resolve shared dir and load the required voice sidecar before any section uses them:"
+
+
 @_SHELL_AVAILABLE
 def test_voice_guard_refuses_missing_voice_even_with_semver(tmp_path: Path, shell_env: dict[str, str]) -> None:
-    """The always-loaded sidecar guard names and checks voice rather than an unrelated SemVer sidecar."""
+    """The always-loaded initialization block names and checks voice rather than an unrelated SemVer sidecar."""
     (tmp_path / "semver-rules.md").write_text("semver", encoding="utf-8")
-    (tmp_path / f"shepherd-oss-shared-{_SESSION}").write_text(
-        f"{tmp_path.as_posix()}\n", encoding="utf-8", newline="\n"
-    )
-    result = _run(_bash_block("shepherd", "Verify required sidecar before use:"), tmp_path, shell_env)
+    result = _run(_bash_block("shepherd", _INIT_HEADING), tmp_path, shell_env, _SHARED_IS_TMPDIR)
     assert result.returncode != 0
     assert "ERROR: shepherd-voice.md not found" in result.stdout
+    assert "semver" not in result.stdout
 
 
 @_SHELL_AVAILABLE
 def test_voice_only_task_does_not_require_semver(tmp_path: Path, shell_env: dict[str, str]) -> None:
-    """Communication-only tasks load their voice sidecar without needing release rules."""
+    """Communication-only tasks load their voice sidecar without needing release rules, in one block."""
     (tmp_path / "shepherd-voice.md").write_text("voice loaded", encoding="utf-8")
-    (tmp_path / f"shepherd-oss-shared-{_SESSION}").write_text(
-        f"{tmp_path.as_posix()}\n", encoding="utf-8", newline="\n"
-    )
-    result = _run(_bash_block("shepherd", "Verify required sidecar before use:"), tmp_path, shell_env)
+    result = _run(_bash_block("shepherd", _INIT_HEADING), tmp_path, shell_env, _SHARED_IS_TMPDIR)
     assert result.returncode == 0, result.stderr
     assert result.stdout == "voice loaded"
+    sentinel = tmp_path / f"shepherd-oss-shared-{_SESSION}"
+    assert not sentinel.exists(), "parallel shepherds resolve sidecars without shared writes"
+
+
+@_SHELL_AVAILABLE
+@pytest.mark.parametrize(
+    "resolver",
+    [
+        pytest.param("python() { " + _WRITER_CASE + "printf '%s\\n' \"$TMPDIR/absent\"; }", id="missing-directory"),
+        pytest.param("python() { return 1; }", id="resolver-fails"),
+    ],
+)
+def test_unresolvable_shared_dir_stops_before_voice(tmp_path: Path, shell_env: dict[str, str], resolver: str) -> None:
+    """An unresolved shared directory is fatal and nothing is loaded or persisted behind it."""
+    (tmp_path / "shepherd-voice.md").write_text("voice loaded", encoding="utf-8")
+    result = _run(_bash_block("shepherd", _INIT_HEADING), tmp_path, shell_env, resolver)
+    assert result.returncode == 1
+    assert "[shepherd] FATAL:" in result.stdout
+    assert "voice loaded" not in result.stdout
+    assert not (tmp_path / f"shepherd-oss-shared-{_SESSION}").exists()
 
 
 @_SHELL_AVAILABLE
@@ -421,10 +448,7 @@ def test_release_and_pr_tasks_refuse_missing_semver(tmp_path: Path, shell_env: d
     """Moving the unconditional guard to voice preserves required SemVer checks on the two relevant paths."""
     (tmp_path / "pr-review-checklist.md").write_text("checklist", encoding="utf-8")
     (tmp_path / "release-checklist.md").write_text("checklist", encoding="utf-8")
-    (tmp_path / f"shepherd-oss-shared-{_SESSION}").write_text(
-        f"{tmp_path.as_posix()}\n", encoding="utf-8", newline="\n"
-    )
-    result = _run(_bash_block("shepherd", heading), tmp_path, shell_env)
+    result = _run(_bash_block("shepherd", heading), tmp_path, shell_env, _SHARED_IS_TMPDIR)
     assert result.returncode != 0
     assert "ERROR: semver-rules.md not found" in result.stdout
     assert "checklist" not in result.stdout
@@ -473,6 +497,7 @@ def test_warden_loads_caller_paths_in_fresh_shells(tmp_path: Path, vitality_env:
     """Each scorer reads its own timestamped output sentinel without unresolved prompt assignments."""
     setup = _run(_bash_block("repo-warden", "## Step 1 — Setup"), tmp_path, vitality_env)
     assert setup.returncode == 0, setup.stderr
+    assert not (tmp_path / f"warden-oss-shared-{_SESSION}").exists(), "parallel wardens must only read shared state"
     values = dict(line.split("=", 1) for line in setup.stdout.splitlines() if "=" in line)
     assert values["GH_OWNER"] == "example"
     assert values["GH_REPO"] == "project"
@@ -480,7 +505,10 @@ def test_warden_loads_caller_paths_in_fresh_shells(tmp_path: Path, vitality_env:
     selected = _run(_bash_block("repo-warden", f"Group {group}:"), tmp_path, vitality_env)
     assert selected.returncode == 0, selected.stderr
     partial_file = (tmp_path / f"vitality-partial-{group.lower()}-{_SESSION}").read_text(encoding="utf-8").strip()
-    assert selected.stdout == f"PARTIAL_FILE={partial_file}\n"
+    path_line, extract_json, rc_line = selected.stdout.splitlines()
+    assert path_line == f"PARTIAL_FILE={partial_file}"
+    assert json.loads(extract_json)["group"] == group
+    assert rc_line == "extract-rc: 0"
     assert f"partial-{group}-example-project-" in partial_file
     assert not (tmp_path / "$PARTIAL_FILE").exists()
 
@@ -516,6 +544,34 @@ def test_warden_refuses_invalid_group_output_path(
     assert result.returncode != 0
     assert "ERROR:" in result.stdout
     assert "PARTIAL_FILE=" not in result.stdout
+    assert "extract-rc:" not in result.stdout, "the extractor never runs behind an invalid output sentinel"
+
+
+@_SHELL_AVAILABLE
+@pytest.mark.parametrize("group", ["A", "B", "C"])
+def test_warden_group_block_reports_extractor_failure_without_aborting(
+    tmp_path: Path, vitality_env: dict[str, str], group: str
+) -> None:
+    """A failed extractor leaves its exit code visible after the output path, so the axes can be scored unavailable."""
+    stub = 'python() { printf "extractor boom\\n" >&2; return 3; }'
+
+    result = _run(_bash_block("repo-warden", f"Group {group}:"), tmp_path, vitality_env, stub)
+
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith("PARTIAL_FILE=")
+    assert lines[-1] == "extract-rc: 3"
+    assert "extractor boom" in result.stderr
+
+
+def test_warden_extractor_runs_only_inside_group_blocks() -> None:
+    """Each group block holds its own extractor call, and Step 2 only interprets the output."""
+    step_two = _section("repo-warden", "## Step 2 — Extract Metrics", "## Step 3 — Score Axes")
+    assert "```bash" not in step_two
+    for group in "ABC":
+        block = _bash_block("repo-warden", f"Group {group}:")
+        calls = [line for line in block.splitlines() if "vitality_extract.py" in line]
+        assert [call.split("--group ")[1].split(";")[0] for call in calls] == [group]
 
 
 @pytest.mark.parametrize("group", ["A", "B", "C"])

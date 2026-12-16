@@ -5,10 +5,21 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from render_plugin_root import render_document, render_file, serialize_root
+import render_plugin_root
+from render_plugin_root import (
+    main,
+    render_document,
+    render_file,
+    serialize_root,
+    slice_after,
+    slice_between,
+    slice_from,
+)
 
 
 @pytest.mark.parametrize(
@@ -126,3 +137,169 @@ def test_no_token_file_is_byte_identical(tmp_path: Path) -> None:
     path = tmp_path / "legacy.md"
     path.write_bytes(b"raw\xff\r\n")
     assert render_file(path) == b"raw\xff\r\n"
+
+
+_SCRIPT = Path(render_plugin_root.__file__)
+_DOCUMENT = b"head\n### A:\nbody a\n### B:\nbody b\n### C:\ntail\n"
+
+
+def _run_cli(*arguments: str) -> subprocess.CompletedProcess[bytes]:
+    """Run the real script in isolated mode so exit codes and streams are the ones a skill block sees."""
+    return subprocess.run([sys.executable, "-I", str(_SCRIPT), *arguments], capture_output=True, check=False)
+
+
+class TestLineSelectors:
+    """Each selector cuts the rendered document by literal line anchors without changing kept bytes."""
+
+    def test_between_stops_before_end_anchor(self) -> None:
+        """Lines run from the start anchor up to, not including, the next end anchor line."""
+        assert slice_between(_DOCUMENT, "### A:", "### C:") == b"### A:\nbody a\n### B:\nbody b\n"
+
+    def test_between_ignores_end_anchor_before_start(self) -> None:
+        """An end-anchor line above the start line cannot close the range early."""
+        document = b"### B:\n### A:\nbody\n### B:\nrest\n"
+        assert slice_between(document, "### A:", "### B:") == b"### A:\nbody\n"
+
+    def test_from_keeps_start_through_end_of_file(self) -> None:
+        """The range runs from the first line starting with the anchor to the end, last line included."""
+        assert slice_from(_DOCUMENT, "### B:") == b"### B:\nbody b\n### C:\ntail\n"
+
+    def test_after_drops_through_equal_line(self) -> None:
+        """Everything through the first line equal to the anchor is dropped, that line included."""
+        assert (
+            slice_after(b"<objective>\nx\n</objective>\nrest\n</objective>\n", "</objective>")
+            == b"rest\n</objective>\n"
+        )
+
+    def test_after_requires_whole_line_match(self) -> None:
+        """A line that only starts with the anchor text is not the anchor."""
+        with pytest.raises(ValueError, match="anchor not found"):
+            slice_after(b"</objective >\nrest\n", "</objective>")
+
+    def test_after_ignores_trailing_cr_and_keeps_crlf_bytes(self) -> None:
+        """A CRLF document matches the anchor and its kept lines keep their CRLF endings."""
+        assert slice_after(b"a\r\n</objective>\r\nb\r\nc\r\n", "</objective>") == b"b\r\nc\r\n"
+
+    def test_unterminated_last_line_passes_through(self) -> None:
+        """A final line without a newline is kept as is, with no newline added."""
+        assert slice_from(b"a\nb\nc", "b") == b"b\nc"
+
+    @pytest.mark.parametrize("separator", ["\u2028", "\x85", "\x0c"])
+    def test_split_is_lf_only(self, separator: str) -> None:
+        """A character that str.splitlines splits on never starts a new line, so an anchor after it is not matched."""
+        document = f"### A:\nx{separator}### B:\nstill A\n### B:\nlast\n".encode()
+        expected = f"### A:\nx{separator}### B:\nstill A\n".encode()
+        assert slice_between(document, "### A:", "### B:") == expected
+
+    def test_kept_lines_pass_through_byte_for_byte(self) -> None:
+        """Bytes that are not valid UTF-8 survive a slice unchanged."""
+        assert slice_from(b"x\n### A:\n\xff\xfe\r\n", "### A:") == b"### A:\n\xff\xfe\r\n"
+
+    @pytest.mark.parametrize(
+        ("call", "missing"),
+        [
+            pytest.param(lambda: slice_between(_DOCUMENT, "### Z:", "### C:"), "### Z:", id="between-start"),
+            pytest.param(lambda: slice_between(_DOCUMENT, "### A:", "### Z:"), "### Z:", id="between-end"),
+            pytest.param(lambda: slice_between(_DOCUMENT, "### C:", "### A:"), "### A:", id="between-end-before-start"),
+            pytest.param(lambda: slice_from(_DOCUMENT, "### Z:"), "### Z:", id="from"),
+            pytest.param(lambda: slice_after(_DOCUMENT, "### Z:"), "### Z:", id="after"),
+        ],
+    )
+    def test_missing_anchor_names_it(self, call: Callable[[], bytes], missing: str) -> None:
+        """A missing anchor raises with the anchor's text, so the CLI can report which heading drifted."""
+        with pytest.raises(ValueError, match="anchor not found") as raised:
+            call()
+        assert missing in str(raised.value)
+
+
+class TestSelectorCli:
+    """The script keeps its exit-code contract: 0 success, 1 failed load, 2 usage error, empty stdout on failure."""
+
+    @pytest.fixture
+    def document(self, tmp_path: Path) -> Path:
+        """Write a token-free document, which needs no plugin install to render."""
+        path = tmp_path / "doc.md"
+        path.write_bytes(_DOCUMENT)
+        return path
+
+    def test_no_selector_output_is_unchanged(self, document: Path) -> None:
+        """Without a selector the document passes through byte for byte, as before the selectors existed."""
+        done = _run_cli(str(document))
+        assert (done.returncode, done.stdout) == (0, _DOCUMENT)
+
+    @pytest.mark.parametrize(
+        ("selector", "expected"),
+        [
+            pytest.param(["--between", "### A:", "### C:"], b"### A:\nbody a\n### B:\nbody b\n", id="between"),
+            pytest.param(["--from", "### C:"], b"### C:\ntail\n", id="from"),
+            pytest.param(["--after", "### B:"], b"body b\n### C:\ntail\n", id="after"),
+        ],
+    )
+    def test_selector_prints_the_cut(self, document: Path, selector: list[str], expected: bytes) -> None:
+        """Each selector prints its cut and exits 0."""
+        done = _run_cli(str(document), *selector)
+        assert (done.returncode, done.stdout) == (0, expected)
+
+    @pytest.mark.parametrize(
+        "selector",
+        [
+            pytest.param(["--between", "### Z:", "### C:"], id="between-start"),
+            pytest.param(["--between", "### A:", "### Z:"], id="between-end"),
+            pytest.param(["--from", "### Z:"], id="from"),
+            pytest.param(["--after", "### Z:"], id="after"),
+        ],
+    )
+    def test_missing_anchor_exits_one_with_empty_stdout(self, document: Path, selector: list[str]) -> None:
+        """A drifted heading fails the load instead of printing a shortened or over-long document."""
+        done = _run_cli(str(document), *selector)
+        assert done.returncode == 1
+        assert done.stdout == b""
+        assert done.stderr.decode().startswith("render_plugin_root: anchor not found: ")
+
+    @pytest.mark.parametrize(
+        "selector",
+        [
+            pytest.param(["--from", "### A:", "--after", "### B:"], id="two-selectors"),
+            pytest.param(["--from", "### A:", "--from", "### B:"], id="same-selector-twice"),
+            pytest.param(["--between", "### A:", "### B:", "--between", "### A:", "### B:"], id="between-twice"),
+            pytest.param(["--between", "### A:"], id="between-arity"),
+            pytest.param(["--from", ""], id="empty-anchor"),
+        ],
+    )
+    def test_usage_error_exits_two_with_empty_stdout(self, document: Path, selector: list[str]) -> None:
+        """Combining selectors, a wrong arity or an empty anchor is a usage error that prints nothing."""
+        done = _run_cli(str(document), *selector)
+        assert done.returncode == 2
+        assert done.stdout == b""
+
+    def test_unreadable_document_still_exits_one(self, tmp_path: Path) -> None:
+        """The existing failure path keeps its exit code when a selector is given."""
+        done = _run_cli(str(tmp_path / "missing.md"), "--from", "### A:")
+        assert (done.returncode, done.stdout) == (1, b"")
+
+
+class TestSelectorOnRenderedText:
+    """Selectors cut the document after the bootstrap token is rendered, never the raw text."""
+
+    @pytest.fixture
+    def sliced_install(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """Install a plugin whose document names the bootstrap token, and make it the selected one."""
+        root = _install(tmp_path, "1.0.0")
+        (root / "slice.md").write_bytes(b'keep\r\nrun "${CLAUDE_PLUGIN_ROOT}/bin/a.py"\r\nafter\r\n')
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+        return root
+
+    def test_after_matches_the_rendered_line(
+        self, sliced_install: Path, capsysbinary: pytest.CaptureFixture[bytes]
+    ) -> None:
+        """An anchor spelled with the installed root matches, and CRLF endings of kept lines survive."""
+        rendered_line = f'run "{sliced_install.as_posix()}/bin/a.py"'
+        assert main([str(sliced_install / "slice.md"), "--after", rendered_line]) == 0
+        assert capsysbinary.readouterr().out == b"after\r\n"
+
+    def test_raw_token_anchor_is_not_found(
+        self, sliced_install: Path, capsysbinary: pytest.CaptureFixture[bytes]
+    ) -> None:
+        """An anchor spelled with the raw token matches nothing, so slicing never sees the unrendered text."""
+        assert main([str(sliced_install / "slice.md"), "--from", 'run "${CLAUDE_PLUGIN_ROOT}']) == 1
+        assert capsysbinary.readouterr().out == b""

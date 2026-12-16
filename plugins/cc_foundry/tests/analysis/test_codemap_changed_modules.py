@@ -6,7 +6,9 @@ shape of ``codemap-py query central``, so the tests never need the provider inst
 
 from __future__ import annotations
 
+import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
@@ -70,9 +72,12 @@ def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def stub_index(monkeypatch: pytest.MonkeyPatch) -> Callable[[object], None]:
     """Return a factory faking an installed ``codemap-py`` whose ``query central`` call yields the given payload."""
+    real_lookup = ccm.find_executable
 
     def _install(payload: object) -> None:
-        monkeypatch.setattr(ccm.shutil, "which", lambda _name: "codemap-py")
+        monkeypatch.setattr(
+            ccm, "find_executable", lambda name: "codemap-py" if name == "codemap-py" else real_lookup(name)
+        )
         monkeypatch.setattr(ccm, "_central_payload", lambda _codemap: payload)
 
     return _install
@@ -140,7 +145,12 @@ class TestChangedModules:
         assert ccm.changed_modules(cap=1) == ["pkg"]
 
     @mock.patch("codemap_changed_modules._central_payload", autospec=True)
-    @mock.patch.object(ccm.shutil, "which", autospec=True, return_value="codemap-py")
+    @mock.patch.object(
+        ccm,
+        "find_executable",
+        autospec=True,
+        side_effect=lambda name: "codemap-py" if name == "codemap-py" else shutil.which(name),
+    )
     def test_nothing_changed_skips_the_index_query(
         self, mock_which: mock.MagicMock, central_payload: mock.MagicMock, repo: Path
     ) -> None:
@@ -151,16 +161,41 @@ class TestChangedModules:
 
     @pytest.mark.parametrize(
         "payload",
-        [pytest.param(None, id="query-failed"), pytest.param(["not", "a", "dict"], id="unexpected-shape")],
+        [
+            pytest.param(None, id="query-failed"),
+            pytest.param(["not", "a", "dict"], id="unexpected-shape"),
+            pytest.param({"error": "index unavailable"}, id="error-object"),
+            pytest.param({"central": {}}, id="missing-list"),
+            pytest.param({"central": [{"name": "pkg"}]}, id="missing-path"),
+            pytest.param({"central": [{"path": "pkg.py"}]}, id="missing-name"),
+        ],
     )
-    def test_unusable_index_payload_yields_nothing(self, repo: Path, stub_index: Callable, payload: object) -> None:
-        """A failed or malformed index query prints nothing, so the agent's per-module loop simply does not run."""
+    def test_unusable_index_payload_is_discovery_failure(
+        self, repo: Path, stub_index: Callable, payload: object
+    ) -> None:
+        """A failed or malformed index query raises instead of claiming that no module changed."""
         stub_index(payload)
-        assert ccm.changed_modules() == []
+        with pytest.raises(ccm.DiscoveryError, match="central"):
+            ccm.changed_modules()
+
+    def test_failed_git_diff_is_discovery_failure(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A ``git diff`` that cannot run is a failed lookup, never an empty change set."""
+        monkeypatch.setattr(ccm, "_run", lambda _command, _timeout: None)
+        with pytest.raises(ccm.DiscoveryError, match="git diff"):
+            ccm.changed_python_files("HEAD~1")
+
+    def test_cli_names_discovery_failure_and_exits_1(
+        self, repo: Path, stub_index: Callable, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """The command line prints no module, names the cause on stderr and exits 1."""
+        stub_index(None)
+        assert ccm.main([]) == 1
+        captured = capsys.readouterr()
+        assert (captured.out, "discovery failed" in captured.err) == ("", True)
 
 
 @mock.patch("codemap_changed_modules.comparison_point", autospec=True)
-@mock.patch.object(ccm.shutil, "which", autospec=True, return_value=None)
+@mock.patch.object(ccm, "find_executable", autospec=True, return_value=None)
 def test_absent_codemap_cli_yields_nothing_without_touching_git(mock_which, comparison_point: mock.MagicMock) -> None:
     """Without ``codemap-py`` on PATH the script is a silent no-op, matching the old ``command -v`` guard."""
     assert ccm.changed_modules() == []
@@ -214,3 +249,65 @@ class TestMain:
         with pytest.raises(SystemExit) as excinfo:
             ccm.main(["--cap", cap])
         assert excinfo.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("launcher", "argv", "outputs"),
+    [
+        pytest.param("git.CMD", ["--base", "main&ver"], [], id="explicit-ref"),
+        pytest.param("git.bat", [], ["origin/main&ver\n"], id="remote-ref"),
+        pytest.param("git.cmd", ["--base", "origin/main"], ["bad%var%\n"], id="diff-point"),
+    ],
+)
+def test_batch_git_refuses_command_syntax_before_launch(launcher, argv, outputs, monkeypatch, capsys):
+    """Reject unsafe Git arguments without running them or falling back to another revision."""
+    capture = mock.create_autospec(ccm.run_capture, side_effect=[(0, out) for out in outputs] + [(0, "")] * 3)
+    monkeypatch.setattr(ccm, "find_executable", lambda name: launcher if name == "git" else "codemap-py.exe")
+    monkeypatch.setattr(ccm, "run_capture", capture)
+    with monkeypatch.context() as patch:
+        patch.setattr(ccm.os, "name", "nt")
+        with pytest.raises(SystemExit) as exc:
+            ccm.main(argv)
+    assert exc.value.code == 2
+    assert "batch" in capsys.readouterr().err
+    assert capture.call_count == len(outputs)
+
+
+@pytest.mark.parametrize(
+    ("launcher", "base"),
+    [
+        pytest.param("git.cmd", "origin/topic-1", id="plain-ref"),
+        pytest.param("git.cmd", "HEAD~1", id="previous-commit"),
+        pytest.param("git.exe", "main&ver", id="native-git"),
+    ],
+)
+def test_windows_git_receives_supported_refs_unchanged(launcher, base, monkeypatch):
+    """Keep normal batch arguments and native executable refs intact."""
+    capture = mock.create_autospec(ccm.run_capture, return_value=(0, "abcd\n"))
+    monkeypatch.setattr(ccm, "find_executable", lambda name: launcher)
+    monkeypatch.setattr(ccm, "run_capture", capture)
+    with monkeypatch.context() as patch:
+        patch.setattr(ccm.os, "name", "nt")
+        point = ccm.comparison_point(base)
+    assert point == "abcd"
+    capture.assert_called_once_with([launcher, "merge-base", "HEAD", base], mock.ANY)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell script stands in for the planted program")
+def test_program_in_the_working_directory_never_replaces_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A ``git`` file sitting only in the reviewed checkout is never the program the helper runs."""
+    planted = tmp_path / "git"
+    planted.write_text("#!/bin/sh\necho planted > planted-ran\n", encoding="utf-8")
+    planted.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert ccm._run(["git", "--version"], 5) is None
+    assert not (tmp_path / "planted-ran").exists()
+
+
+def test_windows_lookup_ignores_current_directory_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On native Windows only a directory that ``PATH`` names is searched, never the working directory."""
+    (tmp_path / "codemap-py.EXE").write_text("", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ccm.sys, "platform", "win32")
+    assert ccm.find_executable("codemap-py", {"PATH": str(tmp_path / "empty"), "PATHEXT": ".EXE"}) is None

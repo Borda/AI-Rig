@@ -16,15 +16,8 @@ Commit helpers retain the parent-owned hook approval and bounded formatter recov
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
-[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; no run to resume"; exit 1; }
-_PIN_SHA=""
-if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s scope '.[$s]'  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]'  # timeout: 5000
 ```
@@ -38,7 +31,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot verify stranded picks before the HEAD-fingerprint check below"; exit 1; }
-: > "$IMPL_DIR/phase2-plan-shas.txt" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/phase2-plan-shas.txt" || exit $?
 if [ -s "$IMPL_DIR/phase2-commits.jsonl" ]; then
     python -I "$PLUGIN_ROOT/bin/extract_commit_shas.py" ledger "$IMPL_DIR/phase2-commits.jsonl" > "$IMPL_DIR/phase2-plan-shas.txt" \
         || { echo "! BLOCKED — phase2-commits.jsonl unparsable or holds an empty sha; cannot verify stranded picks safely"; exit 1; }  # timeout: 5000 — a truncated or empty-sha read here must not silently pass the stranded-pick check below on a partial list
@@ -76,7 +69,7 @@ elif [ -n "$_BASE_SHA" ] && [ "$_NOW_SHA" != "$_BASE_SHA" ]; then
     # above this one already turned it into phase2-plan-shas.txt.
     [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot verify stranded picks"; exit 1; }
     _PLAN_IDS_FILE="$IMPL_DIR/phase2-plan-ids.txt"
-    : > "$_PLAN_IDS_FILE"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_PLAN_IDS_FILE" || exit $?
     if [ -s "$IMPL_DIR/phase2-plan-shas.txt" ]; then
         while IFS= read -r _s; do
             [ -n "$_s" ] || continue
@@ -108,7 +101,7 @@ elif [ -n "$_BASE_SHA" ] && [ "$_NOW_SHA" != "$_BASE_SHA" ]; then
     # re-point the persisted base at the new tip — the merge fence's combined reset targets the record
     # absolutely (git reset --soft --end-of-options <sha>, not HEAD~n); leaving it at the stale pre-drift
     # value would rewind the branch PAST the external commit just detected, making it unreachable from HEAD
-    printf '%s\n' "$_NOW_SHA" > "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}";  # timeout: 3000
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" -- "$_NOW_SHA" || exit $?;  # timeout: 3000
 fi
 ```
 
@@ -512,8 +505,8 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
 _FENCE_FILE=$(mktemp "$IMPL_DIR/group-fence-XXXXXXXX") || exit 1
 _ATTEMPT_ID=${_FENCE_FILE##*/}
-printf '%s\n' "$_ATTEMPT_ID" > "$IMPL_DIR/group-commit-attempt.txt" || exit 1
-echo failed > "$IMPL_DIR/group-commit-status.txt"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/group-commit-attempt.txt" -- "$_ATTEMPT_ID" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/group-commit-status.txt" failed || exit $?
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER=""
 IFS= read -r PR_REF < "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}" 2>/dev/null || PR_REF=""
 if [ "$PR_NUMBER" = "n/a" ]; then
@@ -532,7 +525,7 @@ case "$_GROUP_IDS" in *[!0-9\ ]*|'') echo "! BLOCKED — group ids in $_GROUP_NO
 case "$_GROUP_IDS" in *[0-9]*) ;; *) echo "! BLOCKED — group ids missing: $_GROUP_NOW names no item after the topic"; exit 1 ;; esac
 # consumed: the next group writes its own line, so a stale one never commits twice
 mv "$_GROUP_NOW" "$_GROUP_NOW.done"  # timeout: 3000
-: > "$IMPL_DIR/group-files.txt"; : > "$IMPL_DIR/group-summaries.txt"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/group-files.txt" || exit $?; : > "$IMPL_DIR/group-summaries.txt"
 _COMMITTED_IDS=(); _COMMITTED_N=1  # only ids that actually contributed a file/summary below — an id with neither NEVER reaches group-ids.txt or the commit body, so the close-out fence and SKILL.md's straggler gate can't mark an unimplemented item completed
 _GROUP_CODEX=false  # Codex trailer only for a group holding a C1-recorded item; CODEX_AVAILABLE stays true after a quota stop, so keying on it credited Codex for specialist-only groups
 # cmd-substitution splits under zsh too, a bare $VAR does not
@@ -553,7 +546,7 @@ for _gid in $(printf '%s\n' "$_GROUP_IDS"); do
         echo "⚠ item $_gid has no Phase-2 commit and no C1 record (rejected/skipped/stalled?) — excluded from group '$_TOPIC'"
     fi
 done
-printf '%s\n' "${_COMMITTED_IDS[@]}" > "$IMPL_DIR/group-ids.txt";  # persisted AFTER exclusion, from the array still live in this Bash call — close-out fence below (separate call) reads only ids that actually contributed
+printf '%s\n' "${_COMMITTED_IDS[@]}" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/group-ids.txt" - || exit $?;  # persisted AFTER exclusion, from the array still live in this Bash call — close-out fence below (separate call) reads only ids that actually contributed
 sort -u "$IMPL_DIR/group-files.txt" -o "$IMPL_DIR/group-files.txt"
 # presence check only: git quotes unusual names in this list, so the helper derives byte-exact paths from the same records
 [ -s "$IMPL_DIR/group-files.txt" ] || { echo "! BLOCKED — group '$_TOPIC' has no resolvable files across any of its items"; exit 1; }
@@ -565,14 +558,14 @@ IFS= read -r _EXPECTED_BRANCH < "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}" 2>/de
 _BUILD_ARGS=(); _BUILD_ARGS[1]=--impl-dir; _BUILD_ARGS[2]=$IMPL_DIR; _BUILD_ARGS[3]=--topic; _BUILD_ARGS[4]=$_TOPIC; _BUILD_ARGS[5]=--summaries-file; _BUILD_ARGS[6]="$IMPL_DIR/group-summaries.txt"; _BUILD_ARGS[7]=--pr; _BUILD_ARGS[8]=$PR_REF; _BUILD_ARGS[9]=--items; _BUILD_ARGS[10]="${_COMMITTED_IDS[*]}"; _BUILD_ARGS[11]=--attempt-id; _BUILD_ARGS[12]=$_ATTEMPT_ID
 [ "$_GROUP_CODEX" = "true" ] && _BUILD_ARGS+=(--codex)
 export RESOLVE_APPROVED_HOOKS=""
-RESOLVE_APPROVED_HOOKS=""; IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
+_CR=$'\r'; _HOOKS_DECISION=""; [ -f "$IMPL_DIR/hooks-decision.txt" ] && { IFS= read -r _HOOKS_DECISION < "$IMPL_DIR/hooks-decision.txt" || [ -n "$_HOOKS_DECISION" ] || _HOOKS_DECISION=""; _HOOKS_DECISION=${_HOOKS_DECISION%$_CR}; }; RESOLVE_APPROVED_HOOKS=""; [ "$_HOOKS_DECISION" = stale ] || [ ! -f "$IMPL_DIR/approved-hooks.txt" ] || [ -L "$IMPL_DIR/approved-hooks.txt" ] || IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""  # stale = set aside this run: never read the old digest
 # timeout = harness maximum; the helper budget ends it first, never mid-way with the index on a group tree
 if python -I "$PLUGIN_ROOT/bin/resolve_group_replay.py" "${_BUILD_ARGS[@]}"; then  # timeout: 600000
-    echo ok > "$IMPL_DIR/group-commit-status.txt"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/group-commit-status.txt" ok || exit $?
 else
     case $? in
-        4) echo committed-blocked > "$IMPL_DIR/group-commit-status.txt" ;;
-        *) echo failed > "$IMPL_DIR/group-commit-status.txt" ;;
+        4) python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/group-commit-status.txt" committed-blocked || exit $?  ;;
+        *) python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/group-commit-status.txt" failed || exit $?  ;;
     esac
 fi
 ```
@@ -667,7 +660,7 @@ N_SELF_RESOLVED=$(grep -ciE '^id[[:space:]]*=[[:space:]]*[0-9]+[[:space:]]+resol
 N_REJECTED=$(grep -ciE '^id[[:space:]]*=[[:space:]]*[0-9]+[[:space:]]+resolution[[:space:]]*=[[:space:]]*rejected' "$IMPL_DIR/challenge-log.txt" 2>/dev/null || :); N_REJECTED=${N_REJECTED:-0}  # same anchored pattern as _REJECTED_IDS below — must agree with it or the printed count and the actually-closed ids diverge
 SUMMARIES_FILE=""
 export RESOLVE_APPROVED_HOOKS=""
-RESOLVE_APPROVED_HOOKS=""; IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
+_CR=$'\r'; _HOOKS_DECISION=""; [ -f "$IMPL_DIR/hooks-decision.txt" ] && { IFS= read -r _HOOKS_DECISION < "$IMPL_DIR/hooks-decision.txt" || [ -n "$_HOOKS_DECISION" ] || _HOOKS_DECISION=""; _HOOKS_DECISION=${_HOOKS_DECISION%$_CR}; }; RESOLVE_APPROVED_HOOKS=""; [ "$_HOOKS_DECISION" = stale ] || [ ! -f "$IMPL_DIR/approved-hooks.txt" ] || [ -L "$IMPL_DIR/approved-hooks.txt" ] || IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""  # stale = set aside this run: never read the old digest
 # Codex trailer only when a C1 item finished (a c1-item-files.tsv row, written for Git-verified C1 DONE items only); CODEX_AVAILABLE stays true after a quota stop, so keying on it credited Codex for specialist-only commits
 python -I "$PLUGIN_ROOT/bin/commit_all_items.py" "$PR_REF" "$N_AS_SUGGESTED" "$N_SELF_RESOLVED" "$N_REJECTED" "$SUMMARIES_FILE" $(awk -F'\t' '$1 ~ /^[0-9]+$/ && $2 != "" {found=1} END {exit !found}' "$IMPL_DIR/c1-item-files.tsv" 2>/dev/null && echo "--codex")  # timeout: 600000
 ```

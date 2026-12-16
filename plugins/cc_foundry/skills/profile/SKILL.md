@@ -47,14 +47,14 @@ If $ARGUMENTS empty, default window is 24h.
 
 **Unsupported flag check** — before executing Step 2, read quote-aware argument tokens left to right. Supported options are `--since`, `--session-id`, `--top-n`, `--pair-label`, and `--pair-side`. For a supported option, take the value after its first `=` or from the next token and consume the value before checking the next option. A dash-leading label remains a value, including when its spelling matches an option name. Pass each retained option to Step 2 as `--name=VALUE` with the value unchanged. For an unsupported option name, including `--noop`, invoke `AskUserQuestion` with question text `` ! Unknown flag(s): `--<token>`. Supported: `--since`, `--session-id`, `--top-n`, `--pair-label`, `--pair-side`. `` — (a) **Abort** (stop, re-invoke with correct flags) · (b) **Continue ignoring** (remove the unknown option at its parsed boundary and preserve every retained option and value). On Abort: stop.
 
-The first part of the Step 2 block parses and validates the retained options, creates a fresh report directory, and saves both as `KEY=VALUE` lines to `${TMPDIR:-/tmp}/foundry-profile-state-${CSID}`. Steps 2b–3 read these values key by key in subsequent Bash calls.
+The first part of the Step 2 block parses and validates the retained options, creates a fresh report directory, and saves both as `KEY=VALUE` lines to `${TMPDIR:-/tmp}/foundry-profile-state-${CSID}`. The same block then runs Steps 2b and 2c with those values live; the state file stays for the Step 4 header hook and for later reads.
 
 ## Step 2: Run analyzers — clock time, then tokens/cost
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-# timeout: 60000
+# timeout: 150000
 # --flags is mandatory for the helper; profile has no boolean flags. --keep-state: no eval; --inlined: profile keeps no compaction contract, so it clears none
 python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags noop --value-flags since,session-id,top-n,pair-label,pair-side --keep-state profile --inlined -- "$ARGUMENTS" >/dev/null || exit $?
 IFS= read -r SINCE < "${TMPDIR:-/tmp}/profile-since-${CSID}" 2>/dev/null; SINCE="${SINCE:-24h}"
@@ -63,19 +63,15 @@ IFS= read -r SESSION_ID < "${TMPDIR:-/tmp}/profile-session-id-${CSID}" 2>/dev/nu
 { IFS= read -r PAIR_LABEL && ! IFS= read -r; } < "${TMPDIR:-/tmp}/profile-pair-label-${CSID}" || { echo "! BLOCKED — expected a single --pair-label value"; exit 1; }
 IFS= read -r PAIR_SIDE < "${TMPDIR:-/tmp}/profile-pair-side-${CSID}" 2>/dev/null || PAIR_SIDE=""
 [[ $SINCE =~ ^[0-9]+[smhd]$ && $TOP_N =~ ^[0-9]+$ && $SESSION_ID =~ ^[A-Za-z0-9._-]*$ ]] || { echo "! BLOCKED — invalid --since/--top-n/--session-id"; exit 1; }
+TOP_N=$(printf '%s' "$TOP_N" | sed 's/^0*\(.\)/\1/')  # drop leading zeros: 05 is no valid JSON number in the completion record
 [[ $PAIR_LABEL =~ ^[A-Za-z0-9._:/-]{0,80}$ ]] || { echo "! BLOCKED — invalid --pair-label"; exit 1; }
 case "$PAIR_SIDE:${PAIR_LABEL:+set}" in before:set|after:set|:) ;; *) echo "! BLOCKED — --pair-label LABEL and --pair-side before|after go together"; exit 1;; esac
 STAMP="$(date -u +%Y-%m-%dT%H-%M-%SZ)" || exit $?
 mkdir -p .reports/profile || exit $?
 REPORT_DIR="$(mktemp -d ".reports/profile/$STAMP-XXXXXXXX")" || exit $?
-{
-  echo "REPORT_DIR=$REPORT_DIR"
-  echo "SINCE=$SINCE"
-  echo "SESSION_ID=$SESSION_ID"
-  echo "TOP_N=$TOP_N"
-  echo "PAIR_LABEL=$PAIR_LABEL"
-  echo "PAIR_SIDE=$PAIR_SIDE"
-} | tee "${TMPDIR:-/tmp}/foundry-profile-state-${CSID}" || exit $?
+_STATE=$(printf 'REPORT_DIR=%s\nSINCE=%s\nSESSION_ID=%s\nTOP_N=%s\nPAIR_LABEL=%s\nPAIR_SIDE=%s\n' "$REPORT_DIR" "$SINCE" "$SESSION_ID" "$TOP_N" "$PAIR_LABEL" "$PAIR_SIDE")
+printf '%s\n' "$_STATE" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-profile-state-${CSID}" - || exit $?
+printf '%s\n' "$_STATE"
 set --; [ -n "$SESSION_ID" ] && set -- --session-id "$SESSION_ID"
 python -I "$PLUGIN_ROOT/bin/timing_analyzer.py" \
     --since "$SINCE" \
@@ -86,52 +82,47 @@ TIME_EXIT=$?
 echo "time_exit=$TIME_EXIT"
 [ "$TIME_EXIT" -lt 2 ] || { echo "! BLOCKED — timing_analyzer exit $TIME_EXIT; see $REPORT_DIR/warnings.log"; exit 1; }
 [ "$TIME_EXIT" -eq 0 ] || { echo "No sessions in window; stopping."; exit 1; }
-```
-
-`set --` array form passes `--session-id` and its value as separate arguments only when set (shell-portable; an unquoted `"--session-id $SESSION_ID"` string is one argument under zsh). Exit code 1: no sessions in window — surface that, stop; nothing in Step 2b can rescue a missing clock report, since `enforce-profile-header.js` keys on `report.md` specifically. Exit code 2 or higher: analyzer error (bad arguments, crash) — surface the `! BLOCKED` line with the tail of `warnings.log`, stop; do not run Step 2b.
-
-## Step 2b: Run analyzer — tokens/cost (best-effort, appended)
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-# timeout: 60000
-while IFS== read -r K V; do case "$K" in REPORT_DIR) REPORT_DIR=$V;; SINCE) SINCE=$V;; SESSION_ID) SESSION_ID=$V;; TOP_N) TOP_N=$V;; esac; done < "${TMPDIR:-/tmp}/foundry-profile-state-${CSID}"
-set --; [ -n "$SESSION_ID" ] && set -- --session-id "$SESSION_ID"
 python -I "$PLUGIN_ROOT/bin/cost_analyzer.py" \
     --since "$SINCE" \
     --top-n "$TOP_N" \
     --output "$REPORT_DIR/cost.md" \
     "$@" 2>>"$REPORT_DIR/warnings.log"
 COST_EXIT=$?
-if [ "$COST_EXIT" -eq 0 ] && [ -s "$REPORT_DIR/report.md" ]; then
-  printf '\n' >> "$REPORT_DIR/report.md"
-  cat "$REPORT_DIR/cost.md" >> "$REPORT_DIR/report.md"
-fi
-echo "cost_exit=$COST_EXIT"
 STATUS=complete
 [ "$COST_EXIT" -lt 2 ] || STATUS=partial
-echo '{"status":"'"$STATUS"'","cost_exit":'"$COST_EXIT"',"since":"'"$SINCE"'","session_id":"'"$SESSION_ID"'","top_n":'"$TOP_N"'}' > "$REPORT_DIR/result.jsonl"
+if [ "$COST_EXIT" -eq 0 ]; then
+  if [ -s "$REPORT_DIR/report.md" ]; then
+    { printf '\n' && cat "$REPORT_DIR/cost.md"; } >> "$REPORT_DIR/report.md" || { STATUS=partial; echo "! cost section not appended to $REPORT_DIR/report.md"; }
+  else
+    STATUS=partial; echo "! $REPORT_DIR/report.md missing or empty; cost section not appended"
+  fi
+fi
+echo "cost_exit=$COST_EXIT"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$REPORT_DIR/result.jsonl" '{"status":"'"$STATUS"'","cost_exit":'"$COST_EXIT"',"since":"'"$SINCE"'","session_id":"'"$SESSION_ID"'","top_n":'"$TOP_N"'}' || { echo "! BLOCKED — completion record $REPORT_DIR/result.jsonl not written; run is incomplete"; exit 1; }
+if [ -n "$PAIR_LABEL" ]; then
+  python -I "$PLUGIN_ROOT/bin/profile_pair.py" record --label="$PAIR_LABEL" --side "$PAIR_SIDE" --report "$REPORT_DIR" --append-to "$REPORT_DIR/report.md"
+else
+  echo "pair=not-requested"
+fi
 ```
+
+`set --` array form passes `--session-id` and its value as separate arguments only when set (shell-portable; an unquoted `"--session-id $SESSION_ID"` string is one argument under zsh). Exit code 1: no sessions in window — surface that, stop; nothing in Step 2b can rescue a missing clock report, since `enforce-profile-header.js` keys on `report.md` specifically. Exit code 2 or higher: analyzer error (bad arguments, crash) — surface the `! BLOCKED` line with the tail of `warnings.log`, stop; the block exits before Step 2b.
+
+## Step 2b: Run analyzer — tokens/cost (best-effort, appended)
+
+Runs inside the Step 2 block, after its stop branches: `cost_analyzer.py` with the same `--since`/`--top-n`/session scoping, then the `report.md` append and `result.jsonl` write.
 
 Separate data source (transcripts under `~/.claude/projects/**`, not `timings.jsonl`), separate script, same `--since`/`--session-id`/`--top-n` scoping. `cost_exit=1` means no transcripts fell in window (or no match for `--session-id`) — not fatal: clock report still ships without a `## Tokens & cost` section. The two analyzers never share a report path write; only `report.md` is append-target, only after `cost_exit=0`, so a cost-side failure can't corrupt or block the clock report.
 
 ## Step 2c: Record a paired side (only with `--pair-label`)
 
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-# timeout: 30000
-while IFS== read -r K V; do case "$K" in REPORT_DIR) REPORT_DIR=$V;; PAIR_LABEL) PAIR_LABEL=$V;; PAIR_SIDE) PAIR_SIDE=$V;; esac; done < "${TMPDIR:-/tmp}/foundry-profile-state-${CSID}"
-[ -n "$PAIR_LABEL" ] || { echo "pair=not-requested"; exit 0; }
-python -I "$PLUGIN_ROOT/bin/profile_pair.py" record --label="$PAIR_LABEL" --side "$PAIR_SIDE" --report "$REPORT_DIR" --append-to "$REPORT_DIR/report.md"
-```
+Last part of the Step 2 block: `profile_pair.py record` when `PAIR_LABEL` is set, otherwise it prints `pair=not-requested`.
 
 Runs after Step 2b, so available token and cost totals are paired too. `profile_pair.py` appends this run's side to `.notes/profile/pairs.jsonl` and writes a `## Paired measurement` section to `report.md` with the before and after values and relative change for each measured metric. The report gives a reason for each unmeasured metric. Each analyzer must count the same number of sessions on both sides. Window pairs require two distinct reports with ordered, nonoverlapping measurement intervals of equal length. Session pairs require distinct IDs and ordered, nonoverlapping observations for each analyzer. Record the before side first and choose `--since` broad enough to cover each session's complete timing span. Cost uses the whole session transcript. A pair failure is reported with the clock report. Skip this step without `--pair-label`.
 
 ## Step 3: Mark run complete
 
-The last line of the Step 2b block writes `$REPORT_DIR/result.jsonl` (`status: complete` for `cost_exit` 0 or 1, `status: partial` for a cost analyzer error, plus `cost_exit`, `since`, `session_id`, `top_n`) — it runs only after Step 2's stop branches passed, exactly as this step did. Surface a cost analyzer error with `warnings.log` while delivering the clock report.
+The Step 2 block writes `$REPORT_DIR/result.jsonl` (`status: complete` for `cost_exit` 0 or 1, `status: partial` for a cost analyzer error or a cost section that could not be appended, plus `cost_exit`, `since`, `session_id`, `top_n`) — it runs only after Step 2's stop branches passed, exactly as this step did. Surface a cost analyzer error with `warnings.log` while delivering the clock report. A completion record that cannot be written prints `! BLOCKED` and exits 1 before pair recording, which reads that record: deliver the clock report and say the run is incomplete, never complete.
 
 ## Step 4: Emit terminal output
 

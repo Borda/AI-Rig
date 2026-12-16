@@ -8,6 +8,7 @@ skipped and the real documented runner (or the fallback) is used.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -48,7 +49,7 @@ def test_parametrization_advice_is_never_the_runner(
 
 
 @requires_git
-@mock.patch.object(rtp.shutil, "which", autospec=True, return_value=None)
+@mock.patch.object(shutil, "which", autospec=True, return_value=None)
 def test_targeted_command_starts_with_the_runner(
     mock_which: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

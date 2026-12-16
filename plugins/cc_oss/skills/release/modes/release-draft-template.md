@@ -45,7 +45,7 @@ Runs on full draft after adversarial review, before writing to disk. Check for e
 
 For each finding: emit one flag line with location (`§<section-name>`, item text). Collect all findings before taking action — don't fix inline during scan.
 
-**After scan**: zero findings → proceed to Polish. Findings present → list all; fix each; re-scan once; proceed only when clean.
+**After scan**: zero findings → proceed to Polish. Findings present → list all; fix each; re-scan once. Clean → proceed. Flags still present after the re-scan → each becomes an open release-scope finding with its next `R<n>` ID (`SKILL.md` §Release finding scope), carried to the closing release-scope gate; proceed to Polish.
 
 ### Polish and write to disk
 
@@ -115,7 +115,7 @@ Shepherd review policy (applies when `$SHEPHERD_AVAILABLE == true`):
     else
         MARKER_VALID=false
     fi
-    printf '%s\n' "$MARKER_VALID" > "${TMPDIR:-/tmp}/release-marker-valid-${CSID}"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-marker-valid-${CSID}" -- "$MARKER_VALID" || exit $?
     IFS= read -r APPEND_STAGE < "${TMPDIR:-/tmp}/release-append-stage-${CSID}" 2>/dev/null || APPEND_STAGE=""
     if [ -n "$APPEND_STAGE" ]; then
         [ -n "$APPEND_STAGE" ] && [ -f "$APPEND_STAGE/candidate.json" ] || { echo "Error: append stage missing; refusing live edits" >&2; exit 1; }
@@ -171,7 +171,7 @@ Shepherd review policy (applies when `$SHEPHERD_AVAILABLE == true`):
 
     **Apply** — same Read+Edit tool mechanism as Append merge above, scoped to just what these gates found: skip entirely when `$POST_MERGE_REMOVE` is empty, the Summary check found nothing, and the re-rank produced no change to the Spotlights set (true no-op case). Otherwise: strike each `POST_MERGE_REMOVE` entry from its Notable-changes section (exact-text Edit, same discipline as any cross-cycle removal; a Migration-guide item as one unit per Snippet shape); if the re-rank changed the Spotlights set or order, Edit the whole Spotlights section body to `updated_spotlights` in final order (drop-or-reorder — not an add/remove delta). Report what changed.
 
-    Surface migration/doc-alignment gaps as warnings in the final report — same non-blocking, self-correcting pattern as the upstream single-pass gates; never silently ship a draft known to reference a removed symbol or a stale spotlight.
+    Surface migration/doc-alignment gaps in the final report as open release-scope findings, counted in the `Release scope` row (`SKILL.md` §Release finding scope) — same non-blocking, self-correcting pattern as the upstream single-pass gates: they do not stop the draft; each gets its `R<n>` ID and goes to the closing release-scope gate, and the release is not ready until each is resolved or user-waived. Never silently ship a draft known to reference a removed symbol or a stale spotlight.
 
     **Worked example** (stale spotlight superseded by a later revert): Cycle 1's Identify highlights picks "Async batch API" as a top-3 spotlight (from commit `abc123`); the Provenance record step (see "Post-write bookkeeping" below) computes `abc123`'s patch-id (`patchid1`) and records `{patch_id: patchid1, sha: abc123, artifact: DRAFT.md, anchor_text: "- **Async batch API** — new bulk-processing endpoint. (#10)"}` and a matching entry for the Spotlights block. Cycle 2's incremental range includes `Revert "feat: add async batch API"` — Gather changes' cross-cycle detection reads that revert commit's own `This reverts commit abc123...` trailer, computes `abc123`'s current patch-id (still `patchid1` even if `abc123` was reworded or cherry-picked since Cycle 1 — the diff, not the sha, is what's tracked), looks up `patchid1` in the provenance store, gets both matches back directly (no grep, no semantic confirmation needed) and strikes the Notable-changes bullet via `CROSS_CYCLE_MATCH`. Post-merge Truth check re-run finds the async-batch symbol no longer in HEAD → the "Async batch API" Spotlight is now also unverifiable → added to `POST_MERGE_REMOVE`. Identify highlights re-rank recomputes top 3–5 over the surviving candidates + this cycle's new changes — "Async batch API" drops out; the next-best candidate (say, a previously 4th-ranked fix now promoted to 3rd) takes its place. `updated_spotlights` replaces the whole section in one Edit — the stale entry is gone, never left sitting beside the new set.
 
@@ -227,11 +227,13 @@ Shepherd review policy (applies when `$SHEPHERD_AVAILABLE == true`):
 Before this cycle's Read+Edit merges begin:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r APPEND_STAGE < "${TMPDIR:-/tmp}/release-append-stage-${CSID}" 2>/dev/null || APPEND_STAGE=""
 [ -n "$APPEND_STAGE" ] || { echo "Error: append stage missing — collapse guard not armed" >&2; exit 1; }
 for A in SUMMARY MIGRATION; do
-    echo "$([ -f "$APPEND_STAGE/$A.md" ] && wc -c < "$APPEND_STAGE/$A.md" | tr -d ' ' || echo 0)" > "${TMPDIR:-/tmp}/release-collapse-guard-$A-${CSID}"
+    _GUARD_BYTES=$([ -f "$APPEND_STAGE/$A.md" ] && wc -c < "$APPEND_STAGE/$A.md" | tr -d ' ' || echo 0)
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-collapse-guard-$A-${CSID}" -- "$_GUARD_BYTES" || exit $?
 done  # timeout: 3000
 ```
 
@@ -385,7 +387,7 @@ if [ -n "$APPEND_STAGE" ]; then
 fi
 ```
 
-**Human gate** — stop, hand off after writing files. GitHub release must be created with project-level tooling (`gh release create`). Exact release steps:
+**Human gate** — stop, hand off after writing files. In `notes` mode, first run the closing release-scope gate (`SKILL.md` §Release finding scope) once for every release-scope finding still open and not yet answered this run (migration and doc-alignment gaps, semantic-scan flags); `prepare` runs it in its own Output instead. The handover then prints the two-row `Findings` table for the draft review, the semantic scan and any migration or doc gaps, then any deferred pre-existing findings. GitHub release must be created with project-level tooling (`gh release create`). Exact release steps:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"

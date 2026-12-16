@@ -81,9 +81,9 @@ case $? in
     2) echo "! SECURITY: resolve_plugin_root.py rejected the candidate root — aborting setup"; exit 1 ;;
     *) PLUGIN_ROOT="" ;;
 esac
-echo "$PLUGIN_ROOT" > "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}";  # persist for later blocks (Check 43)
 [ -n "$PLUGIN_ROOT" ] || { printf "! foundry plugin not found — install it first with: claude plugin marketplace add Borda/AI-Rig && claude plugin install foundry@borda-ai-rig\n"; exit 1; }
 [ -f "$PLUGIN_ROOT/hooks/statusline.js" ] || { printf "! %s/hooks/statusline.js missing — aborting setup\n" "$PLUGIN_ROOT"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" "$PLUGIN_ROOT" || exit $?  # persist for later blocks (Check 43); writer fails closed, so a stale root never survives
 echo "PLUGIN_ROOT=$PLUGIN_ROOT"
 
 python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags approve --keep-state foundry-setup -- "$ARGUMENTS" >/dev/null || exit 1;  # timeout: 15000
@@ -94,7 +94,7 @@ SETUP_BAK_TS=$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$HOME/.claude" || exit 1
 [ -f ~/.claude/settings.json ] || { printf '{}\n' > ~/.claude/settings.json || exit 1; };  # create empty in-bash if absent — no Write-tool permission prompt (headless-safe)
 cp ~/.claude/settings.json "$HOME/.claude/settings.json.bak-${SETUP_BAK_TS}" || exit 1  # timeout: 5000
-echo "$SETUP_BAK_TS" > "${TMPDIR:-/tmp}/foundry-setup-bak-ts-${CSID}";  # persist for restore in Step 9
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-bak-ts-${CSID}" "$SETUP_BAK_TS" || exit $?  # persist for restore in Step 9
 ```
 
 No user Python shim is written.
@@ -115,7 +115,6 @@ Runs inside the setup block above. Report: "Backed up ~/.claude/settings.json �
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo --dry-run > "${TMPDIR:-/tmp}/foundry-setup-hooks-mode-${CSID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
 python -I "$PLUGIN_ROOT/bin/settings_json.py" has-hooks ~/.claude/settings.json >/dev/null 2>&1;  # timeout: 5000
@@ -127,8 +126,7 @@ python -I "$PLUGIN_ROOT/bin/settings_json.py" has-hooks ~/.claude/settings.json 
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-IFS= read -r HOOK_FILTER_MODE < "${TMPDIR:-/tmp}/foundry-setup-hooks-mode-${CSID}" 2>/dev/null || HOOK_FILTER_MODE=--dry-run
-python -I "$PLUGIN_ROOT/bin/settings_json.py" filter-foundry-hooks ~/.claude/settings.json --root "$PLUGIN_ROOT" "$HOOK_FILTER_MODE" || { printf "! failed stripping hooks — settings.json unchanged\n"; exit 1; }  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" filter-foundry-hooks ~/.claude/settings.json --root "$PLUGIN_ROOT" --dry-run || { printf "! failed stripping hooks — settings.json unchanged\n"; exit 1; }  # timeout: 5000
 ```
 
 `APPROVE_ALL=true`: when the dry-run output reports `user: M` with M > 0, print `[--approve] auto-accepting: keep existing hooks`, apply option (b). Otherwise remove only stale foundry entries (option a); report the printed counts and choice.
@@ -137,43 +135,39 @@ Otherwise, use `AskUserQuestion`:
 
 (a) Remove only stale foundry hook entries (backup in place from Step 2; recommended only when the dry-run reports `user: 0`) (b) Skip — keep existing hooks ★ recommended when the dry-run reports M > 0
 
-On **(a)**: select apply mode below, then re-run the classifier block above verbatim. It prints `removed: N, kept: M` and filters individual foundry commands, preserving other commands, event groups, matcher metadata and unrelated settings; remove only groups left empty by the filter:
+On **(a)**: run the same classifier with the literal `--apply` below. It prints `removed: N, kept: M` and filters individual foundry commands, preserving other commands, event groups, matcher metadata and unrelated settings; remove only groups left empty by the filter:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo --apply > "${TMPDIR:-/tmp}/foundry-setup-hooks-mode-${CSID}"
+IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
+[ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/settings_json.py" filter-foundry-hooks ~/.claude/settings.json --root "$PLUGIN_ROOT" --apply || { printf "! failed stripping hooks — settings.json unchanged\n"; exit 1; }  # timeout: 5000
 ```
 
 On **(b)**: warn "Double-firing risk: existing hooks block will fire alongside plugin-registered hooks." Continue.
 
 ## Step 4: Merge statusLine
 
-Check if statusLine already points to the **current** plugin's statusline.js (filename match alone is insufficient — a stale entry from an older plugin version survives upgrades, silently runs the previous hook). Verify both that command contains `statusline.js` AND that `$PLUGIN_ROOT` path (with its version segment) appears in the command string:
+Read the existing `statusLine` in `~/.claude/settings.json` before running either probe. Check if statusLine already points to the **current** plugin's statusline.js (filename match alone is insufficient — a stale entry from an older plugin version survives upgrades, silently runs the previous hook). Verify both that command contains `statusline.js` AND that `$PLUGIN_ROOT` path (with its version segment) appears in the command string:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT="";  # reload (Check 43)
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }  # empty root makes contains("") true → stale entry kept
-python -I "$PLUGIN_ROOT/bin/settings_json.py" statusline-current ~/.claude/settings.json --root "$PLUGIN_ROOT" >/dev/null 2>&1;  # timeout: 5000
-```
-
-Already set to current `$PLUGIN_ROOT`: report "statusLine already set to current plugin version — skipping." Otherwise Read the existing `statusLine`. An absent entry or a stale foundry command whose path proves the same installed-cache lineage may be updated below. A command executing a shipped hook basename from the legacy `~/.claude/hooks/` directory (expanding `$HOME` and `~`) is also stale foundry. A filename match alone does not prove ownership; treat any other existing value as custom.
-
-For an existing entry, run the ownership probe below. Exit 0 proves a shipped foundry hook path; exit 1 means custom and reaches the preservation gate below. Any other exit stops setup before writing settings.
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
-[ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/settings_json.py" statusline-owned ~/.claude/settings.json --root "$PLUGIN_ROOT" >/dev/null 2>&1;  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" statusline-current ~/.claude/settings.json --root "$PLUGIN_ROOT" >/dev/null 2>&1; printf 'STATUSLINE_CURRENT=%s\n' "$?"
+python -I "$PLUGIN_ROOT/bin/settings_json.py" statusline-owned ~/.claude/settings.json --root "$PLUGIN_ROOT" >/dev/null 2>&1
 STATUSLINE_OWNED=$?
 [ "$STATUSLINE_OWNED" -le 1 ] || { printf "! statusLine ownership probe failed — aborting setup\n"; exit 1; }
-printf 'STATUSLINE_OWNED=%s\n' "$STATUSLINE_OWNED"
+printf 'STATUSLINE_OWNED=%s\n' "$STATUSLINE_OWNED"  # timeout: 10000
 ```
+
+The one call runs both read-only probes and prints each result. `STATUSLINE_CURRENT=0`: already set to current `$PLUGIN_ROOT` — report "statusLine already set to current plugin version — skipping." (ignore the ownership line). For any other value, use the entry just read and the ownership result together. If they disagree, restart Step 4. An absent entry or a stale foundry command whose path proves the same installed-cache lineage may be updated below. A command executing a shipped hook basename from the legacy `~/.claude/hooks/` directory (expanding `$HOME` and `~`) is also stale foundry. A filename match alone does not prove ownership; treat any other existing value as custom.
+
+For an existing entry, read `STATUSLINE_OWNED` from the fence above. `STATUSLINE_OWNED=0` permits an automatic update only when the command read above also meets the shipped-path criteria; `STATUSLINE_OWNED=1` means custom and reaches the preservation gate below. Any other exit already stopped setup before writing settings.
 
 `APPROVE_ALL=true`: keep a custom statusLine and report `[--approve] keeping custom statusLine`. In interactive mode use `AskUserQuestion`: (a) **Keep mine** ★ recommended · (b) **Replace with foundry statusLine**. Only explicit option (b) permits replacing a custom value.
 
-Writes `statusLine` key to `~/.claude/settings.json`:
+Immediately before writing, Read `statusLine` again from `~/.claude/settings.json`. Require an exact match to the initial value, including absence. On any change discard the probe results and approval, restart Step 4 and ask again when required. Only then write the `statusLine` key:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
@@ -192,34 +186,26 @@ Merge `$PLUGIN_ROOT/.claude-plugin/permissions-allow.json` and `permissions-deny
 - **deny**: first remove exactly the retired entries listed in `permissions-deny-retired.json` (exact string match): the deny entries earlier versions shipped for `gh` writes — a settings deny rule still applies after a hook `allow`, so they would defeat the user's one-time `gh-write` approval, and `hooks/gh-write-guard.js` now gates every gh write — and for local `git branch -D`/`-d` and `git tag -d`, since local Git runs freely. Then add only entries not already present.
 - Preserve every other user allow and deny entry, and unrelated settings.
 
-Writes merged `permissions.allow` and `permissions.deny` arrays:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""  # reload: fresh shell (Check 43)
-[ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/merge_settings_permissions.py" --allow "$PLUGIN_ROOT/.claude-plugin/permissions-allow.json" --drop-allow-file "$PLUGIN_ROOT/.claude-plugin/permissions-allow-retired.json" --deny "$PLUGIN_ROOT/.claude-plugin/permissions-deny.json" --retire-deny-file "$PLUGIN_ROOT/.claude-plugin/permissions-deny-retired.json" || { printf "! permissions merge failed — settings.json unchanged\n"; exit 1; }  # timeout: 5000
-```
-
-Writeback happens in-bash above (atomic rename). Report from the script's two output lines: "Added N new permissions.allow entries (M already present)." plus the total retired allow entries removed (`dropped`), and "Added N new permissions.deny entries (M already present)." plus how many retired deny entries were removed (`retired`).
+The merge writes the merged `permissions.allow` and `permissions.deny` arrays in the single block under Step 6 below (it runs first there, and a failed merge stops the block before the guide copy). Writeback happens in-bash (atomic rename). Report from the script's two output lines: "Added N new permissions.allow entries (M already present)." plus the total retired allow entries removed (`dropped`), and "Added N new permissions.deny entries (M already present)." plus how many retired deny entries were removed (`retired`).
 
 ## Step 6: Copy permissions-guide.md
 
 This step writes to `.claude/permissions-guide.md` relative to current working directory only at a git repository root. Outside a repository root, skip this project-local copy with a note and continue global setup.
 
-Copy `$PLUGIN_ROOT/permissions-guide.md` to `.claude/permissions-guide.md` — only if destination absent (preserves project-local edits via `/foundry:manage`):
+Run the Step 5 permissions merge, then copy `$PLUGIN_ROOT/permissions-guide.md` to `.claude/permissions-guide.md` — only if destination absent (preserves project-local edits via `/foundry:manage`). One block, merge first:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""  # reload: fresh shell (Check 43)
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/merge_settings_permissions.py" --allow "$PLUGIN_ROOT/.claude-plugin/permissions-allow.json" --drop-allow-file "$PLUGIN_ROOT/.claude-plugin/permissions-allow-retired.json" --deny "$PLUGIN_ROOT/.claude-plugin/permissions-deny.json" --retire-deny-file "$PLUGIN_ROOT/.claude-plugin/permissions-deny-retired.json" || { printf "! permissions merge failed — settings.json unchanged\n"; exit 1; }
 if [ ! -e ".git" ]; then
     printf "  permissions-guide.md: skipped (not at a git repository root)\n"
-elif [ ! -f ".claude/permissions-guide.md" ]; then  # timeout: 5000
+elif [ ! -f ".claude/permissions-guide.md" ]; then
     mkdir -p .claude && cp "$PLUGIN_ROOT/permissions-guide.md" ".claude/permissions-guide.md" && printf "  copied: permissions-guide.md\n" || { printf "! permissions-guide.md copy failed — check the project .claude directory\n"; exit 1; }
 else
     printf "  permissions-guide.md already present — skipping\n"
-fi
+fi  # timeout: 10000
 ```
 
 ## Step 7: Merge enabledPlugins and env defaults
@@ -248,30 +234,24 @@ python -I "$PLUGIN_ROOT/bin/settings_json.py" enable-plugin ~/.claude/settings.j
 
 Writeback happens in-bash above (`settings_json.py` atomic rename).
 
-Then merge `$PLUGIN_ROOT/.claude-plugin/env-defaults.json` into the `env` object in `~/.claude/settings.json`. Claude Code ships task tools (`TaskCreate`/`TaskList`/`TaskUpdate`/`TaskGet`) **disabled** unless `CLAUDE_CODE_ENABLE_TODO_TOOLS` is set, so without this key every skill mandating task tracking silently no-ops outside a project that sets the var itself:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""  # reload: fresh shell (Check 43)
-[ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-# A user who deliberately set "0" keeps it; only absent keys get the shipped default
-python -I "$PLUGIN_ROOT/bin/settings_json.py" merge-env ~/.claude/settings.json --defaults "$PLUGIN_ROOT/.claude-plugin/env-defaults.json" || { printf "! failed merging env defaults — settings.json unchanged\n"; exit 1; }  # timeout: 5000
-```
-
-Writeback happens in-bash above (`settings_json.py` atomic rename). Report: `  env: N default(s) added (M already set)`. Existing values never overwritten — a key already present keeps user's value, including a deliberate `"0"`.
+Then merge `$PLUGIN_ROOT/.claude-plugin/env-defaults.json` into the `env` object in `~/.claude/settings.json`. Claude Code ships task tools (`TaskCreate`/`TaskList`/`TaskUpdate`/`TaskGet`) **disabled** unless `CLAUDE_CODE_ENABLE_TODO_TOOLS` is set, so without this key every skill mandating task tracking silently no-ops outside a project that sets the var itself. The merge runs first in the single block under Step 8 below, after any bridge decision above; a failed merge stops that block before the advisor read. Writeback happens in-bash (`settings_json.py` atomic rename). Report: `  env: N default(s) added (M already set)`. Existing values never overwritten — a key already present keeps user's value, including a deliberate `"0"`.
 
 ## Step 8: Merge advisorModel (from project settings)
+
+First the Step 7 env-defaults merge, then the project advisorModel read, in one block:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 ADV=""
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
+# A user who deliberately set "0" keeps it; only absent keys get the shipped default
+python -I "$PLUGIN_ROOT/bin/settings_json.py" merge-env ~/.claude/settings.json --defaults "$PLUGIN_ROOT/.claude-plugin/env-defaults.json" || { printf "! failed merging env defaults — settings.json unchanged\n"; exit 1; }
 if [ -f ".claude/settings.json" ]; then
-    ADV=$(python -I "$PLUGIN_ROOT/bin/settings_json.py" advisor-model .claude/settings.json 2>/dev/null)  # timeout: 5000
+    ADV=$(python -I "$PLUGIN_ROOT/bin/settings_json.py" advisor-model .claude/settings.json 2>/dev/null)
 fi
-echo "$ADV" > "${TMPDIR:-/tmp}/foundry-setup-adv-${CSID}"
-echo "ADV=$ADV"
+printf '%s\n' "$ADV" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-adv-${CSID}" - || exit $?
+echo "ADV=$ADV"  # timeout: 10000
 ```
 
 `$ADV` empty: report `  advisorModel: skipped (not pinned in project .claude/settings.json)`, continue.
@@ -283,7 +263,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r ADV < "${TMPDIR:-/tmp}/foundry-setup-adv-${CSID}" 2>/dev/null || ADV="";  # reload: fresh shell
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/settings_json.py" advisor-matches ~/.claude/settings.json --model "$ADV" >/dev/null 2>&1;  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" advisor-matches ~/.claude/settings.json --model="$ADV" >/dev/null 2>&1;  # timeout: 5000
 ```
 
 Already equal: report `  advisorModel already set to <value> — skipping.`
@@ -298,7 +278,7 @@ IFS= read -r ADV < "${TMPDIR:-/tmp}/foundry-setup-adv-${CSID}" 2>/dev/null || AD
 [ -n "$ADV" ] || { printf "! advisorModel sentinel empty — settings.json unchanged\n"; exit 1; }
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/settings_json.py" set-advisor ~/.claude/settings.json --model "$ADV" || { printf "! failed updating advisorModel — settings.json unchanged\n"; exit 1; }  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/settings_json.py" set-advisor ~/.claude/settings.json --model="$ADV" || { printf "! failed updating advisorModel — settings.json unchanged\n"; exit 1; }  # timeout: 5000
 ```
 
 Writeback happens in-bash above (`settings_json.py` atomic rename — no Write-tool permission prompt). Report `  advisorModel: set to <value>`.
@@ -346,10 +326,15 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""  # reload: fresh shell (Check 43)
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
 # reset Phase 3 choice sentinels, approved list and scan marker — a prior run's answer or scan must not leak into Phase 4
-echo false > "${TMPDIR:-/tmp}/foundry-setup-skip-conflicts-${CSID}"; echo false > "${TMPDIR:-/tmp}/foundry-setup-replace-all-${CSID}"; echo false > "${TMPDIR:-/tmp}/foundry-setup-per-item-${CSID}"; echo false > "${TMPDIR:-/tmp}/foundry-setup-scan-ok-${CSID}"; : > "${TMPDIR:-/tmp}/foundry-setup-approved-${CSID}.txt"
-# file + exit status, never process substitution (its status is lost: a failed scan would read as zero conflicts and skip consent); no mapfile — absent in zsh
-python -I "$PLUGIN_ROOT/bin/symlink_with_guard.py" scan --plugin-root "$PLUGIN_ROOT" > "${TMPDIR:-/tmp}/foundry-setup-conflicts-${CSID}.txt" || { printf "! BLOCKED — conflict scan failed (exit %s); nothing linked — fix the error above, re-run /foundry:setup\n" "$?"; exit 1; }  # timeout: 30000
-echo true > "${TMPDIR:-/tmp}/foundry-setup-scan-ok-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-skip-conflicts-${CSID}" false || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-replace-all-${CSID}" false || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-per-item-${CSID}" false || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-scan-ok-${CSID}" false || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-approved-${CSID}.txt" || exit $?
+# capture + exit status, never process substitution (its status is lost: a failed scan would read as zero conflicts and skip consent); no mapfile — absent in zsh
+_SCAN=$(python -I "$PLUGIN_ROOT/bin/symlink_with_guard.py" scan --plugin-root "$PLUGIN_ROOT") || { printf "! BLOCKED — conflict scan failed (exit %s); nothing linked — fix the error above, re-run /foundry:setup\n" "$?"; exit 1; }  # timeout: 30000
+if [ -n "$_SCAN" ]; then printf '%s\n' "$_SCAN" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-conflicts-${CSID}.txt" - || exit $?; else python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-conflicts-${CSID}.txt" || exit $?; fi
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-scan-ok-${CSID}" true || exit $?
 echo "--- LINK_CONFLICTS ---"; cat "${TMPDIR:-/tmp}/foundry-setup-conflicts-${CSID}.txt"; echo "--- end LINK_CONFLICTS ---"
 ```
 
@@ -373,9 +358,9 @@ Options:
 
 (a) Replace all — back up real files first (b) Skip all conflicts — keep existing files unchanged ★ recommended (c) Choose per entry
 
-- On **(a)**: set `REPLACE_ALL_MODE=true` — persist it: `export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; echo true > "${TMPDIR:-/tmp}/foundry-setup-replace-all-${CSID}"`.
-- On **(b)**: set `SKIP_CONFLICTS_MODE=true` — persist it: `export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; echo true > "${TMPDIR:-/tmp}/foundry-setup-skip-conflicts-${CSID}"`.
-- On **(c)**: set `PER_ITEM_REVIEW_MODE=true` — persist the flag: `export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; echo true > "${TMPDIR:-/tmp}/foundry-setup-per-item-${CSID}"`.
+- On **(a)**: set `REPLACE_ALL_MODE=true` — persist it: `PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT; export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-replace-all-${CSID}" true || exit $?`.
+- On **(b)**: set `SKIP_CONFLICTS_MODE=true` — persist it: `PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT; export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-skip-conflicts-${CSID}" true || exit $?`.
+- On **(c)**: set `PER_ITEM_REVIEW_MODE=true` — persist the flag: `PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT; export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/foundry-setup-per-item-${CSID}" true || exit $?`.
   - **Cap**: N = conflict lines Phase 2 printed; N > 10: put "⚠ N conflicts found — per-item review capped at 10; showing first 10. Run again for the rest." in the per-entry question text below (not reply text before the call), process only first 10.
   - Collect per-entry consent in **ONE** `AskUserQuestion` call: build `ceil(N/4)` questions, each `multiSelect: true` with up to 4 options (harness cap), one option per conflicting entry, labelled with entry name and its current state; header "Replace these?".
   - A ticked option = approve replacing that entry; unticked = keep existing. Cap 10 conflicts → 3 questions in one call. Do not iterate one call per entry — per-entry consent preserved by the per-entry option, not by a serial window.
@@ -389,6 +374,7 @@ Items not on the Phase 2 conflict list (`foundry-setup-conflicts-${CSID}.txt`: c
 - `SKIP_CONFLICTS_MODE=true` (option b or the approve sentinel is `true`): skip every entry that is a real file or non-foundry symlink — those are conflicts the user declined.
 - `PER_ITEM_REVIEW_MODE=true` (option c): for entries listed in the Phase 2 conflict file (`foundry-setup-conflicts-${CSID}.txt`), only replace when the entry's identifier is in the approved-entries file; otherwise skip. Entries not in the conflict file (current / stale foundry / absent) always replace.
 - `REPLACE_ALL_MODE=true` (explicit option a): replace listed conflicts, backing up real files first. Without explicit replacement consent, keep listed conflicts. Entries not in the conflict file always replace.
+- Every mode: the block scans again immediately before each entry is replaced, never from one earlier snapshot. An entry that conflicts now but is not in the Phase 2 file appeared while the question waited or while this block ran, so nobody approved it: skip it and report it; a re-run asks about it.
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
@@ -404,6 +390,7 @@ IFS= read -r PER_ITEM_REVIEW_MODE < "${TMPDIR:-/tmp}/foundry-setup-per-item-${CS
 IFS= read -r _PR < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null && PLUGIN_ROOT="$_PR"  # reload: fresh shell (Check 43); caller-exported PLUGIN_ROOT kept when sentinel absent
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
 
+# consent covers only the conflicts Phase 2 listed: _appeared scans live, right before each entry is replaced, so a file saved while the loop runs is skipped too
 _approved() {
     [ -f "$_APPR" ] && grep -qxF -- "$1" "$_APPR"
 }
@@ -415,11 +402,19 @@ _in_conflicts() {
     done < "$_CONF"
     return 1
 }
+_appeared() {
+    _in_conflicts "$1" && return 1
+    _LIVE=$(python -I "$PLUGIN_ROOT/bin/symlink_with_guard.py" scan --plugin-root "$PLUGIN_ROOT") || { printf "! BLOCKED — conflict re-scan failed; nothing more linked — fix the error above, re-run /foundry:setup\n"; exit 1; }
+    printf '%s\n' "$_LIVE" | grep -q -- "^$1 "
+}
 
 for src in "$PLUGIN_ROOT/rules/"*.md; do
     # foundry- prefix must match _RULE_PREFIX in symlink_with_guard.py — scan output and this loop key on same dest name, else Phase 3 answers apply to wrong file
     base="foundry-$(basename "$src")"
     dest="$HOME/.claude/rules/$base"
+    if _appeared "rules/$base"; then
+        echo "  skipped (appeared after the conflict scan): $base"; continue
+    fi
     if [ "${SKIP_CONFLICTS_MODE:-false}" = "true" ] && _in_conflicts "rules/$base"; then
         echo "  skipped (user choice b): $base"; continue
     fi
@@ -443,7 +438,9 @@ for src in "$PLUGIN_ROOT/rules/"*.md; do
     printf "  linked (%s): %s\n" "$tier" "$base"
 done  # timeout: 10000
 dest="$HOME/.claude/TEAM_PROTOCOL.md"
-if [ "${SKIP_CONFLICTS_MODE:-false}" = "true" ] && _in_conflicts "TEAM_PROTOCOL.md"; then
+if _appeared "TEAM_PROTOCOL.md"; then
+    echo "  skipped (appeared after the conflict scan): TEAM_PROTOCOL.md"
+elif [ "${SKIP_CONFLICTS_MODE:-false}" = "true" ] && _in_conflicts "TEAM_PROTOCOL.md"; then
     echo "  skipped (user choice b): TEAM_PROTOCOL.md"
 elif [ "${PER_ITEM_REVIEW_MODE:-false}" = "true" ] && _in_conflicts "TEAM_PROTOCOL.md" && ! _approved "TEAM_PROTOCOL.md"; then
     echo "  skipped (user choice c — not approved): TEAM_PROTOCOL.md"
@@ -476,8 +473,18 @@ Report first — deletes nothing:
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""  # reload: fresh shell (Check 43)
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/purge_plugin_cache.py" --protect "$PLUGIN_ROOT" --protect "${CLAUDE_PLUGIN_ROOT}"  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/purge_plugin_cache.py" --protect "$PLUGIN_ROOT" --protect "${CLAUDE_PLUGIN_ROOT}"; PURGE_REPORT_RC=$?
+CLAUDE_MD_STATE=absent
+if [ ! -f "$PLUGIN_ROOT/CLAUDE.src.md" ]; then
+    CLAUDE_MD_STATE=missing-src
+elif [ -e "$HOME/.claude/CLAUDE.md" ] || [ -L "$HOME/.claude/CLAUDE.md" ]; then
+    [ -f "$HOME/.claude/CLAUDE.md" ] && cmp -s "$HOME/.claude/CLAUDE.md" "$PLUGIN_ROOT/CLAUDE.src.md" && CLAUDE_MD_STATE=identical || CLAUDE_MD_STATE=diverged
+fi
+printf "  CLAUDE.md: %s\n" "$CLAUDE_MD_STATE"
+exit "$PURGE_REPORT_RC"  # timeout: 35000
 ```
+
+The same block ends with Step 12's read-only state line (`CLAUDE.md: absent|identical|diverged|missing-src`), printed after the purge report so a missing `CLAUDE.src.md` never hides the report or replaces its exit status; the exit status is the purge report's. `missing-src` is still a failed setup: finish the purge decision below, then Step 12 stops.
 
 Output `nothing to purge …`: print it, skip to Step 12 (no prompt).
 
@@ -504,29 +511,40 @@ Substitute `<N>` with count from report line before running. Versions newer than
 
 `~/.claude/CLAUDE.md` is a user-owned file that may be hand-authored — unlike every other destination in this skill, its prior contents cannot be reconstructed from the plugin. Detect divergence first, back up with a timestamp, and gate the overwrite.
 
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""  # reload: fresh shell (Check 43)
-[ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-[ -f "$PLUGIN_ROOT/CLAUDE.src.md" ] || { printf "! CLAUDE.src.md missing — live file unchanged\n"; exit 1; }
-CLAUDE_MD_STATE=absent
-if [ -f "$HOME/.claude/CLAUDE.md" ]; then
-    cmp -s "$HOME/.claude/CLAUDE.md" "$PLUGIN_ROOT/CLAUDE.src.md" && CLAUDE_MD_STATE=identical || CLAUDE_MD_STATE=diverged
-fi
-printf "  CLAUDE.md: %s\n" "$CLAUDE_MD_STATE"  # timeout: 5000
-```
+Run this block for **every** Step 11 state, including `identical`. The report predates the purge question. Only a fresh match here skips to Step 13.
 
-`identical`: report `  CLAUDE.md already current — skipping.`, skip to Step 13 (no backup, no prompt, no write).
-
-`absent`: write it directly — nothing can be lost:
+`absent` or `missing-src`: the block checks the source first. It creates the file and never replaces one; a missing `CLAUDE.src.md` exits 1 and stops setup as failed: the plugin install is broken, so print its line with the steps already applied and no Step 13 success report:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-cp "$PLUGIN_ROOT/CLAUDE.src.md" "$HOME/.claude/CLAUDE.md" || exit 1  # timeout: 5000
+[ -f "$PLUGIN_ROOT/CLAUDE.src.md" ] || { printf "! CLAUDE.src.md missing — live file unchanged\n"; exit 1; }
+[ -r "$PLUGIN_ROOT/CLAUDE.src.md" ] || { printf "! CLAUDE.src.md unreadable — live file unchanged\n"; exit 1; }
+if [ -e "$HOME/.claude/CLAUDE.md" ] || [ -L "$HOME/.claude/CLAUDE.md" ]; then
+    if [ -L "$HOME/.claude/CLAUDE.md" ] && [ ! -e "$HOME/.claude/CLAUDE.md" ]; then
+        printf "! CLAUDE.md exists now — not written\n"; exit 1
+    fi
+    [ -f "$HOME/.claude/CLAUDE.md" ] || { printf "! CLAUDE.md comparison failed — check file type\n"; exit 1; }
+    COMPARE=0
+    cmp -s "$HOME/.claude/CLAUDE.md" "$PLUGIN_ROOT/CLAUDE.src.md" || COMPARE=$?
+    case "$COMPARE" in
+        0) printf "  CLAUDE.md already current — skipping.\n"; exit 0 ;;
+        1) ;;
+        *) printf "! CLAUDE.md comparison failed — live file unchanged\n"; exit 1 ;;
+    esac
+    printf "! CLAUDE.md exists now — not written\n"; exit 1
+fi
+# source read first, then O_EXCL create and a full buffered write: an unreadable source leaves nothing behind, and a file or link that appeared since Step 11 survives
+python -I -c 'import os,sys;b=open(sys.argv[1],"rb").read();d=os.open(sys.argv[2],os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_BINARY",0),0o644);f=os.fdopen(d,"wb");f.write(b);f.close()' "$PLUGIN_ROOT/CLAUDE.src.md" "$HOME/.claude/CLAUDE.md" || {
+    printf "! CLAUDE.md copy incomplete — check the live file before retrying setup\n"
+    exit 1
+}  # timeout: 5000
+cmp -s "$PLUGIN_ROOT/CLAUDE.src.md" "$HOME/.claude/CLAUDE.md" || { printf "! CLAUDE.md copy incomplete — check the live file before retrying setup\n"; exit 1; }
 printf "  wrote: CLAUDE.src.md → ~/.claude/CLAUDE.md (created)\n"
 ```
+
+`! CLAUDE.md exists now`: continue with `diverged`. Any other failure, including a failed exclusive create, write, close or comparison, stops setup even with `--approve`. Report the failure without a Step 13 success report.
 
 `diverged`: the existing file carries content this plugin did not write. `APPROVE_ALL=true`: print `[--approve] auto-accepting: keep existing ~/.claude/CLAUDE.md`, apply option (a) and report that the shipped version was not applied. Otherwise invoke `AskUserQuestion`:
 
@@ -543,20 +561,49 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
 [ -f "$PLUGIN_ROOT/CLAUDE.src.md" ] || { printf "! CLAUDE.src.md missing — live file unchanged\n"; exit 1; }
-CLAUDE_BAK_TS=$(date -u +%Y%m%dT%H%M%SZ)
+CLAUDE_BAK_TS=$(date -u +%Y%m%dT%H%M%SZ) || exit $?
 CLAUDE_MD_BAK="$HOME/.claude/CLAUDE.md.bak-${CLAUDE_BAK_TS}"
-cp "$HOME/.claude/CLAUDE.md" "$CLAUDE_MD_BAK" || exit 1  # timeout: 5000
-cp "$PLUGIN_ROOT/CLAUDE.src.md" "$HOME/.claude/CLAUDE.md" || exit 1  # timeout: 5000
+[ ! -e "$CLAUDE_MD_BAK" ] && [ ! -L "$CLAUDE_MD_BAK" ] || exit 1
+LIVE="$HOME/.claude/CLAUDE.md"
+if [ -L "$LIVE" ]; then
+    # Back up the link itself, even when dangling, without moving the active policy out of place.
+    python -I -c 'import os,sys; os.symlink(os.readlink(sys.argv[1]),sys.argv[2])' "$LIVE" "$CLAUDE_MD_BAK" || exit 1
+else
+    [ -f "$LIVE" ] || exit 1
+    cp "$LIVE" "$CLAUDE_MD_BAK" || exit 1  # timeout: 5000
+fi
+# Stage beside the destination so a failed copy leaves the policy active and publication never follows a link.
+python -I -c 'import shutil,sys,tempfile; from pathlib import Path; src,live=map(Path,sys.argv[1:]); tmp=tempfile.TemporaryDirectory(dir=live.parent); staged=Path(tmp.name)/live.name; staged.touch(mode=0o644); shutil.copyfile(src,staged); live.is_symlink() or shutil.copymode(live,staged); staged.replace(live)' "$PLUGIN_ROOT/CLAUDE.src.md" "$LIVE" || exit 1  # timeout: 5000
 printf "  wrote: CLAUDE.src.md → ~/.claude/CLAUDE.md (backup: %s)\n" "$CLAUDE_MD_BAK"
 ```
 
 On (c):
 
+`! Side copy could change live policy` means the live link is dangling or resolves to the same file as the side copy. Ask again with only (a) and (b). Replace only on explicit approval.
+
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
 [ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
-cp "$PLUGIN_ROOT/CLAUDE.src.md" "$HOME/.claude/CLAUDE.src.md" || exit 1  # timeout: 5000
+SIDE="$HOME/.claude/CLAUDE.src.md"
+LIVE="$HOME/.claude/CLAUDE.md"
+if [ -L "$LIVE" ] && { [ ! -e "$LIVE" ] || [ "$LIVE" -ef "$SIDE" ]; }; then
+    printf "! Side copy could change live policy — choose keep or replace\n"; exit 1
+fi
+[ -r "$PLUGIN_ROOT/CLAUDE.src.md" ] || { printf "! CLAUDE.src.md unreadable — live file unchanged\n"; exit 1; }
+# the entry is replaced, never written through: a link here may point at the live CLAUDE.md. A regular file may hold the user's merge notes, so it is backed up first
+if [ -L "$SIDE" ] || [ -e "$SIDE" ]; then
+    [ -L "$SIDE" ] || [ -f "$SIDE" ] || { printf "! side-by-side destination is not a regular file\n"; exit 1; }
+    if [ ! -L "$SIDE" ] && ! cmp -s "$SIDE" "$PLUGIN_ROOT/CLAUDE.src.md"; then
+        SIDE_BAK="$SIDE.bak-$(date -u +%Y%m%dT%H%M%SZ)"
+        python -I -c 'import os,sys; os.umask(0o077); data=open(sys.argv[1],"rb").read(); f=open(sys.argv[2],"xb"); f.write(data); f.close()' "$SIDE" "$SIDE_BAK" || exit 1
+        printf "  backup: %s\n" "$SIDE_BAK"
+    fi
+    python -I -c 'import shutil,sys,tempfile; from pathlib import Path; src,side=map(Path,sys.argv[1:]); tmp=tempfile.TemporaryDirectory(dir=side.parent); staged=Path(tmp.name)/side.name; staged.touch(mode=0o644); shutil.copyfile(src,staged); staged.replace(side)' "$PLUGIN_ROOT/CLAUDE.src.md" "$SIDE" || exit 1
+else
+    python -I -c 'import os,sys;b=open(sys.argv[1],"rb").read();d=os.open(sys.argv[2],os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_BINARY",0),0o644);f=os.fdopen(d,"wb");f.write(b);f.close()' "$PLUGIN_ROOT/CLAUDE.src.md" "$SIDE" || { printf "! side-by-side copy not written\n"; exit 1; }  # timeout: 5000
+fi
+cmp -s "$PLUGIN_ROOT/CLAUDE.src.md" "$SIDE" || { printf "! side-by-side copy incomplete\n"; exit 1; }
 printf "  wrote: ~/.claude/CLAUDE.src.md — merge by hand into CLAUDE.md\n"
 ```
 

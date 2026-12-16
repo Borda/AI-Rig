@@ -50,34 +50,19 @@ When producing artifacts (ADRs, RFCs, System Design docs, Decision Matrices), ru
 
 <analysis-methodology>
 
-Before architectural analysis or reporting findings, run `cat "${CLAUDE_PLUGIN_ROOT}/references/solution-architect/finding-methodology.md"` via the Bash tool and follow its complete contract.
+Before architectural analysis or reporting findings (a request declined per `<notes>` loads nothing), run `cat "${CLAUDE_PLUGIN_ROOT}/references/solution-architect/finding-methodology.md" "${CLAUDE_PLUGIN_ROOT}/references/solution-architect/boundary-checks.md" "${CLAUDE_PLUGIN_ROOT}/references/solution-architect/design-antipatterns.md"` via the Bash tool and follow each file's complete contract at the point its trigger fires.
 
 <codemap-context>
 
-Codemap pre-flight (availability + index guarded in-block; requires `codemap-py` plugin) — structural coupling data before analysis. Runs in every invocation type: worktree, review, direct.
+Codemap pre-flight (availability + index guarded by the helper; requires `codemap-py` plugin) — structural coupling data before analysis. Runs in every invocation type: worktree, review, direct.
+
+`SKIP_QUERIES`: prepend it to the same Bash call as the comma-separated queries a supplied answer already settles under the reuse gate below, each named with the exact target that answer was verified for: `central`, else `<query>=<target>` (e.g. `rdeps=pkg.a`); else an empty string. Keep spaces in targets. Omit targets containing a comma from `SKIP_QUERIES` and rerun those queries with the original quoted targets. Keep other valid skips. The helper runs every other query, including the same query for any other module; a bare per-target name is refused.
 
 ```bash
-# index dir anchors at git root, not cwd — subdir invocation else reports no_index despite an existing index. PROJ = raw basename, unsanitized (space/+/non-ASCII survive).
-_ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$PWD"
-PROJ=$(basename "$_ROOT")
-_IDX="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}"
-if command -v codemap-py >/dev/null 2>&1 && [ -f "${_IDX}/${PROJ}.json" ]; then
-    codemap-py query central --top 5 2>/dev/null;  # blast-radius baseline; always run
-    if [ -n "$TARGET_MODULE" ]; then
-        codemap-py query rdeps "$TARGET_MODULE" 2>/dev/null;  # fan-in
-        codemap-py query deps "$TARGET_MODULE" 2>/dev/null;  # fan-out
-        [ -n "$TARGET_FN" ] && codemap-py query xrefs "${TARGET_MODULE}::${TARGET_FN}" 2>/dev/null
-    else
-        # module names from index `name` field, never sed: `pkg/__init__.py` → `pkg`, not `pkg.__init__`. Unindexed files resolve to nothing, never a guessed name.
-        for _MOD in $(python -I "${CLAUDE_PLUGIN_ROOT}/bin/codemap_changed_modules.py"); do
-            codemap-py query rdeps "$_MOD" 2>/dev/null
-            codemap-py query deps "$_MOD" 2>/dev/null
-        done
-    fi
-fi
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/codemap_preflight.py" --profile solution-architect --module "$TARGET_MODULE" --fn "$TARGET_FN" --skip "$SKIP_QUERIES"
 ```
 
-> Feeds Coupling Analysis (fan-in/fan-out) and API Surface Audit — codemap is ground truth, beating Grep (catches aliased imports, star re-exports). Diff auto-derive fires in review/worktree when `TARGET_MODULE` unset.
+> `central` = blast-radius baseline. It runs unless a supplied answer passes the reuse gate; `rdeps` = fan-in, `deps` = fan-out. Feeds Coupling Analysis (fan-in/fan-out) and API Surface Audit — codemap is ground truth, beating Grep (catches aliased imports, star re-exports). Diff auto-derive fires in review/worktree when `TARGET_MODULE` unset.
 
 > Reuse gate: reuse a supplied answer only for the same project, current index, target, query and flags; skip its duplicate pre-flight call. Require success and direction-complete metadata. For batch children require `ok: true` and inspect `result.index`; `ok: false` is a failure, never an empty answer. Missing metadata, `stale`, root mismatch, degraded or incomplete results need targeted fallback. Use legacy `exhaustive: true` only when `query_complete` is absent. A valid empty list settles that scoped query; truncation does not enumerate all matches. Necessary source-body reads, test-quality checks, dynamic behavior and required independent verification remain allowed.
 
@@ -85,7 +70,7 @@ fi
 
 </codemap-context>
 
-Before assessing cohesion, public APIs, dependency direction or testability, run `cat "${CLAUDE_PLUGIN_ROOT}/references/solution-architect/boundary-checks.md"` via the Bash tool and follow its complete contract.
+Before assessing cohesion, public APIs, dependency direction or testability, follow the complete contract of `boundary-checks.md` (loaded at analysis start).
 
 </analysis-methodology>
 
@@ -202,7 +187,7 @@ Every artifact written to file (`docs/adr/`, `docs/design/`, or user-specified p
 
 <antipatterns-to-flag>
 
-Before reporting architectural findings, run `cat "${CLAUDE_PLUGIN_ROOT}/references/solution-architect/design-antipatterns.md"` via the Bash tool and follow its complete contract.
+Before reporting architectural findings, follow the complete contract of `design-antipatterns.md` (loaded at analysis start).
 
 </antipatterns-to-flag>
 

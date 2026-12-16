@@ -3,19 +3,21 @@
 Detect test runner once at skill start:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 if [ -f "uv.lock" ] || grep -q '\[tool\.uv\]' pyproject.toml 2>/dev/null; then TEST_CMD="uv run pytest"
 elif [ -f "poetry.lock" ] || grep -q '\[tool\.poetry\]' pyproject.toml 2>/dev/null; then TEST_CMD="poetry run pytest"
 elif [ -f "tox.ini" ]; then TEST_CMD="tox -q"  # avoids hard-coded py3 env name
 elif [ -f "Makefile" ] && grep -q '^test:' Makefile 2>/dev/null; then TEST_CMD="make test"
 else TEST_CMD="python -m pytest"; fi
-echo "$TEST_CMD" > "${TMPDIR:-/tmp}/dev-test-cmd-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-test-cmd-${CSID}" "$TEST_CMD" || exit $?
 ```
 
 Use `$TEST_CMD` for full suite runs.
 
 ```bash
 # tox/make reject --tb and ::node selectors — derive unwrapped PYTEST_CMD
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r TEST_CMD < "${TMPDIR:-/tmp}/dev-test-cmd-${CSID}" 2>/dev/null || TEST_CMD="python -m pytest"
 case "$TEST_CMD" in
@@ -23,7 +25,7 @@ case "$TEST_CMD" in
         PYTEST_CMD="python -m pytest" ;;
     *) PYTEST_CMD="$TEST_CMD" ;;
 esac
-echo "$PYTEST_CMD" > "${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-pytest-cmd-${CSID}" "$PYTEST_CMD" || exit $?
 echo "TEST_CMD=$TEST_CMD PYTEST_CMD=$PYTEST_CMD"
 ```
 

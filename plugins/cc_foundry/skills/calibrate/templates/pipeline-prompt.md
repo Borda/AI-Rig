@@ -90,7 +90,7 @@ Every Codex call in this pipeline (Phase 1a generation, Phase 3b scoring) runs i
 
 ### Pre-flight — local file resolution
 
-When `LOCAL_MODE=true`, resolve target file from source tree before Phase 2:
+When `LOCAL_MODE=true`, confirm the source file the orchestrator resolved (`bin/resolve_agent_file.py`, source tree only) exists before Phase 2:
 
 ```bash
 LOCAL_MODE=<LOCAL_MODE>
@@ -105,38 +105,7 @@ if [ "$LOCAL_MODE" = "true" ] && [ -n "$TARGET_SOURCE_PATH" ]; then
     echo "! local mode: scope-resolved source file missing: $TARGET_SOURCE_PATH — aborting"
   fi
 elif [ "$LOCAL_MODE" = "true" ]; then
-  BARE=$(echo "<TARGET>" | sed 's|^/||')
-  PLUGIN=$(echo "$BARE" | cut -d: -f1)
-  NAME=$(echo "$BARE" | cut -d: -f2)
-  # claude-skills/ holds skills of plugins that ship no agents (bridge, codemap-py)
-  if [[ "<TARGET>" == /* ]]; then
-    RELS=(); RELS[1]="skills/$NAME/SKILL.md"; RELS[2]="claude-skills/$NAME/SKILL.md"
-  else
-    RELS=(); RELS[1]="agents/$NAME.md"
-  fi
-  CANDIDATE=""
-  for REL in "${RELS[@]}"; do
-    CANDIDATE="plugins/cc_$PLUGIN/$REL"
-    [ -f "$CANDIDATE" ] || CANDIDATE="plugins/$PLUGIN/$REL"
-    if [ ! -f "$CANDIDATE" ]; then
-      MATCHES=$(find plugins -mindepth 3 -maxdepth 4 -path "*/$REL" 2>/dev/null)
-      MATCH_COUNT=$(echo "$MATCHES" | grep -c .)
-      if [ "$MATCH_COUNT" -eq 1 ]; then
-        CANDIDATE="$MATCHES"
-      elif [ "$MATCH_COUNT" -gt 1 ]; then
-        CANDIDATE=$(echo "$MATCHES" | grep "/$PLUGIN[^/]*/" | head -1)
-      else
-        CANDIDATE=""
-      fi
-    fi
-    [ -n "$CANDIDATE" ] && [ -f "$CANDIDATE" ] && break
-  done
-  if [ -n "$CANDIDATE" ] && [ -f "$CANDIDATE" ]; then
-    TARGET_FILE="$CANDIDATE"
-    echo "local mode: using $TARGET_FILE"
-  else
-    echo "! local mode: no source file resolved for '<TARGET>' (tried ${RELS[*]} under plugins/cc_$PLUGIN, plugins/$PLUGIN, plugins/*) — aborting, not silently falling back to installed cache"
-  fi
+  echo "! local mode: no TARGET_SOURCE_PATH supplied by the orchestrator — aborting, not silently falling back to installed cache"
 fi
 ```
 

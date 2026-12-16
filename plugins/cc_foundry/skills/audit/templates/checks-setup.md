@@ -87,7 +87,15 @@ Skip when `bridge@borda-ai-rig` is absent.
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status";  # timeout: 5000
+# Preserve the line ending through command substitution so only a complete status line can pass.
+_CS=$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null && printf '.') || _CS=""  # timeout: 5000
+_CR=$'\r'; _NL_DOT=$'\n.'
+case "$_CS" in
+    *$_NL_DOT) _CS=${_CS%$_NL_DOT}; _CS=${_CS%$_CR} ;;
+    *) _CS=absent ;;
+esac
+case "$_CS" in available|disabled|stale) ;; *) _CS=absent ;; esac
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" "$_CS" || exit $?
 IFS= read -r CODEX_STATUS < "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" || CODEX_STATUS="absent"
 if [ "$CODEX_STATUS" = "absent" ]; then
     printf "⚠ SKIPPED: Check 7 — bridge@borda-ai-rig not installed\n"

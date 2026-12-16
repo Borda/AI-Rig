@@ -88,7 +88,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _sentinel_io import write_private_text  # noqa: E402
+from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
 
 #: Consecutive Codex passes without code changes after which Codex is disabled for the rest of the run.
 NOOP_STREAK_LIMIT = 2
@@ -374,8 +374,7 @@ def lift_record_path() -> Path | None:
     token = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
     if not _SESSION_TOKEN_RE.fullmatch(token) or token in {".", ".."}:
         return None
-    tmp_fallback = tempfile.gettempdir() if os.name == "nt" else "/tmp"  # noqa: S108 - shell default of ${TMPDIR:-/tmp}
-    return Path(os.environ.get("TMPDIR") or tmp_fallback) / f"{LIFT_RECORD_PREFIX}{token}"
+    return sentinel_dir() / f"{LIFT_RECORD_PREFIX}{token}"
 
 
 def read_lift_record(record: Path) -> LiftRecord | None:
@@ -520,15 +519,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _run_arm(arguments: list[str]) -> int:
     """Arm or clear this session's lift record from the invocation's arguments and print what happened."""
-    record = lift_record_path()
-    if record is None:
-        print("codex_state: no usable session token; nothing armed, a stored quota stop stays")
-        return 0
-    typed = typed_codex(arguments)
     try:
+        record = lift_record_path()
+        if record is None:
+            print("codex_state: no usable session token; nothing armed, a stored quota stop stays")
+            return 0
+        typed = typed_codex(arguments)
         result = arm(record, typed)
     except OSError as exc:
-        print(f"codex_state: cannot write the lift record {record}: {exc}", file=sys.stderr)
+        print(f"codex_state: cannot write the lift record: {exc}", file=sys.stderr)
         return 1
     if not typed:
         print("codex_state: no --codex typed with this resume; a stored quota stop stays")
@@ -541,9 +540,9 @@ def _run_arm(arguments: list[str]) -> int:
 
 def _run_unblock(state: Path) -> int:
     """Lift the stored quota stop if this session approved it, printing the outcome line and the state line."""
-    record = lift_record_path()
-    approval = read_lift_record(record) if record is not None else None
     try:
+        record = lift_record_path()
+        approval = read_lift_record(record) if record is not None else None
         counters, outcome = unblock(state, approval)
     except OSError as exc:
         print(f"codex_state: cannot write {state}: {exc}", file=sys.stderr)
@@ -562,13 +561,13 @@ def _record_stop(state: Path, command: str, outcome: str | None) -> int:
         print(f"codex_state: cannot write {state}: {exc}", file=sys.stderr)
         return 1
     print(render(counters))
-    record = lift_record_path()
     if command == "block" or Outcome(outcome) == Outcome.BLOCKED:
         try:
+            record = lift_record_path()
             if record is not None:
                 spend_lift_record(record)
         except OSError as exc:
-            print(f"codex_state: cannot mark the lift record {record} spent: {exc}", file=sys.stderr)
+            print(f"codex_state: cannot mark the lift record spent: {exc}", file=sys.stderr)
             return 1
     return 0
 

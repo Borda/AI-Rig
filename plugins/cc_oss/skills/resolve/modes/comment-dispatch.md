@@ -24,15 +24,15 @@ Publish the run state the lint/QA gate (12c) and the 12a watch file reload in th
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IMPL_DIR=$(mktemp -d)  # timeout: 3000
-printf '%s\n' "$IMPL_DIR" > "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" -- "$IMPL_DIR" || exit $?
 HEAD_SHA=$(git rev-parse HEAD 2>/dev/null) || HEAD_SHA=""  # timeout: 3000
 python -I "$PLUGIN_ROOT/bin/run_record.py" init --run-dir "$IMPL_DIR" --skill resolve --head "$HEAD_SHA" && jq -bcn '{entry: "comment"}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section scope --value-stdin || { echo "! BLOCKED — comment run record not created (reason above)"; exit 1; }  # timeout: 5000
-: > "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}";  # no PR branch: Step 9.0 takes its n/a path
-echo targeted > "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}";  # no per-item effort classification here
-: > "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}";  # a helper that fails early must not leave an earlier run's false readable
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}" || exit $?;  # no PR branch: Step 9.0 takes its n/a path
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}" targeted || exit $?;  # no per-item effort classification here
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" || exit $?;  # a helper that fails early must not leave an earlier run's false readable
 python -I "$PLUGIN_ROOT/bin/resolve_pr_refs.py" --local-base  # timeout: 15000
 IFS= read -r _XREPO < "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" 2>/dev/null || _XREPO=true
-[ "$_XREPO" != false ] || echo "PR code: run tests directly in the checkout; no guard." > "$IMPL_DIR/pr-code-clause.txt";  # own-code branch only; 12a and 12b read this file, so it exists before them
+[ "$_XREPO" != false ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-clause.txt" "PR code: run tests directly in the checkout; no guard." || exit $?;  # own-code branch only; 12a and 12b read this file, so it exists before them
 ```
 
 Exit 1 → surface the printed message and stop before 12a: the gate cannot run without a base. `$IMPL_DIR` is the directory 12a's `agent-watch-comment.tsv` lives in, and the run record `run-record.json` lives there too (the block above creates it; this entry point skips the Steps 3–4 that create it for PR and report runs).
@@ -44,14 +44,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
-_PIN_SHA=""
-if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record refused (reason above); start a fresh /oss:resolve run, never guess state"; exit 1; }
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s scope '.[$s]'  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]'  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS '{roles_spawned, roles_returned}'  # timeout: 5000

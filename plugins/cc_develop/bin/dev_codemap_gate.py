@@ -48,6 +48,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _sentinel_io import sentinel_dir  # noqa: E402
 from dev_run_dir import _owned_by_caller, read_sentinel, sentinel_path, write_atomic  # noqa: E402
 
 #: Skill names this gate accepts, as a pipe-separated list that is also shown in the unknown-skill error message.
@@ -117,6 +118,7 @@ def _resolve_paths(skill: str, tmp: Path) -> tuple[Path, Path]:
             raise SystemExit(1)
         # The sentinel value becomes a write directory, so a planted or stale value must not point outside the temp dir.
         ns_dir = Path(plan_ns)
+        ns_dir = sentinel_dir(ns_dir.parent) / ns_dir.name
         if not _is_own_plan_namespace(ns_dir, tmp):
             print(
                 f"! PLAN_NS {plan_ns!r} is not a {_PLAN_NS_PREFIX}* dir of yours under the temp dir; re-run /develop:plan",
@@ -176,14 +178,19 @@ def main(argv: list[str]) -> int:
     """Normalize CODEMAP_ENABLED for one of the six develop skills."""
     skill = argv[1] if len(argv) > 1 else ""
     bin_dir = Path(__file__).resolve().parent
-    if sentinel_path(CURRENCY_PREFIX).name == f"{CURRENCY_PREFIX}-":
-        print("dev_codemap_gate.py: session identity is empty after sanitization", file=sys.stderr)
+    try:
+        currency = sentinel_path(CURRENCY_PREFIX)
+        if currency.name == f"{CURRENCY_PREFIX}-":
+            print("dev_codemap_gate.py: session identity is empty after sanitization", file=sys.stderr)
+            return 1
+        in_file, out_file = _resolve_paths(skill, currency.parent)
+    except OSError as exc:
+        print(f"dev_codemap_gate.py: session directory unavailable: {exc}", file=sys.stderr)
         return 1
-    in_file, out_file = _resolve_paths(skill, sentinel_path("dev-plan-ns-current").parent)
 
     if "--skip" in argv[2:]:
         # The next tool call reloads these files; changing only this process's environment would lose the choice.
-        if not _write_line(out_file, "false") or not _write_line(sentinel_path(CURRENCY_PREFIX), "off"):
+        if not _write_line(out_file, "false") or not _write_line(currency, "off"):
             return 1
         print("false")
         return 0

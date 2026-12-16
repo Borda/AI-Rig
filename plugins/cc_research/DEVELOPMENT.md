@@ -250,7 +250,7 @@ Invoked by skills, not user commands.
 | `bin/codex_state.py` | Reads and bumps the `--codex` co-pilot counters, stores (`bump --outcome blocked`, `block`) or lifts (`unblock`) the per-run quota-stop flag, and arms the per-session lift approval from a resume's typed `--codex` (`arm`). |
 | `bin/merge_settings_permissions.py` | Merges shipped `permissions-allow.json` / `permissions-deny.json` into `~/.claude/settings.json` in one atomic write for `/research:setup`. |
 | `bin/write_skill_contract.py` | `--keep-sentinel <name>` appends the session's `--keep` items to a compaction contract's `preserve:` line. |
-| `bin/health_monitor_start.py` | Creates cross-platform health-monitor sentinel coordinates; skills describe the monitoring sequence in workflow prose rather than exposing it as a user command. Consolidation is possible future cleanup, not a current requirement. |
+| `bin/write_sentinel.py` | `PATH [VALUE \| -]` replaces whatever sits at a session sentinel or state-file path (symlink, hard link, FIFO, read-only leftover) with a fresh file with mode 0600 on POSIX and exits 1 with `! BLOCKED` when the entry cannot be replaced. On native Windows the file inherits the directory ACL. The writer sets no private ACL. Use this writer for shell state and staging files. `tests/state/test_skill_state_writes.py` checks truncating redirects whose target contains a literal `TMPDIR`, `CSID` or `.temp/state` marker. Review indirect targets such as `$F` separately because the scanner does not resolve variables. |
 
 Full packaged inventory, grouped by initial letter:
 
@@ -260,7 +260,7 @@ Full packaged inventory, grouped by initial letter:
 - `extract-keep-flag.py`
 - `fence_untrusted.py`, `find_judge_verdict.py`, `find_run_id.py`, `fortify_metric_stats.py`, `fortify_next_variant.py`
 - `gate-on-sentinel.py`, `get_plugin_install_path.py`
-- `heal_git_artifacts.py`, `health_monitor_start.py`
+- `heal_git_artifacts.py`
 - `load-agent-reference.py`
 - `make_run_dir.py`, `merge_settings_permissions.py`
 - `parse-skill-flags.py`, `parse_kaggle_args.py`

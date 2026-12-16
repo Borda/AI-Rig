@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -158,6 +159,19 @@ def _release_source_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[
 
 @pytest.fixture
 def release_run(tmp_path: Path, text_newline_default: None, release_source_template: tuple[Path, str, str]) -> Run:
+    """Build a current release candidate with both finding rows."""
+    return build_release_run(tmp_path, release_source_template, contract_version=2)
+
+
+@pytest.fixture
+def historical_v1_run(
+    tmp_path: Path, text_newline_default: None, release_source_template: tuple[Path, str, str]
+) -> Run:
+    """Build the original eight-row report and matching handoff without any v2 fields."""
+    return build_release_run(tmp_path, release_source_template, contract_version=1)
+
+
+def build_release_run(tmp_path: Path, release_source_template: tuple[Path, str, str], *, contract_version: int) -> Run:
     """Create complete release evidence with real gate logs and a structured draft."""
     template, head, final_tree = release_source_template
     checks = []
@@ -187,16 +201,24 @@ def release_run(tmp_path: Path, text_newline_default: None, release_source_templ
         ),
         encoding="utf-8",
     )
+    finding_rows = ("Release-scope findings", "Pre-existing findings") if contract_version == 2 else ()
+    none = "0 critical, 0 high, 0 medium, 0 low"
+    finding_evidence = {
+        "Release-scope findings": f"resolved: {none}; waived: {none}; open: {none}",
+        "Pre-existing findings": f"deferred: {none}",
+    }
     evidence = {
         "change-table.md": "Candidate fix mapped to source and public notes.",
         "release-readiness.md": "# Readiness\n## SemVer\nPatch.\n## Migration\nNone.\n## Checks\n"
         "| Check | Status | Evidence | Blocker / next action |\n| --- | --- | --- | --- |\n"
         + "".join(
-            f"| {name} | pass | Reviewed source | None |\n"
+            f"| {name} | {'not-applicable' if name == 'Pre-existing findings' else 'pass'} "
+            f"| {finding_evidence.get(name, 'Reviewed source')} | None |\n"
             for name in (
                 "SemVer",
                 "Migration",
                 "Release scope",
+                *finding_rows,
                 "Contributors",
                 "Changelog",
                 "Documentation",
@@ -247,7 +269,7 @@ def release_run(tmp_path: Path, text_newline_default: None, release_source_templ
         "confidence": 1.0,
         "artifact_path": str(tmp_path / "result.json"),
         "metadata": {
-            "release_contract_version": 1,
+            "release_contract_version": contract_version,
             "mode": "notes",
             "release_head": head,
             "requested_artifacts": ["DRAFT.md"],
@@ -299,12 +321,12 @@ def release_run(tmp_path: Path, text_newline_default: None, release_source_templ
     return tmp_path, result
 
 
-def validate_run(validator: ModuleType, run: Run) -> None:
-    """Persist a candidate and invoke the same public entrypoint as the CLI."""
+def validate_run(validator: ModuleType, run: Run, *, historical: bool = False) -> None:
+    """Validate a candidate or retained report through the CLI's public entrypoint."""
     directory, result = run
-    candidate = directory / "result.candidate.json"
-    candidate.write_text(json.dumps(result), encoding="utf-8")
-    validator.validate("release", directory, candidate)
+    path = directory / ("result.json" if historical else "result.candidate.json")
+    path.write_text(json.dumps(result), encoding="utf-8")
+    validator.validate("release", directory, path)
 
 
 def receipt_of(run: Run) -> dict[str, Any]:
@@ -662,6 +684,39 @@ def record_demo(run: Run, demo: Path, *, timeout_seconds: int, returncode: int) 
 class TestReadinessAndHandoff:
     """Readiness reports, final handoff rendering, and the verdict they must agree on."""
 
+    @pytest.mark.parametrize("high", [0, 1])
+    def test_historical_v1_readiness_stays_readable(
+        self, validator: ModuleType, historical_v1_run: Run, high: int
+    ) -> None:
+        """Retain the original eight checks and critical-only pass restriction for v1 reports."""
+        historical_v1_run[1]["findings"]["high"] = high
+        validate_run(validator, historical_v1_run, historical=True)
+        with pytest.raises(SystemExit, match="release-contract-version"):
+            validate_run(validator, historical_v1_run)
+
+    @pytest.mark.parametrize("severity", ["critical", "high", "medium", "low"])
+    def test_open_findings_prevent_passing_release(
+        self, validator: ModuleType, release_run: Run, severity: str
+    ) -> None:
+        """A passing result cannot carry an open finding, however consistently its row reports it."""
+        directory, result = release_run
+        result["findings"][severity] = 1
+        readiness = directory / "release-readiness.md"
+        counts = ", ".join(f"{int(name == severity)} {name}" for name in ("critical", "high", "medium", "low"))
+        none = "0 critical, 0 high, 0 medium, 0 low"
+        clean = f"| Release-scope findings | pass | resolved: {none}; waived: {none}; open: {none} |"
+        text = readiness.read_text(encoding="utf-8")
+        assert clean in text
+        readiness.write_text(
+            text.replace(
+                clean, f"| Release-scope findings | fail | resolved: {none}; waived: {none}; open: {counts} |"
+            ),
+            encoding="utf-8",
+        )
+        error = "pass-with-critical-findings" if severity == "critical" else "release-pass-with-readiness-blocker"
+        with pytest.raises(SystemExit, match=error):
+            validate_run(validator, release_run)
+
     def test_historical_presentation_stays_readable(self, validator: ModuleType, release_run: Run) -> None:
         """A retained result rendered with an older presentation version still validates as canonical.
 
@@ -669,10 +724,7 @@ class TestReadinessAndHandoff:
         """
         directory, result = release_run
         bind_handoff(directory, result, presentation_version=2)
-        canonical = directory / "result.json"
-        canonical.write_text(json.dumps(result), encoding="utf-8")
-
-        validator.validate("release", directory, canonical)
+        validate_run(validator, release_run, historical=True)
 
     def test_historical_presentation_cannot_certify_fresh_candidate(
         self, validator: ModuleType, release_run: Run
@@ -692,10 +744,52 @@ class TestReadinessAndHandoff:
         [
             pytest.param("## Checks", "Checks in prose", "release-readiness-table-invalid", id="table-heading-missing"),
             pytest.param(
+                "| Contributors |",
+                "| Findings by reviewer | pass | Reviewed source | None |\n| Contributors |",
+                "release-unexpected-findings-row",
+                id="extra-reviewer-findings",
+            ),
+            pytest.param(
                 "| Contributors | pass | Reviewed source | None |\n",
                 "",
                 "release-readiness-checks-missing",
                 id="credits-check-omitted",
+            ),
+            pytest.param(
+                "| Release-scope findings | pass | resolved: 0 critical, 0 high, 0 medium, 0 low; waived: 0 critical, 0 high, 0 medium, 0 low; open: 0 critical, 0 high, 0 medium, 0 low | None |\n",
+                "",
+                "release-readiness-checks-missing",
+                id="release-findings-omitted",
+            ),
+            pytest.param(
+                "| Pre-existing findings | not-applicable | deferred: 0 critical, 0 high, 0 medium, 0 low | None |\n",
+                "",
+                "release-readiness-checks-missing",
+                id="pre-existing-findings-omitted",
+            ),
+            pytest.param(
+                "| Pre-existing findings | not-applicable |",
+                "| Pre-existing findings | warning |",
+                "release-pre-existing-findings-status",
+                id="pre-existing-warning",
+            ),
+            pytest.param(
+                "| Pre-existing findings | not-applicable |",
+                "| Pre-existing findings | fail |",
+                "release-pre-existing-findings-status",
+                id="pre-existing-failure",
+            ),
+            pytest.param(
+                "| Release-scope findings | pass |",
+                "| Release-scope findings | warning |",
+                "release-scope-findings-status",
+                id="release-findings-downgraded",
+            ),
+            pytest.param(
+                "| Release-scope findings | pass |",
+                "| Release-scope findings | fail |",
+                "release-pass-with-readiness-blocker",
+                id="open-release-findings",
             ),
             pytest.param(
                 "| SemVer | pass |",
@@ -721,6 +815,7 @@ class TestReadinessAndHandoff:
         """
         readiness = release_run[0] / "release-readiness.md"
         readiness.write_text(readiness.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+        bind_handoff(*release_run)
 
         with pytest.raises(SystemExit, match=error):
             validate_run(validator, release_run)
@@ -794,7 +889,9 @@ class TestReadinessAndHandoff:
         del result["metadata"]["release_head"]
         bind_handoff(directory, result, only_table="Changes")
 
-        validate_run(validator, release_run)
+        validate_run(validator, release_run, historical=True)
+        with pytest.raises(SystemExit, match="release-contract-version"):
+            validate_run(validator, release_run)
 
     def test_complete_notes_are_reportable(self, validator: ModuleType, release_run: Run) -> None:
         """A completed notes run with its draft on disk validates as passing."""
@@ -829,6 +926,171 @@ class TestReadinessAndHandoff:
         """A read-only audit validates without any retained draft."""
         validate_run(validator, audit_run)
 
+    def test_deferred_baseline_finding_keeps_audit_ready(self, validator: ModuleType, audit_run: Run) -> None:
+        """A documented issue confined to archived notes stays outside open totals and blockers."""
+        directory, result = audit_run
+        archived = "## v1.0\n- Existing detail."
+        assert archived in (directory / "changelog-before.md").read_text(encoding="utf-8")
+        assert archived in (directory / "CHANGELOG.md").read_text(encoding="utf-8")
+        readiness = directory / "release-readiness.md"
+        report = readiness.read_text(encoding="utf-8")
+        original = "| Pre-existing findings | not-applicable | deferred: 0 critical, 0 high, 0 medium, 0 low | None |"
+        assert original in report
+        report = report.replace(
+            original,
+            "| Pre-existing findings | pass | Deferred: 0 critical, 0 high, 0 medium, 1 low | Docs owner next session |",
+        )
+        readiness.write_text(
+            report + "\n## Deferred\n- Low: CHANGELOG.md v1.0 says only 'Existing detail.' "
+            "The archived bullet matches the published entry in changelog-before.md. "
+            "Docs owner to clarify this historical entry next session.\n",
+            encoding="utf-8",
+        )
+        bind_handoff(directory, result, title="release-ready")
+        validate_run(validator, audit_run)
+
+    @pytest.mark.parametrize(
+        ("row", "evidence", "status", "error"),
+        [
+            pytest.param("Release-scope findings", "Reviewed source", "pass", "counts-format:open", id="no-counts"),
+            pytest.param(
+                "Release-scope findings",
+                "resolved: 0 critical, 0 high, 0 medium, 0 low; waived: 0 critical, 0 high, 0 medium, 0 low; open: 0 critical, 0 high, 0 medium, 1 low",
+                "pass",
+                "counts-mismatch",
+                id="open-count-contradicts-totals",
+            ),
+            pytest.param("Pre-existing findings", "None found", "not-applicable", "counts-format:deferred", id="prior"),
+            pytest.param(
+                "Pre-existing findings",
+                "deferred: 0 critical, 0 high, 0 medium, 1 low",
+                "not-applicable",
+                "counts-status:deferred",
+                id="deferred-finding-marked-absent",
+            ),
+            pytest.param(
+                "Release-scope findings",
+                "resolved: 0 critical, 0 high, 0 medium, 0 low; waived: 0 critical, 0 high, 0 medium, 0 low; open: 0 critical, 0 high, 0 medium, 0 low; open: 0 critical, 0 high, 0 medium, 1 low",
+                "pass",
+                "counts-format:open",
+                id="second-open-declaration",
+            ),
+            pytest.param(
+                "Release-scope findings",
+                "resolved: 0 critical, 0 high, 0 medium, 0 low; waived: 0 critical, 0 high, 0 medium, 0 low; open: 0 critical, 0 high, 0 medium, 0 low (plus 1 high still open)",
+                "pass",
+                "counts-format:open",
+                id="prose-beside-counts",
+            ),
+            pytest.param(
+                "Release-scope findings",
+                "open: 0 critical, 0 high, 0 medium, 0 low",
+                "pass",
+                "counts-format:open",
+                id="dispositions-omitted",
+            ),
+            pytest.param(
+                "Pre-existing findings",
+                "deferred: 0 critical, 0 high, 0 medium, 0 low; deferred: 0 critical, 0 high, 0 medium, 1 low",
+                "not-applicable",
+                "counts-format:deferred",
+                id="second-deferred-declaration",
+            ),
+        ],
+    )
+    def test_finding_row_counts_bind_totals_and_status(
+        self, validator: ModuleType, audit_run: Run, row: str, evidence: str, status: str, error: str
+    ) -> None:
+        """A finding row cannot omit its counts or state counts that contradict the result."""
+        directory, result = audit_run
+        readiness = directory / "release-readiness.md"
+        lines = readiness.read_text(encoding="utf-8").splitlines()
+        lines = [
+            f"| {row} | {status} | {evidence} | None |" if line.startswith(f"| {row} |") else line for line in lines
+        ]
+        readiness.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        bind_handoff(directory, result, title="release-ready")
+
+        with pytest.raises(SystemExit, match=f"release-finding-{error}"):
+            validate_run(validator, audit_run)
+
+    def test_passing_release_cannot_leave_a_minor_finding_open(self, validator: ModuleType, audit_run: Run) -> None:
+        """A consistently reported open low finding still cannot pass."""
+        directory, result = audit_run
+        result["findings"]["low"] = 1
+        readiness = directory / "release-readiness.md"
+        none = "0 critical, 0 high, 0 medium, 0 low"
+        clean = f"| Release-scope findings | pass | resolved: {none}; waived: {none}; open: {none} |"
+        text = readiness.read_text(encoding="utf-8")
+        assert clean in text
+        stated = clean.replace(f"open: {none}", "open: 0 critical, 0 high, 0 medium, 1 low")
+        readiness.write_text(text.replace(clean, stated), encoding="utf-8")
+        bind_handoff(directory, result, title="release-ready")
+
+        with pytest.raises(SystemExit, match="release-finding-counts-status:open"):
+            validate_run(validator, audit_run)
+
+    @pytest.mark.parametrize(
+        ("cause", "refused"),
+        [
+            pytest.param("command-failed", True, id="ran-and-failed"),
+            pytest.param("missing-python-package", False, id="could-not-run"),
+        ],
+    )
+    def test_failed_gate_counts_as_open_finding(
+        self, validator: ModuleType, release_run: Run, cause: str, refused: bool
+    ) -> None:
+        """A blocked handover cannot show zero open findings while a required gate ran and failed."""
+        directory, result = release_run
+        path = directory / "gates.json"
+        gates = json.loads(path.read_text(encoding="utf-8"))
+        gates["checks"][0].update(status="fail", cause=cause, exit_code=1)
+        gates.update(status="fail", checks_failed=[gates["checks"][0]["id"]])
+        path.write_text(json.dumps(gates), encoding="utf-8")
+        result["status"] = "fail"
+        result["checks_failed"] = [gates["checks"][0]["id"]]
+        bind_handoff(directory, result, title="blocked")
+
+        if not refused:
+            validate_run(validator, release_run)
+            return
+        with pytest.raises(SystemExit, match="release-failed-gate-not-counted"):
+            validate_run(validator, release_run)
+
+    @pytest.mark.parametrize("open_count", [1, 2])
+    def test_two_failed_gates_require_two_open_findings(
+        self, validator: ModuleType, release_run: Run, open_count: int
+    ) -> None:
+        """One finding cannot account for two failed commands."""
+        directory, result = release_run
+        path = directory / "gates.json"
+        gates = json.loads(path.read_text(encoding="utf-8"))
+        first, second = gates["checks"][:2]
+        first.update(status="fail", cause="command-failed", exit_code=1)
+        second.update(status="fail", cause="command-failed", exit_code=1)
+        failed = [first["id"], second["id"]]
+        gates.update(status="fail", checks_failed=failed)
+        path.write_text(json.dumps(gates), encoding="utf-8")
+        result.update(status="fail", checks_failed=failed)
+        result["findings"]["low"] = open_count
+        readiness = directory / "release-readiness.md"
+        text = readiness.read_text(encoding="utf-8").replace(
+            "Release-scope findings | pass", "Release-scope findings | fail"
+        )
+        readiness.write_text(
+            text.replace(
+                "open: 0 critical, 0 high, 0 medium, 0 low", f"open: 0 critical, 0 high, 0 medium, {open_count} low"
+            ),
+            encoding="utf-8",
+        )
+        bind_handoff(directory, result, title="blocked")
+
+        expected = (
+            pytest.raises(SystemExit, match="release-failed-gate-not-counted") if open_count < 2 else nullcontext()
+        )
+        with expected:
+            validate_run(validator, release_run)
+
     def test_historical_report_needs_no_new_draft(self, validator: ModuleType, audit_run: Run) -> None:
         """A retained pre-contract result validates with no draft, schema version, handoff, or release evidence files.
 
@@ -843,7 +1105,7 @@ class TestReadinessAndHandoff:
         (directory / "changelog-audit.md").unlink()
         (directory / "draft-review.md").unlink()
 
-        validate_run(validator, audit_run)
+        validate_run(validator, audit_run, historical=True)
 
 
 @pytest.mark.integration
@@ -1645,7 +1907,7 @@ class TestDeliverables:
         with pytest.raises(SystemExit, match="release-required-deliverables"):
             validate_run(validator, release_run)
 
-    @pytest.mark.parametrize("bad", [None, True, 0, 2, "1"])
+    @pytest.mark.parametrize("bad", [None, True, 0, 3, "1", "2"])
     def test_unknown_release_contract_is_rejected(self, validator: ModuleType, release_run: Run, bad: object) -> None:
         """Malformed version markers cannot silently enter the legacy compatibility path."""
         release_run[1]["metadata"]["release_contract_version"] = bad

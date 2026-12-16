@@ -70,6 +70,12 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _sentinel_io import sentinel_dir  # noqa: E402
+
 _SCRIPT_NAME = "find_module_refs"
 MAX_FILE_SIZE = 5_000_000
 
@@ -404,7 +410,8 @@ def files_from_answers(sources: Iterable[str]) -> list[str]:
     paths: set[str] = set()
     for source in sources:
         try:
-            with open(source, encoding="utf-8") as handle:
+            path = Path(source)
+            with (sentinel_dir(path.parent) / path.name).open(encoding="utf-8") as handle:
                 payload = json.load(handle)
         except (OSError, json.JSONDecodeError) as exc:
             raise ValueError(f"cannot read query answer {source}: {exc}") from exc

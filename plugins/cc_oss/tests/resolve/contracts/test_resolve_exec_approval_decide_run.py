@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from _oss_shell_plugin import install_sentinel_writer
+from _process import requires_symlinks
 
 _MODES = Path(__file__).resolve().parents[3] / "skills/resolve/modes"
 _HEAD = "a" * 40
@@ -133,6 +135,7 @@ def world(tmp_path: Path) -> Path:
     """Return a temp dir holding stub helpers, session sentinels and an implementation directory."""
     plugin = tmp_path / "plugin"
     (plugin / "bin").mkdir(parents=True)
+    install_sentinel_writer(plugin / "bin")
     for name, body in (
         ("resolve_commit_hooks.py", _HOOKS_STUB),
         ("untrusted_code_guard.py", _GUARD_STUB),
@@ -363,10 +366,66 @@ def _earlier_hook_ask(world: Path) -> Path:
     return inspection
 
 
+@pytest.fixture
+def linked_stale_decision(world: Path) -> Path:
+    """Place an unrelated stale marker beside a pending question."""
+    inspection = _earlier_hook_ask(world)
+    stale = world / "outside"
+    stale.write_bytes(b"stale\n")
+    (inspection.parent / "hooks-decision.txt").symlink_to(stale)
+    return inspection
+
+
+@requires_symlinks
+def test_dispatch_preserves_question_despite_linked_decision(world: Path, linked_stale_decision: Path) -> None:
+    """A linked decision cannot suppress the saved question during dispatch recovery."""
+    assert _prelude_check(world) == "hooks=ask-kept"
+
+
+@requires_symlinks
+def test_approval_preserves_question_despite_linked_decision(world: Path, linked_stale_decision: Path) -> None:
+    """The staged inspection must still reach the user when stale state is untrusted."""
+    run = _run(world, STUB_HOOKS="run")
+    assert run.plan == "pr-code=ask hooks=ask"
+    assert json.loads(linked_stale_decision.read_bytes())["reason"] == "stub"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param('jq() { [ "$2" != . ] || return 9; command jq "$@"; }\n', id="inspection-producer"),
+        pytest.param(
+            'python() { case "$3:$4" in */hooks-*.json:-) : > "$3"; return 8 ;; esac; '
+            f'"{Path(sys.executable).as_posix()}" "$@"; }}\n',
+            id="inspection-writer",
+        ),
+    ],
+)
+def test_failed_inspection_refresh_stops_before_plan(world: Path, failure: str) -> None:
+    """Never clear the warning or continue on missing evidence for a pending question."""
+    inspection = _earlier_hook_ask(world)
+    script = _PYTHON_FUNCTION + failure + _decide_block()
+    done = _bash(world, script, _block_env(world, STUB_HOOKS="run"))
+    assert done.returncode != 0, done.stdout
+    assert _note(world)
+    assert json.loads(inspection.read_bytes())["reason"] == "earlier"
+
+
 def _note(world: Path) -> str:
     """Return the note the hook question quotes, or an empty string when the block wrote none."""
     note = world / "impl" / "hooks-inspection-note.txt"
     return note.read_text(encoding="utf-8").strip() if note.exists() else ""
+
+
+@requires_symlinks
+def test_dangling_approval_preserves_pending_question(world: Path) -> None:
+    """A dangling entry contains no answer to the earlier hook question."""
+    inspection = _earlier_hook_ask(world)
+    (world / "impl" / "approved-hooks.txt").symlink_to(world / "missing")
+    run = _run(world, STUB_HOOKS="run")
+    assert run.plan == "pr-code=ask hooks=ask"
+    assert json.loads(inspection.read_text(encoding="utf-8"))["reason"] == "stub"
+    assert _prelude_check(world) == "hooks=ask-kept"
 
 
 def test_an_earlier_hook_ask_is_never_loosened_into_an_unasked_run(world: Path) -> None:
@@ -476,6 +535,19 @@ def test_a_failed_hook_inspection_disables_hooks_with_an_empty_approval(world: P
     assert (run.impl / "approved-hooks.txt").read_text(encoding="utf-8") == ""
 
 
+@pytest.mark.parametrize("plan", [None, "pr-code=ask hooks=ask"])
+def test_stale_decision_without_approval_file_is_never_decided_again(world: Path, plan: str | None) -> None:
+    """A run whose approval was set aside stays decided when the empty approval file is missing: refresh, no decide."""
+    impl = world / "impl"
+    (impl / "hooks-decision.txt").write_text("stale\n", encoding="utf-8", newline="\n")
+    if plan is not None:
+        (impl / "exec-plan.txt").write_text(plan + "\n", encoding="utf-8", newline="\n")
+        (impl / "hooks-inspection.json").write_text('{"decision": "ask"}', encoding="utf-8", newline="\n")
+    run = _run(world, STUB_HOOKS="run")
+    assert run.plan.endswith("hooks=recorded")
+    assert [call.split(" ")[1] for call in run.called("hooks")] == ["--refresh-approval"]
+
+
 def test_a_recorded_hook_choice_is_not_decided_again(world: Path) -> None:
     """The approval file existing, even empty, means the choice is made."""
     (world / "impl" / "approved-hooks.txt").write_text("", encoding="utf-8", newline="\n")
@@ -529,6 +601,14 @@ def test_prelude_recovery_keeps_an_earlier_hook_ask_only_with_its_inspection(
     assert _prelude_check(world) == expected
 
 
+def test_prelude_recovery_never_asks_after_hooks_were_set_aside(world: Path) -> None:
+    """``stale`` beats an earlier ask: the recovery reports hooks disabled for the run instead of asking again."""
+    (world / "impl" / "exec-plan.txt").write_text("pr-code=ask hooks=ask\n", encoding="utf-8", newline="\n")
+    (world / "impl" / "hooks-inspection.json").write_text('{"decision": "ask"}', encoding="utf-8", newline="\n")
+    (world / "impl" / "hooks-decision.txt").write_text("stale\n", encoding="utf-8", newline="\n")
+    assert _prelude_check(world) == "hooks=disabled-for-run"
+
+
 def test_a_run_without_a_pr_defers_both_to_the_prelude(world: Path) -> None:
     """With no PR number nothing is decided here; the Step 8 prelude decides."""
     (world / "tmp" / "resolve-pr-number-t1").write_text("\n", encoding="utf-8", newline="\n")
@@ -555,7 +635,7 @@ def _answer_block(marker: str) -> str:
         block
         for block in blocks
         if any(marker in line for line in block)
-        and (marker == "echo stale >" or not any("git rev-parse" in line for line in block))
+        and (marker == 'pr-code-decision.txt" stale' or not any("git rev-parse" in line for line in block))
         and not any("exec-plan.txt" in line for line in block)  # the Decide block records words too
     ]
     return "\n".join(found) + "\n"
@@ -600,7 +680,9 @@ def _block_env(world: Path, **env: str) -> dict[str, str]:
 def _stale_block(world: Path, **env: str) -> subprocess.CompletedProcess[str]:
     """Run the ``PR code = stale`` block once in the throw-away checkout."""
     environ = _block_env(world, **env)
-    return _bash(world, _PYTHON_FUNCTION + _JQ_CRLF + _answer_block("echo stale >"), environ, cwd=_checkout(world))
+    return _bash(
+        world, _PYTHON_FUNCTION + _JQ_CRLF + _answer_block('pr-code-decision.txt" stale'), environ, cwd=_checkout(world)
+    )
 
 
 def test_the_first_stale_refusal_saves_the_current_commit_and_asks_again(world: Path) -> None:
@@ -641,7 +723,7 @@ def test_a_refusal_after_the_commit_moved_asks_again(world: Path) -> None:
     ("marker", "word"),
     [
         pytest.param("# runners read only the approval file, so a declined approval", "deny", id="do-not-run"),
-        pytest.param("echo stale >", "stale", id="stale-refusal"),
+        pytest.param('pr-code-decision.txt" stale', "stale", id="stale-refusal"),
     ],
 )
 def test_declining_or_staling_an_approval_sets_the_approval_file_aside(world: Path, marker: str, word: str) -> None:
@@ -660,7 +742,7 @@ def test_declining_or_staling_an_approval_sets_the_approval_file_aside(world: Pa
     ("marker", "word"),
     [
         pytest.param("# runners read only the approval file, so a declined approval", "deny", id="do-not-run"),
-        pytest.param("echo stale >", "stale", id="stale-refusal"),
+        pytest.param('pr-code-decision.txt" stale', "stale", id="stale-refusal"),
     ],
 )
 def test_a_failed_set_aside_blocks_instead_of_leaving_a_usable_approval(world: Path, marker: str, word: str) -> None:
@@ -683,8 +765,8 @@ def test_a_failed_set_aside_blocks_instead_of_leaving_a_usable_approval(world: P
 @pytest.mark.parametrize(
     ("marker", "extra"),
     [
-        pytest.param("echo sandbox >", [], id="sandbox"),
-        pytest.param("echo unsandboxed >", ["--tier env-only --decision unsandboxed"], id="unsandboxed"),
+        pytest.param('pr-code-decision.txt" sandbox', [], id="sandbox"),
+        pytest.param('pr-code-decision.txt" unsandboxed', ["--tier env-only --decision unsandboxed"], id="unsandboxed"),
     ],
 )
 @pytest.mark.parametrize(

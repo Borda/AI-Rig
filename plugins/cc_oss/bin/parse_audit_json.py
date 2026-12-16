@@ -116,16 +116,98 @@ def _normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def summarize_scoped(payload: dict[str, Any], introduced: set[str], *, options_changed: bool = False) -> str:
+def _toml_text(text: str) -> dict[str, Any] | None:
+    """Parse TOML held in memory; ``None`` when it is invalid or no TOML reader is importable."""
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        try:
+            import tomli as tomllib
+        except ModuleNotFoundError:
+            return None
+    try:
+        return tomllib.loads(text)
+    except ValueError:
+        return None
+
+
+def _locked_entry(package: dict[str, Any]) -> str:
+    """Return one ``uv.lock`` package as comparable text, without the version of the project's own packages."""
+    source = package.get("source", {})
+    fields = ["name", "source", "dependencies", "optional-dependencies"]
+    if "editable" not in source and "virtual" not in source:
+        fields.append("version")
+    return json.dumps({field: package.get(field) for field in fields}, sort_keys=True)
+
+
+def dependency_set(
+    lock_text: str | None, pyproject_text: str | None
+) -> tuple[list[tuple[str, str]], list[str] | None] | None:
+    """Return what one set of dependency files declares and locks, or ``None`` when that cannot be read.
+
+    Two releases ship the same dependencies exactly when their results are equal. The project's own version is left
+    out, so a version bump alone changes nothing.
+
+    Args:
+        lock_text: ``uv.lock`` content, or ``None`` when there is no lock.
+        pyproject_text: ``pyproject.toml`` content, or ``None`` when there is no project file.
+
+    Returns:
+        Sorted ``(group, requirement)`` pairs that ship (core group ``""``), and sorted lock entries or ``None``
+        without a lock.
+
+    Examples:
+        >>> dependency_set(None, '[project]\\ndependencies = ["foo >= 1"]\\n')
+        ([('', 'foo >= 1')], None)
+        >>> dependency_set(None, None) is None
+        True
+    """
+    try:
+        project = _toml_text(pyproject_text)["project"]
+        if {"dependencies", "optional-dependencies"}.intersection(project.get("dynamic", [])):
+            return None
+        groups = [("", project.get("dependencies", []))]
+        groups += [
+            (_normalize(group), reqs)
+            for group, reqs in project.get("optional-dependencies", {}).items()
+            if _normalize(group) not in DEV_EXTRAS
+        ]
+        declared = sorted((group, " ".join(req.split())) for group, reqs in groups for req in reqs)
+        if lock_text is None:
+            return declared, None
+        return declared, sorted(_locked_entry(package) for package in _toml_text(lock_text)["package"])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _checkout_text(name: str) -> str | None:
+    """Return a checkout file the scan reads: ``None`` when absent, empty text when it cannot be read."""
+    try:
+        return Path(name).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeError):
+        return ""
+
+
+def summarize_scoped(
+    payload: dict[str, Any],
+    introduced: set[str],
+    *,
+    options_changed: bool = False,
+    unchanged: bool = False,
+) -> str:
     """Render the summary line plus a new-versus-pre-existing vulnerability split.
 
     A vulnerable package is ``new`` when its normalized name is in ``introduced`` (added or changed inside the
-    release range). Unmatched vulnerabilities are pre-existing, or unclassified when resolver options changed.
+    release range). Unmatched vulnerabilities are pre-existing only when the release changes no dependency, and
+    unclassified otherwise or when resolver options changed.
 
     Args:
         payload: Parsed pip-audit JSON, same shape as for :func:`summarize`.
         introduced: Normalized names of dependencies touched inside the release range.
         options_changed: Whether a changed resolver option leaves unmatched packages unclassified.
+        unchanged: Whether the release is proven to change no dependency since its published baseline.
 
     Returns:
         ``N deps, M vulns | new: K [pkgs] | pre-existing: P [pkgs]``, followed by ``| skipped: K [pkgs]`` when
@@ -136,14 +218,17 @@ def summarize_scoped(payload: dict[str, Any], introduced: set[str], *, options_c
 
     Examples:
         >>> payload = {"dependencies": [{"name": "Foo_Bar", "vulns": [{}]}, {"name": "baz", "vulns": [{}, {}]}]}
-        >>> summarize_scoped(payload, {"foo-bar"})
+        >>> summarize_scoped(payload, {"foo-bar"}, unchanged=True)
         '2 deps, 3 vulns | new: 1 [Foo_Bar] | pre-existing: 2 [baz]'
+        >>> summarize_scoped(payload, {"foo-bar"})
+        '2 deps, 3 vulns | new: 1 [Foo_Bar] | pre-existing: 0 [] | unclassified: 2 [baz]'
         >>> summarize_scoped({"dependencies": []}, set())
         '0 deps, 0 vulns | new: 0 [] | pre-existing: 0 []'
     """
     summary = summarize(payload)
     new: dict[str, int] = {}
     unmatched: dict[str, int] = {}
+    unproven: dict[str, int] = {}
     for dep in payload["dependencies"]:
         if "skip_reason" in dep:
             continue
@@ -151,10 +236,16 @@ def summarize_scoped(payload: dict[str, Any], introduced: set[str], *, options_c
         if not count:
             continue
         name = str(dep.get("name", "?"))
-        bucket = new if _normalize(name) in introduced else unmatched
-        bucket[name] = count
-    other = f"{sum(unmatched.values())} [{', '.join(unmatched)}]"
-    attribution = f"pre-existing: 0 [] | unclassified: {other}" if options_changed else f"pre-existing: {other}"
+        key = _normalize(name)
+        if key in introduced:
+            new[name] = count
+        elif unchanged and not options_changed:
+            unmatched[name] = count
+        else:
+            unproven[name] = count
+    attribution = f"pre-existing: {sum(unmatched.values())} [{', '.join(unmatched)}]"
+    if unproven or options_changed:
+        attribution += f" | unclassified: {sum(unproven.values())} [{', '.join(unproven)}]"
     return f"{summary} | new: {sum(new.values())} [{', '.join(new)}] | {attribution}{_skipped_suffix(payload)}"
 
 
@@ -212,7 +303,8 @@ def shipped_requirements(pyproject: Path) -> list[str] | None:
 
     The list holds ``[project].dependencies`` plus the requirements of every optional-dependency group not named in
     :data:`DEV_EXTRAS`. ``None`` means the shipped set is unknowable from the file: no readable ``[project]`` table,
-    or ``dependencies`` listed as dynamic (filled in by the build backend).
+    or ``dependencies`` listed as dynamic (filled in by the build backend). Dynamic extras leave the static core
+    available for scanning and are reported separately as a coverage gap.
 
     Args:
         pyproject: Path to the repository ``pyproject.toml``.
@@ -227,6 +319,11 @@ def shipped_requirements(pyproject: Path) -> list[str] | None:
     project = _project_table(pyproject)
     if project is None or "dependencies" in project.get("dynamic", []):
         return None
+    return _declared_requirements(project)
+
+
+def _declared_requirements(project: dict[str, Any]) -> list[str]:
+    """List the core requirements plus those of every optional group that ships."""
     reqs = list(project.get("dependencies", []))
     for group, group_reqs in project.get("optional-dependencies", {}).items():
         if _normalize(group) not in DEV_EXTRAS:
@@ -344,9 +441,24 @@ def main(argv: list[str] | None = None) -> int:
     try:
         names = args.introduced.split(",") if args.introduced is not None else context.get("introduced")
         options_changed = context.get("resolver_options_changed", False)
+        baseline = context.get("baseline")
+        head = context.get("release_head")
+        before = dependency_set(baseline.get("lock"), baseline.get("pyproject")) if baseline else None
+        after = dependency_set(_checkout_text("uv.lock"), _checkout_text("pyproject.toml")) if before else None
+        # Coverage still matters when there is no baseline or no vulnerability to classify.
+        checkout = _project_table(Path("pyproject.toml")) if args.report_context and after is None else None
+        dynamic = checkout.get("dynamic") if isinstance(checkout, dict) else None
+        pinned = dependency_set(head.get("lock"), head.get("pyproject")) if before and head else None
+        compared = before is not None and after is not None and pinned is not None
+        # The scan reads the checkout, the release ships the pinned head: both must match the published baseline.
+        unchanged = compared and before == after == pinned and context.get("other_manifests_changed") is False
+        uncompared = False
         if names is not None:
-            summary = summarize_scoped(
-                payload, {_normalize(name) for name in names if name.strip()}, options_changed=options_changed
+            introduced = {_normalize(name) for name in names if name.strip()}
+            summary = summarize_scoped(payload, introduced, options_changed=options_changed, unchanged=unchanged)
+            uncompared = not compared and any(
+                dep.get("vulns") and _normalize(str(dep.get("name", "?"))) not in introduced
+                for dep in payload["dependencies"]
             )
         else:
             summary = summarize(payload) + _skipped_suffix(payload)
@@ -358,6 +470,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if options_changed:
         print("scan-partial: resolver options changed in requirements files")
+    if isinstance(dynamic, list) and "optional-dependencies" in dynamic:
+        print("scan-partial: dynamic extras (optional-dependencies) not scanned")
+    if args.report_context and uncompared:
+        print("scan-partial: baseline dependency set unavailable")
     if missing:
         sample = ", ".join(missing[:10])
         extra = f" and {len(missing) - 10} more" if len(missing) > 10 else ""

@@ -145,6 +145,34 @@ class TestGate:
 
         assert main(_args(work)) == 0
 
+    def test_newer_absolute_block_supersedes_relative_approval_with_colon_in_path(
+        self, env: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A checkout colon or Windows drive separator must survive report selection and sentinel writing."""
+        checkout = work / ("lab" if os.name == "nt" else "lab:2026")
+        (checkout / "reports").mkdir(parents=True)
+        monkeypatch.chdir(checkout)
+        program = checkout / "program.md"
+        program.write_bytes(b"baseline\n")
+        _write_state(checkout, "r1", program.name)
+        digest = hashlib.sha256(program.read_bytes()).hexdigest()
+        old = _write_report(checkout, "judge-old.md", "Program: program.md\nVerdict: APPROVED\n")
+        new = checkout / "reports" / "judge-new.md"
+        new.write_text(
+            f"**Program**: {program}\n**Program SHA256**: {digest}\n**Verdict**: BLOCKED\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (checkout / "other.md").write_bytes(program.read_bytes())
+        unrelated = _write_report(checkout, "judge-other.md", "Program: other.md\nVerdict: APPROVED\n")
+        os.utime(old, (100, 100))
+        os.utime(new, (200, 200))
+        os.utime(unrelated, (300, 300))
+
+        assert main(_args(checkout)) == 0
+        assert _verdict_sentinel(env) == "BLOCKED\n"
+        assert (env / "sentinels" / "fortify-program-file-testsess").read_bytes() == f"{program}\n".encode()
+
     def test_newest_report_wins(self, env: Path, work: Path) -> None:
         """When several judge reports exist the newest by mtime decides the verdict.
 
@@ -182,6 +210,11 @@ class TestExtractField:
         ("line", "expected"),
         [
             pytest.param("Program: prog.md", "prog.md", id="plain"),
+            pytest.param("**Program:** /lab:2026/prog.md", "/lab:2026/prog.md", id="bold-label-with-colon"),
+            pytest.param("Program: **/lab:2026/prog.md**", "/lab:2026/prog.md", id="bold-value"),
+            pytest.param("**Program**: /lab:2026/**/prog.md", "/lab:2026/**/prog.md", id="literal-path"),
+            pytest.param("**Program: prog.md**", "prog.md", id="whole-line-bold"),
+            pytest.param(r"**Program**: C:\lab\prog.md", r"C:\lab\prog.md", id="drive-letter"),
             pytest.param("**Program_file**: sub/prog.md", "sub/prog.md", id="program_file"),
             pytest.param("Program file:   spaced.md  ", "spaced.md", id="program-file-spaced"),
         ],

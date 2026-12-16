@@ -48,6 +48,15 @@
     "echo \"$PLAN_FILE\" > \"${TMPDIR:-/tmp}/dev-plan-file-${CSID}\"",
     "Task tracking: do NOT call TaskCreate or TaskUpdate \u2014 the lead owns all task state. Signal your"
   ],
+  "skills/_shared/review-codemap-preflight.md": [
+    "Extended scan for changed modules \u2014 runs v5 pre-flight queries per module, persists structured",
+    "echo \"## Structural Context (codemap-py)\"",
+    "echo \"### Batched query results (one shared coverage block)\"",
+    "echo \"### Change-set blast radius (diff-impact)\"",
+    "echo \"$codemap_available\" > \"${TMPDIR:-/tmp}/dev-review-codemap-available-${CSID}\"",
+    "- `codemap_available=true` \u2192 copy `$CODEMAP_CONTEXT_STAGE` to `$RUN_DIR/codemap-context.md` once",
+    "<this agent's slice of $RUN_DIR/codemap-context.md>"
+  ],
   "skills/debug/SKILL.md": [
     "allowed-tools: Read, Write, Bash, Grep, Agent, TaskList, TaskCreate, TaskUpdate, AskUserQuestion,",
     "echo \"$_DEV_SHARED\" > \"${TMPDIR:-/tmp}/dev-shared-${CSID}\"  # cold resolve \u2014 every later block",
@@ -258,13 +267,6 @@
     "echo \"CHORE\" > \"${TMPDIR:-/tmp}/dev-review-classification-${CSID}\"",
     "echo \"MIXED\" > \"${TMPDIR:-/tmp}/dev-review-classification-${CSID}\"",
     "- FEATURE/MIXED \u2192 spawn all agents, plus Agent 0 (blind-solve) when a matching `.plans/active/*.md`",
-    "Extended scan for changed modules \u2014 runs v5 pre-flight queries per module, persists structured",
-    "echo \"## Structural Context (codemap-py)\"",
-    "echo \"### Batched query results (one shared coverage block)\"",
-    "echo \"### Change-set blast radius (diff-impact)\"",
-    "echo \"$codemap_available\" > \"${TMPDIR:-/tmp}/dev-review-codemap-available-${CSID}\"",
-    "- `codemap_available=true` \u2192 copy `$CODEMAP_CONTEXT_STAGE` to `$RUN_DIR/codemap-context.md` once",
-    "<this agent's slice of $RUN_DIR/codemap-context.md>",
     "echo \"$RUN_DIR\" > \"${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}\"",
     "echo \"$REPORT_DIR\" > \"${TMPDIR:-/tmp}/dev-review-report-dir-${CSID}\"  # persist for contract-write",
     "CODEX_STATUS=$(python \"$PLUGIN_ROOT/bin/check_bridge.py\" --status",

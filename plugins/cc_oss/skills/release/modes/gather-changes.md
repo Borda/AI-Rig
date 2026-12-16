@@ -33,7 +33,8 @@ FROZEN_HEAD=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || { echo "Err
 FROZEN_BRANCH=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || { echo "Error: notes branch unresolved" >&2; exit 1; }
 [ -n "$BRANCH_REF" ] && [ "$FROZEN_BRANCH" = "$BRANCH_REF" ] || { echo "Error: notes branch changed after release setup" >&2; exit 1; }
 FROZEN_TAGS_FILE="${TMPDIR:-/tmp}/release-append-tags-${CSID}"
-git for-each-ref --sort=refname --format='%(refname) %(objectname)' refs/tags > "$FROZEN_TAGS_FILE" || { echo "Error: notes tag refs unresolved" >&2; exit 1; }
+_FROZEN_TAGS=$(git for-each-ref --sort=refname --format='%(refname) %(objectname)' refs/tags) || { echo "Error: notes tag refs unresolved" >&2; exit 1; }
+_NL=$'\n'; printf '%s' "${_FROZEN_TAGS:+$_FROZEN_TAGS$_NL}" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$FROZEN_TAGS_FILE" - || exit $?
 case "$RANGE" in *...*|*..*..*) echo "Error: notes range must have one two-dot endpoint" >&2; exit 1;; *..*) ;; *) echo "Error: notes range must have one two-dot endpoint" >&2; exit 1;; esac
 RANGE_START="${RANGE%..*}"
 RANGE_END="${RANGE##*..}"
@@ -54,17 +55,17 @@ if [ "$(python -I "$PLUGIN_ROOT/bin/release_append_marker.py" is-valid --branch 
     fi
 fi
 RANGE="$FROZEN_START..$FROZEN_END"
-printf '%s\n' "$FROZEN_HEAD" > "${TMPDIR:-/tmp}/release-append-head-${CSID}"
-printf '%s\n' "$FROZEN_START" > "${TMPDIR:-/tmp}/release-append-start-${CSID}"
-printf '%s\n' "$FROZEN_END" > "${TMPDIR:-/tmp}/release-append-end-${CSID}"
-printf '%s\n' "$FROZEN_BRANCH" > "${TMPDIR:-/tmp}/release-append-branch-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-append-head-${CSID}" -- "$FROZEN_HEAD" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-append-start-${CSID}" -- "$FROZEN_START" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-append-end-${CSID}" -- "$FROZEN_END" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-append-branch-${CSID}" -- "$FROZEN_BRANCH" || exit $?
 fi
 if [ "$DO_APPEND" = "true" ] && [ "$(git rev-list --count --end-of-options "$RANGE" 2>/dev/null)" = 0 ]; then
     echo "No new commits to append; release artifacts unchanged. Stop this invocation."
     exit 0
 fi
 # persist (Check 41)
-echo "${RANGE:-}" > "${TMPDIR:-/tmp}/release-range-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-range-${CSID}" -- "${RANGE:-}" || exit $?
 
 # quote RANGE — tags may carry unusual chars (e.g. v1.2-rc.1+build.42)
 git log --oneline --no-merges --end-of-options "$RANGE" # timeout: 3000
@@ -120,7 +121,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
 IFS= read -r SHIPPED_TAGS < "${TMPDIR:-/tmp}/release-setup-${CSID}/SHIPPED_ELSEWHERE_TAGS" 2>/dev/null || SHIPPED_TAGS=""
 SHIPPED_FILE="${TMPDIR:-/tmp}/release-shipped-${CSID}"
-: > "$SHIPPED_FILE"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SHIPPED_FILE" || exit $?
 [ -z "$SHIPPED_TAGS" ] || python -I "$PLUGIN_ROOT/bin/release_shipped_elsewhere.py" --range "$RANGE" --tags "$SHIPPED_TAGS" --out "$SHIPPED_FILE" || { echo "! BLOCKED — shipped-elsewhere subtraction failed; do not claim the range holds only new work" >&2; exit 1; }  # timeout: 90000
 git log --no-merges --format='%H%x09%s' --end-of-options "$RANGE" | awk -F'\t' 'NR==FNR{if($2=="shipped")x[$1]=1;next}!($1 in x)' "$SHIPPED_FILE" -  # timeout: 5000
 ```

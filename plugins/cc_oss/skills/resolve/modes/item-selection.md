@@ -63,18 +63,11 @@ Resume — after a compaction or restart, never on first entry. Run this before 
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR=""
-[ -n "$_IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; no run to resume"; exit 1; }
-_PIN_SHA=""
-if [ -e "$_IMPL_DIR/pr-head-pin.txt" ] || [ -L "$_IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$_IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$_IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$_IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+[ -n "$_IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$_IMPL_DIR" --skill resolve --pin-file "$_IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 if printf '%s\n' "$_RECORD" | jq -be '.decisions["step-3d-answers"].value | objects | has("selected_items")' >/dev/null; then
     _IDS=$(printf '%s\n' "$_RECORD" | jq -ber '.decisions["step-3d-answers"].value.selected_items | arrays | select(all(.[]; type == "number" and . > 0 and . == floor)) | join(" ")') || { echo "! BLOCKED — recorded item selection invalid"; exit 1; }
-    printf '%s\n' "$_IDS" > "$_IMPL_DIR/selected-items.txt" || { echo "! BLOCKED — cannot restore the item selection"; exit 1; }
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_IMPL_DIR/selected-items.txt" -- "$_IDS" || { echo "! BLOCKED — cannot restore the item selection"; exit 1; }
 fi
 printf '%s\n' "$_RECORD" | jq -bc '.decisions | {answered: has("step-3d-answers"), answers: (.["step-3d-answers"].value // null), selection_recorded: ((.["step-3d-answers"].value // {}) | has("selected_items"))}'  # timeout: 5000
 ```
@@ -240,29 +233,33 @@ Set `DISPATCH_MODE`:
 `(a)` auto:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo auto > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}" auto || exit $?;  # timeout: 3000
 ```
 
 `(b)` sequential:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo sequential > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}" sequential || exit $?;  # timeout: 3000
 ```
 
 `(c)` per specialist:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo per-specialist > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}" per-specialist || exit $?;  # timeout: 3000
 ```
 
 `(d)` custom — records `preview`, the internal value the boundary gate keys on:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo preview > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}" preview || exit $?;  # timeout: 3000
 ```
 
 Persist every answer once the menus resolve — Step 8's merge fence passes `--commit-mode` to `merge_specialist_batch.py`, its after-loop grouping reads the strategy (and `group-labels.tsv` for `labels`), Phase 2 reads the dispatch mode, and Steps 10–11 read the push and post-PR answers; none survives a fence boundary or a compaction on its own.
@@ -274,58 +271,67 @@ Run **exactly one** commit-mode block for the selected answer or dismissal, then
 `(a)` each:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo each > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" each || exit $?;  # timeout: 3000
 ```
 
 `(b)` grouped:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo grouped > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" grouped || exit $?;  # timeout: 3000
 ```
 
 `(c)` all:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo all > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" all || exit $?;  # timeout: 3000
 ```
 
 `(d)` stage:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo stage > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" stage || exit $?;  # timeout: 3000
 ```
 
 Dismissed or unanswered:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo unset > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" unset || exit $?;  # timeout: 3000
 ```
 
 Strategy — `grouped` only; skip otherwise (Step 0 already wrote the `domain` default):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo domain > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}" domain || exit $?;  # timeout: 3000
 ```
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo file > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}" file || exit $?;  # timeout: 3000
 ```
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo specialist > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}" specialist || exit $?;  # timeout: 3000
 ```
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo labels > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}" labels || exit $?;  # timeout: 3000
 ```
 
 <!-- branch: main-path — push (follow-up call in every band; one push-only call only at zero pending with no closed items; omitted when no PR number exists) -->
@@ -357,15 +363,15 @@ Push question (run approval) — header: git-push-run
 **Run from the session worktree (`--worktree`).** A run approval is bound to the checkout the hook saw when it was asked, so a plain `git push` from the worktree is refused and the push then needs a second question. Run this block before the run approval question (`pr` and `pr+report` only; Step 10 runs the same block again, after the worktree exists in every mode); it prints `WT_PUSH=none` (no worktree), the worktree's path, or `WT_PUSH=unusable` (the path has a space, backslash, quote or other character the hook's `git -C` form cannot carry):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _WTON < "${TMPDIR:-/tmp}/oss-resolve-worktree-${CSID}" 2>/dev/null || _WTON=false
 _WTF="${TMPDIR:-/tmp}/resolve-push-worktree-${CSID}"
-echo none > "$_WTF"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_WTF" none || exit $?
 if [ "$_WTON" = true ]; then
-    git rev-parse --show-toplevel > "$_WTF.top";  # the session's own checkout: the worktree after Step 4's EnterWorktree
-    IFS= read -r _WT < "$_WTF.top" 2>/dev/null || _WT=""
+    _WT=$(git rev-parse --show-toplevel 2>/dev/null) || _WT="";  # the session's own checkout: the worktree after Step 4's EnterWorktree
     case "$_WT" in ''|*[!A-Za-z0-9_./:-]*) _WT=unusable ;; /*|[A-Za-z]:/*) ;; *) _WT=unusable ;; esac
-    printf '%s\n' "$_WT" > "$_WTF"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_WTF" -- "$_WT" || exit $?
 fi
 printf 'WT_PUSH='; cat "$_WTF"  # timeout: 5000
 ```
@@ -391,36 +397,41 @@ Unanswered or dismissed → run **no** push block and **no** post-PR block: the 
 Push = push-run:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo push-run > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}";  # read back at Step 10  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" push-run || exit $?;  # read back at Step 10  # timeout: 3000
 ```
 
 Push = push:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo push > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}";  # read back at Step 10  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" push || exit $?;  # read back at Step 10  # timeout: 3000
 ```
 
 Push = skip:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo skip > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}";  # read back at Step 10  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" skip || exit $?;  # read back at Step 10  # timeout: 3000
 ```
 
 Post-PR = open:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo open > "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}";  # read back at the end of Step 11  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}" open || exit $?;  # read back at the end of Step 11  # timeout: 3000
 ```
 
 Post-PR = skip:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo skip > "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}";  # read back at the end of Step 11  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}" skip || exit $?;  # read back at the end of Step 11  # timeout: 3000
 ```
 
 **Batch the answer blocks.** The matching commit-mode, strategy, dispatch, push and post-PR blocks each write a different file, so issue all of them in **one response**, never one block per turn. Run the confirm block below in the next response, beside the Step 7b join's first tool call — the echoed line must match the user's answers before Step 3e starts:
@@ -468,7 +479,7 @@ case "$_IDS" in
 esac
 jq -bcn --arg cm "$_CM" --arg gs "$_GS" --arg dm "$_DM" --arg pa "$_PA" --arg pp "$_PP" --arg route "$_ROUTE" --arg ids "$_IDS" '{commit_mode: $cm, group_strategy: $gs, dispatch_mode: $dm, push_auth: $pa, post_pr: $pp, route: $route, selected_items: ($ids | split(" ") | map(select(. != "") | tonumber) | if all(.[]; . > 0) then . else error("invalid selection id") end)}' |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$_IMPL_DIR" --decision step-3d-answers --step item-selection --value-stdin || exit $?  # timeout: 5000
-printf '%s\n' "$_IDS" > "$_IMPL_DIR/selected-items.txt" || { echo "! BLOCKED — cannot publish the confirmed item selection"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_IMPL_DIR/selected-items.txt" -- "$_IDS" || { echo "! BLOCKED — cannot publish the confirmed item selection"; exit 1; }
 ```
 
 When the recorded mode is `unset`, follow `stop` or `merge-only` without another commit question. Step 9 asks only if a fix needs a commit-mode decision. For `implement`, including on resume, ask the commit menu again before dispatch because the selected-item fences require a concrete mode. Keep the saved item selection and other answers, run the matching mode block and any applicable grouping block, then rerun the selection fence. If the menu is dismissed again, keep the recorded selection and pause item dispatch.

@@ -13,8 +13,16 @@ import pytest
 from _oss_shell_plugin import render_shell
 
 _PLUGIN = Path(__file__).resolve().parents[2]
+# the fenced blocks resolve PLUGIN_ROOT and publish state through the shipped writer; every other helper stays doubled
+_STUB_PYTHON = (
+    'python() { case "$*" in *resolve_plugin_root.py*) printf "%s\\n" "'
+    + _PLUGIN.as_posix()
+    + '";; *parse-skill-flags.py*|*write_sentinel.py*|*"--mode classify"*) command python "$@";; *) return 0;; esac; }'
+)
 _SKILL = _PLUGIN / "skills/analyse/SKILL.md"
 _THREAD = _PLUGIN / "skills/analyse/modes/thread.md"
+_REPLY = _PLUGIN / "skills/analyse/modes/reply.md"
+_REPRO = _PLUGIN / "skills/analyse/modes/thread-repro.md"
 _BASH = shutil.which("bash")
 _SHELL = pytest.mark.skipif(_BASH is None or shutil.which("jq") is None, reason="Bash and jq are required")
 
@@ -61,6 +69,8 @@ def _run(script: str, env: dict[str, str], prefix: str = "") -> subprocess.Compl
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=30,
     )
 
@@ -134,7 +144,7 @@ def test_pr_fetch_includes_conversation_and_live_reviews(tmp_path: Path, shell_e
     result = _run(
         _block(_THREAD, "PR conversation and checks (always live)"),
         shell_env,
-        'gh() { printf "%s\\n" "$*" >> "$TMPDIR/calls"; }',
+        'gh() { printf "%s\\n" "$*" >> "$TMPDIR/calls"; echo \'{"comments":[],"reviews":[]}\'; }',
     )
     assert result.returncode == 0, result.stderr
     calls = (tmp_path / "calls").read_text().splitlines()
@@ -143,7 +153,8 @@ def test_pr_fetch_includes_conversation_and_live_reviews(tmp_path: Path, shell_e
     assert not any("issues/42/comments" in line or "pulls/42/reviews" in line for line in calls)
     assert any("pulls/42/comments" in line and "--paginate" in line for line in calls)
     assert any("pulls/42/comments" in line and "--jq" in line for line in calls)
-    assert (tmp_path / "analyse-comments-analyse-contract").is_file()
+    conversation = tmp_path / "analyse-comments-analyse-contract"
+    assert json.loads(conversation.read_text(encoding="utf-8")) == {"comments": [], "reviews": []}
 
 
 @_SHELL
@@ -173,7 +184,7 @@ def test_new_run_clears_prior_report_state(tmp_path: Path, shell_env: dict[str, 
     result = _run(
         _block(_SKILL, "## Step 1:"),
         shell_env | {"ARGUMENTS": "42"},
-        'python() { case "$*" in *parse-skill-flags.py*|*"--mode classify"*) command python "$@";; *) return 0;; esac; }',
+        _STUB_PYTHON,
     )
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "analyse-fast-path-tentative-analyse-contract").read_text().strip() == "false"
@@ -203,7 +214,7 @@ def test_ignored_reply_does_not_require_shared_directory(tmp_path: Path, shell_e
     result = _run(
         _block(_SKILL, "## Step 1:"),
         shell_env | {"ARGUMENTS": args},
-        'python() { case "$*" in *parse-skill-flags.py*|*"--mode classify"*) command python "$@";; *) return 0;; esac; }',
+        _STUB_PYTHON,
     )
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "analyse-reply-mode-analyse-contract").read_text().strip() == "false"
@@ -211,7 +222,7 @@ def test_ignored_reply_does_not_require_shared_directory(tmp_path: Path, shell_e
 
 def test_reproduction_requires_explicit_approval_in_project_environment() -> None:
     """Keep third-party code inert until the foreground user approves a bounded execution."""
-    lines = _section(_THREAD, "### Step R3:", "### Step R4:")
+    lines = _REPRO.read_text(encoding="utf-8").splitlines()
     assert any("AskUserQuestion" in line and "exact" in line and "per run" in line for line in lines)
     assert any("project environment" in line and "approval" in line for line in lines)
     assert any("Declined approval" in line and "partial" in line for line in lines)
@@ -331,7 +342,7 @@ def test_cached_discussion_title_ignores_stale_item(tmp_path: Path, shell_env: d
 
 def test_reply_target_and_output_are_bound() -> None:
     """Use the verified item type and concrete output path in the reply spawn."""
-    lines = _section(_SKILL, "## Step 7:", "</workflow>")
+    lines = _REPLY.read_text(encoding="utf-8").splitlines()
     assert any('OUTPUT_PATH=".reports/analyse/thread/' in line for line in lines)
     assert any("pr → `gh pr view" in line and "issue → `gh issue view" in line for line in lines)
     assert any("Direct report path:" in line and "Never infer" in line for line in lines)
@@ -347,7 +358,7 @@ def test_new_run_clears_transient_inputs(tmp_path: Path, shell_env: dict[str, st
     result = _run(
         _block(_SKILL, "## Step 1:"),
         shell_env | {"ARGUMENTS": "42"},
-        'python() { case "$*" in *parse-skill-flags.py*|*"--mode classify"*) command python "$@";; *) return 0;; esac; }',
+        _STUB_PYTHON,
     )
     assert result.returncode == 0, result.stderr
     assert (tmp_path / f"{name}-analyse-contract").read_text() == ""
@@ -409,13 +420,38 @@ def test_discussion_search_uses_meaningful_tokens(
 
 def test_reproduction_question_and_fence_precede_spawn() -> None:
     """Show code outside the bounded approval question and neutralize it before prompt filling."""
-    lines = _section(_THREAD, "### Step R3:", "### Step R4:")
+    lines = _REPRO.read_text(encoding="utf-8").splitlines()
     assert any("last text before" in line and "AskUserQuestion" in line for line in lines)
     assert any("exact snippet" in line and "untrusted fence" in line for line in lines)
     assert any("1,500" in line and "snippet above" in line for line in lines)
     neutralize = next(i for i, line in enumerate(lines) if "Before filling the prompt" in line)
     prompt = lines.index("Reproduction prompt:")
     assert neutralize < prompt
+
+
+def test_repro_stub_spawns_nothing_unless_procedure_loads() -> None:
+    """Thread mode keeps only a fail-closed pointer: the approval gate and spawn text live in the loaded file."""
+    stub = _section(_THREAD, "### Step R3:", "### Step R4:")
+
+    assert any(
+        "No reproduction agent is spawned and no snippet is executed unless that load succeeds" in x for x in stub
+    )
+    assert any("`REPRO_STATUS=partial`" in line and "repro procedure unavailable" in line for line in stub)
+    assert not any("AskUserQuestion" in line or "Reproduction prompt:" in line for line in stub)
+    assert not any(line.startswith("Agent(") for line in stub)
+
+
+@_SHELL
+def test_repro_stub_renders_procedure_in_fresh_shell(tmp_path: Path, shell_env: dict[str, str]) -> None:
+    """The stub's load block prints the approval and spawn procedure from the skill directory sentinel."""
+    _sentinels(tmp_path, {"analyse-oss-analyse": (_PLUGIN / "skills/analyse").as_posix()})
+
+    result = _run(_block(_THREAD, "### Step R3:"), shell_env)
+
+    assert result.returncode == 0, result.stderr
+    assert "Before any execution per run, print the exact snippet" in result.stdout
+    assert 'Agent(subagent_type="<REPRO_AGENT>"' in result.stdout
+    assert "Collect JSON envelope. `REPRO_STATUS` = `status` field." in result.stdout.splitlines()
 
 
 def test_agent_resolution_loads_once() -> None:
@@ -427,7 +463,7 @@ def test_agent_resolution_loads_once() -> None:
 
 def test_reply_prompt_carries_verified_repository() -> None:
     """Prevent a saved report from another repository from fetching local numbered threads."""
-    lines = _section(_SKILL, "## Step 7:", "</workflow>")
+    lines = _REPLY.read_text(encoding="utf-8").splitlines()
     prompt = next(line for line in lines if 'prompt="Draft contributor reply' in line)
     assert "REPO=<REPO>" in prompt
     assert "gh pr view <CLEAN_ARGS> -R <REPO> --comments" in prompt
@@ -435,6 +471,68 @@ def test_reply_prompt_carries_verified_repository() -> None:
     assert "GH_SLUG=<REPO>" in prompt
     assert any(line.startswith("**Replace") and "`<REPO>`" in line for line in lines)
     assert any('name="shepherd-reply"' in line for line in lines)
+
+
+@_SHELL
+@pytest.mark.parametrize(
+    ("reply", "direct", "loaded"),
+    [
+        pytest.param("true", "false", True, id="reply"),
+        pytest.param("false", "true", True, id="direct-path-without-reply"),
+        pytest.param("true", "true", True, id="reply-direct-path"),
+        pytest.param("false", "false", False, id="plain-analysis"),
+    ],
+)
+def test_fastpath_loads_for_either_reply_flag(
+    tmp_path: Path, shell_env: dict[str, str], reply: str, direct: str, loaded: bool
+) -> None:
+    """A report path without ``--reply`` still reaches the loaded guard's hard stop; plain runs load nothing."""
+    _sentinels(tmp_path, {"analyse-reply-mode": reply, "analyse-direct-path-mode": direct})
+
+    result = _run(_block(_SKILL, "## Step 2:"), shell_env)
+
+    assert result.returncode == 0, result.stderr
+    assert ("passed without --reply" in result.stdout) is loaded, result.stdout
+    assert (not result.stdout.strip()) is (not loaded)
+
+
+@_SHELL
+@pytest.mark.parametrize("reply", [pytest.param("true", id="reply"), pytest.param("false", id="plain-analysis")])
+def test_reply_procedure_loads_only_for_reply(tmp_path: Path, shell_env: dict[str, str], reply: str) -> None:
+    """Step 7 prints the reply procedure on a reply run and nothing on any other run."""
+    _sentinels(tmp_path, {"analyse-reply-mode": reply})
+
+    result = _run(_block(_SKILL, "## Step 7:"), shell_env)
+
+    assert result.returncode == 0, result.stderr
+    assert ("Direct-report sentinel binding" in result.stdout) is (reply == "true"), result.stdout
+    assert (not result.stdout.strip()) is (reply == "false")
+
+
+@_SHELL
+@pytest.mark.parametrize("sentinel", [None, "true", "false"])
+def test_reply_procedure_loads_when_sentinel_lost_or_cut(
+    tmp_path: Path, shell_env: dict[str, str], sentinel: str | None
+) -> None:
+    """Step 7 runs for a confirmed reply, so only an explicit ``false`` skips it; a lost or cut sentinel still loads."""
+    if sentinel is not None:
+        (tmp_path / "analyse-reply-mode-analyse-contract").write_text(sentinel, encoding="utf-8", newline="\n")
+
+    result = _run(_block(_SKILL, "## Step 7:"), shell_env)
+
+    assert result.returncode == 0, result.stderr
+    assert "Direct-report sentinel binding" in result.stdout
+    assert "reply-mode sentinel missing or unreadable" in result.stdout
+
+
+def test_skill_keeps_shared_wait_discipline_under_step_seven() -> None:
+    """Health monitoring serves every mode, so it stays in the skill beside Step 7 and out of the reply-only file."""
+    skill = _section(_SKILL, "## Step 7:", "</workflow>")
+    reply = _REPLY.read_text(encoding="utf-8").splitlines()
+
+    assert any(line.startswith("**Health monitoring**") for line in skill)
+    assert any("agent_watch.py" in line for line in skill)
+    assert not any("agent_watch.py" in line or line.startswith("**Health monitoring**") for line in reply)
 
 
 @_SHELL
@@ -451,7 +549,7 @@ def test_direct_reply_binding_validates_before_writes(
     tmp_path: Path, shell_env: dict[str, str], number: str, kind: str, repo: str, valid: bool
 ) -> None:
     """Persist verified direct-report context through shell writes and reject unfilled values."""
-    script = _block(_SKILL, "Direct-report sentinel binding")
+    script = _block(_REPLY, "Direct-report sentinel binding")
     script = script.replace("<N>", number).replace("<issue|pr|discussion>", kind).replace("<owner/repo>", repo)
     _sentinels(tmp_path, {"analyse-clean-args": "previous"})
     result = _run(script, shell_env)
@@ -462,8 +560,9 @@ def test_direct_reply_binding_validates_before_writes(
 @_SHELL
 def test_reply_block_resolves_current_repository(tmp_path: Path, shell_env: dict[str, str]) -> None:
     """A numeric reply without a direct-report override resolves the active repository."""
-    _sentinels(tmp_path, {"analyse-clean-args": "42", "oss-detect-type": "issue", "analyse-reply-repo": ""})
-    result = _run(_block(_SKILL, "One block reloads the vars"), shell_env, 'gh() { printf "org/current\\n"; }')
+    _sentinels(tmp_path, {"analyse-clean-args": "42", "oss-detect-type": "issue", "analyse-direct-path-mode": "false"})
+    (tmp_path / "analyse-reply-repo-analyse-contract").write_bytes(b"")
+    result = _run(_block(_REPLY, "One block reloads the vars"), shell_env, 'gh() { printf "org/current\\n"; }')
     assert result.returncode == 0, result.stderr
     assert "REPO=org/current" in result.stdout
 

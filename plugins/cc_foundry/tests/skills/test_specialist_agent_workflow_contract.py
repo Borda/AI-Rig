@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from _hook_env import _bash_runs_posix_script
 from _markdown_text import agent_section
+from _plugin_payload import install_foundry
 
 _requires_bash = pytest.mark.skipif(not _bash_runs_posix_script(), reason="requires Bash executing POSIX scripts")
 
@@ -277,6 +278,7 @@ def _iteration_recipe(start: str) -> str:
 
 
 _GIT_RESTORE_BOUNDARY = """
+python() { "$TEST_PYTHON" "$@"; }
 git() {
     case "$1" in
         hash-object) command git "$@" ;;
@@ -305,10 +307,15 @@ def perf_candidate(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     (session / "perf-checkpoint-untracked-test").write_bytes(b"")
     hashes = subprocess.run(["git", "hash-object", "--", *paths], cwd=checkout, capture_output=True, check=True).stdout
     (session / "perf-candidate-test").write_bytes(hashes)
+    home = tmp_path / "home"
     env = os.environ | {
         "TMPDIR": str(session),
         "CLAUDE_CODE_SESSION_ID": "test",
         "RESTORE_LOG": str(session / "restore-args"),
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "CLAUDE_PLUGIN_ROOT": str(install_foundry(home)),
+        "TEST_PYTHON": sys.executable,
     }
     return checkout, env
 
@@ -364,6 +371,39 @@ def test_perf_checkpoint_persists_paths_and_invalidates_previous_candidate(
 
 
 @_requires_bash
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink and read-only file semantics")
+def test_perf_checkpoint_replaces_planted_link_and_stale_read_only_record(
+    perf_candidate: tuple[Path, dict[str, str]], tmp_path: Path
+) -> None:
+    """Checkpoint records are replaced, never written through a planted link or kept when left read-only."""
+    checkout, env = perf_candidate
+    session = Path(env["TMPDIR"])
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"keep\n")
+    (session / "perf-checkpoint-ref-test").unlink()
+    (session / "perf-checkpoint-ref-test").symlink_to(victim)
+    (session / "perf-candidate-test").chmod(0o444)
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            _GIT_RESTORE_BOUNDARY + 'PERF_PATHS=("$@");\n' + _iteration_recipe("Checkpoint before"),
+            "checkpoint",
+            "owned.py",
+        ],
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+    )
+    assert result.returncode == 0, result.stderr
+    assert victim.read_bytes() == b"keep\n"
+    assert not (session / "perf-checkpoint-ref-test").is_symlink()
+    assert (session / "perf-checkpoint-ref-test").read_bytes() == b"captured-ref\n"
+    assert (session / "perf-candidate-test").read_bytes() == b""
+
+
+@_requires_bash
 def test_perf_rollback_reloads_ref_and_restores_only_recorded_paths(
     perf_candidate: tuple[Path, dict[str, str]],
 ) -> None:
@@ -406,6 +446,34 @@ def test_perf_rollback_stops_on_concurrent_edits(perf_candidate: tuple[Path, dic
     assert "BLOCKED" in result.stdout
     assert not Path(env["RESTORE_LOG"]).exists()
     assert (checkout / changed).read_text(encoding="utf-8") == "concurrent edit\n"
+
+
+def test_perf_requeries_unrepresentable_skip_targets() -> None:
+    """A target containing the list delimiter must stay in the query plan; spaces stay inside a target."""
+    lines = agent_section("perf-optimizer", "<codemap-context>", "</codemap-context>")
+    rule = next(line for line in lines if line.startswith("`SKIP_QUERIES`"))
+    assert "Keep spaces in targets" in rule
+    assert "comma" in rule
+    assert "rerun" in rule
+
+
+@_requires_bash
+def test_perf_rollback_preserves_path_bytes(perf_candidate: tuple[Path, dict[str, str]]) -> None:
+    """Both the candidate and rollback read the exact byte string from the checkpoint."""
+    checkout, env = perf_candidate
+    script = (
+        _GIT_RESTORE_BOUNDARY
+        + "PERF_PATHS=($'file-\\xff.py')\n"
+        + _iteration_recipe("Checkpoint before")
+        + '\ngit() { case $1 in hash-object) printf \'%s\\0\' "$3" >> "$RESTORE_LOG"; echo digest;; '
+        + 'restore) printf \'%s\\0\' "$5" >> "$RESTORE_LOG";; esac; }\n'
+        + _iteration_recipe("After editing")
+        + "\n"
+        + _iteration_recipe("On regression")
+    )
+    result = subprocess.run(["bash", "-c", script], cwd=checkout, env=env, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert Path(env["RESTORE_LOG"]).read_bytes() == b"file-\xff.py\0" * 3
 
 
 @_requires_bash

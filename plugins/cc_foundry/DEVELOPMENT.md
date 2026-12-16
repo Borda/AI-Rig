@@ -134,6 +134,7 @@ Technical detail for contributors, maintainers and agents. User-facing material 
 ### Shared quality stack
 
 - `skills/_shared/quality-stack.md` is the canonical copy of the quality-gate stack `develop`'s feature/fix/refactor skills run at close, propagated byte-identical into `develop`'s own `_shared/` via `propagate_shared.py`.
+- The on-demand Progressive Review Loop lives in its own fragment, `skills/_shared/progressive-review-loop.md`, propagated the same way. The stack keeps only a loader stub for it, so a normal run never loads the loop text; the stub prints it through `render_plugin_root.py`, because the loop's fences carry the plugin bootstrap token that plain `cat` leaves unrendered.
 - Its flaky-test retry now re-runs only the failing node-ids instead of the whole directory twice, doctests fold into the main pytest run when a collection probe confirms it's safe (report status `not-merged`/`pass`/`fail`, replacing the old binary pass/fail line), and a `pytest-xdist` capability probe runs the wide pass in parallel when available — a failure that reproduces only under that parallel pass is reported `PARALLEL_FAIL_SERIAL_PASS` (likely a test-isolation bug) rather than marked flaky.
 - `! BREAKING`: the doctest report line's format changed to the 3-state form above.
 
@@ -479,6 +480,7 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 
 | Helper | Purpose |
 | -- | -- |
+| `agent_frontmatter.py` | List one frontmatter field (`model` or `description`) of every agent file under a root, for audit Checks 19 and 20; regular files only, never follows a symlinked root, reports unreadable files, shows a duplicate `model:` line. |
 | `audit_churn.py` | Emit git-history recurrence signals for `/foundry:audit`. |
 | `audit_preflight.py` | Parse `/foundry:audit` arguments and prepare its run state. |
 | `audit_static.py` | Run and aggregate the deterministic Layer-1 audit checks. |
@@ -487,6 +489,8 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 | `check_bin_test_coverage.py` | Require every bin/ script to have a real test file (audit Check R4). |
 | `check_cli_flag_drift.py` | Detect drift between documented flags and `argparse` options. |
 | `check_codemap_guard.py` | Detect unmanaged codemap index-guard copies. |
+| `check_dead_fragments.py` | Report skill mode and template files that no `SKILL.md` or sibling mode names (audit Checks 32a and 32b); counts regular and symlinked modes but only regular templates, reports an unreadable directory or file instead of a clean result, and exits 1 when a fragment is dead. |
+| `codex_run_status.py` | Probe whether the Codex bridge is usable for this audit run and print `CODEX_AVAILABLE=` and `CODEX_STATUS=`; the status file is replaced rather than written through (a symlink or hard link at its name is removed, never followed), a quota stop recorded before or during the probe is never reported available (exit 1 when the status cannot be rewritten), and an empty `--state-dir` is a usage error. |
 | `check_agent_plugin_root.py` | Flag defaulted plugin-root tokens in skills, agents, modes, templates and sidecars (audit Layer-1 `agent-plugin-root`; exit 1 on a finding, historical fixtures excluded, `plugin-root-check: allow` exempts a line). |
 | `check_bridge.py` | Detect whether the bridge plugin is installed and enabled (marketplace allowlist). |
 | `check_fence_symmetry.py` | Validate Markdown code-fence pairing and nesting. |
@@ -536,9 +540,10 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 | `load_shared_doc.py` | Resolve the plugin shared-doc directory and emit one file; `--optional` turns a missing plugin, directory or file into one `⚠ WARNING` line with exit 0 (warn-and-skip, used by the Codex pre-pass and audit cross-validation loads). |
 | `render_plugin_root.py` | Emit a document with only its plain bootstrap token rendered to the validated owning-plugin root, escaped for its shell context; loaders use the same implementation. |
 | `make_run_dir.py` | Create a UTC-timestamped run directory. |
+| `distill_snapshot.py` | Snapshot, diff and restore the target files of a `/foundry:distill` apply step: `snapshot` copies each target to a numbered file under the run dir's `pre/` with exclusive create and records path, real path and sha256 in `snapshot.json` beside it, `delta` prints only this run's change and reports `! NOT VERIFIED` (exit 1) for an unreadable, never-created or replaced target, `revert --kind memory` restores only recorded targets by renaming a new file into place and never deletes; `--kind` is a closed set naming the run-dir sentinel, which must be a regular same-owner file, and a `..` path, a linked `pre/` or a dangling link is refused. |
 | `merge_settings_permissions.py` | Merge shipped `permissions-{allow,deny}.json` into `~/.claude/settings.json` atomically. |
 | `settings_json.py` | Python-only setup JSON probes and atomic writes for hooks, statusLine, enabledPlugins, env defaults and advisorModel. |
-| `plugin_layout.py` | Print each plugin's manifest-declared skills and agents directories (`PLUGIN_LAYOUT:` lines) so `--local` audit globs honour renamed directories. |
+| `plugin_layout.py` | Print each plugin's manifest-declared skills and agents directories (`PLUGIN_LAYOUT:` lines) for `--local` audit globs. Default output follows linked plugin roots and manifest directories and uses defaults only as fallbacks. `--files` skips linked roots and manifest directories, includes both default skill trees alongside declared skills and prints one tab-separated `name, skill, file, owner` row per Markdown file owned by a skill of a Claude plugin, the enumeration of audit Check 28. |
 | `project_state_dir.py` | Print the config-home project store path without creating it. Foundry ships the canonical resolver and Develop ships its own copy for the shared review workflow. |
 | `purge_plugin_cache.py` | Remove orphaned versions from the plugin cache. |
 | `remove_hook_from_registry.py` | Remove matching hook commands from a JSON registry. |
@@ -563,13 +568,15 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 | -- | -- |
 | `audit_hook_coverage.py` | Measure how often the auto-allow hooks fire across session transcripts. |
 | `build_blueprint_manifest.py` | Hash shipped bash blueprints into the per-plugin allow manifest. |
-| `codemap_changed_modules.py` | List the codemap module names behind the Python files changed since the branch point (`--base REF`, `--cap N`); feeds the agents' per-module query loops. |
+| `codemap_changed_modules.py` | List the codemap module names behind the Python files changed since the branch point (`--base REF`, `--cap N`); feeds the per-module queries of `codemap_preflight.py`. Owns `find_executable`, the `PATH`-only lookup of `codemap-py` and `git` (on native Windows a program sitting only in the working directory is never chosen). |
+| `codemap_preflight.py` | Run one foundry agent's structural `codemap-py` pre-flight in a single call (`--profile NAME`, `--module`, `--fn`, `--fixture`, `--test-file`, `--skip NAMES`): resolves the project index, runs that agent's query set minus the skipped queries and prints the raw query output; every failed or refused query leaves one stderr line, a failed changed-module discovery is reported as a failed step instead of an empty module list, `--skip` entries name one query for one target (`central` or `<query>=<target>`), a flag that disagrees with its environment variable is a usage error, a `.cmd` launcher never receives an argument `cmd.exe` would read as syntax, the exit status is the last step's, and it stays silent when `codemap-py` or the index is absent. |
 | `cost_analyzer.py` | Bucket Claude session token usage and estimated cost. |
 | `extract-keep-flag.py` | Parse `--keep "<items>"` and clear a stale compaction contract (`--inlined`; sentinel writes atomic, a contract owned by another session is left alone). |
 | `extract_code_blocks.py` | Extract and classify fenced Markdown code blocks. |
 | `list_audit_files.py` | Inventory the config files `/foundry:audit` covers, with block counts; `--entrypoints --paths-only -0` emits NUL-terminated agent and `SKILL.md` paths for `xargs -0` in either tree. |
 | `measure_config_size.py` | Size the config Claude loads, for `/foundry:audit`. |
 | `parse-skill-flags.py` | Parse boolean and value skill flags into shell assignments; `--keep-state <prefix>` also writes per-session sentinels and clears a stale contract, replacing `extract-keep-flag.py` + `eval`. |
+| `write_sentinel.py` | Write one session state file for a skill block (`PATH [VALUE \| -]`; byte-identical copy of the cc_oss canonical): removes whatever sits at the path, a link, hard link, FIFO or read-only leftover included, then creates it with mode 0600 and exits 1 with `! BLOCKED` when it cannot, so a later block never reads a stale value. It only protects callers using this writer. Direct shell redirects such as the audit Step 10 pass counter bypass it. |
 | `propagate_shared.py` | Keep byte-identical cross-plugin shared files synchronized. |
 | `resolve_centrality.py` | Convert codemap centrality output into a resolver map. |
 | `timing_analyzer.py` | Bucket Claude session clock time into a Markdown report. |
@@ -580,7 +587,7 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 
 One runner (pytest) covers both Python `bin/` scripts and JS hooks. Current test count: `grep -rc 'def test_' plugins/cc_foundry/tests/*.py | awk -F: '{s+=$2} END{print s}'`.
 
-Apply pytest markers and conditional skips directly to test functions or existing test classes, as described in the [bin authoring guide](skills/_shared/bin-authoring-guide.md#bash-script-testing).
+Apply pytest markers and conditional skips directly to test functions or existing test classes.
 
 **Run locally** (requires Python ≥ 3.10 and Node ≥ 18 — run from repo root):
 
@@ -632,7 +639,7 @@ Hook tests spawn `node <hook>.js` with JSON on stdin and check the output, exit 
 | -- | -- | -- | -- |
 | [`test_project_state_dir.py`](tests/paths/state/test_project_state_dir.py) | `project_state_dir.py` and `lib/project-state.js` | 5 | Python and Node agree on path hashing and checkout identity, including Unicode, casing, default and custom config homes, and nested working directories. Resolving the path leaves the store uncreated. |
 | `test_check_routing_links.py` | `check_routing_links.py` | 42 | Computed path resolution, orphan-risk detection (R2), bin-ref integrity (R3), security path guard |
-| `test_check_codemap_guard.py` | `check_codemap_guard.py` | 44 | MANIFEST-managed (read with `ast.literal_eval`) vs registry-declared vs provider-CLI classification, registry rot detection, git-root anchoring and raw-project-name invariants |
+| `test_check_codemap_guard.py` | `check_codemap_guard.py` | 46 | MANIFEST-managed (read with `ast.literal_eval`) vs registry-declared vs provider-CLI classification, registry rot detection, git-root anchoring and raw-project-name invariants |
 | `test_build_blueprint_manifest.py` | `build_blueprint_manifest.py` | 37 | Normalization (CRLF, quote-aware comment strip, blank-run collapse, spacing variants never collide), logical-command splitting (never on `;`/`&&`, continuation-safe, escaped-backslash-aware), heredoc/quote-span bail-out to whole-block-only, danger-token detection (deferred + block-level, dropped count reported), block+command dual hashing with `src` at the opening fence, cross-OS path posix-ification (no backslash ever in emitted JSON), `--update`/`--check` drift + determinism, byte-identical two-run reproducibility |
 | `test_symlink_with_guard.py` | `symlink_with_guard.py` | 66 | Create/update/remove symlinks, guard against stale links, unconditional purge of `~/.claude/skills/` links |
 | `test_extract_code_blocks.py` | `extract_code_blocks.py` | 30 | Fence parsing, lang normalisation, heuristic code/prose classification, token filtering |
@@ -660,6 +667,7 @@ Hook tests spawn `node <hook>.js` with JSON on stdin and check the output, exit 
 | `test_check_fence_symmetry.py` | `check_fence_symmetry.py` | 17 | Unclosed fences, nested/interleaved fences, multi-file scan |
 | `test_check_gitignored_refs.py` | `check_gitignored_refs.py` | 24 | Token extraction, existence+check-ignore classification in a real tmp checkout, waiver marker, placeholder templates, CLI exit codes |
 | `test_check_bridge.py` | `check_bridge.py` | 17 | nested registry parsing, `installPath` requirement, stale-cache rejection, settings opt-out, marketplace allowlist |
+| `test_distill_snapshot.py` | `distill_snapshot.py` | 80 | Byte-exact snapshot (CRLF, nested, absolute, new files), blocked runs (no sentinel, empty targets, `..` path, failed copy), sentinel forms and session-token precedence, delta of identical/changed/new/deleted/binary/newline-less targets, revert that never deletes and refuses `external`, real `python -I` run with LF-only output |
 | `test_make_run_dir.py` | `make_run_dir.py` | 17 | Portability invariants (no `/tmp` literals, no `utcnow`), timestamp format, links into instruction sources |
 | `test_check_spawn_prompt_vars.py` | `check_spawn_prompt_vars.py` | 16 | `$VAR` in markdown code blocks, caller-substituted-var whitelist, multi-file scan |
 | `test_check_tag_symmetry.py` | `check_tag_symmetry.py` | 14 | Empty/whitespace XML blocks, unbalanced open/close tags, multi-file scan |
@@ -687,13 +695,17 @@ Hook tests spawn `node <hook>.js` with JSON on stdin and check the output, exit 
 | `test_append_ledger.py` | `append_ledger.py` | 9 | Staged record appended after existing lines, staged file consumed, missing trailing newline supplied, parallel `<ledger>.<writer>.rec` swept in name order, absent ledger created, empty flush no-op, `--from` sources appended and kept, missing source skipped, `--from` leaves staged records alone |
 | `test_write_skill_contract.py` | `write_skill_contract.py` | 93 | Five-field contract write, optional seven-field form appending a labelled ledger list (empty items omit the block, blank lines dropped), keep-file first line only (cut at bare CR and other line separators, newline-less file adds nothing), parent-dir creation, overwrite of previous contract, cwd-relative path, verbatim placeholder survival, wrong-arity/empty-skill exit codes, `--help` usage, no file written on usage error |
 | `test_compaction_boundary.py` | `compaction_boundary.py` | 19 | Boundary-step excerpt cases and byte-equality with the replaced `sed` range, contract lookup (caller dir, own plugin, none), gate pass-through, resolver failure, gate failure, missing resolver and contract, `-h` |
-| `test_plugin_layout.py` | `plugin_layout.py` | 7 | Manifest-declared skills/agents directory per host manifest, defaults when a manifest is invalid or declares neither, `PLUGIN_LAYOUT:` lines, missing plugins directory tolerated |
+| `test_plugin_layout.py` | `plugin_layout.py` | 56 | Manifest-declared skills/agents directory per host manifest, defaults when a manifest is invalid or declares neither, `PLUGIN_LAYOUT:` lines, missing plugins directory tolerated; `--files` rows (manifest name column, Claude manifests only, declared skills directory, unusable name keeps the files, symlinks skipped, no partial rows on a rejected manifest) |
+| `test_agent_frontmatter.py` | `agent_frontmatter.py` | 36 | Raw frontmatter value rules (prefix removal, every matching line in file order, exact `---` delimiters), agent file set (nested, `tests`/`worktrees`/symlinks excluded), `(inherit)` and empty-description defaults, path order, `python -I` CLI exit codes |
+| `test_check_dead_fragments.py` | `check_dead_fragments.py` | 33 | Mode and template references from `SKILL.md` and sibling modes, self-header is no reference, any template extension, skills without `SKILL.md` and `modes/sub/` skipped, other skill trees unscanned, no directory pruning, symlink handling, byte-exact report lines, CLI exit codes |
+| `test_codex_run_status.py` | `codex_run_status.py` | 33 | Availability and status lines, recorded quota stop (also one recorded while the probe runs), status file replaced with a planted symlink left unfollowed, empty state directory refused, failure exit codes, real `python -I` run |
 | `test_check_agent_plugin_root.py` | `check_agent_plugin_root.py` | 19 | Defaulted tokens flagged in skills, agents and loaded fragments, per-line findings over `--scan-dir` including direct scope selection, historical fixtures and non-Markdown files ignored, clean-scan pass line, foundry agent gate |
 | `test_extract_keep_flag.py` | `extract-keep-flag.py` | 23 | Option-value reading, keep value written and printed, stale contract cleared only when owned and not inlined, missing slug / session id exit 2, `--out` confined to allowed roots, symlink at the sentinel replaced not followed, venue persisted |
 | `test_merge_settings_permissions.py` | `merge_settings_permissions.py` | 43 | Output matches the replaced `jq` merge, user rule order kept, write through a symlinked `settings.json`, idempotent second run, file mode kept, `$HOME` before `Path.home()` (and the fallback), paths outside the write root refused, bad input leaves settings unchanged |
 | `test_settings_json.py` | `settings_json.py`, setup skill | 43 | Every subcommand, exact probes, atomic replacement and failure cleanup, preserved env values, idempotent shipped setup blocks with jq forced to fail. |
 | `test_bin_input_hardening.py` | several foundry `bin/` scripts | 34 | Trailing-newline token validators, purge registry guard, `resolve_agent_file` path components, wildcard session id, literal ledger names, sentinel-name separators, symlink-guard marker and source checks, bounded Git calls in the version-sync check |
-| `test_codemap_changed_modules.py` | `codemap_changed_modules.py` | 21 | Default-branch detection, merge-base vs `HEAD~1` comparison point, NUL-separated changed `.py` files, index-name resolution and cap, absent CLI / unusable payload / unchanged tree as silent no-ops, `--base`/`--cap` parsing |
+| `test_codemap_changed_modules.py` | `codemap_changed_modules.py` | 25 | Default-branch detection, merge-base vs `HEAD~1` comparison point, NUL-separated changed `.py` files, index-name resolution and cap, absent CLI or unchanged tree as silent no-ops, unusable payload with changed Python files reports an error on stderr and exit 1, `--base`/`--cap` parsing |
+| `test_codemap_preflight.py` | `codemap_preflight.py` | 90 | Per-profile query tables pinned against the six replaced bash blocks, git-root anchoring, raw project names (space, `+`, non-ASCII), `CODEMAP_INDEX_DIR` override, absent CLI / absent index as silent no-ops, child stdout passed through whatever its exit status, `TARGET_*` environment fallback, closed profile set, isolated-interpreter launch |
 
 CI runs the full suite on every push to `main` and on PRs touching `plugins/` (see `.github/workflows/ci-tests.yml`).
 

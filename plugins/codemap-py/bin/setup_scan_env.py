@@ -489,10 +489,12 @@ def _mark_incremental_noop(arguments: str, tmpdir: Path, csid: str, state: dict[
     if f" {arguments} ".find(" --incremental ") < 0:
         return
     slug, proj_name = state["PROJ_SLUG"], state["PROJ_NAME"]
-    # Anchored at the git root, matching resolve_proj_index.py's own
-    # <git-root-or-cwd>/.cache/codemap/<proj>.json layout — a bare relative path here
-    # would report "no prior index" whenever this script runs from a subdirectory.
-    index_dir = os.environ.get("CODEMAP_INDEX_DIR") or os.path.join(_repo_root(), ".cache/codemap")
+    # The scanner publishes under <scan root>/.cache/codemap (graph._resolve_out_path), and the skill's report checks
+    # the same directory: --root's own cache for a custom root, the git root's otherwise (never a cwd-relative path,
+    # which would report "no prior index" from a subdirectory). Checking the git root for a custom root announced a
+    # full scan while the scanner reused the custom root's existing index.
+    scan_root = _load_parse_scan_args(Path(__file__).resolve().parent / "parse_scan_args.py").scan_root(arguments)
+    index_dir = os.environ.get("CODEMAP_INDEX_DIR") or os.path.join(scan_root or _repo_root(), ".cache/codemap")
     if Path(index_dir, f"{proj_name}.json").is_file():
         return
     # stderr — keeps stdout reserved for the state file path so the caller can

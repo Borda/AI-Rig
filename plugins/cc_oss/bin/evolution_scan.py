@@ -48,7 +48,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -77,7 +76,7 @@ from _evolution_common import (  # noqa: E402
     resolve_store_root,
     run_git,
 )
-from _sentinel_io import write_private_text  # noqa: E402
+from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
 from evolution_blame import collect_evidence, evidence_fingerprint  # noqa: E402
 from evolution_changelog import build_entries, discover_changelog, parse_changelog  # noqa: E402
 from evolution_releases import (  # noqa: E402
@@ -173,9 +172,8 @@ class Blocked(EvolutionError):
 
 def _sentinel(name: str) -> Path:
     """Return the per-session sentinel path ``${TMPDIR:-/tmp}/<name>-<CSID>``."""
-    base = os.environ.get("TMPDIR") or (tempfile.gettempdir() if os.name == "nt" else "/tmp")  # noqa: S108
     csid = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
-    return Path(base) / f"{name}-{csid}"
+    return sentinel_dir() / f"{name}-{csid}"
 
 
 def _read_sentinel(name: str) -> str:

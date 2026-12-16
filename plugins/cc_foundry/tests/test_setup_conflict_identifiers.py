@@ -109,4 +109,4 @@ class TestApprovedEntriesPersistence:
 
         With the array gone this truncation is also what makes "no entry ticked" a valid empty list.
         """
-        assert f': > "{_approved_file_expr(skill_text)}"' in skill_text
+        assert f'write_sentinel.py" "{_approved_file_expr(skill_text)}" || exit $?' in skill_text

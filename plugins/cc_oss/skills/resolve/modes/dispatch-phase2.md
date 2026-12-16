@@ -10,7 +10,7 @@
 
 Phase 2 starts only after the Step 7b join, C1 and the Phase 1 late wave have finished.
 
-The codemap maps (`$IMPL_DIR/codemap-maps.json` — `file_module` + `centrality`; `$IMPL_DIR/codemap-deps.jsonl` — per-module `direct_imports`) were built in Phase 1's Structural prep, concurrently with the challenge agents, so both tiebreaks below read them with no fresh query. They cover all `SELECTED_ITEMS`; filter to survivors as needed.
+The codemap maps (`$IMPL_DIR/codemap-maps.json` — `file_module` + `centrality`; `$IMPL_DIR/codemap-deps.jsonl` — per-module `direct_imports`) were built in `codemap-prescan.md` §Structural prep (Phase 1), concurrently with the challenge agents, so both tiebreaks below read them with no fresh query. They cover all `SELECTED_ITEMS`; filter to survivors as needed.
 
 Group `SURVIVING_ITEMS` by real Agent type: use the `change` table when `IMPL_AGENT=bridge:implement` (default or explicit), otherwise use the explicit `--agent` value for every group. Preserve original priority-order position within each group (stable partition, same reason as Phase 1). A group resolved to `bridge:implement` is a routing error: block dispatch before calling `Agent`, then correct the table lookup.
 
@@ -22,7 +22,7 @@ Group `SURVIVING_ITEMS` by real Agent type: use the `change` table when `IMPL_AG
 
 **Import-coupling merge** (soft — catches the *semantic* conflict the file-path tiebreak is blind to): file overlap only co-locates items editing the **same** file. Two items in **different** files still collide when one imports the other — item A renames a symbol in `pkg.auth`, item B edits `pkg.middleware` which imports it; both land, cherry-pick textually clean, code broken.
 
-- Structural prep already captured the links: items A and B are **import-coupled** when one's module is in the other's `direct_imports` — B's module ∈ A's imports (or vice versa), reading `$IMPL_DIR/codemap-deps.jsonl` keyed by the module names in `codemap-maps.json`'s `file_module`. This uses forward `deps` (fan-out, bounded) rather than reverse `rdeps`, so recall is **not** truncated by the 20-caller display cap.
+- `codemap-prescan.md` §Structural prep already captured the links: items A and B are **import-coupled** when one's module is in the other's `direct_imports` — B's module ∈ A's imports (or vice versa), reading `$IMPL_DIR/codemap-deps.jsonl` keyed by the module names in `codemap-maps.json`'s `file_module`. This uses forward `deps` (fan-out, bounded) rather than reverse `rdeps`, so recall is **not** truncated by the 20-caller display cap.
 - After the file-overlap pass, for each import-coupled pair still split across two groups, reassign the lower-ranked item's group to the higher-ranked one (same specialist ranking above) so both land in one worktree and the specialist keeps them consistent. Print `→ #<id> reassigned <from> → <to> (import coupling: <mod> ↔ <mod>)`.
 - This merge is **soft**, unlike file overlap: it yields to `GROUP_CAP` below — if honoring it would push a group past `GROUP_CAP` (5; 8 under `DISPATCH_MODE=per-specialist`), leave the pair split and rely on Phase 3's conflict fallback plus the blast-radius context already handed to each agent.
 - Empty `codemap-deps.jsonl` (no codemap-py query / query failure) → no-op; file-overlap grouping stands.
@@ -87,9 +87,14 @@ python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel resolve-kee
 IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/resolve-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""
 python -I "$PLUGIN_ROOT/bin/compaction_boundary.py" "$_OSS_SHARED"
 if _WORKTREES_BEFORE=$(git worktree list --porcelain); then  # timeout: 5000
-    printf '%s\n' "$_WORKTREES_BEFORE" | sed -n 's/^worktree //p' > "$IMPL_DIR/worktrees-before.txt"
+    # Phase 3 trusts any nonempty snapshot. Invalidate old state before publishing only complete output.
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/worktrees-before.txt" || exit $?
+    _WORKTREE_PATHS=$(sed -n 's/^worktree //p' <<< "$_WORKTREES_BEFORE") || exit $?
+    if [ -n "$_WORKTREE_PATHS" ]; then
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/worktrees-before.txt" - <<< "$_WORKTREE_PATHS" || exit $?
+    fi
 else
-    : > "$IMPL_DIR/worktrees-before.txt"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/worktrees-before.txt" || exit $?
     echo "⚠ worktree snapshot unavailable — specialist worktrees will be kept"
 fi
 ```
@@ -102,15 +107,8 @@ Follow the Boundary step printed above before Phase 2 dispatch; reports are `cha
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
-[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; no run to resume"; exit 1; }
-_PIN_SHA=""
-if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s roles_spawned '.[$s]' | jq -c 'map("\(.role)=\(.status)")'
 printf '%s\n' "$_RECORD" | jq -bS --arg s roles_returned '.[$s]' | jq -c 'map("\(.role)=\(.status)")'
 printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]' | jq -c '{phase2_base: (.["phase2-base"].value // null)}'  # timeout: 5000

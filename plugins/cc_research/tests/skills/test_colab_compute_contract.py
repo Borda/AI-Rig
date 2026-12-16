@@ -735,3 +735,22 @@ def test_sweep_stop_message_distinguishes_invalid_and_unavailable_hardware(tmp_p
     assert "USAGE=error" in done.stdout.splitlines()
     assert "For `USAGE=error`, including unknown hardware or program values" in text
     assert "For `AVAILABLE=0` when Colab is required" in text
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH or not shutil.which("jq"), reason="judge resolution requires Bash and jq")
+def test_crashed_config_check_cannot_admit_compute(tmp_path: Path) -> None:
+    """No stdout from a failed check must invalidate even an earlier successful verdict."""
+    _write_judge_input(tmp_path, "resolver-run", {"compute": "local"})
+    check = _blocks("judge", 'colab_call.py" check-config')[0]
+    script = "python() { return 7; }\n" + check
+    env = dict(os.environ, TMPDIR=tmp_path.as_posix(), CLAUDE_CODE_SESSION_ID="resolver-run")
+    failed = subprocess.run(
+        [_BASH, "-c", render_shell(script, _PLUGIN, "research")], cwd=tmp_path, env=env, capture_output=True, timeout=30
+    )
+    assert failed.returncode != 0
+    capture = tmp_path / "calls"
+    resolved = _stubbed(_resolver_block("judge"), tmp_path, capture)
+    assert resolved.returncode != 0
+    assert not capture.exists()
+    assert "BLOCKED" in resolved.stdout

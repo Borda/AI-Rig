@@ -24,7 +24,6 @@ import argparse
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 #: Sibling import: bin/ is not a package. Putting it on the path resolves the private writer whether this file runs as
@@ -33,7 +32,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _sentinel_io import write_private_text  # noqa: E402
+from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
 
 
 def _within_root(path: Path, root: Path) -> bool:
@@ -92,9 +91,7 @@ def _sentinel_path(name: str) -> Path:
         True
     """
     csid = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
-    tmp_fallback = tempfile.gettempdir() if os.name == "nt" else "/tmp"  # noqa: S108 - shell default of ${TMPDIR:-/tmp}
-    tmpdir = os.environ.get("TMPDIR") or tmp_fallback
-    return Path(tmpdir) / f"{name}-{csid}"
+    return sentinel_dir() / f"{name}-{csid}"
 
 
 #: Set by ``--dry-run``. Suppresses every sentinel write for the process.

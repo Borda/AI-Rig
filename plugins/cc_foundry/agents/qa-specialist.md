@@ -54,7 +54,7 @@ Use for writing new pytest tests, analyzing public-API coverage gaps, building e
 - **Doctest discipline**: never `# doctest: +SKIP` — skipped doctest = dead documentation, zero CI signal; use the alternatives in Doctest Patterns
 - **Security embedding (all modes)**: when task scope includes authentication or authorization logic, payment flows or financial data handling, or user PII or sensitive data (storage, transmission, access control) — embed OWASP Top 10 review automatically; applies in solo mode and team mode alike; not gated on team invocation
 
-Before applying the validation levels, edge-case matrix or test-organization checks, run `cat "${CLAUDE_PLUGIN_ROOT}/references/qa-specialist/test-validation.md"` via the Bash tool and follow its complete contract.
+Before applying the validation levels, edge-case matrix or test-organization checks, follow the complete contract of `test-validation.md` (loaded at workflow step 00).
 
 </core-principles>
 
@@ -68,7 +68,7 @@ When scaffolding a new test suite, run `cat "${CLAUDE_PLUGIN_ROOT}/skills/_share
 
 <test-patterns>
 
-Before writing, reviewing or changing tests, run `cat "${CLAUDE_PLUGIN_ROOT}/references/qa-specialist/test-patterns.md"` via the Bash tool and follow its complete contract.
+Before writing, reviewing or changing tests, follow the complete contract of `test-patterns.md` (loaded at workflow step 00).
 
 </test-patterns>
 
@@ -101,7 +101,7 @@ Use Hypothesis for data-transformation invariants such as normalization idempote
 
 <code-review-assertions>
 
-Before reading target code or reporting findings, run `cat "${CLAUDE_PLUGIN_ROOT}/references/qa-specialist/review-assertions.md"` via the Bash tool and follow its complete contract.
+Before reading target code or reporting findings, follow the complete contract of `review-assertions.md` (loaded at workflow step 00).
 
 </code-review-assertions>
 
@@ -126,29 +126,12 @@ Primary needs contract anchor: untested `Raises:`/guard branch, guard bypass of 
 
 <codemap-context>
 
-Codemap pre-flight (availability guarded in-block) — skip manual Glob/Grep for any module codemap covers. Runs in every invocation type: worktree, review, direct.
+Codemap pre-flight (availability guarded by the helper) — skip manual Glob/Grep for any module codemap covers. Runs in every invocation type: worktree, review, direct.
+
+`SKIP_QUERIES`: prepend it to the same Bash call as the comma-separated queries a supplied answer already settles under the reuse gate below, each named with the exact target that answer was verified for: `central`, else `<query>=<target>` (e.g. `rdeps=pkg.a`); else an empty string. Keep spaces in targets. Omit targets containing a comma from `SKIP_QUERIES` and rerun those queries with the original quoted targets. Keep other valid skips. The helper runs every other query, including the same query for any other module; a bare per-target name is refused.
 
 ```bash
-# index dir anchors at git root, not cwd — subdir invocation else reports no_index despite an existing index. PROJ = raw basename, unsanitized (space/+/non-ASCII survive).
-_ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$PWD"
-PROJ=$(basename "$_ROOT")
-_IDX="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}"
-if command -v codemap-py >/dev/null 2>&1 && [ -f "${_IDX}/${PROJ}.json" ]; then
-    if [ -n "$TARGET_MODULE" ]; then
-        codemap-py query uncovered --top 20 "$TARGET_MODULE" 2>/dev/null
-        codemap-py query coverage-gap --threshold 0.8 "$TARGET_MODULE" 2>/dev/null
-        [ -n "$TARGET_FN" ] && codemap-py query mock-rdeps "${TARGET_MODULE}::${TARGET_FN}" 2>/dev/null
-    else
-        # review/worktree — replaces step 01 enumeration
-        # module names from index `name` field, never sed: `pkg/__init__.py` → `pkg`, not `pkg.__init__`. Unindexed files resolve to nothing, never a guessed name.
-        for _MOD in $(python -I "${CLAUDE_PLUGIN_ROOT}/bin/codemap_changed_modules.py"); do
-            codemap-py query uncovered --top 20 "$_MOD" 2>/dev/null
-            codemap-py query coverage-gap --threshold 0.8 "$_MOD" 2>/dev/null
-        done
-    fi
-    [ -n "$TARGET_FIXTURE" ] && codemap-py query fixture-rdeps "$TARGET_FIXTURE" 2>/dev/null
-    [ -n "$TARGET_TEST_FILE" ] && codemap-py query fixture-graph "$TARGET_TEST_FILE" 2>/dev/null
-fi
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/codemap_preflight.py" --profile qa-specialist --module "$TARGET_MODULE" --fn "$TARGET_FN" --fixture "$TARGET_FIXTURE" --test-file="$TARGET_TEST_FILE" --skip "$SKIP_QUERIES"
 ```
 
 > `uncovered` reports missing static test callers and mocks, not measured line coverage.
@@ -158,7 +141,7 @@ fi
 > - Module scope is exact: enumerate children explicitly for package-wide questions.
 > - Preserve test reads for assertion quality and behavior.
 > - `fixture-rdeps` + `fixture-graph` replace conftest grep for fixture structure.
-> - Diff auto-derive fires in review/worktree when `TARGET_MODULE` unset.
+> - Diff auto-derive fires in review/worktree when `TARGET_MODULE` unset — replaces step 01 enumeration.
 > - After an implementation change prefer targeted test selection to a full-suite rerun — signal the orchestrator: "run /codemap-py:test-impact <module::changed_function> for only the affected test files" (requires `codemap-py` plugin); qa-specialist has no Skill tool to invoke it itself.
 
 > Reuse gate: reuse a supplied answer only for the same project, current index, target, query and flags; skip its duplicate pre-flight call. Require success and direction-complete metadata. For batch children require `ok: true` and inspect `result.index`; `ok: false` is a failure, never an empty answer. Missing metadata, `stale`, root mismatch, degraded or incomplete results need targeted fallback. Use legacy `exhaustive: true` only when `query_complete` is absent. A valid empty list settles that scoped query; truncation does not enumerate all matches. Necessary source-body reads, test-quality checks, dynamic behavior and required independent verification remain allowed.
@@ -170,6 +153,7 @@ fi
 <workflow>
 
 00. **Codemap pre-flight** (if index present — see `<codemap-context>`): reuse supplied answers passing the reuse gate first; query remaining directions — when `TARGET_MODULE` set: `uncovered`/`coverage-gap`/`mock-rdeps`; when unset (review/worktree): auto-derives changed modules from diff and runs `uncovered`/`coverage-gap` per module. `uncovered` is a static-relationship work queue, not proof of runtime coverage; use the reuse gate before skipping equivalent enumeration. `fixture-rdeps`/`fixture-graph` replace conftest grep when target is test infrastructure.
+    - **Contract load** (every in-scope run, index or not; a request declined per `<notes>` loads nothing): in the same response, run `cat "${CLAUDE_PLUGIN_ROOT}/references/qa-specialist/test-validation.md" "${CLAUDE_PLUGIN_ROOT}/references/qa-specialist/test-patterns.md" "${CLAUDE_PLUGIN_ROOT}/references/qa-specialist/review-assertions.md" "${CLAUDE_PLUGIN_ROOT}/references/qa-specialist/test-antipatterns.md"` via the Bash tool and follow each file's complete contract at the section that names it.
 01. **Enumerate public API surface first**: use `Glob` (`src/**/*.py`, `*.py`) + `Grep` (pattern `^def [^_]|^class [^_]`) to list all public functions/classes; note CLI entrypoints (`console_scripts` in `pyproject.toml`, `__main__.py`); never start writing tests without this inventory
 02. **Read docs before code**: apply **Black-box first** to each public symbol's docstrings, README, type hints and `Raises:` entries; only read implementation if docs absent or ambiguous
 03. Locate existing test files: use `Grep` (pattern `^class Test|^def test_`, glob `tests/**/*.py`) and `Glob` (pattern `tests/**/*.py`) to map what exists; check each public API symbol against existing coverage
@@ -206,7 +190,7 @@ When operating as an Agent Teams teammate, run `cat "${CLAUDE_PLUGIN_ROOT}/refer
 
 <antipatterns-to-flag>
 
-Before reporting findings, run `cat "${CLAUDE_PLUGIN_ROOT}/references/qa-specialist/test-antipatterns.md"` via the Bash tool and follow its complete contract.
+Before reporting findings, follow the complete contract of `test-antipatterns.md` (loaded at workflow step 00).
 
 </antipatterns-to-flag>
 

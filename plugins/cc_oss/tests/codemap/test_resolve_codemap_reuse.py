@@ -59,10 +59,10 @@ def _skip_unless_shell(name: str) -> pytest.MarkDecorator:
 
 @functools.cache
 def _shipped_blocks() -> tuple[str, str]:
-    """Return the shipped pre-loop block and the structural-map block from the resolve dispatch modes."""
+    """Return the shipped pre-loop block and the structural-map block from the resolve codemap and dispatch modes."""
     source = "\n".join(
-        (_PLUGIN / f"skills/resolve/modes/dispatch-{part}.md").read_text(encoding="utf-8")
-        for part in ("prelude", "phase1", "phase2", "phase3")
+        (_PLUGIN / f"skills/resolve/modes/{name}.md").read_text(encoding="utf-8")
+        for name in ("codemap-prescan", "dispatch-prelude", "dispatch-phase1", "dispatch-phase2", "dispatch-phase3")
     )
     blocks = re.findall(r"```bash\n(.*?)```", source, re.DOTALL)
     preloop = next(block for block in blocks if 'BLAST_RADIUS_CONTEXT=""' in block)

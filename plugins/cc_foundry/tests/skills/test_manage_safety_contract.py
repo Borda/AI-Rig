@@ -142,14 +142,14 @@ def test_agent_scaffold_uses_balanced_normal_tags_and_declares_tools() -> None:
     assert not any("\\<" in line or line.startswith("`<workflow>`") for line in lines)
     assert "</role>" in lines
     assert any(line.startswith("<notes>") for line in lines)
-    create = _lines("modes/create.md")
+    create = _lines("modes/create-agent.md")
     assert any("Frontmatter:" in line and "tools=<tools>" in line for line in create)
 
 
 @pytest.mark.parametrize("kind", ["Agent", "Skill"])
 def test_schema_prompt_uses_resolved_cache_path_in_both_branches(kind: str) -> None:
     """A cache hit cannot refer to a JSON envelope from a skipped explorer spawn."""
-    lines = _lines("modes/create.md")
+    lines = _lines(f"modes/create-{kind.lower()}.md")
     start = lines.index(f"### Mode: Create {kind}")
     end = next((index for index in range(start + 1, len(lines)) if lines[index].startswith("### Mode:")), len(lines))
     section = lines[start:end]
@@ -160,7 +160,7 @@ def test_schema_prompt_uses_resolved_cache_path_in_both_branches(kind: str) -> N
 
 def test_rule_creation_distinguishes_global_and_scoped_templates() -> None:
     """Global rules omit paths rather than generating a placeholder scope."""
-    lines = _lines("modes/create.md")
+    lines = _lines("modes/create-rule.md")
     assert any("Global rule" in line and "omit" in line and "paths:" in line for line in lines)
     assert any("Scoped rule" in line for line in lines)
     assert not any("cascade primary" in line or "cache scan with" in line for line in lines)
@@ -168,7 +168,7 @@ def test_rule_creation_distinguishes_global_and_scoped_templates() -> None:
 
 def test_permission_scope_question_requires_an_existing_source_choice() -> None:
     """Installed projects proceed project-only without a one-option scope question."""
-    lines = _lines("modes/perm.md")
+    lines = _lines("modes/perm-add.md")
     assert any(
         "permissions-allow.json" in line
         and "absent" in line

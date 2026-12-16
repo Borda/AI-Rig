@@ -151,9 +151,13 @@ def _wire_oss(tmp_path: Path, env: dict[str, str], enabled: str, mode: str) -> t
     return "cc_oss", "review", block
 
 
-def _develop_block(tmp_path: Path, skill: str, enabled: str, needle: str) -> str:
-    """Return the develop ``SKILL.md`` bash fence containing *needle* and persist its enabled/target choices."""
-    text = (ROOT / f"plugins/cc_develop/skills/{skill}/SKILL.md").read_text(encoding="utf-8")
+def _develop_block(tmp_path: Path, skill: str, enabled: str, needle: str, relative: str = "") -> str:
+    """Return the bash fence containing *needle* and persist the skill's enabled/target choices.
+
+    The fence comes from the skill's ``SKILL.md``, or from *relative* (a path under the develop plugin) when the recipe
+    lives in a document the skill loads.
+    """
+    text = (ROOT / "plugins/cc_develop" / (relative or f"skills/{skill}/SKILL.md")).read_text(encoding="utf-8")
     block = next(block for block in bash_fences(text) if needle in block)
     _write(tmp_path / f"dev-{skill}-codemap-enabled-choice", enabled + "\n")
     _write(tmp_path / f"dev-{skill}-target-module-choice", "leaf\n")
@@ -187,7 +191,9 @@ def _wire_develop_refactor(tmp_path: Path, env: dict[str, str], enabled: str):
 
 def _wire_develop_review(tmp_path: Path, env: dict[str, str], enabled: str):
     """Wire ``review`` and extend its block with the nested impact and scan helpers a hydrated shell owns."""
-    block = _develop_block(tmp_path, "review", enabled, "codemap_available=false")
+    block = _develop_block(
+        tmp_path, "review", enabled, "codemap_available=false", "skills/_shared/review-codemap-preflight.md"
+    )
     run_dir = tmp_path / "project" / ".developments" / "review-run"
     run_dir.mkdir(parents=True)
     record = load_module(ROOT / "plugins/cc_develop/bin/run_record.py", "develop_codemap_review_record")

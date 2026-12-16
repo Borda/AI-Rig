@@ -70,7 +70,7 @@ codemap-py query --timeout 5 undocumented "$MODULE"  2>/dev/null;  # doc coverag
 > - `sw-engineer` — read `rdeps` first (importers per changed module); `fn-rdeps`/`fn-blast` only when a concrete `module::fn` qname known (dimension queries above)
 > - `challenger` — unchanged; always reads source directly
 >
-> **Bounded call budget + hard stop** (mirrors `review/SKILL.md` Step 1 spawn-prompt block — update both together): symbol not covered by pre-flight batch above → up to 3 additional `codemap-py query` calls this review pass. A result passing the reuse gate and carrying `query_complete: true` (legacy `exhaustive: true` only when `query_complete` is absent) is final for that direction — no follow-up Grep/Read/query to re-confirm it.
+> **Bounded call budget + hard stop** (mirrors the `review-codemap-preflight.md` spawn-prompt block — update both together): symbol not covered by pre-flight batch above → up to 3 additional `codemap-py query` calls this review pass. A result passing the reuse gate and carrying `query_complete: true` (legacy `exhaustive: true` only when `query_complete` is absent) is final for that direction — no follow-up Grep/Read/query to re-confirm it.
 
 ## Review→resolve pre-flight cache (persisted artifact)
 

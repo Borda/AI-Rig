@@ -86,6 +86,9 @@ class TestParseRenameArgs:
             pytest.param("module pkg.old pkg.class", "is not a dotted Python name", id="keyword-component"),
             pytest.param("symbol a b --since", "--since requires a value", id="since-without-value"),
             pytest.param("symbol a b --since --dry-run", "--since requires a value", id="since-followed-by-flag"),
+            pytest.param("symbol a b --since=", "--since requires a value", id="since-empty-assignment"),
+            pytest.param("symbol a b --removed-in=", "--removed-in requires a value", id="removed-in-empty-assignment"),
+            pytest.param("symbol a b --since ''", "--since requires a value", id="since-empty-quoted"),
             pytest.param("symbol a b --bogus", "! Unknown flag(s): --bogus. Supported flags:", id="unknown-flag"),
             pytest.param("module a b --deprecate", "symbol-only", id="symbol-flag-under-module"),
             pytest.param("symbol a b --deprecate=@x(a, b)", "Unexpected argument", id="unquoted-decorator-with-space"),
@@ -117,6 +120,12 @@ class TestMain:
         """Point sentinel writes at a private temp dir with a fixed session token."""
         monkeypatch.setenv("TMPDIR", str(tmp_path))
         monkeypatch.setenv("CSID", "sess1")
+
+    def test_invalid_temp_directory_returns_write_failure(self, monkeypatch, capsys) -> None:
+        """An invalid sentinel directory follows the same route as a failed write."""
+        monkeypatch.setenv("TMPDIR", "relative")
+        assert main(["symbol old new", "--output-prefix", "codemap-proj"]) == 4
+        assert "cannot write sentinel" in capsys.readouterr().err
 
     def test_writes_every_sentinel(self, tmp_path: Path) -> None:
         """Exit 0 writes the eleven sentinels later steps read back with ``IFS= read -r``.

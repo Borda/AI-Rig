@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 """Manage persistent session and review state for the current checkout.
 
-Give skills a narrow file interface to the same config-home store the hooks read. Accept only recognized state names and
-consume write inputs from the checkout's .temp/state directory; the old checkout-local store is outside this interface.
-
-Run ``session_store.py path``, ``get NAME``, ``put NAME --from FILE``, ``append NAME --from FILE``, ``list PREFIX``, or
-``remove NAME``. The read commands print a path, raw file bytes, or matching names; writes are silent and consume their
-input after the destination is closed. Exit 1 for missing reads or unsafe or inaccessible data, reporting other failures
-on stderr; a rejected write leaves the staged input available.
-
-Used by the Foundry session skill and Develop review-state recovery between cycles.
+Purpose: Give skills a narrow interface to the config-home store the hooks read. Scope: Accept recognized names and
+consume write inputs from the checkout's .temp/state directory. Usage: Run session_store.py with path, checkout, get
+NAME [--identity | --with-sha256], put NAME --from FILE,     append NAME --from FILE, list PREFIX or remove NAME [--if-
+sha256 DIGEST]. Use the first line of get --with-sha256     for conditional removal. Use put --create-only for creation
+and --replace-created STAMP --replace-sha256 DIGEST     to bind an overwrite to an approved version. A stamp alone
+checks only the creation time. Outputs: Read commands print paths, raw bytes, creation time and SHA-256 identity, or
+matching names. Writes consume     their input after closing the destination. Failure: Exit 1 for missing reads or
+unsafe or inaccessible data. Report other failures on stderr. A rejected write     leaves the staged input available.
+Used by: Foundry session and Develop review-state recovery.
 """
 
 import argparse
+import ctypes
+import hashlib
 import os
 import re
 import stat
 import sys
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -117,8 +120,81 @@ def _staged_file(checkout: Path, filename: Path) -> Path:
     return path
 
 
-def _put(path: Path, data: bytes) -> None:
-    """Replace a state file atomically with a private file from the same directory."""
+def _created_stamp(data: bytes) -> str:
+    """Return the ``created:`` stamp of the handover, or an empty string when it has none."""
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        if line.startswith("created:"):
+            return line.removeprefix("created:").strip()
+    return ""
+
+
+@contextmanager
+def _mutation_lock(directory: Path) -> Iterator[None]:
+    """Serialize store mutations across processes using a stable file that survives destination replacement."""
+    lock = directory / ".session-store.lock"
+    try:
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_EXCL | _OPEN_FLAGS, 0o600)
+    except FileExistsError:
+        fd = _open_existing(lock, os.O_RDWR, _file_stat(lock))
+    # Closing the descriptor releases the lock even on failure. Never unlink the inode other writers wait on.
+    with os.fdopen(fd, "r+b", buffering=0):
+        if sys.platform == "win32":
+            import msvcrt  # Windows supports byte-range locks beyond the end of a file.
+
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl  # POSIX only
+
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+
+
+def _put(
+    path: Path,
+    data: bytes,
+    *,
+    create_only: bool = False,
+    replace_created: str | None = None,
+    replace_sha256: str | None = None,
+) -> None:
+    """Publish a private state file from the same directory.
+
+    By default the entry is replaced atomically. ``create_only`` publishes it only when no entry exists, so a handover
+    stored by another session since the caller looked is never replaced. ``replace_created`` replaces only the handover
+    whose stamp and optional SHA-256 match, checked inside this call right before the replacement.
+    """
+    with _mutation_lock(path.parent):
+        _publish(path, data, create_only, replace_created, replace_sha256)
+
+
+def _rename_exclusive(source: Path, destination: Path) -> None:
+    """Publish a complete file in one operation without replacing a concurrent creation."""
+    if sys.platform == "win32":
+        source.rename(destination)  # Windows rename is exclusive.
+        return
+    # POSIX rename replaces existing files. A link/unlink pair leaves two names on interruption,
+    # which makes the store reject even the published handover as unsafe.
+    library = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        name, cwd, flag = "renameatx_np", -2, 4  # AT_FDCWD, RENAME_EXCL
+    elif sys.platform.startswith("linux"):
+        name, cwd, flag = "renameat2", -100, 1  # AT_FDCWD, RENAME_NOREPLACE
+    else:
+        raise OSError("exclusive rename unavailable on this platform")
+    rename = getattr(library, name, None)
+    if rename is None:
+        raise OSError(f"exclusive rename unavailable: {name}")
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(cwd, os.fsencode(source), cwd, os.fsencode(destination), flag):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination)
+
+
+def _publish(
+    path: Path, data: bytes, create_only: bool, replace_created: str | None, replace_sha256: str | None
+) -> None:
+    """Check approval and publish while holding the store lock."""
     with suppress(FileNotFoundError):
         _file_stat(path)
     # Match the hook's temporary-file convention so it can expire abandoned writes.
@@ -127,6 +203,24 @@ def _put(path: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as target:
             target.write(data)
+        if create_only:
+            try:
+                _rename_exclusive(temporary, path)
+            except FileExistsError:
+                raise ValueError(f"already exists, nothing written: {path.name}") from None
+            return
+        if replace_created is not None:
+            try:
+                stored = _read(path, _file_stat(path))
+            except FileNotFoundError:
+                raise ValueError(f"no stored handover to replace: {path.name}") from None
+            current = _created_stamp(stored)
+            if (
+                not current
+                or current != replace_created
+                or (replace_sha256 is not None and hashlib.sha256(stored).hexdigest() != replace_sha256)
+            ):
+                raise ValueError(f"changed since approval (created={current}), nothing written: {path.name}")
         with suppress(FileNotFoundError):
             _file_stat(path)
         temporary.replace(path)
@@ -164,12 +258,31 @@ def _list(directory: Path, prefix: str) -> None:
         pass
 
 
+def _get(path: Path, *, identity: bool, with_sha256: bool) -> int:
+    """Derive the requested metadata and document from one read of the same version."""
+    try:
+        _store_directory(path.parent)
+        data = _read(path, _file_stat(path))
+    except FileNotFoundError:
+        return 1
+    if identity:
+        print(f"created={_created_stamp(data)} sha256={hashlib.sha256(data).hexdigest()}")
+    else:
+        if with_sha256:
+            print(hashlib.sha256(data).hexdigest(), flush=True)
+        sys.stdout.buffer.write(data)
+    return 0
+
+
 def _run(args: argparse.Namespace) -> int:
     """Resolve the same checkout as the hooks and apply one scoped operation."""
     project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
     directory = project_state_dir(project)
     start = project.resolve(strict=True)
     checkout = next((path for path in (start, *start.parents) if os.path.lexists(path / ".git")), start)
+    if args.command == "checkout":
+        print(checkout.as_posix())
+        return 0
     if args.command == "path":
         with suppress(FileNotFoundError):
             _store_directory(directory)
@@ -183,18 +296,17 @@ def _run(args: argparse.Namespace) -> int:
 
     path = directory / args.name
     if args.command == "get":
-        try:
-            _store_directory(path.parent)
-            sys.stdout.buffer.write(_read(path, _file_stat(path)))
-        except FileNotFoundError:
-            return 1
-    elif args.command == "remove":
+        return _get(path, identity=args.identity, with_sha256=args.with_sha256)
+    if args.command == "remove":
         if args.name != "develop-review-state.md" and not _HANDOVER.fullmatch(args.name):
             raise ValueError(f"state name cannot be removed: {args.name!r}")
         with suppress(FileNotFoundError):
             _store_directory(path.parent)
-            _file_stat(path)
-            path.unlink()
+            with _mutation_lock(path.parent):
+                expected = _file_stat(path)
+                if args.if_sha256 is not None and hashlib.sha256(_read(path, expected)).hexdigest() != args.if_sha256:
+                    raise ValueError(f"changed since inspection, nothing removed: {path.name}")
+                path.unlink()
     else:
         staged = _staged_file(checkout, args.source)
         expected = _file_stat(staged)
@@ -205,8 +317,17 @@ def _run(args: argparse.Namespace) -> int:
                 raise ValueError("append requires one nonempty staged line")
             data += b"\n"
         _store_directory(path.parent, create=True)
-        write = _put if args.command == "put" else _append
-        write(path, data)
+        if args.command == "put":
+            _put(
+                path,
+                data,
+                create_only=args.create_only,
+                replace_created=args.replace_created,
+                replace_sha256=args.replace_sha256,
+            )
+        else:
+            with _mutation_lock(path.parent):
+                _append(path, data)
         if not os.path.samestat(expected, _file_stat(staged)):
             raise ValueError(f"staged file changed before removal: {staged}")
         staged.unlink()
@@ -217,6 +338,7 @@ def main(argv: list[str] | None = None) -> int:
     """Parse the store CLI and report rejected operations without a traceback."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("checkout", allow_abbrev=False)
     commands.add_parser("path", allow_abbrev=False)
     commands.add_parser("list", allow_abbrev=False).add_argument("prefix")
     for operation in ("get", "put", "append", "remove"):
@@ -224,7 +346,20 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("name")
         if operation in {"put", "append"}:
             command.add_argument("--from", dest="source", type=Path, required=True)
+        if operation == "get":
+            output = command.add_mutually_exclusive_group()
+            output.add_argument("--identity", action="store_true", help="print creation stamp and content SHA-256")
+            output.add_argument("--with-sha256", action="store_true", help="prefix raw bytes with a SHA-256 line")
+        if operation == "remove":
+            command.add_argument("--if-sha256", metavar="DIGEST", help="remove only the inspected bytes")
+        if operation == "put":
+            command.add_argument("--replace-sha256", metavar="DIGEST", help="also require the approved bytes")
+            guard = command.add_mutually_exclusive_group()
+            guard.add_argument("--create-only", action="store_true", help="store only when no entry exists")
+            guard.add_argument("--replace-created", metavar="STAMP", help="replace only the handover created at STAMP")
     args = parser.parse_args(argv)
+    if args.command == "put" and args.replace_sha256 is not None and not args.replace_created:
+        parser.error("--replace-sha256 requires --replace-created STAMP")
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     try:
         return _run(args)

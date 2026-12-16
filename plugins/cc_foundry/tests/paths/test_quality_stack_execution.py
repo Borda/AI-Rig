@@ -56,6 +56,8 @@ def session(tmp_path: Path) -> dict[str, str]:
     fake.write_text(
         "import json, os, signal, sys\n"
         "from pathlib import Path\n"
+        # Only simulate runner modules. Isolated publication and sentinel calls must use the real interpreter.
+        "if sys.argv[1:2] != ['-m']: os.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n"
         "p = Path(os.environ['TMPDIR']) / 'calls.jsonl'\n"
         "calls = p.read_text().splitlines() if p.exists() else []\n"
         "with p.open('a') as f: f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
@@ -77,6 +79,7 @@ def session(tmp_path: Path) -> dict[str, str]:
         **os.environ,
         "TMPDIR": str(tmp_path),
         "CLAUDE_CODE_SESSION_ID": "execution",
+        "CLAUDE_PLUGIN_ROOT": _STACK.parents[2].as_posix(),
         "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
     }
 
@@ -299,3 +302,48 @@ def test_real_pytest_failure_survives_separate_retry_calls(shell: str, session: 
     assert "1 passed" in retry_b.stdout
     assert (root / "quality-stack-failed-ids-execution").read_text().strip() == "tests/test_sample.py::test_once"
     assert (root / "quality-stack-flaky-detected-execution").read_text().strip() == "true"
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+@pytest.mark.parametrize("marker", ["SUITE_EXIT=$?", "DOCTEST_MERGED=false", "MYPY_EXIT=skipped"])
+def test_tool_output_uses_regular_file_independent_of_descendants(
+    shell: str, marker: str, session: dict[str, str]
+) -> None:
+    """An inherited descriptor must not hold open a command-substitution pipe after the tool exits."""
+    root = Path(session["TMPDIR"])
+    prefix = (
+        'python() { if [ "$1" = -m ]; then '
+        "if [ -p /dev/stdout ]; then echo pipe > descriptor; else echo file > descriptor; fi; "
+        'else command python "$@"; fi; }\n'
+    )
+    result = subprocess.run(
+        [shell, "-c", prefix + _fence(marker)], env=session, cwd=root, capture_output=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    assert (root / "descriptor").read_bytes().strip() == b"file"
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_retry_preserves_non_utf8_node_bytes(shell: str, session: dict[str, str]) -> None:
+    """A failing test printed in a legacy locale is retried with the identical argument."""
+    root = Path(session["TMPDIR"])
+    session["LC_ALL"] = "C"
+    wide = (
+        'python() { if [ "$1" = -m ]; then '
+        'printf "debug\\000line\\nFAILED test_caf\\351.py::case\\n"; '
+        'return 1; fi; command python "$@"; }\n'
+    )
+    retry = 'python() { if [ "$1" = -m ]; then printf "%s" "$5" > node; else command python "$@"; fi; }\n'
+    subprocess.run(
+        [shell, "-c", wide + _fence("SUITE_EXIT=$?")],
+        env=session,
+        cwd=root,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    result = subprocess.run(
+        [shell, "-c", retry + _fence("# Retry A: exactly")], env=session, cwd=root, capture_output=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    assert (root / "node").read_bytes() == b"test_caf\xe9.py::case"

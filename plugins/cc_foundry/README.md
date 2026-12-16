@@ -260,7 +260,7 @@ Behaviors the shipped rules and skills apply across workflows.
 
 ### Shared quality stack
 
-`skills/_shared/quality-stack.md` is the canonical quality-gate stack that `develop`'s feature/fix/refactor skills run at close.
+`skills/_shared/quality-stack.md` is the canonical quality-gate stack that `develop`'s feature/fix/refactor skills run at close. Its Progressive Review Loop is a separate on-demand fragment, `skills/_shared/progressive-review-loop.md`, loaded only when the user explicitly asks for iterative review-and-fix.
 
 - The flaky-test retry re-runs only the failing node-ids.
 - Doctests fold into the main pytest run when a collection probe confirms it is safe. The report status is `not-merged`/`pass`/`fail`.
@@ -798,7 +798,7 @@ Worktree isolation is chosen per spawn, not by the agent: a caller passes `isola
 
 Produces documentation — ADRs, interface contracts, migration plans, component diagrams — not production code. Hands off to `foundry:sw-engineer` for execution. Spec with multiple unresolved decision branches: resolves one at a time via `AskUserQuestion` with recommended answer each, not one bulk ask. Review and analysis/mapping asks return findings without a confirmation wait or standalone design artifacts. Subagents return `needs_decision` with the concern and question only when a decision is required; callers ask and re-spawn with the answer.
 
-The agent loads its finding methodology, boundary checks and design antipatterns from `references/solution-architect/` with `cat` before the corresponding analysis or report.
+The agent loads its finding methodology, boundary checks and design antipatterns from `references/solution-architect/` with one `cat` at analysis start; each contract still binds at its own trigger.
 
 <a id="foundry-qa-specialist"></a>
 
@@ -818,7 +818,7 @@ Writes deterministic, parametrized, behavior-focused tests. Progression: happy p
 
 Caller execution scope, test command and budget control verification. Review-only work leaves source unchanged; coverage comparisons distinguish the supplied baseline from unexecuted behavior, and unsupported requests preserve the caller's required file/envelope.
 
-The agent loads test validation, test patterns, review assertions and antipatterns from `references/qa-specialist/` with `cat` before the corresponding activity, plus the teammate protocol when operating in Agent Teams.
+The agent loads test validation, test patterns, review assertions and antipatterns from `references/qa-specialist/` with one `cat` at workflow start; each contract still binds at its own trigger. The teammate protocol loads separately when operating in Agent Teams.
 
 <a id="foundry-linting-expert"></a>
 
@@ -1240,7 +1240,7 @@ Records follow the twelve mandatory fields of ["Agent Audit Trail: A Standard Lo
 
 One runner (pytest) covers both Python `bin/` scripts and JS hooks. Current test count: `grep -rc 'def test_' plugins/cc_foundry/tests/*.py | awk -F: '{s+=$2} END{print s}'`.
 
-Apply pytest markers and conditional skips directly to test functions or existing test classes, as described in the [bin authoring guide](skills/_shared/bin-authoring-guide.md#bash-script-testing).
+Apply pytest markers and conditional skips directly to test functions or existing test classes.
 
 **Run locally** (requires Python ≥ 3.10 and Node ≥ 18 — run from repo root):
 

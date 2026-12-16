@@ -122,17 +122,15 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
 IFS= read -r PR_HEAD_OID < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/null || PR_HEAD_OID=""
-export RESOLVE_APPROVED_HOOKS=""
-if [ -n "$IMPL_DIR" ] && [ -f "$IMPL_DIR/approved-hooks.txt" ]; then
-    python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; echo "⚠ hook approval refresh failed — hooks stay disabled for the rest of this run"; }  # timeout: 30000
-    RESOLVE_APPROVED_HOOKS=""; IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
-    _HOOKS=approved; [ -s "$IMPL_DIR/approved-hooks.txt" ] || _HOOKS=disabled
-    jq -bcn --arg v "$_HOOKS" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision hooks --step step-5 --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); approved-hooks.txt stays the live state"; exit 1; }  # timeout: 5000
+# Git Bash and the sentinel can spell the same temp directory differently.
+# Links after the temp root stay visible to the merge validator; how the root was reached is not checked.
+if [ -n "$IMPL_DIR" ]; then
+    IMPL_DIR=$(python -I -c 'import os, sys; from pathlib import Path; root, run = map(Path, sys.argv[1:]); root = root.resolve(strict=True); match = next((p for p in reversed(run.parents) if p.is_dir() and os.path.samefile(p, root) and not any(q.resolve(strict=True).is_relative_to(root) for q in p.parents)), None); result = (root / run.relative_to(match)).as_posix() if match else sys.argv[2]; sys.stdout.buffer.write(result.encode("utf-8"))' "${TMPDIR:-/tmp}" "$IMPL_DIR") || exit $?
 fi
-python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --commit-merge # timeout: 600000
+python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --commit-merge --run-dir "$IMPL_DIR" --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --record-step step-5  # timeout: 600000
 ```
 
-**Hook approval before every merge commit.** The merge can change hook inputs after the approval was recorded (a base-side `package.json` bump), and a digest that no longer matches refuses the commit and leaves the merge pending. So each merge-commit block (this one, Step 7b's, and both again when Step 9.0 re-merges) first runs `resolve_commit_hooks.py --refresh-approval` and prints one `hooks-refresh=` line:
+**Hook approval before every merge commit.** The merge can change hook inputs after the approval was recorded (a base-side `package.json` bump), and a digest that no longer matches refuses the commit and leaves the merge pending. So each merge-commit block (this one, Step 7b's, and both again when Step 9.0 re-merges) runs one `resolve_commit_hooks.py --commit-merge --run-dir` call. It refreshes the approval first and prints one `hooks-refresh=` line, then records the `hooks` decision under its `--record-step`, then commits with the refreshed digest only; a digest inherited from the environment is ignored. No `approved-hooks.txt` (or an empty `IMPL_DIR`) skips the refresh and the record, and the merge commits with hooks disabled; when `hooks-decision.txt` says `stale`, the refresh still runs and restores the missing file empty. A refresh that fails or runs past its 30 s budget prints `⚠ hook approval refresh failed`, sets the approval aside as `stale` and still commits; `stale` keeps hooks disabled for the rest of the run even if the approval file could not be left behind empty. A refused record write exits 1 with `! BLOCKED` before any commit. The outcomes of the refresh line:
 
 - `pending` (hook question not answered yet) or `disabled` (hooks off): nothing changes; the merge commits with hooks disabled.
 - `current`: the recorded digest still matches; the approved hooks run.
@@ -266,15 +264,8 @@ Return ONLY a compact JSON envelope — no prose, no explanation:
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
-[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; no run to resume"; exit 1; }
-_PIN_SHA=""
-if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 CONFLICT_ATTEMPT=$(jq -bre '[.roles_spawned[] | select(.role == "conflict-resolver") | .attempt] | first // 0' <<< "$_RECORD") || exit $?
 if [ "$CONFLICT_ATTEMPT" -gt 0 ]; then
     CONFLICT_BATCH=conflict; CONFLICT_ENVELOPE="$IMPL_DIR/conflict-envelope.json"
@@ -310,14 +301,12 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
 IFS= read -r PR_HEAD_OID < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/null || PR_HEAD_OID=""
-export RESOLVE_APPROVED_HOOKS=""
-if [ -n "$IMPL_DIR" ] && [ -f "$IMPL_DIR/approved-hooks.txt" ]; then
-    python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; echo "⚠ hook approval refresh failed — hooks stay disabled for the rest of this run"; }  # timeout: 30000
-    RESOLVE_APPROVED_HOOKS=""; IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
-    _HOOKS=approved; [ -s "$IMPL_DIR/approved-hooks.txt" ] || _HOOKS=disabled
-    jq -bcn --arg v "$_HOOKS" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision hooks --step step-7b --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); approved-hooks.txt stays the live state"; exit 1; }  # timeout: 5000
+# Git Bash and the sentinel can spell the same temp directory differently.
+# Links after the temp root stay visible to the merge validator; how the root was reached is not checked.
+if [ -n "$IMPL_DIR" ]; then
+    IMPL_DIR=$(python -I -c 'import os, sys; from pathlib import Path; root, run = map(Path, sys.argv[1:]); root = root.resolve(strict=True); match = next((p for p in reversed(run.parents) if p.is_dir() and os.path.samefile(p, root) and not any(q.resolve(strict=True).is_relative_to(root) for q in p.parents)), None); result = (root / run.relative_to(match)).as_posix() if match else sys.argv[2]; sys.stdout.buffer.write(result.encode("utf-8"))' "${TMPDIR:-/tmp}" "$IMPL_DIR") || exit $?
 fi
-python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --commit-merge # timeout: 600000
+python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --commit-merge --run-dir "$IMPL_DIR" --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --record-step step-7b  # timeout: 600000
 ```
 
 Print conflict report:

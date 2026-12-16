@@ -85,7 +85,11 @@ BUDGETS = (
     # verbatim Codex-activity block, and the denied-delete retry rule must be known before the first lint, commit or
     # cleanup command is written, and the path-scoped (python-code.md) or lazily injected (git-commit.md) copies
     # arrive after it. Sized from this change alone: HEAD claude-config.md 10825 bytes, now 11171.
-    Budget("plugins/cc_foundry/rules", 63432, kind="eager-rules"),
+    # Raised by 409 net bytes, all in quality-gates.md: the loop's stop decisions (a ratio of 0.5 or less converges,
+    # a second consecutive slow round stops, share limits live in the lazily loaded loop rule) must be known before
+    # the first reviewer is dispatched, and the loop rule is read only after that decision. Sized from this change
+    # alone: parent quality-gates.md 12558 bytes, now 13001 after moving the share and revert detail out.
+    Budget("plugins/cc_foundry/rules", 63841, kind="eager-rules"),
     # Byte ratchet for the Codex query skill, which is re-sent on every invocation. The bound is
     # re-baselined only when mandatory content lands, never to make a red check green:
     #   2500 -> 3600: four required disclosures the previous bound predates — the resolved

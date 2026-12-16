@@ -7,6 +7,7 @@ Covers: missing ``--prefix`` exit 2, ``--force-off``, codemap-py query present/a
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import unittest.mock as mock
@@ -147,7 +148,7 @@ class TestMain:
         assert rc == 2
         assert "--proj" in capsys.readouterr().err
 
-    @mock.patch("detect_codemap.shutil.which", autospec=True)
+    @mock.patch("_path_executable.shutil.which", autospec=True)
     @pytest.mark.parametrize(
         ("codemap", "flags", "index_dir", "index_files", "proj", "expected"),
         [
@@ -182,7 +183,7 @@ class TestMain:
         assert rc == 0
         assert _enabled(tmp_path) == expected
 
-    @mock.patch("detect_codemap.shutil.which", autospec=True)
+    @mock.patch("_path_executable.shutil.which", autospec=True)
     @pytest.mark.parametrize(
         ("codemap", "index_files", "hint"),
         [
@@ -210,7 +211,7 @@ class TestMain:
         assert rc == 1
         assert hint in capsys.readouterr().err
 
-    @mock.patch("detect_codemap.shutil.which", autospec=True, return_value=_CODEMAP)
+    @mock.patch("_path_executable.shutil.which", autospec=True, return_value=_CODEMAP)
     def test_codemap_index_dir_env_var(self, which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """``CODEMAP_INDEX_DIR`` sets the index directory when ``--idx-dir`` is absent."""
         idx_dir = _make_index_dir(tmp_path, "env-idx", "envproj.json")
@@ -219,7 +220,7 @@ class TestMain:
         assert rc == 0
         assert _enabled(tmp_path) == "true\n"
 
-    @mock.patch("detect_codemap.shutil.which", autospec=True, return_value=None)
+    @mock.patch("_path_executable.shutil.which", autospec=True, return_value=None)
     def test_tmpdir_env_var_controls_output_path(
         self, which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -289,7 +290,7 @@ class TestResolveProj:
 class TestIndexAnchoring:
     """End-to-end index location, anchored at the git root and not the CWD."""
 
-    @mock.patch("detect_codemap.shutil.which", autospec=True, return_value=_CODEMAP)
+    @mock.patch("_path_executable.shutil.which", autospec=True, return_value=_CODEMAP)
     def test_subdir_invocation_finds_root_anchored_index(
         self, which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -308,7 +309,7 @@ class TestIndexAnchoring:
         assert _enabled(tmp_path) == "true\n"
         assert not (subdir / ".cache").exists(), "must not have probed a cwd-relative index dir"
 
-    @mock.patch("detect_codemap.shutil.which", autospec=True, return_value=_CODEMAP)
+    @mock.patch("_path_executable.shutil.which", autospec=True, return_value=_CODEMAP)
     def test_non_ascii_repo_name_index_found(
         self, which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -323,7 +324,7 @@ class TestIndexAnchoring:
         assert rc == 0
         assert _enabled(tmp_path) == "true\n"
 
-    @mock.patch("detect_codemap.shutil.which", autospec=True, return_value=_CODEMAP)
+    @mock.patch("_path_executable.shutil.which", autospec=True, return_value=_CODEMAP)
     def test_directory_named_like_index_does_not_pass_gate(self, which: mock.Mock, tmp_path: Path) -> None:
         """A *directory* called ``<proj>.json`` is not an index.
 
@@ -341,7 +342,7 @@ class TestCurrency:
     """Currency probe failures disable unverified index use."""
 
     @mock.patch("detect_codemap.subprocess.run", autospec=True, return_value=mock.Mock(returncode=0, stdout="not json"))
-    @mock.patch("detect_codemap.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
+    @mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
     def test_probe_failure_disables_unverified_index(
         self, which: mock.Mock, run: mock.Mock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -353,7 +354,7 @@ class TestCurrency:
         assert _enabled(tmp_path) == "false\n"
         assert "staleness was NOT verified" in capsys.readouterr().err
 
-    @mock.patch("detect_codemap.shutil.which", autospec=True, side_effect=_which_without_currency_probe)
+    @mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_without_currency_probe)
     def test_probe_absent_disables_index(
         self, which: mock.Mock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -374,7 +375,7 @@ def test_prefix_rejects_unsafe_names(prefix: str, tmp_path: Path) -> None:
 
 
 @mock.patch("detect_codemap.subprocess.run", autospec=True)
-@mock.patch("detect_codemap.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
+@mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
 @pytest.mark.parametrize(
     ("code", "payload"),
     [
@@ -397,7 +398,7 @@ def test_unusable_probe_fails_closed(which: mock.Mock, run: mock.Mock, tmp_path:
 
 
 @mock.patch("detect_codemap.subprocess.run", autospec=True, side_effect=subprocess.TimeoutExpired("probe", 15))
-@mock.patch("detect_codemap.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
+@mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
 def test_strict_probe_failure_writes_disabled_before_exit(which: mock.Mock, run: mock.Mock, tmp_path: Path) -> None:
     """A strict failure overwrites previously enabled state before returning an error."""
     idx_dir = _make_index_dir(tmp_path, "idx", "proj.json")
@@ -407,7 +408,7 @@ def test_strict_probe_failure_writes_disabled_before_exit(which: mock.Mock, run:
 
 
 @mock.patch("detect_codemap.subprocess.run", autospec=True)
-@mock.patch("detect_codemap.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
+@mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
 @pytest.mark.parametrize(
     ("status", "expected"),
     [
@@ -432,7 +433,7 @@ def test_verified_provider_status_controls_enabled_state(
 def test_real_probe_accepts_stale_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The shipped provider's stale exit code keeps the index eligible for refresh."""
     probe = Path(__file__).resolve().parents[3] / "codemap-py" / "bin" / "check-index-currency"
-    monkeypatch.setattr(detect_codemap.shutil, "which", lambda name: str(probe) if name == probe.name else _CODEMAP)
+    monkeypatch.setattr(shutil, "which", lambda name: str(probe) if name == probe.name else _CODEMAP)
     monkeypatch.chdir(tmp_path)
     index = tmp_path / "index.json"
     index.write_text("{}", encoding="utf-8")
@@ -448,7 +449,7 @@ def test_extensionless_probe_beside_pathext_launcher(
     launcher.write_text("", encoding="utf-8")
     probe = tmp_path / "check-index-currency"
     probe.write_text("", encoding="utf-8")
-    monkeypatch.setattr(detect_codemap.shutil, "which", lambda name: str(launcher) if name == "codemap-py" else None)
+    monkeypatch.setattr(shutil, "which", lambda name: str(launcher) if name == "codemap-py" else None)
     run.return_value = subprocess.CompletedProcess([], 0, stdout='{"status":"current"}')
     index = tmp_path / "index.json"
     assert detect_codemap._check_currency(index) == ("current", "")

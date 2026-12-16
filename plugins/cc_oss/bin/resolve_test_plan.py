@@ -43,10 +43,16 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
+
+# Isolated Python omits the script directory; resolve the sibling shipped with this CLI.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path  # noqa: E402
 
 #: Matches Python test file names, ``test_*.py`` or ``*_test.py``.
 _TEST_NAME = re.compile(r"(^test_.*|.*_test)\.py$")
@@ -158,7 +164,7 @@ def codemap_tests(module: str, repo: Path) -> list[str] | None:
         Test file paths, or ``None`` when codemap is unavailable, fails, or reports an incomplete or stale answer —
         never an empty list standing in for a failure.
     """
-    executable = shutil.which("codemap-py")
+    executable = find_on_path("codemap-py")
     if executable is None:
         return None
     # Windows may execute batch files through cmd.exe even without shell=True.
@@ -264,7 +270,7 @@ def plan_targeted(repo: Path, files: list[str], *, codemap_enabled: bool = True)
             continue
         found = codemap_tests(module_name(path), repo) if codemap_enabled and path.endswith(".py") else None
         if found is None:
-            codemap_failed += codemap_enabled and shutil.which("codemap-py") is not None
+            codemap_failed += codemap_enabled and find_on_path("codemap-py") is not None
             found, origin = heuristic_tests(path, all_tests, repo), "heuristic"
         else:
             codemap_used += 1

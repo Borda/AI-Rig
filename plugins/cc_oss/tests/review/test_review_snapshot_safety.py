@@ -254,10 +254,19 @@ def test_flat_package_init_is_api_surface(snapshot: Path, tmp_path: Path) -> Non
     assert "new_api=1)" in result.stdout
 
 
+# a stand-in ``python`` still runs the shipped sentinel writer, so fenced state writes land in the scratch TMPDIR
+_SENTINEL_WRITER = Path(__file__).resolve().parents[2] / "bin" / "write_sentinel.py"
+_WRITER_CASE = (
+    'case "$2" in */write_sentinel.py) shift 2; command python -I "'
+    + _SENTINEL_WRITER.as_posix()
+    + '" "$@"; return;; esac; '
+)
+
+
 @_skip_no_bash
 def test_report_allocation_failure_stops_before_publishing(snapshot: Path, tmp_path: Path) -> None:
     """A failed run allocator cannot publish a blank report-dir sentinel or continue loading prompts."""
-    result = _run(tmp_path, "python() { return 1; }\n" + _block("SKILL.md", "next_run_dir.py"))
+    result = _run(tmp_path, "python() { " + _WRITER_CASE + "return 1; }\n" + _block("SKILL.md", "next_run_dir.py"))
     assert result.returncode == 1
     assert "! BLOCKED" in result.stdout
     assert not (tmp_path / "oss-review-report-dir-safety").exists()
@@ -831,7 +840,7 @@ def test_reply_spawn_recovers_report_path_from_flags(tmp_path: Path) -> None:
     (tmp_path / "oss-review-flags-safety").write_text(
         f"REVIEW_FILE={bash_path(report)}\n", encoding="utf-8", newline="\n"
     )
-    script = 'python() { [ -f "$2" ] || return 1; echo 7; }\n'
+    script = "python() { " + _WRITER_CASE + '[ -f "$2" ] || return 1; echo 7; }\n'
     result = _run(tmp_path, script + _block("modes/reply.md", "REPLY_OUT="))
     assert result.returncode == 0, result.stdout + result.stderr
     assert "/output-reply-7-" in (tmp_path / "oss-review-reply-out-safety").read_text()

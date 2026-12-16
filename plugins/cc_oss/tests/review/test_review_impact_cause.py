@@ -87,9 +87,9 @@ def test_review_default_sentinel_line_is_a_named_cause() -> None:
 
     The line itself is unchanged, so reports and blocks quoting it keep working.
     """
-    echo = [ln for ln in _lines("scope-context.md") if "oss-review-impact-" in ln and ln.startswith("echo ")]
-    line = echo[0].split('"')[1]
-    assert (len(echo), rit.cause_of(line)) == (1, rit.ImpactCause.CODEMAP_UNAVAILABLE)
+    writes = [ln for ln in _lines("scope-context.md") if "oss-review-impact-" in ln and "write_sentinel.py" in ln]
+    line = writes[0].rsplit('" "', 1)[1].split('"', 1)[0]
+    assert (len(writes), rit.cause_of(line)) == (1, rit.ImpactCause.CODEMAP_UNAVAILABLE)
 
 
 def test_codemap_block_names_a_missing_binary() -> None:

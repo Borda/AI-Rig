@@ -70,11 +70,11 @@ def _emitted_queries(block: str) -> set[str]:
     """Return the per-module subcommands a review pre-flight block issues, directly or through ``codemap_batch``.
 
     Calls inside the block's per-module/per-qname loop count directly. The supplement families are issued through
-    ``bin/codemap_batch.py``: a family counts as emitted when the block builds it, and its queries are the helper's own
-    table.
+    ``bin/codemap_batch.py``: a family counts as emitted when the block runs its ``supplement``, and its queries are the
+    helper's own table.
     """
     direct = {sub for sub, rest in _iter_calls(block) if any(token in ('"$mod"', '"$qn"') for token in rest)}
-    families = re.findall(r'codemap_batch\.py" build (\w+) ', block)
+    families = re.findall(r'codemap_batch\.py" supplement (\w+) ', block)
     return direct | {cmd for family in families for cmd, *_ in codemap_batch.QUERY_FAMILIES[family]}
 
 

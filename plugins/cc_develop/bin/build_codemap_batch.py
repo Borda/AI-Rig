@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from pathlib import Path, PureWindowsPath
 
 # Isolated Python omits the script directory; restore it for sibling imports.
@@ -54,6 +55,8 @@ from codemap_scan import (  # noqa: E402
     derive_modules_from_diff,
     is_valid_module,
 )
+from dev_invocation_input import resolve_shell_directory  # noqa: E402
+from dev_run_dir import _refuse_foreign_destination  # noqa: E402
 from run_pytest_short import within_run_directory  # noqa: E402  # same output-path fence as --log/--record-dir
 
 #: Most modules taken from the git diff when the caller passes no explicit --modules list.
@@ -166,6 +169,20 @@ def derive_scoped_modules(files: str, repository: Path) -> list[str]:
     return modules
 
 
+def _publish_batch(output: Path, request: list[dict[str, object]]) -> None:
+    """Atomically replace the batch without extending a potentially full-length filename."""
+    _refuse_foreign_destination(output)
+    handle = tempfile.NamedTemporaryFile(dir=output.parent, delete=False)
+    staged = Path(handle.name)
+    try:
+        with handle:
+            handle.write((json.dumps(request) + "\n").encode("utf-8"))
+        staged.replace(output)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
+
+
 def main(argv: list[str] | None = None) -> int:
     """Derive changed modules, write the batch request JSON, print the module list.
 
@@ -173,7 +190,8 @@ def main(argv: list[str] | None = None) -> int:
         argv: Optional argv override (defaults to ``sys.argv[1:]``).
 
     Returns:
-        ``0`` on success; ``1`` when the output-path argument is missing.
+        ``0`` on success; ``1`` when the output-path argument is missing, lies outside the run directory or cannot
+        be written. A link at the output path is replaced, never written through.
 
     No doctest — writes a file and shells out to git; covered by pytest with monkeypatch.
     """
@@ -216,10 +234,17 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     else:
         request = build_batch_request(modules)
-    if not within_run_directory(args.out_json):
-        print(f"build_codemap_batch: output path outside the run directory: {args.out_json}", file=sys.stderr)
+    try:
+        # tempfile normalizes its directory lexically. Resolve links before any parent segments, keeping the leaf.
+        output = Path(args.out_json)
+        output = resolve_shell_directory(output.parent) / output.name
+        if not within_run_directory(str(output)):
+            print(f"build_codemap_batch: output path outside the run directory: {args.out_json}", file=sys.stderr)
+            return 1
+        _publish_batch(output, request)
+    except OSError as exc:
+        print(f"build_codemap_batch: cannot write {args.out_json}: {exc.strerror or exc}", file=sys.stderr)
         return 1
-    Path(args.out_json).write_text(json.dumps(request), encoding="utf-8")
     print(" ".join(modules))
     return 0
 

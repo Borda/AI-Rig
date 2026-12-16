@@ -185,11 +185,18 @@ class TestPlanNamespace:
             pytest.param("not-a-plan-dir", id="wrong-prefix"),
         ],
     )
-    def test_rejects_namespace_outside_fence(self, tmp_env: Path, relative: str) -> None:
+    @pytest.mark.parametrize("walked", [pytest.param(False, id="host-paths"), pytest.param(True, id="walked-paths")])
+    def test_rejects_namespace_outside_fence(
+        self, tmp_env: Path, monkeypatch: pytest.MonkeyPatch, relative: str, walked: bool
+    ) -> None:
         """A namespace outside the temp dir, or without the ``dev-plan-`` prefix, aborts with exit 1.
 
-        The sentinel becomes a write directory, so a value pointing anywhere else must never be used as one.
+        The sentinel becomes a write directory, so a value pointing anywhere else must never be used as one. The
+        ``walked-paths`` case takes the native Windows branch of the directory lookup on every host, where a parent that
+        does not exist must still end in the refusal.
         """
+        if walked:
+            monkeypatch.setitem(dev_codemap_gate.sentinel_dir.__globals__, "_COLLAPSES_PARENT_SEGMENTS", True)
         self._point_sentinel_at(tmp_env, tmp_env / relative)
 
         with pytest.raises(SystemExit) as raised:

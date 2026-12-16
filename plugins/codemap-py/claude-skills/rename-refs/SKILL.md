@@ -51,37 +51,33 @@ NOT for: index builds (`/codemap-py:scan-codebase`); query-only work (`/codemap-
 
 **Question delivery**: every `AskUserQuestion` uses at most 6 plain lines (target 600 characters, hard cap 1,500), no table, pipe layout, or code fence. Include the decision headline, counts and named content file path when applicable. Options carry labels and one-line descriptions, no previews; preserve existing answer mapping and keep the recommended option second. For new candidate/blast artifacts below, use `$CSID` for `<session-id>` and probe the path before Writing; if taken, append `-2`, then `-3`, … until free. Keep that resolved path for the matching question.
 
-Parse `$ARGUMENTS` in one Bash block; `parse_rename_args.py` tokenizes it once (shell quoting rules), validates it and writes every value to a project-qualified sentinel. Later steps read sentinels because shell vars die at each Bash() boundary.
+Parse `$ARGUMENTS` as the first command of Step 1's single Bash block; `parse_rename_args.py` tokenizes it once (shell quoting rules), validates it and writes every value to a project-qualified sentinel. Later steps read sentinels because shell vars die at each Bash() boundary. Step 1's quoting guard applies before that block runs.
+
+Parse exits non-zero → the block ends there (no project check, no journal): print the helper's stderr unchanged; stop. It rejects: missing/unknown subcommand (Usage line); missing old/new ref; flag-shaped ref (`looks like a flag, not a target — check argument order`); a ref that is not a dotted Python name, incl. `module::symbol` (own message); symbol-only flags under `module`; `--since`/`--removed-in` without a value; unquoted text left over; `--deprecate` with `--remove-if-no-callers` (`conflicting flags`). Unknown `--` tokens print `! Unknown flag(s): --<token>. Supported flags: --dry-run, --deprecate[=<decorator>], --no-deprecate, --since, --removed-in, --remove-if-no-callers. Re-invoke with corrected flags.` Never AskUserQuestion here: fail-fast keeps the worst-case AskUserQuestion path at 4 (post-query stale index, multiple-matches, apply/dry-run, hard-delete confirmation).
+
+## Step 1: Validate project
 
 The arguments are pasted as text into the double-quoted word handed to `parse_rename_args.py` below, so a `"`, `` ` `` or `$` in them ends or expands that word (`--deprecate="@deprecated_class(...)"` is a bash syntax error before the helper runs). If the arguments contain any of them, do not run the block: print `! Quote --deprecate values with single quotes (--deprecate='@deprecated_class(...)') and pass versions via --since/--removed-in; a double quote, backtick or $ breaks argument parsing. Re-invoke.` and stop.
 
 ```bash
-# timeout: 5000
+# timeout: 10000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 # one shlex parse — awk/grep/sed re-splits fired on flags inside values; refs reach git mv, so validated there
 python -I "$PLUGIN_ROOT/bin/parse_rename_args.py" "$ARGUMENTS" --output-prefix "codemap-${_CM_PROJ}" || exit 1
-```
-
-Non-zero exit → print the helper's stderr unchanged; stop. It rejects: missing/unknown subcommand (Usage line); missing old/new ref; flag-shaped ref (`looks like a flag, not a target — check argument order`); a ref that is not a dotted Python name, incl. `module::symbol` (own message); symbol-only flags under `module`; `--since`/`--removed-in` without a value; unquoted text left over; `--deprecate` with `--remove-if-no-callers` (`conflicting flags`). Unknown `--` tokens print `! Unknown flag(s): --<token>. Supported flags: --dry-run, --deprecate[=<decorator>], --no-deprecate, --since, --removed-in, --remove-if-no-callers. Re-invoke with corrected flags.` Never AskUserQuestion here: fail-fast keeps the worst-case AskUserQuestion path at 4 (post-query stale index, multiple-matches, apply/dry-run, hard-delete confirmation).
-
-## Step 1: Validate project
-
-```bash
-# timeout: 5000
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-_CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 # Python-only: zero .py/.pyi → stop before index checks; scan-codebase would only write an empty index. node_modules pruned — ships node-gyp .py
 find "$(git rev-parse --show-toplevel 2>/dev/null || echo .)" \( -name .git -o -name .venv -o -name venv -o -name node_modules \) -prune -o \( -name '*.py' -o -name '*.pyi' \) -print -quit | grep -q . || { echo "! UNSUPPORTED — no .py/.pyi files: /codemap-py:rename-refs is Python-only. Stop: do not rename by hand."; exit 1; }
+# a refused write (link at the sentinel, unsafe TMPDIR) exits non-zero; reading on would accept whatever the link names
 python -I "$PLUGIN_ROOT/bin/resolve_index_env.py" \
-    --output-prefix "codemap-${_CM_PROJ}" 2>/dev/null;  # timeout: 5000
-IFS= read -r PROJ < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-resolve-proj-${CSID}" 2>/dev/null || PROJ=""
+    --output-prefix "codemap-${_CM_PROJ}" || { printf "! resolve_index_env.py failed — check Python availability and CLAUDE_PLUGIN_ROOT\n"; exit 1; }  # timeout: 5000
+_PROJ_FILE="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-resolve-proj-${CSID}"
+[ -f "$_PROJ_FILE" ] && [ ! -L "$_PROJ_FILE" ] && [ -O "$_PROJ_FILE" ] || { printf "! resolve_index_env.py failed — resolve-proj sentinel missing or untrusted\n"; exit 1; }
+IFS= read -r PROJ < "$_PROJ_FILE" 2>/dev/null || PROJ=""
 [ -n "$PROJ" ] || { printf "! resolve_index_env.py failed — check Python availability and CLAUDE_PLUGIN_ROOT\n"; exit 1; }
-printf 'false\n' > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-PROCEED_STALE-${CSID}"
-printf '' > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-edited-files-${CSID}"
-printf '' > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-processed-import-files-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-PROCEED_STALE-${CSID}" false || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-edited-files-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-processed-import-files-${CSID}" || exit $?
 # rollback journal: set aside an abandoned run's journal, open this run's — its preflight point for late files
 python -I "$PLUGIN_ROOT/bin/rename_snapshot.py" discard --retain || exit 1
 python -I "$PLUGIN_ROOT/bin/rename_snapshot.py" before || exit 1
@@ -108,11 +104,12 @@ After the stale-index answer, record the user's decision with this block. Substi
 
 ```bash
 # timeout: 3000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 PROCEED_STALE="<true for Proceed anyway; false otherwise>"
 case "$PROCEED_STALE" in true|false) ;; *) echo "! BLOCKED — substitute PROCEED_STALE with the user's decision"; exit 1 ;; esac
-printf '%s\n' "$PROCEED_STALE" > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-PROCEED_STALE-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-PROCEED_STALE-${CSID}" "$PROCEED_STALE" || exit $?
 ```
 
 ## Step 2: Resolve targets
@@ -128,7 +125,8 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 IFS= read -r OLD_REF < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-OLD_REF-${CSID}" 2>/dev/null || OLD_REF=""
 _FS_SENTINEL="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-find-symbol-json-${CSID}"
-codemap-py query --timeout 20 find-symbol "$OLD_REF" --limit 0 > "$_FS_SENTINEL" || { printf '! find-symbol failed (exit %d) — stop before any source edit\n' "$?"; exit 1; }
+_FS_JSON=$(codemap-py query --timeout 20 find-symbol "$OLD_REF" --limit 0) || { printf '! find-symbol failed (exit %d) — stop before any source edit\n' "$?"; exit 1; }
+printf '%s\n' "$_FS_JSON" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_FS_SENTINEL" - || exit $?
 python -I - "$_FS_SENTINEL" <<'PY'
 import json
 import sys
@@ -174,10 +172,11 @@ IFS= read -r SYM_MODULE < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-sym-module-${CSID
 IFS= read -r SYM_QNAME < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-sym-qname-${CSID}" 2>/dev/null || SYM_QNAME=""
 [ -n "$SYM_MODULE" ] && [ -n "$SYM_QNAME" ] || { printf "! could not extract module/qualified_name from find-symbol result\n" >&2; exit 1; }
 # wire OLD_MODULE_PATH here for 4c — OLD_REF can't carry module for symbol rename, don't re-derive
-printf '%s\n' "$SYM_MODULE" > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-OLD_MODULE_PATH-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-OLD_MODULE_PATH-${CSID}" "$SYM_MODULE" || exit $?
 _RDEPS_FILE="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rdeps-json-${CSID}"
 # error → rc≠0 or {"error":…}; summarised as 0 callers it would let the rename skip every caller
-codemap-py query --timeout 20 fn-rdeps "${SYM_MODULE}::${SYM_QNAME}" > "$_RDEPS_FILE" || { printf '! fn-rdeps failed (exit %d) — callers unknown; stop before any source edit\n' "$?"; exit 1; }
+_RDEPS_JSON=$(codemap-py query --timeout 20 fn-rdeps "${SYM_MODULE}::${SYM_QNAME}") || { printf '! fn-rdeps failed (exit %d) — callers unknown; stop before any source edit\n' "$?"; exit 1; }
+printf '%s\n' "$_RDEPS_JSON" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_RDEPS_FILE" - || exit $?
 grep -q '^{"error"' "$_RDEPS_FILE" && { printf '! fn-rdeps returned an error — callers unknown; stop before any source edit\n'; head -c 400 "$_RDEPS_FILE"; exit 1; }
 # forward-first, fail-closed — query_complete wins even when false (a `//` fallback let legacy true arm the delete gate on an incomplete graph); zero-caller method → `hint` blocks delete (obj.method()/dynamic dispatch unresolved statically). Rules: cm_json.py rdeps_values
 python -I "$PLUGIN_ROOT/bin/cm_json.py" rdeps-summary --kind fn --input "$_RDEPS_FILE" --output-prefix "codemap-${_CM_PROJ}"
@@ -213,10 +212,13 @@ _CM_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 # rdeps of the module + every ancestor package: a re-export lives in an ancestor __init__.py, its users import the package
 _ITEMS='{"cmd":"list","args":["--limit","0"]}'; _M="$SYM_MODULE"
 while :; do _ITEMS="$_ITEMS,{\"cmd\":\"rdeps\",\"args\":[\"$_M\"]}"; case "$_M" in *.*) _M="${_M%.*}" ;; *) break ;; esac; done
-printf '[%s]\n' "$_ITEMS" > "${_T}-ref-batch-in-${CSID}"
-codemap-py query --timeout 20 batch "${_T}-ref-batch-in-${CSID}" > "${_T}-ref-batch-json-${CSID}" || { printf '! importer batch failed (exit %d) — reference sites unknown; stop before any source edit\n' "$?"; exit 1; }
+printf '[%s]\n' "$_ITEMS" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${_T}-ref-batch-in-${CSID}" - || exit $?
+_BATCH_JSON=$(codemap-py query --timeout 20 batch "${_T}-ref-batch-in-${CSID}") || { printf '! importer batch failed (exit %d) — reference sites unknown; stop before any source edit\n' "$?"; exit 1; }
+printf '%s\n' "$_BATCH_JSON" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${_T}-ref-batch-json-${CSID}" - || exit $?
 # exit 1 = unreadable answer or unmappable batch; a partial site list would silently skip importers
-(cd "$_CM_ROOT" && python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" --files-from-json "${_T}-rdeps-json-${CSID}" --files-from-json "${_T}-find-symbol-json-${CSID}" --files-from-json "${_T}-ref-batch-json-${CSID}") > "${_T}-ref-sites-${CSID}" || exit 1
+_SITES=$(cd "$_CM_ROOT" && python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" --files-from-json "${_T}-rdeps-json-${CSID}" --files-from-json "${_T}-find-symbol-json-${CSID}" --files-from-json "${_T}-ref-batch-json-${CSID}") || exit 1
+# no hits = empty file, never one blank line: REF_SITES counts lines
+{ [ -z "$_SITES" ] || printf '%s\n' "$_SITES"; } | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${_T}-ref-sites-${CSID}" - || exit $?
 printf 'REF_SITES='; wc -l < "${_T}-ref-sites-${CSID}" | tr -d ' '
 cat "${_T}-ref-sites-${CSID}"
 ```
@@ -232,9 +234,10 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 IFS= read -r OLD_REF < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-OLD_REF-${CSID}" 2>/dev/null || OLD_REF=""
 OLD_MODULE_PATH="$OLD_REF"
-printf '%s\n' "$OLD_MODULE_PATH" > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-OLD_MODULE_PATH-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-OLD_MODULE_PATH-${CSID}" "$OLD_MODULE_PATH" || exit $?
 _RDEPS_FILE="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rdeps-json-${CSID}"
-codemap-py query --timeout 20 rdeps "$OLD_REF" > "$_RDEPS_FILE" || { printf '! rdeps failed (exit %d) — importers unknown; stop before any source edit\n' "$?"; exit 1; }
+_RDEPS_JSON=$(codemap-py query --timeout 20 rdeps "$OLD_REF") || { printf '! rdeps failed (exit %d) — importers unknown; stop before any source edit\n' "$?"; exit 1; }
+printf '%s\n' "$_RDEPS_JSON" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_RDEPS_FILE" - || exit $?
 grep -q '^{"error"' "$_RDEPS_FILE" && { printf '! rdeps returned an error — importers unknown; stop before any source edit\n'; head -c 400 "$_RDEPS_FILE"; exit 1; }
 python -I - "$_RDEPS_FILE" <<'PY'
 import json
@@ -312,116 +315,14 @@ For symbols, run this preflight once before the confirmation gate. It queries `s
 
 ```bash
 # timeout: 400000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 _T="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}"
 IFS= read -r SUBCOMMAND < "${_T}-rename-SUBCOMMAND-${CSID}" || exit 1
 [ "$SUBCOMMAND" = "symbol" ] || exit 0
-python -I - "$_T" "$CSID" "$_CM_ROOT" <<'PY'
-import ast
-import json
-import shutil
-import subprocess
-import sys
-import textwrap
-from pathlib import Path
-
-prefix, session, root = sys.argv[1:]
-output = Path(f"{prefix}-caller-ranges-{session}")
-output.unlink(missing_ok=True)
-launcher = shutil.which("codemap-py")
-if launcher is None:
-    sys.exit("! caller preflight unavailable: codemap-py launcher not found")
-decision = Path(f"{prefix}-rename-PROCEED_STALE-{session}")
-
-
-def matches_caller(source, whole, qualified, start, end):
-    """Verify that the current range still belongs to the indexed caller."""
-    definitions = ast.parse(textwrap.dedent(source)).body
-    kinds = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-    if len(definitions) != 1 or not isinstance(definitions[0], kinds):
-        return False
-    if definitions[0].name != qualified.rsplit(".", 1)[-1]:
-        return False
-    try:
-        pending = [(ast.parse(whole), "")]
-    except SyntaxError:
-        return True
-    while pending:
-        node, prefix = pending.pop()
-        if isinstance(node, kinds):
-            prefix = f"{prefix}.{node.name}" if prefix else node.name
-            if node.lineno == start and node.end_lineno == end:
-                return prefix == qualified
-        pending.extend((child, prefix) for child in ast.iter_child_nodes(node))
-    return False
-
-
-def has_expected_call(source, whole, old_ref):
-    """Check the saved range for the old call, including imported aliases and constructors."""
-    names = {old_ref.rsplit(".", 1)[-1]}
-    if old_ref.endswith(".__init__"):
-        names.add(old_ref.split(".")[-2])
-    try:
-        imports = ast.walk(ast.parse(whole))
-    except SyntaxError:
-        imports = ()
-    aliases = {alias.asname for node in imports if isinstance(node, ast.ImportFrom)
-               for alias in node.names if alias.name in names and alias.asname}
-    names |= aliases
-    return any(isinstance(node, ast.Call) and
-               ((isinstance(node.func, ast.Name) and node.func.id in names) or
-                (isinstance(node.func, ast.Attribute) and node.func.attr in names))
-               for node in ast.walk(ast.parse(textwrap.dedent(source))))
-
-
-modules = {}
-resolved = []
-identity = "saved inventory"
-try:
-    proceed = decision.is_file() and decision.read_text().strip() == "true"
-    callers = json.loads(Path(f"{prefix}-rdeps-json-{session}").read_text(encoding="utf-8"))["called_by"]
-    for caller in callers:
-        identity = caller["caller"]
-        module, qualified = identity.split("::", 1)
-        if module not in modules:
-            answer = subprocess.run(
-                [launcher, "query", "--timeout", "20", "symbols", module],
-                cwd=root, capture_output=True, text=True, timeout=25, check=True,
-            )
-            modules[module] = json.loads(answer.stdout)
-        data = modules[module]
-        if "error" in data:
-            raise ValueError(data["error"])
-        coverage = data.get("index", {})
-        incomplete = coverage.get("query_complete") is not True or coverage.get("stale") is not False
-        if incomplete and not proceed:
-            sys.exit(f"! caller preflight unavailable: {identity} — {coverage}")
-        matches = [item for item in data["symbols"] if item["qualified_name"] == qualified]
-        if len(matches) != 1 or data["path"] != caller["path"]:
-            sys.exit(f"! caller preflight missing/ambiguous: {identity}")
-        item = matches[0]
-        start, end = item["start_line"], item["end_line"]
-        whole = (Path(root) / data["path"]).read_text(encoding="utf-8")
-        lines = whole.splitlines()
-        if not 1 <= start <= end <= len(lines):
-            sys.exit(f"! caller preflight invalid range: {identity}")
-        source = "\n".join(lines[start - 1:end])
-        if incomplete:
-            old_ref = Path(f"{prefix}-rename-OLD_REF-{session}").read_text().strip()
-            if not matches_caller(source, whole, qualified, start, end) or not has_expected_call(source, whole, old_ref):
-                sys.exit(f"! caller preflight source mismatch: {identity}")
-            print(f"⚠ caller preflight used Proceed anyway: {identity} — {coverage}")
-        resolved.append({**caller, "start_line": start, "end_line": end, "source": source})
-    output.write_text(json.dumps(resolved) + "\n", encoding="utf-8")
-except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError, SyntaxError) as exc:
-    diagnostic = getattr(exc, "stderr", None) or str(exc)
-    if isinstance(diagnostic, bytes):
-        diagnostic = diagnostic.decode("utf-8", errors="replace")
-    sys.exit(f"! caller preflight unavailable: {identity} — {diagnostic[:400]}")
-print(f"PREFLIGHT_CALLERS={len(resolved)}\n{output}")
-PY
+python -I "$PLUGIN_ROOT/bin/rename_caller_preflight.py" "$_T" "$CSID" "$_CM_ROOT"
 ```
 
 **`--remove-if-no-callers` guards** — evaluated before any rename edits, on the `REMOVE_IF_ZERO=… DRY_RUN=… RDEP_COUNT=… EXHAUSTIVE=…` and `RDEP_HINT=…` lines printed by Step 2's last block (symbol: fn-rdeps block; module: rdeps block):
@@ -600,6 +501,7 @@ For `module`, also search literal dotted `OLD_REF`, including string imports, mo
 
 ```bash
 # timeout: 30000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
@@ -609,9 +511,10 @@ IFS= read -r SUBCOMMAND < "${_T}-rename-SUBCOMMAND-${CSID}" || exit 1
 IFS= read -r OLD_REF < "${_T}-rename-OLD_REF-${CSID}" || exit 1
 [ -n "$OLD_REF" ] || { echo "! module residual verification unavailable — OLD_REF missing"; exit 1; }
 IFS= read -r NEW_REF < "${_T}-rename-NEW_REF-${CSID}" 2>/dev/null || NEW_REF=""
-grep -rnE --include='*.py' --include='*.pyi' --include='*.rst' --include='*.md' --include='*.toml' --include='*.cfg' --include='*.ini' --include='*.json' --include='*.yaml' --include='*.yml' --exclude-dir=.git --exclude-dir=.venv --exclude-dir=venv --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.temp --exclude-dir=.reports --exclude-dir=.plans --exclude-dir=.cache --exclude-dir=.tox --exclude-dir=build --exclude-dir=dist -- "(^|[^A-Za-z0-9_])${OLD_REF//./[.]}([^A-Za-z0-9_]|$)" "$_CM_ROOT" > "${_T}-module-residual-raw-${CSID}"
+_RAW_HITS=$(grep -rnE --include='*.py' --include='*.pyi' --include='*.rst' --include='*.md' --include='*.toml' --include='*.cfg' --include='*.ini' --include='*.json' --include='*.yaml' --include='*.yml' --exclude-dir=.git --exclude-dir=.venv --exclude-dir=venv --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.temp --exclude-dir=.reports --exclude-dir=.plans --exclude-dir=.cache --exclude-dir=.tox --exclude-dir=build --exclude-dir=dist -- "(^|[^A-Za-z0-9_])${OLD_REF//./[.]}([^A-Za-z0-9_]|$)" "$_CM_ROOT")
 _residual_rc=$?
 [ "$_residual_rc" -le 1 ] || { echo "! module residual verification unavailable — search failed"; exit 1; }
+{ [ -z "$_RAW_HITS" ] || printf '%s\n' "$_RAW_HITS"; } | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${_T}-module-residual-raw-${CSID}" - || exit $?
 python -I - "$_T" "$CSID" "$OLD_REF" "$NEW_REF" <<'PY'
 import re
 import sys
@@ -664,11 +567,12 @@ _ALIAS=""; [ "$DEPRECATE" = "true" ] && _ALIAS="$SYM_PATH"
 set --
 if [ "$SYM_TYPE" = "method" ]; then
     [ -n "$_ALIAS" ] && set -- --alias-in "$_ALIAS"
-    (cd "$_CM_ROOT" && python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" "$@" --files-from-json "${_T}-rdeps-json-${CSID}" --files-from-json "${_T}-find-symbol-json-${CSID}" --files-from-json "${_T}-ref-batch-json-${CSID}") > "${_T}-residual-${CSID}" || exit 1
+    _RESIDUAL=$(cd "$_CM_ROOT" && python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" "$@" --files-from-json "${_T}-rdeps-json-${CSID}" --files-from-json "${_T}-find-symbol-json-${CSID}" --files-from-json "${_T}-ref-batch-json-${CSID}") || exit 1
 else
     [ -n "$_ALIAS" ] && set -- --alias-in "$_CM_ROOT/$_ALIAS"
-    python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" "$@" --scope "$_CM_ROOT" > "${_T}-residual-${CSID}" || exit 1
+    _RESIDUAL=$(python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind name --name "$OLD_NAME" "$@" --scope "$_CM_ROOT") || exit 1
 fi
+{ [ -z "$_RESIDUAL" ] || printf '%s\n' "$_RESIDUAL"; } | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${_T}-residual-${CSID}" - || exit $?
 printf 'RESIDUAL_COUNT='; wc -l < "${_T}-residual-${CSID}" | tr -d ' '
 cat "${_T}-residual-${CSID}"
 ```

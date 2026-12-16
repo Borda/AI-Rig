@@ -159,9 +159,9 @@ Before user gate, update `state.json` `team_mode.phase` to `"B"` — lets resume
 
 For each hypothesis in `<RUN_DIR>/team-queue.jsonl` (sorted order, 1-indexed as M of N):
 
-1. **Print header**: `[→ Team Hyp M/N · axis: <axis> · scope: <change_scope> · "<hypothesis short>"]`. Then run `run/SKILL.md` Phase 0 (iteration block and `previous_best_metric` save) — it writes the `research-run-iter` / `research-run-iter-sha` sentinels Phases 3–7a read. Before spawning or changing code, persist `team_mode.active_iteration = <i>` and `team_mode.active_queue_position = <M>` together in `state.json`; `current_hypothesis` still names the last completed queue entry. These fields bind a Phase 8 result to its hypothesis if the team result or cursor write is interrupted.
+1. **Print header**: `[→ Team Hyp M/N · axis: <axis> · scope: <change_scope> · "<hypothesis short>"]`. Then run `run/SKILL.md` Phase 0 (iteration block and `previous_best_metric` save) — it writes the `research-run-iter` / `research-run-iter-sha` sentinels Phases 3–7a read, and builds `context-<i>.md` in the same block. Before spawning or changing code, persist `team_mode.active_iteration = <i>` and `team_mode.active_queue_position = <M>` together in `state.json`; `current_hypothesis` still names the last completed queue entry. These fields bind a Phase 8 result to its hypothesis if the team result or cursor write is interrupted.
 
-2. **Spawn specialist agent** matching `agent_type` from hypothesis. **On real codebase** — no worktree. First run R5 Phase 1 to build `context-<i>.md`. Use the R5 Phase 2 ideation template verbatim, with the hypothesis focus lines added below; `<i>` is the Phase 0 iteration, distinct from queue position `<M>`. Apply the same R5 `arch`/`ml` propose-only routing (run/SKILL.md §Phase 2 `arch` and `ml` strategies) and Colab agent-selection rules:
+2. **Spawn specialist agent** matching `agent_type` from hypothesis. **On real codebase** — no worktree. The Phase 0 block already built `context-<i>.md`; add every R5 Phase 1 section to it, as in a standard iteration: the header block (goal, current metric vs baseline, last 5 kept deltas, iteration number), the codemap section and the journal section. Use the R5 Phase 2 ideation template verbatim, with the hypothesis focus lines added below; `<i>` is the Phase 0 iteration, distinct from queue position `<M>`. Apply the same R5 `arch`/`ml` propose-only routing (run/SKILL.md §Phase 2 `arch` and `ml` strategies) and Colab agent-selection rules:
 
    <!-- policy-sibling: plugins/cc_research/skills/run/SKILL.md §Phase 2 -->
 
@@ -217,6 +217,19 @@ For each hypothesis in `<RUN_DIR>/team-queue.jsonl` (sorted order, 1-indexed as 
    IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || _RUN_ID=""
    _TEAM_DIR=$(python -I "$PLUGIN_ROOT/bin/read_state_field.py" ".experiments/state/$_RUN_ID/state.json" team_mode.run_dir 2>/dev/null)
    [ -n "$_TEAM_DIR" ] || { echo "! BLOCKED — team_mode.run_dir missing from state.json; team-results.jsonl.rec left in place"; exit 1; }
+   # append_ledger.py exits 0 with nothing staged: step 6 must not advance past an unlogged hypothesis
+   # only the active hypothesis's record: one line, valid JSON, the queue position state.json marks active
+   _ACTIVE=$(jq -b -e '.team_mode.active_queue_position | numbers' ".experiments/state/$_RUN_ID/state.json" 2>/dev/null) || { echo "! BLOCKED — team_mode.active_queue_position missing from state.json; team-results.jsonl.rec left in place"; exit 1; }
+   _LEDGER="$_TEAM_DIR/team-results.jsonl"; _REC="$_LEDGER.rec"
+   [ -f "$_REC" ] && [ ! -L "$_REC" ] && python -I -c 'import json, sys; from pathlib import Path; sys.path.insert(
+       0, sys.argv[4]
+   ); from append_ledger import MAX_INPUT_BYTES, _read_source; sys.exit(0 if (
+       not any(Path(sys.argv[1]).parent.glob("team-results.jsonl.*.rec"))
+       and len(rows := _read_source(Path(sys.argv[2]), MAX_INPUT_BYTES).splitlines()) == 1
+       and type(position := json.loads(rows[0].decode("utf-8")).get("queue_position")) is int
+       and position == json.loads(sys.argv[3])
+   ) else 1)' "$_LEDGER" "$_REC" "$_ACTIVE" "$PLUGIN_ROOT/bin" || { echo "! BLOCKED — no one-line team result for queue position $_ACTIVE or extra writer; inspect staging and re-run this block"; exit 1; }
+   [ ! -s "$_TEAM_DIR/team-results.jsonl" ] || [ "$(tail -c 1 "$_LEDGER" | wc -l)" -eq 1 ] || { echo "! BLOCKED — team-results.jsonl does not end with a newline; repair its last line, then re-run this block"; exit 1; }
    python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$_TEAM_DIR/team-results.jsonl"  # timeout: 5000
    ```
 
@@ -236,10 +249,7 @@ After all hypotheses processed (or user stops early with Ctrl-C / user abort):
 
    ```bash
    PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-   mkdir -p .reports/research  # timeout: 3000
-   BRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')  # timeout: 3000
-   OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "run-team-$BRANCH-$(date +%Y-%m-%d)")  # timeout: 5000
-   echo "OUT=$OUT"
+   printf 'OUT='; python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research run-team --branch-date --mkdir  # timeout: 5000
    ```
 
    ```markdown

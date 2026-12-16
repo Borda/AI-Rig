@@ -118,7 +118,7 @@ IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null 
 jq -e '.status == "ready"' "$RUN_DIR/claim-plan.json" >/dev/null 2>&1 || { echo "claims: plan not ready — run reports each claim's reason"; exit 0; }
 jq -e '.isCrossRepository == false' "$SNAP_DIR/pr-meta.json" >/dev/null 2>&1 && { echo "claims: same-repo PR — runs directly per code-clause.txt"; exit 0; }
 for _SIDE in head base; do
-    : > "$RUN_DIR/claim-approval-$_SIDE.txt" || exit $?  # empty = no approval
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/claim-approval-$_SIDE.txt" || exit $?  # empty = no approval
 done
 IFS= read -r _SANDBOX 2>/dev/null < "${TMPDIR:-/tmp}/oss-review-sandbox-${CSID}" || _SANDBOX=""
 _SANDBOX=${_SANDBOX%$_CR}

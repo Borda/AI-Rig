@@ -51,11 +51,12 @@ SPAWN_DATE="$(date -u +%Y-%m-%d)"  # timeout: 3000
 mkdir -p .temp .reports/research  # timeout: 3000
 # Anti-overwrite per teammate: run once per teammate before its spawn, with TNAME set to
 # that teammate's name; substitute resolved path (not template) into its prompt:
-#   _TOUT=$(python "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .temp "output-research-$TNAME-$SPAWN_BRANCH-$SPAWN_DATE")  # timeout: 5000
+#   _TOUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .temp "output-research-$TNAME-$SPAWN_BRANCH-$SPAWN_DATE") || exit $?  # timeout: 5000
 # Consolidator report path — same anti-overwrite rule as SKILL.md Step 3 (quality-gates.md)
-REPORT_OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "topic-$SPAWN_BRANCH-$SPAWN_DATE")  # timeout: 5000
+REPORT_OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "topic-$SPAWN_BRANCH-$SPAWN_DATE") || exit $?  # timeout: 5000
+[ -n "$REPORT_OUT" ] || { echo "! BLOCKED — topic: empty REPORT_OUT"; exit 1; }
 # Absolute path — hooks/enforce-topic-header.js reads this to gate the follow-up question
-echo "$PWD/$REPORT_OUT" > "${TMPDIR:-/tmp}/research-topic-report-file-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-topic-report-file-${CSID}" "$PWD/$REPORT_OUT" || exit $?
 echo "SPAWN_BRANCH=$SPAWN_BRANCH SPAWN_DATE=$SPAWN_DATE REPORT_OUT=$REPORT_OUT"
 ```
 

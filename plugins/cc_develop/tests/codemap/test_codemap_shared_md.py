@@ -26,6 +26,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 _DEVELOP = _REPO_ROOT / "plugins" / "cc_develop"
 _GATES = _DEVELOP / "skills" / "_shared" / "codemap-gates.md"
 _WORKTREE = _DEVELOP / "skills" / "_shared" / "worktree-isolation.md"
+_REVIEW_PREFLIGHT = _DEVELOP / "skills" / "_shared" / "review-codemap-preflight.md"
 
 # The CWD-relative default this finding removes; matched literally so a re-introduction fails.
 _CWD_RELATIVE_DEFAULT = "${CODEMAP_INDEX_DIR:-.cache/codemap}"
@@ -76,21 +77,24 @@ class TestBatchChildInterpretation:
 
     @pytest.mark.parametrize("clause", ["`ok: true`", "`result.index`", "`ok: false`", "valid empty"])
     def test_review_names_each_child_clause(self, clause: str) -> None:
-        """The review skill spells out how a batch child is read.
+        """The review pre-flight doc spells out how a batch child is read.
 
         A successful batch process must not turn a failed child into an empty answer, so every clause of the child
         reading rule has to stay in the prompt.
         """
-        assert clause in _prose(_DEVELOP / "skills/review/SKILL.md")
+        assert clause in _prose(_REVIEW_PREFLIGHT)
 
     @pytest.mark.parametrize(
         "stale_claim", ["one shared `index` coverage block covers the whole batch", "are tested via mock"]
     )
-    def test_review_drops_superseded_claims(self, stale_claim: str) -> None:
-        """The review skill no longer claims one shared coverage block or mock-tested children."""
-        assert stale_claim not in _prose(_DEVELOP / "skills/review/SKILL.md")
+    @pytest.mark.parametrize("path", [_DEVELOP / "skills/review/SKILL.md", _REVIEW_PREFLIGHT], ids=lambda p: p.name)
+    def test_review_drops_superseded_claims(self, path: Path, stale_claim: str) -> None:
+        """The review skill and its pre-flight doc no longer claim one shared coverage block or mock-tested children."""
+        assert stale_claim not in _prose(path)
 
-    @pytest.mark.parametrize("relative", ["skills/_shared/codemap-context.md", "skills/review/SKILL.md"])
+    @pytest.mark.parametrize(
+        "relative", ["skills/_shared/codemap-context.md", "skills/_shared/review-codemap-preflight.md"]
+    )
     @pytest.mark.parametrize(
         "clause",
         [

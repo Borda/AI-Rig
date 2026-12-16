@@ -16,7 +16,7 @@ NOT for: running experiments (use `/research:run`); designing hypotheses (use `r
 <compaction>
 
 - Key boundary: end of J3 — methodology and scientific review agents complete, output files written; before J4 validation and J6 verdict.
-- Preserve: RUN_DIR (TMPDIR key), PROGRAM_PATH (TMPDIR key), methodology.md path, scientific-review.md path, SKIP_VALIDATION flag, BRANCH.
+- Preserve: RUN_DIR (TMPDIR key), PROGRAM_PATH (TMPDIR key), methodology.md path, scientific-review.md path, SKIP_VALIDATION flag, BRANCH, J3 transcript RUN_DIR, PROGRAM_PATH, PROGRAM_SHA256 and SPAWN_ARCHITECT, per-dimension timeouts and file and envelope ratings and Goodhart values.
 - Clear at J1 start (stale prior run) and at end of J6 after terminal summary printed.
 
 </compaction>
@@ -51,20 +51,19 @@ _SWEEP_TOKEN='<active-sweep-token>'
 case "$_SWEEP_TOKEN" in '<'*) _SWEEP_TOKEN="";; esac
 IFS= read -r _ACTIVE_SWEEP < "${TMPDIR:-/tmp}/sweep-active-token-${CSID}" 2>/dev/null || _ACTIVE_SWEEP=""
 _INL=""; [ -n "$_SWEEP_TOKEN" ] && [ "$_SWEEP_TOKEN" = "$_ACTIVE_SWEEP" ] && _INL=--inlined
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-validation --keep-state judge $_INL -- "$ARGUMENTS" >/dev/null;  # timeout: 5000 — no eval; judge-{skip-validation,clean-args,keep-items}-${CSID} (J3 note block reads skip-validation in a fresh shell), clears a stale contract (not when --inlined)
+TMPDIR="${TMPDIR:-/tmp}"
+if [ -x /usr/bin/cygpath ]; then TMPDIR=$(/usr/bin/cygpath -m "$TMPDIR") || exit $?; fi
+export TMPDIR
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-validation --keep-state judge $_INL -- "$ARGUMENTS" >/dev/null || exit 1  # timeout: 5000 — unchecked failure would reuse an earlier judge's flags; no eval; judge-{skip-validation,clean-args,keep-items}-${CSID} (J3 note block reads skip-validation in a fresh shell), clears a stale contract (not when --inlined)
 IFS= read -r SKIP_VALIDATION < "${TMPDIR:-/tmp}/judge-skip-validation-${CSID}" 2>/dev/null || SKIP_VALIDATION=false
 IFS= read -r ARGUMENTS < "${TMPDIR:-/tmp}/judge-clean-args-${CSID}" 2>/dev/null || ARGUMENTS=""
 echo "SKIP_VALIDATION=${SKIP_VALIDATION:-false}"
-```
-
-**Unsupported flag check**: load and follow the protocol below. Supported flags for this skill: `--skip-validation`, `--keep`.
-
-```bash
 # loads: unsupported-flag-protocol.md
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _RESEARCH_SHARED < "${TMPDIR:-/tmp}/research-shared-${CSID}" 2>/dev/null || _RESEARCH_SHARED=""  # warm read (Check 41)
 cat "$_RESEARCH_SHARED/unsupported-flag-protocol.md"
 ```
+
+**Unsupported flag check**: the block above also prints the unsupported-flag protocol — load and follow it. Supported flags for this skill: `--skip-validation`, `--keep`.
 
 **Input resolution** (priority order):
 
@@ -83,12 +82,14 @@ cat "$_RESEARCH_SHARED/unsupported-flag-protocol.md"
 **Persist program path** — once the schema gate passes, substitute the resolved program.md path into the block below. It aborts when the path is left unsubstituted or is not a file; J3 and J5a re-hydrate it (fresh shell per call):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 PROGRAM_FILE="<resolved program.md path>"
 case "$PROGRAM_FILE" in *'<'*'>'*|"") echo "! BLOCKED — program path not substituted in J1"; exit 1;; esac
 [ -f "$PROGRAM_FILE" ] || { echo "! BLOCKED — program file not found: $PROGRAM_FILE"; exit 1; }
-echo "$PROGRAM_FILE" > "${TMPDIR:-/tmp}/judge-program-file-${CSID}";  # J3 pre-spawn block reads it back
-rm -f "${TMPDIR:-/tmp}/judge-compute-${CSID}.json" "${TMPDIR:-/tmp}/judge-compute-${CSID}.check"  # an earlier judge run in this session left them
+printf '%s\n' "$PROGRAM_FILE" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/judge-program-file-${CSID}" - || exit $?  # J3 pre-spawn block reads it back
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/judge-compute-${CSID}.json" || exit $?  # reset: an earlier judge run in this session left a Config; J2 reads this empty file, then Writes the new Config over it
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/judge-compute-${CSID}.check" || exit $?  # reset: an empty verdict stops J4 until J2 writes a fresh one
 echo "COMPUTE_INPUT=${TMPDIR:-/tmp}/judge-compute-${CSID}.json"  # J2 writes the parsed Config here
 ```
 
@@ -102,16 +103,23 @@ Extract `<program_title>` from `# Program: <title>` line for reports (fallback `
 
 Check C1–C13 plus C2b, C6b and C9b (16 items total). Produce findings list with severity. Each finding has: `id`, `check`, `status` (pass/fail/warn), `severity`, `detail`. **Unverified-check rule**: a `warn` emitted only because a check could not be verified (C6 with filesystem unavailable and no non-existence signal word) is not a finding — keep it out of the findings list, the Completeness Audit table, the severity counts and Required Changes; record it in both J6 `Unverified checks:` fields (full report and terminal summary) instead.
 
-**Config admission** — always run this check in J2, including with `--skip-validation`. Write the parsed program Config, with the Write tool, to the absolute path J1 printed as `COMPUTE_INPUT=`, as `{"config":{...}}`, preserving supplied values as JSON data, including unrecognized text, and omitting absent keys. Run the fixed block once. Keep its diagnostics for C10/C11 and continue the audit on exit 1. Treat a missing verdict as a blocked audit.
+**Config admission** — always run this check in J2, including with `--skip-validation`. Read the absolute path J1 printed as `COMPUTE_INPUT=` (J1 left it empty, and the Write tool refuses an existing file that was not read), then write the parsed program Config there with the Write tool, as `{"config":{...}}`, preserving supplied values as JSON data, including unrecognized text, and omitting absent keys. Run the fixed block once. Keep its diagnostics for C10/C11 and continue the audit on exit 1. Treat a missing verdict as a blocked audit.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 INPUT="${TMPDIR:-/tmp}/judge-compute-${CSID}.json"
 CHECK="${INPUT%.json}.check"
-python -I "$PLUGIN_ROOT/bin/colab_call.py" check-config "$INPUT" > "$CHECK";  # timeout: 5000
+CHECK_OUT=$(python -I "$PLUGIN_ROOT/bin/colab_call.py" check-config "$INPUT");  # timeout: 5000
 CHECK_RC=$?
-cat "$CHECK"
+# A crash may leave empty or partial stdout. Only a successful check can admit compute.
+if [ "$CHECK_RC" -ne 0 ]; then
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CHECK" || exit $?
+    printf '%s\n' "$CHECK_OUT"
+    exit "$CHECK_RC"
+fi
+printf '%s\n' "$CHECK_OUT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CHECK" - || exit $?
+printf '%s\n' "$CHECK_OUT"
 exit "$CHECK_RC"
 ```
 
@@ -156,20 +164,21 @@ Goodhart findings are `critical` (not just methodology notes) — broken metric 
 
 ## Step J3: Methodology review
 
-The J3 pre-spawn block pre-computes the run dir, program path, validation note and complexity gate, then prints the prompt templates — no decision sits between them, so they ride one call. Expand every printed value into concrete paths before constructing prompts — never pass literal `<path_to_program.md>` or `<RUN_DIR>` placeholders to agents; the `${PROGRAM_PATH}` / `${RUN_DIR}` tokens in the templates are substituted from the `PROGRAM_PATH=… RUN_DIR=…` line:
+The J3 pre-spawn block pre-computes the run dir, program path, validation note and complexity gate, then prints the prompt templates — no decision sits between them, so they ride one call:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" "judge" ".experiments" 2>/dev/null)  # timeout: 5000
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — make_run_dir.py returned empty; check research plugin install"; exit 1; }
-echo "$RUN_DIR" > "${TMPDIR:-/tmp}/judge-run-dir-${CSID}";  # persist for J3 block (Check 41)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/judge-run-dir-${CSID}" "$RUN_DIR" || exit $?  # persist for J3 block (Check 41)
 IFS= read -r PROGRAM_FILE < "${TMPDIR:-/tmp}/judge-program-file-${CSID}" 2>/dev/null || PROGRAM_FILE="";  # J1 persist block (fresh shell per call)
 [ -n "$PROGRAM_FILE" ] || { echo "! BLOCKED — judge-program-file sentinel missing; run the J1 persist-program-path block first"; exit 1; }
-PROGRAM_PATH=$(realpath "$PROGRAM_FILE" 2>/dev/null || echo "$PROGRAM_FILE")
-echo "$PROGRAM_PATH" > "${TMPDIR:-/tmp}/judge-program-path-${CSID}";  # persist for J3 gate and J5a gate (Check 41)
-python -I "$PLUGIN_ROOT/bin/find_judge_verdict.py" --hash-program "$PROGRAM_PATH" > "$RUN_DIR/program.sha256" || exit 1;  # timeout: 5000
-echo "PROGRAM_PATH=$PROGRAM_PATH RUN_DIR=$RUN_DIR"  # values must reach the transcript: prose substitutes them into prompts and paths
+PROGRAM_PATH=$(realpath "$PROGRAM_FILE") || { echo "! BLOCKED — cannot resolve absolute program path"; exit 1; }
+printf '%s\n' "$PROGRAM_PATH" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/judge-program-path-${CSID}" - || exit $?  # persist for J3 gate and J5a gate (Check 41)
+PROGRAM_SHA256=$(python -I "$PLUGIN_ROOT/bin/find_judge_verdict.py" --hash-program "$PROGRAM_PATH") || exit 1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/program.sha256" "$PROGRAM_SHA256" || exit $?
+printf 'PROGRAM_PATH=%s RUN_DIR=%s PROGRAM_SHA256=%s\n' "$PROGRAM_PATH" "$RUN_DIR" "$PROGRAM_SHA256"  # values must reach the transcript: prose substitutes them into prompts and paths; J5a and J6 compare against this printed digest, which no J4 command can rewrite
 IFS= read -r SKIP_VALIDATION < "${TMPDIR:-/tmp}/judge-skip-validation-${CSID}" 2>/dev/null || SKIP_VALIDATION="false"
 if [ "${SKIP_VALIDATION:-false}" = "true" ]; then
     SKIP_VALIDATION_NOTE="Local validation skipped via --skip-validation — do NOT assess executability of metric_cmd/guard_cmd; note this limitation in your review."
@@ -179,12 +188,13 @@ fi
 echo "SKIP_VALIDATION_NOTE: $SKIP_VALIDATION_NOTE"
 SPAWN_ARCHITECT=$(python -I "$PLUGIN_ROOT/bin/detect-complexity.py" "$PROGRAM_PATH")  # timeout: 5000
 case "$SPAWN_ARCHITECT" in true|false) ;; *) SPAWN_ARCHITECT=true;; esac  # fail closed: any other output runs the full review
-echo "SPAWN_ARCHITECT=$SPAWN_ARCHITECT"
+echo "SPAWN_ARCHITECT=$SPAWN_ARCHITECT"  # J4 runs program commands, which could rewrite a temp file; J5a recomputes only the Codex gate
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/review-dispatch" "$SPAWN_ARCHITECT" || exit $?
 IFS= read -r _RESEARCH_SHARED < "${TMPDIR:-/tmp}/research-shared-${CSID}" 2>/dev/null || _RESEARCH_SHARED="";  # warm read (Check 41)
 cat "$_RESEARCH_SHARED/judge-j3-prompts.md"
 ```
 
-**Complexity gate** (`SPAWN_ARCHITECT` above) — mirrors P-P2b; skips the architect for narrow single-scope experiments (saves a full opus pass). `SKIP_VALIDATION_NOTE` goes into the prompt.
+**Complexity gate** (`SPAWN_ARCHITECT` above) — mirrors P-P2b; skips the architect for narrow single-scope experiments (saves a full opus pass). `SKIP_VALIDATION_NOTE` goes into the prompt. J5a recomputes the gate after J4; its value decides only the Codex pass.
 
 **Spawn note**: follow `agent-resolution.md` §Agent waits — no polling for every J3 spawn, including its arm block, `agent-watch-<batch>.tsv` deadline write (900 seconds for this batch), end-turn status and check-on-notification protocol. On completion notification, check that agent's output file; if missing/empty mark it timed out (⏱). See J3 post-call checks below.
 
@@ -200,11 +210,11 @@ When `SPAWN_ARCHITECT=false`: skip architect spawn; J5b precedence step 0 sets `
 
 Reviews are static: do not execute program commands or repository hooks; execution is reserved for J4 after user approval.
 
-When `SPAWN_ARCHITECT=true`: spawn ONE merged reviewer via `Agent(subagent_type="research:scientist", name="review-protocol", description="Check experimental validity", prompt=<merged prompt>)` (opus) — build the merged prompt exactly per `judge-j3-prompts.md` §Merged spawn — envelope override (both templates with individual `Return ONLY:` lines stripped, joined by `---`, closed with the override's single array-envelope instruction). The single spawn executes BOTH templates in order, writes `${RUN_DIR}/methodology.md` AND `${RUN_DIR}/scientific-review.md`, each with its own Confidence block. Full prompt templates (expand `${PROGRAM_PATH}` and `${RUN_DIR}` before passing):
+When `SPAWN_ARCHITECT=true`: spawn ONE merged reviewer via `Agent(subagent_type="research:scientist", name="review-protocol", description="Check experimental validity", prompt=<merged prompt>)` (opus) — build the merged prompt exactly per `judge-j3-prompts.md` §Merged spawn — envelope override (both templates with individual `Return ONLY:` lines stripped, joined by `---`, closed with the override's single array-envelope instruction). The single spawn executes BOTH templates in order, writes `${RUN_DIR}/methodology.md` AND `${RUN_DIR}/scientific-review.md`, each with its own Confidence block. Full prompt templates:
 
 > `$J3_ARCH_PROMPT` template externalized — follow `judge-j3-prompts.md` § J3_ARCH_PROMPT, printed by the J3 pre-spawn block above (one load supplies both J3 templates).
 
-> **Substitution requirement**: every `${RUN_DIR}` and `${PROGRAM_PATH}` token in template above MUST be replaced with concrete bash-expanded value (e.g. `.experiments/judge-2026-05-13T10-00-00Z`) before string passed to `Agent(...)`. Passing literal `${RUN_DIR}` to agent causes agent to write to directory named `${RUN_DIR}`.
+> **Substitution requirement**: every `${RUN_DIR}` and `${PROGRAM_PATH}` token in template above MUST be replaced with concrete bash-expanded value (e.g. `.experiments/judge-2026-05-13T10-00-00Z`), taken from the J3 block's printed `PROGRAM_PATH=… RUN_DIR=…` line, before string passed to `Agent(...)`. Passing literal `${RUN_DIR}` to agent causes agent to write to directory named `${RUN_DIR}`.
 
 When `SPAWN_ARCHITECT=true` — on the merged agent's completion notification, follow `agent-resolution.md` §Agent waits, then check `$RUN_DIR/methodology.md`: if missing or empty, set `methodology_rating = "timed_out"`; surface with ⏱ in report (J6 reports methodology as unreviewed, not NEEDS-REVISION, when the scientist review completed). Continue through J4 and J5 before J6.
 
@@ -216,13 +226,15 @@ Use `methodology_rating` resolved by J5b (file first, envelope fallback) for ver
 - `needs-refinement` → supports NEEDS-REVISION
 - `fundamentally-flawed` → supports BLOCKED
 
-When `SPAWN_ARCHITECT=false`: spawn `research:scientist` alone for scientific rigor. Expand `${PROGRAM_PATH}` and `${RUN_DIR}` before passing — construct `$J3_SCI_PROMPT` per the template (same variable substitution pattern). Spawn: `Agent(subagent_type="research:scientist", name="review-protocol", description="Check experimental validity", prompt=$J3_SCI_PROMPT)`. (When `SPAWN_ARCHITECT=true` the scientist dimension already ran inside the merged spawn above — do NOT spawn a second agent.)
+When `SPAWN_ARCHITECT=false`: spawn `research:scientist` alone for scientific rigor. Construct `$J3_SCI_PROMPT` per the template. Spawn: `Agent(subagent_type="research:scientist", name="review-protocol", description="Check experimental validity", prompt=$J3_SCI_PROMPT)`. (When `SPAWN_ARCHITECT=true` the scientist dimension already ran inside the merged spawn above — do NOT spawn a second agent.)
 
 > `$J3_SCI_PROMPT` template: `judge-j3-prompts.md` § J3_SCI_PROMPT (already printed by the J3 pre-spawn block).
 
 Use `scientific_rating` as **advisory** in J6 report under **Scientific Rigor** — `needs-refinement` informs but doesn't change the verdict. Two exact-match exceptions: `fundamentally-flawed` elevates verdict to BLOCKED; `timed_out` (review never completed) holds verdict at NEEDS-REVISION.
 
-**Source precedence** for `scientific_rating` and `methodology_rating` (file-parsed authoritative, envelope fallback only when file missing or unparsable): mandatory — resolved in J5b.
+**Source precedence** for `scientific_rating` and `methodology_rating` (file-parsed authoritative, envelope fallback for unparsable verdicts) applies only to dispatched dimensions. Use the J3 review outputs observed before J4.
+
+Before compaction and before J4, preserve the original J3 transcript values `RUN_DIR`, `PROGRAM_PATH`, `PROGRAM_SHA256` and `SPAWN_ARCHITECT`, actual dispatch, timeouts, ratings and Goodhart values from both files and envelopes in the conversation summary, including when inlined in sweep. Verify the boundary output below against the transcript and actual dispatch before proceeding. In sweep keep its contract live. If evidence is missing or disagrees, or the program changes during review, stop and restart at J1, repeating J2 config admission and the full review before J4. After J4 never recover these values from mutable files or a newly loaded contract.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
@@ -231,10 +243,18 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _SWEEP_TOKEN='<active-sweep-token>'
 case "$_SWEEP_TOKEN" in '<'*) _SWEEP_TOKEN="";; esac
 IFS= read -r _ACTIVE_SWEEP < "${TMPDIR:-/tmp}/sweep-active-token-${CSID}" 2>/dev/null || _ACTIVE_SWEEP=""
-[ -n "$_SWEEP_TOKEN" ] && [ "$_SWEEP_TOKEN" = "$_ACTIVE_SWEEP" ] && { echo "judge boundary: skipped — inlined in sweep, whose contract stays live"; exit 0; }  # judge write would replace sweep's contract identity and keep-items
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/judge-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
 IFS= read -r _PROG_PATH < "${TMPDIR:-/tmp}/judge-program-path-${CSID}" 2>/dev/null || _PROG_PATH=""
-python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel judge-keep-items "research:judge" "validation-verdict (after J3 review agents complete)" "${_RUN_DIR}" "run-dir=${_RUN_DIR}, program=${_PROG_PATH}, methodology=${_RUN_DIR}/methodology.md, scientific-review=${_RUN_DIR}/scientific-review.md" "J4 local validation → J5 Codex review → J6 verdict and report" -- calls_ahead=25 "drop=J3 review prompts and agent output"  # timeout: 5000
+# Before J4 only, require the reviewed bytes to match the digest printed at dispatch.
+[ -n "$_RUN_DIR" ] && [ -n "$_PROG_PATH" ] || exit 1
+IFS= read -r PROGRAM_SHA256 < "$_RUN_DIR/program.sha256" || exit 1
+_CURRENT_SHA256=$(python -I "$PLUGIN_ROOT/bin/find_judge_verdict.py" --hash-program "$_PROG_PATH") || exit 1  # timeout: 5000
+[ "$PROGRAM_SHA256" = "$_CURRENT_SHA256" ] || { echo "! BLOCKED — program changed during J3; restart at J1 and repeat J2 admission before review"; exit 1; }
+IFS= read -r SPAWN_ARCHITECT < "$_RUN_DIR/review-dispatch" || exit 1
+case "$SPAWN_ARCHITECT" in true|false) ;; *) exit 1;; esac
+printf 'PROGRAM_PATH=%s RUN_DIR=%s PROGRAM_SHA256=%s SPAWN_ARCHITECT=%s\n' "$_PROG_PATH" "$_RUN_DIR" "$PROGRAM_SHA256" "$SPAWN_ARCHITECT"
+[ -n "$_SWEEP_TOKEN" ] && [ "$_SWEEP_TOKEN" = "$_ACTIVE_SWEEP" ] && { echo "judge boundary: skipped — inlined in sweep, whose contract stays live"; exit 0; }  # judge write would replace sweep's contract identity and keep-items
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel judge-keep-items "research:judge" "validation-verdict (after J3 review agents complete)" "${_RUN_DIR}" "PROGRAM_SHA256=${PROGRAM_SHA256}, SPAWN_ARCHITECT=${SPAWN_ARCHITECT}, run-dir=${_RUN_DIR}, program=${_PROG_PATH}, methodology=${_RUN_DIR}/methodology.md, scientific-review=${_RUN_DIR}/scientific-review.md" "J4 local validation → J5 Codex review → J6 verdict and report" -- calls_ahead=25 "drop=J3 review prompts and raw output except file and envelope ratings, Goodhart values and timeouts" || exit $?  # timeout: 5000
 python -I "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints the Boundary step, then the foundry gate decision; follow it
 ```
 
@@ -256,7 +276,7 @@ IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/judge-run-dir-${CSID}" 2>/dev/null || RU
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — judge: run-directory sentinel missing"; exit 1; }
 INPUT="${TMPDIR:-/tmp}/judge-compute-${CSID}.json"
 CHECK="${INPUT%.json}.check"
-[ -s "$CHECK" ] || { echo "! BLOCKED — judge: J2 config verdict missing"; exit 1; }
+grep -Eq '^(CONFIG=ok$|CONFIG_WARNING=.+)' "$CHECK" || { echo "! BLOCKED — judge: J2 config verdict missing"; exit 1; }
 grep -q '^CONFIG_ERROR=' "$CHECK" && { cat "$CHECK"; exit 1; }
 jq -b -e '.config | type == "object"' "$INPUT" >/dev/null || { echo "! BLOCKED — judge: Config JSON unreadable"; exit 1; }
 PROGRAM_COMPUTE=$(jq -b -r '.config.compute // "local"' "$INPUT") || exit 1
@@ -277,7 +297,7 @@ Execute each command once. **Non-blocking** — program failures become `critica
 
 **Non-program failures** — snapshot errors, missing or malformed judge-side structured rating or `goodhart` fields, and an unavailable Docker binary or daemon (including wrapper exit 127) are `medium` unverified findings. Disclose the reason in findings, Dry-Run Results and the terminal block; exclude these non-program failures from Required Changes. They do not by themselves prevent APPROVED. Do not treat them as defects to repair in program.md. Keep wrapper metacharacter or destructive-token rejection, metric or guard failure (including missing program dependencies or timeout), and guard non-zero as `critical` program defects. Classify Docker unavailability from its diagnostic, not an exit code alone; a command's own exit 127 is still a program failure.
 
-**Unexecuted commands** — when either command does not run for any reason, add a `medium` executability-unverified finding naming that command and show `not run (<reason>)` for it in the Dry-Run Results table and terminal `Validation:` line. Reasons include drift stop after guard, snapshot failure, user skip or abort, unresolved placeholders, unavailable Docker and wrapper rejection. Preserve any separate `critical` program finding for rejection. A command that ran but lacks side-effect evidence is `unverified (<reason>)`, retaining its exit/output evidence. Explicit skips and non-program failures are excluded from Required Changes; real program defects remain required.
+**Unexecuted commands** — when either command does not run for any reason, add a `medium` executability-unverified finding naming that command and show `not run (<reason>)` for it in the Dry-Run Results table and terminal `Validation:` line. Reasons include drift stop after guard, snapshot failure, user skip or abort, unresolved placeholders, unavailable Docker and wrapper rejection. Preserve any separate `critical` program finding for rejection. A command that ran but lacks side-effect evidence is `unverified (<reason>)`, retaining its exit/output evidence.
 
 **Literal-command invariant** — `metric_cmd` and `guard_cmd` run exactly as written in program.md, as run will execute them. A `{field_name}` token naming a Config field was already flagged `high` at J2: skip executing that command.
 
@@ -353,31 +373,45 @@ Record validation results for J6 report.
 
 ## Step J5a: Codex adversarial review
 
-**Complexity gate** — simple programs skip the Codex pass (J2 completeness, scientist review, and J4 dry-run still apply):
+**Complexity gate** — simple programs skip the Codex pass (J2 completeness, scientist review, and J4 dry-run still apply). Recompute the gate and probe the bridge here, never from a decision J3 saved: J4 ran the program's own commands, which can rewrite any session file, the program-path sentinel and the run-directory digest included. After J4 finishes, run the reset below. Read the empty file printed as `PIN_INPUT`, then use the Write tool to fill it with a JSON object containing exactly the original J3 transcript strings `PROGRAM_PATH` and `PROGRAM_SHA256`. Never derive them from disk. Missing transcript evidence or failed reset or Write → stop and restart at J1.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r PROGRAM_PATH < "${TMPDIR:-/tmp}/judge-program-path-${CSID}" 2>/dev/null || PROGRAM_PATH=""  # re-hydrate (Check 41: fresh shell)
-[ -n "$PROGRAM_PATH" ] || { echo "! BLOCKED — judge-program-path sentinel missing; run the J3 pre-spawn block first"; exit 1; }
-J5A_COMPLEX=$(python -I "$PLUGIN_ROOT/bin/detect-complexity.py" "$PROGRAM_PATH")  # timeout: 5000 — same gate as J3; must stay identical, hence the shared script
-case "$J5A_COMPLEX" in true|false) ;; *) J5A_COMPLEX=true;; esac  # fail closed: any other output runs the Codex pass
-echo "J5A_COMPLEX=$J5A_COMPLEX"
+PIN_INPUT="${TMPDIR:-/tmp}/judge-transcript-${CSID}.json"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$PIN_INPUT" || exit $?  # timeout: 5000
+printf 'PIN_INPUT=%s\n' "$PIN_INPUT"
 ```
 
-`J5A_COMPLEX=false` → print `note: simple program (single scope file, single-phase strategy) — Codex adversarial pass skipped by complexity gate`, record `codex: skipped (complexity gate)` in J6 summary, continue to J5b. `J5A_COMPLEX=true` → proceed below.
-
-Check Codex availability through the installed-and-enabled bridge probe; the `claude` CLI is not required:
+Check the exact path and digest together before classification:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-if [ "$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo absent)" = "available" ]; then
-    CODEX_STATUS="available"
-else
-    CODEX_STATUS="plugin-missing"
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+PIN_INPUT="${TMPDIR:-/tmp}/judge-transcript-${CSID}.json"
+[ -s "$PIN_INPUT" ] && [ ! -L "$PIN_INPUT" ] || { echo "! BLOCKED — J3 transcript missing in J5a"; exit 1; }
+IFS= read -r PROGRAM_PATH < "${TMPDIR:-/tmp}/judge-program-path-${CSID}" 2>/dev/null || PROGRAM_PATH=""  # re-hydrate (Check 41: fresh shell)
+[ -n "$PROGRAM_PATH" ] || { echo "! BLOCKED — judge-program-path sentinel missing; restart at J1"; exit 1; }
+CURRENT_SHA256=$(python -I "$PLUGIN_ROOT/bin/find_judge_verdict.py" --hash-program "$PROGRAM_PATH") || exit 1  # timeout: 5000
+# Git Bash can rewrite a POSIX path passed through argv before native Python sees it.
+printf '%s' "$PROGRAM_PATH" | python -I -c '
+import json, sys
+with open(sys.argv[1], encoding="utf-8", newline="") as stream:
+    pin = json.load(stream)
+sys.exit(pin != {"PROGRAM_PATH": sys.stdin.buffer.read().decode("utf-8"), "PROGRAM_SHA256": sys.argv[2]})
+' "$PIN_INPUT" "$CURRENT_SHA256" || { echo "! BLOCKED — program path or bytes differ from the J3 pin; rerun judge on the current file"; exit 1; }  # timeout: 5000
+J5A_COMPLEX=$(python -I "$PLUGIN_ROOT/bin/detect-complexity.py" "$PROGRAM_PATH")  # timeout: 5000 — same gate as J3; must stay identical, hence the shared script
+case "$J5A_COMPLEX" in true|false) ;; *) J5A_COMPLEX=true;; esac  # fail closed: any other output runs the Codex pass
+CODEX_STATUS=skipped  # only the Codex pass needs the probe
+if [ "$J5A_COMPLEX" = true ]; then
+  if [ "$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo absent)" = "available" ]; then CODEX_STATUS=available; else CODEX_STATUS=plugin-missing; fi
 fi
-echo "CODEX_STATUS=$CODEX_STATUS"
+echo "J5A_COMPLEX=$J5A_COMPLEX CODEX_STATUS=$CODEX_STATUS"
 ```
+
+`J5A_COMPLEX` controls only the Codex pass. A transient classifier failure can make this differ from the actual J3 dispatch even for unchanged bytes.
+
+`J5A_COMPLEX=false` → print `note: simple program (single scope file, single-phase strategy) — Codex adversarial pass skipped by complexity gate`, record `codex: skipped (complexity gate)` in J6 summary, continue to J5b. `J5A_COMPLEX=true` → proceed below, using `CODEX_STATUS` from the installed-and-enabled bridge probe (the `claude` CLI is not required).
 
 **`CODEX_STATUS=available`**: invoke adversarial review on top 3 critical/high gaps from J2 and J3. Example (replace `<top finding N>` with actual findings):
 
@@ -402,11 +436,11 @@ note: bridge@borda-ai-rig not installed or disabled — skipping adversarial rev
 
 ## Step J5b: Resolve rating source
 
-Apply rating source precedence before J6 verdict computation — fixes ambiguity when envelope and file-parsed ratings disagree. For `methodology_rating`:
+Use only the file verdicts, envelope fields and timeout states captured at J3 before J4. Ignore subsequent changes to the review files. If compaction lost this evidence, stop and restart at J1 and repeat J2 admission and review. For `methodology_rating`:
 
-0. If `SPAWN_ARCHITECT=false` (complexity gate didn't fire): set `methodology_rating="sound"` directly — no file or envelope; log `→ methodology_rating: sound (architect gate skipped — narrow scope)`. Skip steps 1–2 for methodology_rating.
-1. If `$RUN_DIR/methodology.md` present AND parsable, use file-parsed value — authoritative.
-2. Else use envelope value from agent's returned JSON — fallback.
+0. With J3 `SPAWN_ARCHITECT=false`, ignore `methodology.md` and any methodology envelope, set `methodology_rating="sound"` and `goodhart=false`, log `architect: skipped (narrow scope)` and stop methodology resolution here.
+1. With J3 `SPAWN_ARCHITECT=true`, preserve a timeout. Otherwise use the parsable J3 `methodology.md` verdict first, even when J5a prints `J5A_COMPLEX=false`.
+2. Fall back to the merged review envelope for an unparsable verdict.
 3. Log source used: print `→ methodology_rating source: file | envelope`.
 
 For `scientific_rating`:
@@ -444,17 +478,14 @@ Top-to-bottom; **first match wins**. BLOCKED takes precedence — stop at first 
 
 **Write full report** (never overwrite — the helper appends a counter suffix when the file exists):
 
-Before finalizing the verdict, reload the J3 program path and run directory, re-run `find_judge_verdict.py --hash-program "$PROGRAM_PATH"`, and compare its output with `$RUN_DIR/program.sha256`. A mismatch or unreadable hash → stop with `! BLOCKED — program changed during judge; rerun judge on the current file`; never publish an approval for changed bytes. Emit the original digest in the report's **Program SHA256** metadata below.
+Before finalizing the verdict, require the reloaded program path and run directory to match the original J3 transcript `PROGRAM_PATH=` and `RUN_DIR=` exactly. Re-run `find_judge_verdict.py --hash-program "$PROGRAM_PATH"` on that original path and compare its output with the `PROGRAM_SHA256=` value the J3 pre-spawn block printed (never `$RUN_DIR/program.sha256`, which J4's commands can rewrite). A mismatch or unreadable hash → stop with `! BLOCKED — program changed during judge; rerun judge on the current file`; never publish an approval for changed bytes. Emit the original digest in the report's **Program SHA256** metadata below.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-mkdir -p .reports/research  # timeout: 3000
-BRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')  # timeout: 3000
-OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "judge-$BRANCH-$(date +%Y-%m-%d)")  # timeout: 5000
-echo "OUT=$OUT"
+printf 'OUT='; python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research judge --branch-date --mkdir  # timeout: 5000
 ```
 
-**Resolve `Agents:` field** before filling the template below, per `SPAWN_ARCHITECT` (J3 §Complexity gate):
+**Resolve `Agents:` field** before filling the template below, per the actual J3 dispatch preserved with `SPAWN_ARCHITECT`:
 
 - `SPAWN_ARCHITECT=true` → use `research:scientist (J3, architect+scientist merged dimensions)`
 - `SPAWN_ARCHITECT=false` → use `research:scientist (J3); architect: skipped (narrow scope)`
@@ -478,7 +509,7 @@ Path:          → .reports/research/judge-<branch>-<date>.md
 
 ## Judge Report: <program_title>
 
-**Program**: <path to program.md>
+**Program**: <copy the absolute J3 PROGRAM_PATH verified in J6 verbatim after the label colon, including any colons in the path>
 **Program SHA256**: <64 hexadecimal characters captured in J3 and verified unchanged in J6>
 **Date**: <date>
 **Verdict**: APPROVED | NEEDS-REVISION | BLOCKED

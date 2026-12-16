@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _process import run_shell_script
 from _skill_source import read_skill_source
 
 _PARSER = Path(__file__).resolve().parents[2] / "bin" / "parse-resolve-args.py"
@@ -68,8 +69,9 @@ def test_shipped_intake_preserves_multiline_comment(tmp_path: Path) -> None:
     source = read_skill_source(plugin / "skills/resolve/SKILL.md")
     block = next(block for block in re.findall(r"```bash\n(.*?)```", source, re.S) if "tmpenv=$(mktemp)" in block)
     comment = "it's wrong\n    preserve indentation"
-    result = subprocess.run(
-        [_BASH, "-c", block + '\nprintf "\\0%s\\0" "$ARGUMENTS"'],
+    result = run_shell_script(
+        str(_BASH),
+        block + '\nprintf "\\0%s\\0" "$ARGUMENTS"',
         env=os.environ
         | {
             "ARGUMENTS": comment,
@@ -81,6 +83,7 @@ def test_shipped_intake_preserves_multiline_comment(tmp_path: Path) -> None:
         cwd=tmp_path,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
         timeout=10,
     )

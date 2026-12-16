@@ -51,7 +51,8 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags tight,deep --value-flags type --keep-state brainstorm-state -- "$ARGUMENTS" >/dev/null;  # timeout: 5000 — no eval; brainstorm-state-<flag>-${CSID} sentinels + keep-items, clears stale contract
 IFS= read -r ARGUMENTS < "${TMPDIR:-/tmp}/brainstorm-state-clean-args-${CSID}" 2>/dev/null || ARGUMENTS=""
 REPORT_DIR=".reports/brainstorm/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
-echo "$REPORT_DIR" > "${TMPDIR:-/tmp}/brainstorm-state-report-dir-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/brainstorm-state-report-dir-${CSID}" "$REPORT_DIR" || { echo "! BLOCKED — report directory state not written"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/brainstorm-state-sidecar-${CSID}" || { echo "! BLOCKED — viewer state not reset"; exit 1; };  # viewer opt-out default; clears a stale path from an earlier run, option (a) overwrites it
 echo "report dir: $REPORT_DIR/"
 ```
 
@@ -89,12 +90,7 @@ Goal: understand constraints so questions targeted, not generic. If idea already
 - (a) label: `Yes — create viewer` — description: create JSON sidecar and serve tree viewer in browser
 - (b) label: `No — skip viewer` — description: proceed without viewer; tree still saved to disk at Step 4
 
-On **(b)**: skip viewer creation and the print launch note below; set `SIDECAR=""`, write an empty line to `${TMPDIR:-/tmp}/brainstorm-state-sidecar-${CSID}`, and skip all Write-to-sidecar steps throughout (Steps 3–4).
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "" > "${TMPDIR:-/tmp}/brainstorm-state-sidecar-${CSID}"
-```
+On **(b)**: no shell call — the Step 0 block already left the sidecar sentinel empty. Skip viewer creation and the launch note; set `SIDECAR=""` and skip all Write-to-sidecar steps throughout (Steps 3–4).
 
 On **(a)**:
 
@@ -109,45 +105,19 @@ mkdir -p "${VIEWER_DIR%/*}" || exit 1
 mkdir "$VIEWER_DIR" || exit 1
 cp "$PLUGIN_ROOT/skills/brainstorm/scripts/tree-viewer.html" "$VIEWER_DIR/tree-viewer.html" || exit 1
 SIDECAR="$VIEWER_DIR/tree.json"
-echo "$SIDECAR" > "${TMPDIR:-/tmp}/brainstorm-state-sidecar-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/brainstorm-state-sidecar-${CSID}" "$SIDECAR" || exit $?
 echo "$SIDECAR"
 printf 'python -m http.server 8080 --bind 127.0.0.1 --directory %q\n' "$VIEWER_DIR"
 ```
 
-**Persistence note**: shell variables do NOT persist across separate Bash calls. The `echo "$SIDECAR" > "${TMPDIR:-/tmp}/brainstorm-state-sidecar-${CSID}"` step above writes the path to a state file. At the top of every subsequent Bash block that references `$SIDECAR` (Steps 3–4), re-read it:
+Later blocks re-read `brainstorm-state-sidecar-${CSID}`; empty means viewer opt-out. Issue this load in the same response as the setup block above (independent calls); persistence note, initial JSON schema and launch note live in `modes/viewer.md` — reload it before a Step 3–4 sidecar write only if its schema is no longer in context:
 
 ```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r SIDECAR < "${TMPDIR:-/tmp}/brainstorm-state-sidecar-${CSID}" 2>/dev/null || SIDECAR=""
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/load_mode.py" brainstorm modes viewer.md  # timeout: 5000
 ```
 
-If `$SIDECAR` is empty after re-read, treat as viewer opt-out and skip all sidecar Write steps.
-
-Record `$SIDECAR` path — referenced in Steps 3 and 4. Write initial JSON to that path using the Write tool:
-
-```json
-{
-  "schema_version": 1,
-  "session_status": "active",
-  "updated_at": "<current ISO timestamp>",
-  "session": { "title": "<raw $ARGUMENTS text>", "slug": "", "started_at": "<current ISO timestamp>" },
-  "tree": { "id": "root", "label": "<raw $ARGUMENTS text>", "status": "open", "core_idea": "", "tension": "", "trades_away": "", "skill_lean": "", "children": [] },
-  "ui": { "active_node_id": null, "last_error": null }
-}
-```
-
-On write failure: log `> Viewer write failed: <reason>` inline and continue.
-
-Print launch note: replace the placeholder below with the resolved command printed by the setup block.
-
-> **Live tree viewer**: serve the isolated directory prepared above (viewer HTML is copied from the installed plugin or the source-tree fallback):
->
-> ```text
-> <printed python -m http.server command with the absolute viewer directory>
-> http://127.0.0.1:8080/tree-viewer.html?state=tree.json
-> ```
->
-> Run the printed command in a separate terminal. Serve only the fresh directory containing the copied `tree-viewer.html` and live `tree.json` sidecar, never the home directory or the project root; do not add symlinks or other files. Open the URL above. Keep writing viewer updates to `$SIDECAR` in this directory throughout the session, and stop the server when finished.
+> loads: modes/viewer.md Execute the mode loaded above: write the initial JSON to `$SIDECAR`, then print the launch note.
 
 ## Step 2: Clarifying questions
 
@@ -342,7 +312,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 TREE_FILE="<tree-file-path>"
 case "$TREE_FILE" in *'<'*'>'*|"") printf "! BLOCKED — tree file path not substituted\n"; exit 1;; esac
 [ -f "$TREE_FILE" ] || { printf "! BLOCKED — %s does not exist; Step 4 Write did not land\n" "$TREE_FILE"; exit 1; }
-echo "$TREE_FILE" > "${TMPDIR:-/tmp}/brainstorm-state-tree-file-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/brainstorm-state-tree-file-${CSID}" "$TREE_FILE" || { echo "! BLOCKED — tree file state not written"; exit 1; }
 IFS= read -r _TREE_FILE < "${TMPDIR:-/tmp}/brainstorm-state-tree-file-${CSID}" 2>/dev/null || _TREE_FILE=""
 IFS= read -r _SIDECAR < "${TMPDIR:-/tmp}/brainstorm-state-sidecar-${CSID}" 2>/dev/null || _SIDECAR=""
 IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/brainstorm-state-report-dir-${CSID}" 2>/dev/null || _REPORT_DIR=""
@@ -356,12 +326,12 @@ if [ -z "$_REPORT_DIR" ]; then
     _REPORT_DIR="${_BRANCHES%/*}"
   done
   [ "$_MATCH_COUNT" -eq 1 ] || { printf "! BLOCKED — report directory sentinel missing or empty; recovery requires exactly one directory holding this run's %s-branches.md, found %s\n" "$RUN_SLUG" "$_MATCH_COUNT"; exit 1; }
-  echo "$_REPORT_DIR" > "${TMPDIR:-/tmp}/brainstorm-state-report-dir-${CSID}"
+  python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/brainstorm-state-report-dir-${CSID}" "$_REPORT_DIR" || { echo "! BLOCKED — report directory state not written"; exit 1; }
   printf 'Recovered report directory: %s\n' "$_REPORT_DIR"
 fi
 _PRESERVE="tree-file=$_TREE_FILE, report-dir=$_REPORT_DIR"
 [ -n "$_SIDECAR" ] && _PRESERVE="$_PRESERVE, sidecar=$_SIDECAR"
-python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel brainstorm-state-keep-items "foundry:brainstorm" "tree-review (after tree saved to disk)" "$_REPORT_DIR" "$_PRESERVE" "challenger tree review (Step 5) → approval gate (Step 6)"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel brainstorm-state-keep-items "foundry:brainstorm" "tree-review (after tree saved to disk)" "$_REPORT_DIR" "$_PRESERVE" "challenger tree review (Step 5) → approval gate (Step 6)" || exit $?  # timeout: 5000
 TS=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 mkdir -p ".temp/brainstorm/$TS"
 OUTPUT_PATH=".temp/brainstorm/$TS/tree-review.md"

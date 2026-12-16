@@ -23,7 +23,7 @@ python -I "$PLUGIN_ROOT/bin/fill_gaps_scope.py" plan --pr="$CLEAN_ARGS" --report
 # resolve ledger beside the selected run → Step 2 prior-resolution propagation; guard skips in this mode
 _PRIOR_RES="${FILL_REPORT%/*}/resolution.jsonl"
 [ -s "$_PRIOR_RES" ] || _PRIOR_RES=""
-printf '%s\n' "$_PRIOR_RES" > "${TMPDIR:-/tmp}/oss-review-prior-resolution-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-prior-resolution-${CSID}" -- "$_PRIOR_RES" || exit $?
 ```
 
 This gate runs at Step 0, before Step 2 allocates the run, so no run record exists yet. Step 2's `run_record.py init` mirrors its state: `scope.prior_resolution` (the sentinel above), `scope.fill_report`, `scope.run_mode` = `fill-gaps`, and `scope.reviewed_identity` = the plan's exact head string. The record freezes the full PR head; `head-sha.txt` and `$RUN_DIR/fill-gaps.json` stay the compatibility copies carried candidates bind to.

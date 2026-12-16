@@ -51,30 +51,19 @@ Use for drafting contributor replies and triage recommendations for GitHub issue
 <initialization>
 <!-- shepherd-specific: resolves shared dir path for shepherd-reply-protocol.md and similar runtime resources -->
 
-Resolve shared dir before any section uses it:
+Resolve shared dir and load the required voice sidecar before any section uses them:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # loads: oss-shared-resolver.md
 # intentional dup — also in repo-warden.md
-_OSS_SHARED=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
-[ -z "$_OSS_SHARED" ] && _OSS_SHARED="plugins/cc_oss/skills/_shared"
+_OSS_SHARED=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null) || _OSS_SHARED=""  # timeout: 5000
 [ -d "$_OSS_SHARED" ] || { echo "[shepherd] FATAL: cannot resolve _OSS_SHARED — oss plugin not installed or path missing"; exit 1; }
-echo "$_OSS_SHARED" > "${TMPDIR:-/tmp}/shepherd-oss-shared-${CSID}";  # sidecar blocks below reload it instead of re-running the resolver; parallel shepherds write the same value
-```
-
-If block above printed `FATAL`, stop immediately — do not proceed with workflow steps; report error to user.
-
-Verify required sidecar before use:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/shepherd-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED="plugins/cc_oss/skills/_shared"
 [ -f "$_OSS_SHARED/shepherd-voice.md" ] || { echo "[shepherd] ERROR: shepherd-voice.md not found at $_OSS_SHARED — verify oss plugin installation"; exit 1; }  # timeout: 5000
 cat "$_OSS_SHARED/shepherd-voice.md"  # timeout: 5000
 ```
 
-If block above printed `ERROR`, stop immediately — do not proceed.
+If block above printed `FATAL` or `ERROR`, stop immediately — do not proceed with workflow steps; report error to user.
 
 Load only the sidecars the task type uses — one fixed block per type, a task spanning several types runs each, type unclear → run all three (the load-everything behaviour). Governance, ecosystem-CI, onboarding and voice-only tasks need none of them, except an ecosystem release decision or a breaking-change RFC: run the release block below.
 
@@ -82,7 +71,8 @@ Load only the sidecars the task type uses — one fixed block per type, a task s
 
   ```bash
   export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-  IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/shepherd-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED="plugins/cc_oss/skills/_shared"
+  _OSS_SHARED=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null) || _OSS_SHARED=""  # timeout: 5000
+  [ -n "$_OSS_SHARED" ] || { echo "! BLOCKED — cannot resolve shared sidecars"; exit 1; }
   cat "$_OSS_SHARED/issue-triage.md"  # timeout: 5000
   ```
 
@@ -90,7 +80,8 @@ Load only the sidecars the task type uses — one fixed block per type, a task s
 
   ```bash
   export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-  IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/shepherd-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED="plugins/cc_oss/skills/_shared"
+  _OSS_SHARED=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null) || _OSS_SHARED=""  # timeout: 5000
+  [ -n "$_OSS_SHARED" ] || { echo "! BLOCKED — cannot resolve shared sidecars"; exit 1; }
   [ -f "$_OSS_SHARED/semver-rules.md" ] || { echo "[shepherd] ERROR: semver-rules.md not found at $_OSS_SHARED — verify oss plugin installation"; exit 1; }
   cat "$_OSS_SHARED/pr-review-checklist.md" "$_OSS_SHARED/semver-rules.md"  # timeout: 5000
   ```
@@ -99,7 +90,8 @@ Load only the sidecars the task type uses — one fixed block per type, a task s
 
   ```bash
   export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-  IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/shepherd-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED="plugins/cc_oss/skills/_shared"
+  _OSS_SHARED=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null) || _OSS_SHARED=""  # timeout: 5000
+  [ -n "$_OSS_SHARED" ] || { echo "! BLOCKED — cannot resolve shared sidecars"; exit 1; }
   [ -f "$_OSS_SHARED/semver-rules.md" ] || { echo "[shepherd] ERROR: semver-rules.md not found at $_OSS_SHARED — verify oss plugin installation"; exit 1; }
   cat "$_OSS_SHARED/semver-rules.md" "$_OSS_SHARED/release-checklist.md"  # timeout: 5000
   ```

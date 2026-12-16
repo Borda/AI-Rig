@@ -15,7 +15,7 @@ from unittest import mock
 
 import pytest
 from _fence_harness import init_record
-from _oss_shell_plugin import render_shell
+from _oss_shell_plugin import install_sentinel_writer, render_shell
 from _resolve_source import read_resolve_source
 from _skill_source import read_skill_source
 from _text_io import bash_block_after, bash_path, write_lf
@@ -109,6 +109,7 @@ def _stub_plugin(tmp_path: Path, script: str, body: str) -> Path:
     """Create a fake plugin root whose ``bin/<script>`` holds ``body``; return the root."""
     plugin = tmp_path / "plugin"
     (plugin / "bin").mkdir(parents=True)
+    install_sentinel_writer(plugin / "bin")
     shutil.copy2(_PLUGIN / "bin" / "run_record.py", plugin / "bin" / "run_record.py")
     write_lf(plugin / "bin" / script, body)
     return plugin
@@ -354,7 +355,7 @@ class TestBaseRefState:
         """
         skill = _prose("SKILL.md")
         step_1 = skill[skill.index("## Step 1: Pre-flight") : skill.index("## Step 2:")]
-        assert ': > "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}"' in step_1
+        assert 'write_sentinel.py" "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}"' in step_1
 
 
 class TestCommitReference:

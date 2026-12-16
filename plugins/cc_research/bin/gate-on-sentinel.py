@@ -3,8 +3,8 @@
 
 Read-default-compare, the shape both phase gates in this plugin share. The <default> is what
 a missing or empty sentinel means, and it is deliberately per-caller: fortify fails closed
-(a missing judge verdict must not read as APPROVED) while verify fails open (V2 may legitimately
-not have written a status yet).
+(a missing judge verdict must not read as APPROVED) and so does verify, whose default is
+``missing`` (V3 runs only after V1 confirmed ``ok``).
 
 Usage: python gate-on-sentinel.py <sentinel-path> <expected> <default> <fail-msg> || exit 1
   On mismatch prints <fail-msg> then "  actual: <value>" to stderr, so the message itself
@@ -17,6 +17,12 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _sentinel_io import sentinel_dir  # noqa: E402
+
 
 def _read_sentinel(path: Path) -> str:
     """First newline-terminated line of *path*; empty string otherwise.
@@ -26,6 +32,7 @@ def _read_sentinel(path: Path) -> str:
     too and falls to <default>.
     """
     try:
+        path = sentinel_dir(path.parent) / path.name
         with path.open("r", encoding="utf-8", errors="replace") as handle:
             line = handle.readline()
     except OSError:

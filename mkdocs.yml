@@ -89,6 +89,7 @@ nav:
   - Codemap-py: codemap-py.md
   - bridge_CC-Codex: bridge_cc-codex.md
   - colab-session: colab-session.md
+  - Cost and time envelopes: gallery/cost-envelopes.md
   - Developer docs:
       - Repository: repository/DEVELOPMENT.md
       - Claude config (.claude): repository/.claude/DEVELOPMENT.md

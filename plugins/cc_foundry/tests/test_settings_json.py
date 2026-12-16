@@ -415,9 +415,10 @@ class TestAtomicReplacement:
     ("step", "index", "message"),
     [
         pytest.param(3, 1, "stripping hooks", id="hooks-failure"),
-        pytest.param(4, 2, "updating statusLine", id="statusline-failure"),
+        pytest.param(3, 2, "stripping hooks", id="hooks-apply-failure"),
+        pytest.param(4, 1, "updating statusLine", id="statusline-failure"),
         pytest.param(7, 1, "updating enabledPlugins", id="plugins-failure"),
-        pytest.param(7, 2, "merging env defaults", id="env-failure"),
+        pytest.param(8, 0, "merging env defaults", id="env-failure"),
         pytest.param(8, 2, "updating advisorModel", id="advisor-failure"),
     ],
 )
@@ -485,6 +486,8 @@ class _SetupRunner:
             "merge_settings_permissions.py",
             "get_plugin_install_path.py",
             "resolve_plugin_root.py",
+            "write_sentinel.py",
+            "_sentinel_io.py",
         ):
             shutil.copy2(PLUGIN / "bin" / script, self.installed / "bin" / script)
         shutil.copy2(PLUGIN / "permissions-guide.md", self.installed / "permissions-guide.md")
@@ -537,16 +540,12 @@ class _SetupRunner:
         self.run(3, 0)
         assert self.run(3, 1).strip() == "foundry: 1, user: 0"
         assert "hooks" in json.loads(self.settings.read_text(encoding="utf-8"))
-        self.run(3, 2)
-        assert self.run(3, 1).strip() == "removed: 1, kept: 0"
-        self.run(4, 0, 1)
-        assert self.run(4, 1).strip() == "STATUSLINE_OWNED=1"
-        self.run(4, 2)
-        self.run(5, 0)
+        assert self.run(3, 2).strip() == "removed: 1, kept: 0"
+        assert self.run(4, 0).split() == ["STATUSLINE_CURRENT=1", "STATUSLINE_OWNED=1"]
+        self.run(4, 1)
         self.run_all(6)
         self.run(7, 0, 1)
         self.run(7, 1)
-        self.run(7, 2)
         advisor_seen = "ADV=opus" in self.run(8, 0)
         self.run(8, 1, 1)
         self.run(8, 2)
@@ -556,11 +555,9 @@ class _SetupRunner:
     def rerun(self) -> dict:
         """Run setup again on settings it already changed: the probes report skip-ready, so no writer runs."""
         self.run(3, 0, 1)
-        self.run(4, 0)
-        self.run(5, 0)
+        assert self.run(4, 0).split() == ["STATUSLINE_CURRENT=0", "STATUSLINE_OWNED=0"]
         self.run_all(6)
         self.run(7, 0)
-        self.run(7, 2)
         advisor_seen = "ADV=opus" in self.run(8, 0)
         self.run(8, 1)
         self.run(9, 0)

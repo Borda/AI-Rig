@@ -18,35 +18,31 @@
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
-[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; no run to resume"; exit 1; }
-_PIN_SHA=""
-if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above); offer a fresh start, never guess state"; exit 1; }
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s scope '.[$s]'
 printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]' | jq -c 'with_entries(select(.key == "hooks-approval" or .key == "step-3d-answers" or (.key | startswith("challenge-")))) | map_values(.value)'  # timeout: 5000
 ```
 
 **Repository hook approval — parent-owned, once per run before execution.** Commit permission does not approve repository hook code. The local Git setup decides; the user is asked only when the PR could supply the hook code.
 
-- Choice already recorded: `$IMPL_DIR/approved-hooks.txt` existing, even empty, means this run already decided (empty = hooks disabled). Reuse it and never ask again; never inherit an approval from an earlier run. Step 3d normally records it (`exec-approval.md`, `pr` and `pr+report` modes); the steps below are the recovery path when the file is absent (`report` mode, a resumed run, or a Step 3d question left unanswered).
-- If the file is absent, first run this check. A question Step 4 or Step 3d found necessary stays one: the merge since may have absorbed the PR's edit, and recomputing then would loosen the decision.
+- Choice already recorded: a regular, non-symlink `$IMPL_DIR/approved-hooks.txt`, even empty, means this run already decided (empty = hooks disabled). So does a regular, non-symlink `$IMPL_DIR/hooks-decision.txt` reading `stale` with the file missing: a merge-commit refresh set the approval aside, and hooks stay disabled for the rest of the run. Reuse it and never ask again; never inherit an approval from an earlier run. Step 3d normally records it (`exec-approval.md`, `pr` and `pr+report` modes); the steps below are the recovery path when the file is absent (`report` mode, a resumed run, or a Step 3d question left unanswered).
+- If the file is absent or a link, first run this check. A question Step 4 or Step 3d found necessary stays one: the merge since may have absorbed the PR's edit, and recomputing then would loosen the decision.
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
 IFS= read -r _PREV < "$IMPL_DIR/exec-plan.txt" 2>/dev/null || _PREV=""
-if [ -s "$IMPL_DIR/hooks-inspection.json" ] && [ "${_PREV#*hooks=ask}" != "$_PREV" ]; then echo "hooks=ask-kept"; else echo "hooks=decide"; fi
+_CR=$'\r'; _HD=""; [ -f "$IMPL_DIR/hooks-decision.txt" ] && [ ! -L "$IMPL_DIR/hooks-decision.txt" ] && { IFS= read -r _HD < "$IMPL_DIR/hooks-decision.txt" || [ -n "$_HD" ] || _HD=""; _HD=${_HD%$_CR}; }  # -f: a FIFO planted there would block the read
+# stale wins over an earlier ask: the run already disabled hooks, so nothing is asked or decided again
+if [ "$_HD" = stale ]; then echo "hooks=disabled-for-run"; elif [ -s "$IMPL_DIR/hooks-inspection.json" ] && [ "${_PREV#*hooks=ask}" != "$_PREV" ]; then echo "hooks=ask-kept"; else echo "hooks=decide"; fi
 ```
 
+- `hooks=disabled-for-run`: skip steps 1 to 4 and ask nothing; hooks stay disabled. Continue with **Record the hook decision** below, which records `disabled`.
 - `hooks=ask-kept`: skip steps 1 and 2 and continue at step 3 with the saved `$IMPL_DIR/hooks-inspection.json`; when `$IMPL_DIR/hooks-inspection-note.txt` is not empty, the question quotes its line (the saved digest predates the base merge).
 - `hooks=decide`:
-  1. Run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --approved-file "$IMPL_DIR/approved-hooks.txt"` from the checkout root and save its complete JSON output to `$IMPL_DIR/hooks-inspection.json`; then run `jq -r '.decision // empty' "$IMPL_DIR/hooks-inspection.json" > "$IMPL_DIR/hooks-decision.txt"`, so a later merge-commit refresh knows a `run` was the helper's own.
+  1. Run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --approved-file "$IMPL_DIR/approved-hooks.txt"` from the checkout root and capture its complete JSON output. Extract the decision with `jq -b -er '.decision // empty'`. Publish the JSON and the decision with `python -I "$PLUGIN_ROOT/bin/write_sentinel.py"` in stdin mode to `$IMPL_DIR/hooks-inspection.json` and `$IMPL_DIR/hooks-decision.txt` respectively, so a later merge-commit refresh knows a `run` was the helper's own. Stop on any failure.
   2. `decision` is `none` (no hook installed), `run` (installed hooks and the PR leaves every hook input identical to base, or a saved per-repository approval matches those exact hooks) or `disabled` (saved never-run policy): the helper already wrote the approval file. Ask nothing; print one line with the `reason`.
   3. `ask`: show the user the exact hook commands, file contents and configuration from `inspection`, naming the PR-changed inputs in `changed` (or the `reason` when the base could not be compared). The parent calls `AskUserQuestion` with **Run these hooks** / **Keep hooks disabled**, plus **Run and remember for this repo** and **Never run hooks in this repo**; approving commits or tests alone never approves PR-supplied hooks.
   4. **Run these hooks** and **Run and remember for this repo** permit the Write tool to save the displayed `sha256` as the sole line of `$IMPL_DIR/approved-hooks.txt`, ending in a newline; the remember choice also runs `resolve_commit_hooks.py --remember approved --sha <the displayed sha256>`, which binds the choice to the exact hook bytes the user was shown. **Never run hooks in this repo** runs `resolve_commit_hooks.py --remember never`. Every other answer writes an empty file. `resolve_commit_hooks.py --forget` removes a saved choice.
@@ -60,16 +56,22 @@ Further hook rules:
 - Merge commits only: before each one the recorded approval is refreshed (`conflict-resolution.md` §Hook approval before every merge commit): the helper's own `run` follows a base-side change, and any other approval whose hooks changed is set aside, so the rest of the run commits with hooks disabled and the final report says so. Item, bulk and lint commits that a helper refuses for a changed fingerprint follow the next bullet instead.
 - A changed fingerprint (a commit helper refused the approval) requires the parent to re-run `--decide` without `--approved-file`, and on `ask` show the new commands/configuration and obtain a new approval before running them; specialists report the mismatch to the parent and never ask or approve on its behalf.
 
-**Record the hook decision.** Once `$IMPL_DIR/approved-hooks.txt` exists, by any path above, run this block once; rerunning changes nothing. It stores the approval (an empty file = hooks disabled: none installed, or never-run policy) and the `exec-plan.txt` line beside it. The files stay the compatibility record:
+**Record the hook decision.** Once `$IMPL_DIR/approved-hooks.txt` is a regular file, not a link, or a regular, non-symlink `hooks-decision.txt` reads `stale`, by any path above, run this block once; stop before dispatch if it fails. It stores the approval (an empty or missing file = hooks disabled: none installed, never-run policy, or set aside earlier in this run) and the `exec-plan.txt` line beside it. The files stay the compatibility record:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
-[ -f "$IMPL_DIR/approved-hooks.txt" ] || { echo "! BLOCKED — approved-hooks.txt missing or invalid; the hook decision is not recorded yet"; exit 1; }
+_CR=$'\r'; _HD=""; [ -f "$IMPL_DIR/hooks-decision.txt" ] && [ ! -L "$IMPL_DIR/hooks-decision.txt" ] && { IFS= read -r _HD < "$IMPL_DIR/hooks-decision.txt" || [ -n "$_HD" ] || _HD=""; _HD=${_HD%$_CR}; }
+# stale: hooks were set aside earlier in this run, so a missing approval file is a recorded "disabled"
+{ [ -f "$IMPL_DIR/approved-hooks.txt" ] && [ ! -L "$IMPL_DIR/approved-hooks.txt" ]; } || [ "$_HD" = stale ] || { echo "! BLOCKED — approved-hooks.txt missing or invalid; the hook decision is not recorded yet"; exit 1; }
+# Worktree agents read just the approval file. Clear any surviving digest before dispatch or stop here.
+if [ "$_HD" = stale ] && { [ -e "$IMPL_DIR/approved-hooks.txt" ] || [ -L "$IMPL_DIR/approved-hooks.txt" ]; }; then
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/approved-hooks.txt" || exit $?
+fi
 _HOOK_SHA=""
-_HOOK_SHA=""; IFS= read -r _HOOK_SHA < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$_HOOK_SHA" ] || _HOOK_SHA=""
+[ "$_HD" = stale ] || { IFS= read -r _HOOK_SHA < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$_HOOK_SHA" ] || _HOOK_SHA=""; }
 IFS= read -r _PLAN < "$IMPL_DIR/exec-plan.txt" 2>/dev/null || _PLAN=""
 jq -bcn --arg sha "$_HOOK_SHA" --arg plan "$_PLAN" '{hooks: (if $sha == "" then "disabled" else "approved" end), sha256: $sha, exec_plan: $plan}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision hooks-approval --step prelude --value-stdin || { echo "! BLOCKED — run record refused the write (reason above)"; exit 1; }  # timeout: 5000
 ```
@@ -85,10 +87,11 @@ jq -bcn --arg sha "$_HOOK_SHA" --arg plan "$_PLAN" '{hooks: (if $sha == "" then 
 Right after writing it, the parent runs this reconcile block once, before any spawn: a direct-run clause survives only beside the recorded same-repo answer `false`, so a clause written by slip for a fork becomes the refusal text.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 IFS= read -r _XREPO < "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" 2>/dev/null || _XREPO=true
-[ -z "$IMPL_DIR" ] || [ "$_XREPO" = false ] || [ ! -s "$IMPL_DIR/pr-code-clause.txt" ] || ! grep -v -q -x -E 'PR code: run every command that loads or executes checkout code only as python -I "[^"]+" run --approval-file "[^"]+" -- <command>, adding -p no:xdist to a pytest command; a refusal \(exit 3 or 4\) means the command did not run: report a gap, never run it bare\.|PR code: run no tests and no PR code; report tests not run — PR-code execution not approved as a gap\.' "$IMPL_DIR/pr-code-clause.txt" 2>/dev/null || echo "PR code: run no tests and no PR code; report tests not run — PR-code execution not approved as a gap." > "$IMPL_DIR/pr-code-clause.txt"
+[ -z "$IMPL_DIR" ] || [ "$_XREPO" = false ] || [ ! -s "$IMPL_DIR/pr-code-clause.txt" ] || ! grep -v -q -x -E 'PR code: run every command that loads or executes checkout code only as python -I "[^"]+" run --approval-file "[^"]+" -- <command>, adding -p no:xdist to a pytest command; a refusal \(exit 3 or 4\) means the command did not run: report a gap, never run it bare\.|PR code: run no tests and no PR code; report tests not run — PR-code execution not approved as a gap\.' "$IMPL_DIR/pr-code-clause.txt" 2>/dev/null || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-clause.txt" "PR code: run no tests and no PR code; report tests not run — PR-code execution not approved as a gap." || exit $?
 ```
 
 Every prompt or brief that may run tests (QA gate, item agents, C1 brief) names this file and says to follow it verbatim; a missing file means run nothing.
@@ -127,7 +130,7 @@ case "$COMMIT_MODE" in each|grouped|all|stage) ;; *) echo "! BLOCKED — COMMIT_
 # unknown value is not blocked, unlike COMMIT_MODE: this one tunes wave width, so a lost answer degrades to the pool-capped default
 case "$DISPATCH_MODE" in auto|sequential|per-specialist|preview) ;; *) DISPATCH_MODE=auto ;; esac
 echo "DISPATCH_MODE=$DISPATCH_MODE"  # Phase 2's split + firing rules read this line; bash state dies with this block
-printf '%s\n' "$SELECTED_ITEMS" > "$IMPL_DIR/selected-items.txt"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/selected-items.txt" -- "$SELECTED_ITEMS" || exit $?
 CHALLENGE_LOG="$IMPL_DIR/challenge-log.txt"; [ -e "$CHALLENGE_LOG" ] || : > "$CHALLENGE_LOG";  # create-if-absent, like the five ledgers below: a resume re-entering this prelude keeps the records Phase 1-3 already wrote. One record per line: id=… resolution=… evidence=… suggestion=… finding=… evidence_why=… suggestion_why=… detail=… — resolution right after id, before any free-text field, so a reviewer's quoted text can never be mistaken for it (every consumer greps this by field name, never by position, so the order itself carries no other meaning); file, not shell array: survives compaction + separate Bash calls, Step 11 renders from it
 [ -e "$IMPL_DIR/skipped-items.txt" ] || : > "$IMPL_DIR/skipped-items.txt";  # item_id<TAB>reason, one per line — Phase 2 appends (fenced block in dispatch-phase2.md), Phase 3 close-out consumes; initialized empty so a no-skip run still has a readable file
 [ -e "$IMPL_DIR/phase2-commits.jsonl" ] || : > "$IMPL_DIR/phase2-commits.jsonl";  # one JSON object per line: {"item_id","sha","group"} — Phase 2 appends per group (fenced block in dispatch-phase2.md), Phase 3's build_merge_plan.py producer consumes; initialized empty so an all-C1/all-rejected run still has a readable file
@@ -166,19 +169,57 @@ _GITDIR=$(git rev-parse --git-common-dir 2>/dev/null || echo ".git")  # timeout:
 _BRANCH=$(git symbolic-ref --quiet HEAD 2>/dev/null) || _BRANCH="detached"  # timeout: 3000
 _BRANCH_KEY=$(printf '%s\n' "$_BRANCH" | git hash-object --stdin) || { echo "! BLOCKED — cannot derive branch mutex key"; exit 1; }  # timeout: 3000
 RESOLVE_LOCK="$_GITDIR/oss-resolve-${_BRANCH_KEY}.lock"  # shared across worktrees (git-common-dir)
-python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" locks --pattern 'oss-resolve-*.lock' --apply  # timeout: 30000
-if [ -f "$RESOLVE_LOCK" ]; then
-    IFS=' ' read -r _ _ _HOLDER_CSID < "$RESOLVE_LOCK" 2>/dev/null || _HOLDER_CSID=""
-    # same session = this orchestrator's own earlier run (BLOCKED exit, retry, resume): one session never runs two resolves at once, so its PID being alive proves nothing
-    if [ "$_HOLDER_CSID" = "$CSID" ]; then
-        echo "→ lock on '$_BRANCH' was left by this session's earlier run — re-acquiring"
-    else
-        echo "! BLOCKED — another oss:resolve is active on branch '$_BRANCH' (lock: $RESOLVE_LOCK) — aborting."
-        echo "  Healer kept it: holder PID is alive and the lock is under the age cap. Wait, or delete it if you know that run died."
-        exit 1
-    fi
-fi
-printf '%s\n' "$PPID $(date -u +%FT%TZ) $CSID" > "$RESOLVE_LOCK";  # PPID not $$ — $$ is a fresh shell per Bash call, dead before the next one reads it; CSID is the session stamp the re-acquire check above compares; the healer reads only the first token  # timeout: 3000
+_CLAIM=$(mktemp "$_GITDIR/oss-resolve-claim-XXXXXX") || exit $?
+trap 'python -I -c "from pathlib import Path; import sys; Path(sys.argv[1]).unlink(missing_ok=True)" "$_CLAIM"' EXIT
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_CLAIM" -- "$PPID $(date -u +%FT%TZ) $CSID" || exit $?;  # PPID not $$ — $$ is a fresh shell per Bash call, dead before the next one reads it; CSID is the session stamp the re-acquire check above compares; the healer reads only the first token  # timeout: 3000
+python -I - "$PLUGIN_ROOT/bin/heal_git_artifacts.py" "$RESOLVE_LOCK" "$_CLAIM" "$_BRANCH" <<'PY' || exit $?  # timeout: 30000
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+healer, target, source, branch = sys.argv[1:]
+lock, claim = Path(target), Path(source)
+# Healer sweeps every branch. Serialize sweep through publication across worktrees, even if old parent exits.
+with (lock.parent / "oss-resolve.acquire").open("a+b") as guard:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            guard.seek(0)
+            msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        print(f"! BLOCKED — cannot reserve branch mutex sweep ({exc}); retry acquisition")
+        sys.exit(1)
+    subprocess.run([sys.executable, "-I", healer, "locks", "--pattern", "oss-resolve-*.lock", "--apply"], check=True)
+    if lock.is_file() and not lock.is_symlink():
+        with lock.open("rb") as held:
+            holder = held.readline(4096).split()
+        pid, _, session = claim.read_bytes().split()
+        # same session = this orchestrator's own earlier run (BLOCKED exit, retry, resume):
+        # one session never runs two resolves at once, so its PID being alive proves nothing
+        if len(holder) != 3 or holder[2] != session:
+            print(f"! BLOCKED — another oss:resolve is active on branch '{branch}' (lock: {lock}) — aborting.")
+            print("  Healer kept it: the lock is under the age cap and the holder may still be active. "
+                  "Wait, or delete it if you know that run died.")
+            sys.exit(1)
+        if holder[0] == pid:
+            os.utime(lock)
+        else:
+            # Transfer liveness to resumed parent without opening an unlocked interval.
+            os.replace(claim, lock)
+        print(f"→ lock on '{branch}' was left by this session's earlier run — re-acquiring")
+    else:
+        # Link a complete record exclusively so a concurrent claimant can neither replace it nor see a partial PID.
+        try:
+            os.link(claim, lock)
+        except OSError as exc:
+            print(f"! BLOCKED — cannot claim branch mutex on '{branch}' ({exc})")
+            sys.exit(1)
+PY
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot record the QA base"; exit 1; }
 _HEAD=$(git rev-parse HEAD) || exit $?  # timeout: 3000
@@ -194,7 +235,7 @@ if [ -z "$_BASE_SHA" ]; then
     jq -bcn --arg base "$_BASE_SHA" '$base' |
         python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision base-sha --step dispatch-prelude --value-stdin || exit $?  # timeout: 5000
 fi
-printf '%s\n' "$_BASE_SHA" > "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" || exit $?;  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" -- "$_BASE_SHA" || exit $?;  # timeout: 3000
 ```
 
 **Stop-path release** — a stop before Phase 3 (Step 7b conflict agent ⏱, Phase 1 challenge double-timeout gate (d), group-preview gate (d)) never loads `dispatch-phase3.md`, so first run **Retire the run approval** in `push.md`, then release the mutex with this fence instead of Phase 3's cleanup block. It removes the lock only when the lock carries this session's `CSID`, never another session's; no worktree exists yet on those paths, so nothing else needs cleanup:
@@ -256,22 +297,25 @@ Process items in `SELECTED_ITEMS` (from Step 3e) in priority order (`[req]` firs
 - Compute `CHANGE_SCOPE` once before the loop, then persist it for Step 9 (a fresh shell) by running exactly the block for the value — `lint-only`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo lint-only > "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}" lint-only || exit $?
 ```
 
 `targeted`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo targeted > "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}" targeted || exit $?
 ```
 
 `full`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo full > "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}" full || exit $?
 ```
 
 **Caps** — no per-pass item cap: every selected item runs in this pass, never a rerun for a remainder.
@@ -305,79 +349,7 @@ python -I "$PLUGIN_ROOT/bin/filter_action_items.py" --items "$IMPL_DIR/action-it
 
 Use `.full_comment_text` for `IMPL_PROMPT`, `.file`/`.line` for commit scope and blast-radius lookup, `.change`/`.severity` for effort classification and agent routing.
 
-**Pre-loop blast-radius scan** — run once in main orchestrator before loop starts; collect caller context per item so each impl subagent knows which contracts to preserve. Soft: missing `codemap-py query` is a no-op.
-
-Group selected items by canonical module before querying: one `rdeps` answer per module per pre-loop, shared with every matching item. Read the **review pre-flight cache** first (materialized in SKILL.md Step 8; contract in the `bin/codemap_cache.py` module docstring). `codemap_cache.py read` validates index freshness; reuse requires an actual `rdeps` answer, including a valid empty caller list. Cache miss → one live query. Never use empty rendered text as a cache-miss signal. Reused hits retain their `delta.notes` marker for the existing health report.
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CODEMAP_ENABLED  2>/dev/null < "${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}" || CODEMAP_ENABLED="false"
-IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/resolve-codemap-currency-${CSID}" || CODEMAP_CURRENCY="no_index"
-if [ "$CODEMAP_CURRENCY" = "stale" ]; then export SCAN_NO_AUTOBUILD=1; fi
-_CODEMAP_NO_HEAL=""
-if [ "$CODEMAP_CURRENCY" = "stale" ] || [ "${SCAN_NO_AUTOBUILD:-0}" = "1" ]; then _CODEMAP_NO_HEAL="--no-heal"; fi
-[ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR="";  # prelude's mktemp path
-[ -f "$IMPL_DIR/selected-items.txt" ] && IFS= read -r SELECTED_ITEMS < "$IMPL_DIR/selected-items.txt" || SELECTED_ITEMS=""
-# pre-loop; BLAST_RADIUS_CONTEXT shared with impl agents
-BLAST_RADIUS_CONTEXT=""
-[ -f "${TMPDIR:-/tmp}/resolve-codemap-cache-dir-${CSID}" ] && IFS= read -r CODEMAP_CACHE_DIR < "${TMPDIR:-/tmp}/resolve-codemap-cache-dir-${CSID}" || CODEMAP_CACHE_DIR="";  # timeout: 3000
-# index dir anchors at git root, not cwd; raw basename, no `tr -cd` — the scanner writes the name unsanitized, so stripping would seek a file it never wrote
-_ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$PWD"
-_IDX_FILE="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}/$(basename "$_ROOT").json"
-_CACHE_BIN="$PLUGIN_ROOT/bin/codemap_cache.py"
-if [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py >/dev/null 2>&1 && [ -f "$IMPL_DIR/action-items.jsonl" ]; then
-    echo "→ Codemap pre-scan — caller context for selected action items:"
-    # file→module from the index's own `name` field (same source as §Structural prep, and as the cache keys). A sed transform names pkg/__init__.py `pkg.__init__` while codemap calls it `pkg` — every package-init item then missed its cache entry AND errored on the live query.
-    _MODMAP="$IMPL_DIR/codemap-maps.json"
-    _MAP_STAMP=$(python -I -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); s=p.stat(); sys.stdout.write(f"{p.resolve().as_posix()}:{s.st_size}:{s.st_mtime_ns}")' "$_IDX_FILE" 2>/dev/null)
-    # Native Windows jq must emit LF: CR would become part of shell IDs, paths, and module names.
-    _ALL_PY=$(jq -b -r '.file // empty' "$IMPL_DIR/action-items.jsonl" | grep '\.py$' | paste -sd, -)  # timeout: 5000
-    codemap-py query --timeout 15 $_CODEMAP_NO_HEAL central --top 100000 2>/dev/null \
-        | python -I "$PLUGIN_ROOT/bin/resolve_centrality.py" --files "$_ALL_PY" > "$_MODMAP" 2>/dev/null || : > "$_MODMAP";  # timeout: 20000
-    printf '%s\n' "$_MAP_STAMP" > "$IMPL_DIR/codemap-maps.stamp"
-    _MODULE_ITEMS=$(jq -s --arg ids "$SELECTED_ITEMS" --slurpfile maps "$_MODMAP" '
-        ($ids | split(" ")) as $selected |
-        map(select((.id | tostring) as $id | $selected | index($id))) |
-        map(. + {module: ($maps[0].file_module[.file] // "")}) |
-        map(select(.module != "")) | group_by(.module) |
-        map({key: .[0].module, value: map(.id)}) | from_entries
-    ' "$IMPL_DIR/action-items.jsonl" 2>/dev/null)
-    for _m in $(printf '%s' "$_MODULE_ITEMS" | jq -b -r 'keys[]'); do
-        _c=""
-        _CACHE_HIT=false
-        # cache-first: reuse review's rdeps answer when fresh; only query on miss
-        if [ -n "$CODEMAP_CACHE_DIR" ] && [ -f "$_CACHE_BIN" ] && [ -f "$_IDX_FILE" ]; then
-            _V=$(python -I "$_CACHE_BIN" read --module "$_m" --index "$_IDX_FILE" --cache-dir "$CODEMAP_CACHE_DIR" 2>/dev/null)  # timeout: 5000
-            if printf '%s' "$_V" | jq -e --arg module "$_m" '
-                .reuse == true and (.answers.rdeps | type == "object") and
-                (.answers.rdeps.module == $module) and (.answers.rdeps.imported_by | type == "array") and
-                (.answers.rdeps.error == null) and
-                (.answers.rdeps.index | type == "object") and
-                (.answers.rdeps.index | if has("query_complete") then .query_complete == true else .exhaustive == true end) and
-                ([.answers.rdeps, .answers.rdeps.index // {}] | all(
-                    .stale != true and .root_mismatch != true and .truncated != true
-                ))
-            ' >/dev/null 2>&1; then
-                _CACHE_HIT=true
-                _c=$(printf '%s' "$_V" | python -I -c "import json,sys; print(json.dumps(json.load(sys.stdin)['answers']['rdeps']))")
-                _ART="$CODEMAP_CACHE_DIR/${_m}.json"
-                [ -f "$_ART" ] && python -I -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['delta']['notes'].append('reused'); json.dump(d,open(p,'w'))" "$_ART" 2>/dev/null || true
-            fi
-        fi
-        [ "$_CACHE_HIT" = true ] || _c=$(codemap-py query $_CODEMAP_NO_HEAL rdeps "$_m" 2>/dev/null)  # timeout: 10000
-        if [ -n "$_c" ]; then
-            for _id in $(printf '%s' "$_MODULE_ITEMS" | jq -b -r --arg module "$_m" '.[$module][]'); do
-                printf "  #%s %s ← callers: %s\n" "$_id" "$_m" "$(printf '%s\n' "$_c" | tr '\n' ' ')"
-                BLAST_RADIUS_CONTEXT+="item #${_id} (${_m}) callers:"$'\n'"${_c}"$'\n\n'
-            done
-        fi
-    done
-    [ -z "$BLAST_RADIUS_CONTEXT" ] && echo "  (no Python callers found for selected items)"
-    # health metric — reuse_ratio over the materialized cache
-    [ -n "$CODEMAP_CACHE_DIR" ] && [ -f "$_CACHE_BIN" ] && python -I "$_CACHE_BIN" report --cache-dir "$CODEMAP_CACHE_DIR" 2>/dev/null || true  # timeout: 5000
-fi
-```
+**Pre-loop blast-radius scan** (codemap only) — when `CODEMAP_ENABLED=true`, run `codemap-prescan.md` §Pre-loop blast-radius scan (loaded with this prelude) here, once, before the item loop; it degrades to nothing without `codemap-py`.
 
 Per item before impl dispatch, take its caller context from the scan's printed `#<id> <module> ← callers: …` line — the scan's shell variables die with its Bash call, so read the printed output, not a variable. Include a non-empty line in the impl agent prompt as `ITEM_CALLERS` — see Phase 2.
 
@@ -458,11 +430,12 @@ _BATCH_TAG=$(awk '{gsub(/\r/, "")} NF {t = $1; n += NF} END {if (n == 1) print t
 case "$_BATCH_TAG" in ''|*[!0-9]*) echo "! BLOCKED — C1 item id in $_C1_NOW missing or non-numeric; write exactly one numeric item id"; exit 1 ;; esac
 # consumed: the next C1 item needs a fresh id; the commit fence reads the one briefed here
 mv "$_C1_NOW" "$_C1_NOW.done"  # timeout: 3000
-printf '%s\n' "$_BATCH_TAG" > "$IMPL_DIR/c1-item-current.txt"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/c1-item-current.txt" -- "$_BATCH_TAG" || exit $?
 _BRIEF="$IMPL_DIR/c1-brief-${_BATCH_TAG}.md"
 _C1_BEFORE=$(git status --porcelain=v1 --untracked-files=all) || { echo "! BLOCKED — C1 cannot inspect Git status"; exit 1; }
 [ -z "$_C1_BEFORE" ] || { echo "! BLOCKED — C1 requires a clean worktree; route this item through Phase 1+2"; exit 1; }
-git rev-parse HEAD > "$IMPL_DIR/c1-head-${_BATCH_TAG}.txt" || { echo "! BLOCKED — C1 cannot record HEAD"; exit 1; }
+_HEAD_NOW=$(git rev-parse HEAD) || { echo "! BLOCKED — C1 cannot record HEAD"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/c1-head-${_BATCH_TAG}.txt" -- "$_HEAD_NOW" || exit $?
 printf '%s\n' \
     "Review this action item and implement it if valid." \
     "Do not stage or commit changes; the caller checks actual Git paths before handling them." \
@@ -689,7 +662,7 @@ while IFS= read -r _ID; do
     [ "${#_FILES[@]}" -gt 0 ] || { echo "! BLOCKED — no Git changed files for item $_ID"; exit 1; }
     if [ "$COMMIT_MODE" = "each" ]; then
         export RESOLVE_APPROVED_HOOKS=""
-        RESOLVE_APPROVED_HOOKS=""; IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
+        _CR=$'\r'; _HOOKS_DECISION=""; [ -f "$IMPL_DIR/hooks-decision.txt" ] && [ ! -L "$IMPL_DIR/hooks-decision.txt" ] && { IFS= read -r _HOOKS_DECISION < "$IMPL_DIR/hooks-decision.txt" || [ -n "$_HOOKS_DECISION" ] || _HOOKS_DECISION=""; _HOOKS_DECISION=${_HOOKS_DECISION%$_CR}; }; RESOLVE_APPROVED_HOOKS=""; [ "$_HOOKS_DECISION" = stale ] || [ ! -f "$IMPL_DIR/approved-hooks.txt" ] || [ -L "$IMPL_DIR/approved-hooks.txt" ] || IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""  # stale = set aside this run: never read the old digest
         python -I "$PLUGIN_ROOT/bin/commit_action_item.py" --build --summary "$_SUMMARY" \
             --item-id "$_ID" --author "$_AUTHOR" --pr "$PR_REF" --comment "$_COMMENT" \
             --challenge "evidence=VALID suggestion=VALID resolution=codex-direct" \

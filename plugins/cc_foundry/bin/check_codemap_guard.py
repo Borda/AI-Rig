@@ -23,7 +23,9 @@ silently impossible.
 Inline bash inside agent/skill prose cannot become a MANIFEST entry, because MANIFEST
 propagates whole files and these are fragments. Those copies are instead named in
 :data:`REGISTRY` with the shape chosen for them, and held to the two invariants that
-actually drifted in production:
+actually drifted in production (the foundry agents no longer carry such a fragment: their
+shared helper ``codemap_preflight.py`` is a registered ``python-local`` copy, and its own
+tests pin the two invariants):
 
 * **anchoring** — the index dir hangs off a resolved project-root variable, never the
   process CWD; a skill invoked from a subdirectory otherwise reports ``no_index`` while
@@ -103,24 +105,12 @@ BASH_SHAPES = frozenset({"bash-preamble", "inline-index-path"})
 #: Every guard copy that is not MANIFEST-locked, with the shape chosen for it.
 #: A file matching SIGNATURE that appears neither here nor in MANIFEST is a hard failure.
 REGISTRY: dict[str, Guard] = {
-    # --- cc_foundry agents: identical 4-line bash preamble, inlined in agent prose ---
-    "plugins/cc_foundry/agents/challenger.md": Guard(
-        "bash-preamble", "inline agent pre-flight; fragment, not a whole file MANIFEST can propagate"
+    # --- cc_foundry agents: one shared helper call per agent, so no agent file spells an index path ---
+    "plugins/cc_foundry/bin/codemap_preflight.py": Guard(
+        "python-local", "foundry agents' shared codemap pre-flight; resolves the index in Python, not bash"
     ),
-    "plugins/cc_foundry/agents/doc-scribe.md": Guard(
-        "bash-preamble", "inline agent pre-flight; fragment, not a whole file MANIFEST can propagate"
-    ),
-    "plugins/cc_foundry/agents/perf-optimizer.md": Guard(
-        "bash-preamble", "inline agent pre-flight; fragment, not a whole file MANIFEST can propagate"
-    ),
-    "plugins/cc_foundry/agents/qa-specialist.md": Guard(
-        "bash-preamble", "inline agent pre-flight; fragment, not a whole file MANIFEST can propagate"
-    ),
-    "plugins/cc_foundry/agents/solution-architect.md": Guard(
-        "bash-preamble", "inline agent pre-flight plus a one-line prose restatement of the same test"
-    ),
-    "plugins/cc_foundry/agents/sw-engineer.md": Guard(
-        "bash-preamble", "inline agent pre-flight; fragment, not a whole file MANIFEST can propagate"
+    "plugins/cc_foundry/DEVELOPMENT.md": Guard(
+        "doc-prose", "maintainer test inventory naming the index-directory override, not executable"
     ),
     # --- cc_research ---
     "plugins/cc_research/agents/scientist.md": Guard(
@@ -152,6 +142,10 @@ REGISTRY: dict[str, Guard] = {
         "doc-prose", "historical description of index-directory configuration, not executable"
     ),
     # --- cc_oss ---
+    "plugins/cc_oss/bin/codemap_batch.py": Guard(
+        "python-local",
+        "review supplement pins the reviewed record's index dir for its query; resolves in Python, not bash",
+    ),
     "plugins/cc_oss/bin/detect_codemap.py": Guard(
         "python-local", "oss-owned detector with its own --prefix/--strict CLI; resolves in Python, not bash"
     ),
@@ -163,11 +157,9 @@ REGISTRY: dict[str, Guard] = {
     "plugins/cc_oss/skills/resolve/modes/dispatch-closeout.md": Guard(
         "bash-preamble", "skill-local pre-flight; fragment"
     ),
-    "plugins/cc_oss/skills/resolve/modes/dispatch-prelude.md": Guard(
-        "inline-index-path", "index file path built inline for the codemap_cache.py read call"
-    ),
-    "plugins/cc_oss/skills/resolve/modes/dispatch-phase1.md": Guard(
-        "inline-index-path", "index file path built inline for the codemap_cache.py read call"
+    "plugins/cc_oss/skills/resolve/modes/codemap-prescan.md": Guard(
+        "inline-index-path",
+        "index file path built inline for the codemap_cache.py read call and the resolve_centrality.py index stamp",
     ),
     # --- codex-rig: sets the provider's public index override; never derives the index path ---
     "plugins/codex-rig/shared/codemap-contract.md": Guard(

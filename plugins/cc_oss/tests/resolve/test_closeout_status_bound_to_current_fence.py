@@ -53,7 +53,12 @@ def _run_fence(block: str, scratch: Path, runner: Path) -> tuple[int, str, str]:
     """Execute a shipped Bash block with a checkout root and a Git-free Python runner."""
     python = shlex.quote(Path(sys.executable).as_posix())
     shim = shlex.quote(runner.as_posix())
-    boundary = f'python() {{ [ "$1" = -I ] || return 2; shift; {python} -I {shim} "$@"; }}\ngit() {{ exit 93; }}\n'
+    boundary = (
+        'python() { case "${2:-}" in */write_sentinel.py) shift; '
+        + python
+        + ' -I "$@"; return;; esac; [ "$1" = -I ] || return 2; shift; '
+        + f'{python} -I {shim} "$@"; }}\ngit() {{ exit 93; }}\n'
+    )
     result = subprocess.run(
         [shutil.which("bash") or "bash", "--noprofile", "--norc", "-s"],
         input=render_shell(boundary + block, _PLUGIN, "oss").encode("utf-8"),

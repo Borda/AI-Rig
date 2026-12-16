@@ -38,7 +38,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [[ "$IMPL_DIR" = /* ]] || IMPL_DIR=$(mktemp -d)
 mkdir -p "$IMPL_DIR"  # timeout: 3000
 [[ "$IMPL_DIR" = /* && -d "$IMPL_DIR" ]] || { echo "! BLOCKED — run directory could not be created; nothing was recorded"; exit 1; }
-echo "$IMPL_DIR" > "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}";  # persist at creation — Step 3d gate can idle past a compaction; sentinel is how Step 8 finds the dir
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" -- "$IMPL_DIR" || exit $?;  # persist at creation — Step 3d gate can idle past a compaction; sentinel is how Step 8 finds the dir
 REPO_NAME=$(gh repo view --json name --jq .name 2>/dev/null)  # timeout: 6000
 # run record: born with the run dir, beside the sentinel; init skips a record that already exists
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER=""

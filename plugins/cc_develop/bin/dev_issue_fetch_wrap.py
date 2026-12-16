@@ -35,7 +35,6 @@ import re
 import secrets
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 # Isolated Python omits the script directory; restore it for sibling imports.
@@ -43,6 +42,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _sentinel_io import sentinel_dir  # noqa: E402
 from dev_run_dir import write_atomic  # noqa: E402  # sibling bin/ script; atomic, link-safe sentinel writes
 from issue_fetch import is_valid_repo  # noqa: E402  # sibling bin/ script; one definition of the --repo shape
 
@@ -77,12 +77,6 @@ def _fence(body: str) -> str:
         f"{safe}\n"
         f"<!-- end untrusted:{token} -->"
     )
-
-
-def _tmp_dir() -> Path:
-    """Session temp dir; never a hardcoded /tmp, which is absent on native Windows Python."""
-    tmp_fallback = tempfile.gettempdir() if os.name == "nt" else "/tmp"  # noqa: S108 - shell default of ${TMPDIR:-/tmp}
-    return Path(os.environ.get("TMPDIR") or tmp_fallback)
 
 
 def _csid() -> str:
@@ -143,7 +137,12 @@ def main(argv: list[str]) -> int:
         return 1
 
     bin_dir = Path(__file__).resolve().parent
-    tmp, csid = _tmp_dir(), _csid()
+    try:
+        tmp = sentinel_dir()
+    except OSError as exc:
+        print(f"dev_issue_fetch_wrap.py: cannot locate session directory: {exc}", file=sys.stderr)
+        return 1
+    csid = _csid()
 
     repo_name = _first_line(tmp / f"dev-upstream-{csid}")
     if repo_name and not is_valid_repo(repo_name):

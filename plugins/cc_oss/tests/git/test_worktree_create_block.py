@@ -291,6 +291,7 @@ def test_failed_worktree_listing_blocks_creation(tmp_path: Path) -> None:
     assert not (repo / ".claude/worktrees").exists()
 
 
+_WRITER = Path(__file__).resolve().parents[2] / "bin" / "write_sentinel.py"
 _FIRST_ID = f"{'a' * 64}:{'b' * 64}"
 _SECOND_ID = f"{'c' * 64}:{'d' * 64}"
 
@@ -314,6 +315,7 @@ def test_cleanup_forwards_only_approved_candidate_ids(tmp_path: Path, approved: 
     selection.write_text(approved, encoding="utf-8", newline="\n")
     stub = (
         'python() { case "$2" in */resolve_plugin_root.py) printf "%s\\n" "$PWD";; '
+        f'*/write_sentinel.py) shift 2; command python -I "{_WRITER.as_posix()}" "$@";; '
         '*) printf "%s\\n" "${@:5}";; esac; }\n'
     )
 

@@ -1,17 +1,22 @@
-"""Repository-wide pytest setup: quiet Git maintenance, and an optional ``--shard`` split for CI.
+"""Repository-wide pytest setup: quiet Git maintenance, a ``-c`` length guard, and an optional ``--shard`` split.
 
 Fixture commits can spawn detached maintenance that creates and removes ``objects/maintenance.lock`` while another
 fixture copies the repository, causing ``shutil.copytree`` to fail. Set inherited Git config at import time so the
 controller, xdist workers, and their children all avoid this race before fixtures run.
+
+A shell ``-c`` script too long for Windows fails on every OS, so it shows before the Windows CI legs run.
 
 ``--shard I/N`` runs one of N disjoint slices of the collected tests so one slow CI scope can spread across runners.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
+import re
 import shutil
+import subprocess
 import zlib
 from collections.abc import Mapping
 from pathlib import Path
@@ -34,6 +39,52 @@ _INSTALLED_PLUGIN_TEST_DIRS = ("/plugins/cc_", "/plugins/codemap-py/")
 
 #: Marketplace directory the resolver's cache tier reads.
 _MARKETPLACE = "borda-ai-rig"
+
+#: Longest ``-c`` script, in characters, that a Windows launch passes to a shell whole. A longer one is cut: the shell
+#: then fails on the half-read script, or exits 0 without running its tail.
+WINDOWS_DASH_C_LIMIT = 8191
+
+#: The flag that hands a shell its script, alone or combined with others.
+_DASH_C = re.compile(r"-[A-Za-z]*c")
+
+
+def reject_long_dash_c(args: object) -> None:
+    """Refuse a shell launch whose ``-c`` script Windows would cut, on whichever OS the test runs.
+
+    Args:
+        args: The command handed to :class:`subprocess.Popen`; only a ``bash``, ``sh`` or ``zsh`` argument list is
+            checked, at ``-c`` in any position, combined flags such as ``-lc`` included.
+
+    Raises:
+        ValueError: The script is longer than ``WINDOWS_DASH_C_LIMIT``; write it to a file and run the file.
+
+    Examples:
+        >>> reject_long_dash_c(["bash", "-c", "true"])
+        >>> reject_long_dash_c(["bash", "-eu", "-c", "x" * 9000])
+        Traceback (most recent call last):
+        ...
+        ValueError: shell -c script is 9000 characters; Windows cuts it past 8191, so run it from a file
+    """
+    if not isinstance(args, (list, tuple)) or not args or Path(str(args[0])).stem.lower() not in ("bash", "sh", "zsh"):
+        return
+    for flag, script in itertools.pairwise(args[1:]):
+        if _DASH_C.fullmatch(str(flag)) and len(str(script)) > WINDOWS_DASH_C_LIMIT:
+            raise ValueError(
+                f"shell -c script is {len(str(script))} characters; "
+                f"Windows cuts it past {WINDOWS_DASH_C_LIMIT}, so run it from a file"
+            )
+
+
+_popen_init = subprocess.Popen.__init__
+
+
+def _guarded_popen_init(self: subprocess.Popen, args: object, *rest: object, **kwargs: object) -> None:
+    """Start the process as usual, after checking the ``-c`` length."""
+    reject_long_dash_c(args)
+    _popen_init(self, args, *rest, **kwargs)
+
+
+subprocess.Popen.__init__ = _guarded_popen_init
 
 
 def disable_git_maintenance(environment: Mapping[str, str]) -> dict[str, str]:

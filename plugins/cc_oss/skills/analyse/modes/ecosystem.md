@@ -5,10 +5,11 @@
 Bind `PACKAGE_NAME` to the actual import/package name before running the commands below (e.g. verify it against `gh repo view --json name --jq .name` and the package metadata). Substitute the verified value once in this binding block:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 PACKAGE_NAME="<package-name>"
 case "$PACKAGE_NAME" in *'<'*|""|mypackage) echo "! Set PACKAGE_NAME to the actual package before searching"; exit 1 ;; esac
-printf '%s\n' "$PACKAGE_NAME" > "${TMPDIR:-/tmp}/analyse-package-name-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-package-name-${CSID}" -- "$PACKAGE_NAME" || exit $?
 ```
 
 Search downstream consumers — run this block unchanged in a fresh shell:
@@ -55,13 +56,14 @@ Top action:  [single most urgent recommendation]
 ```
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # Reload TODAY — fresh shell (Check 41); repeated `date` calls may straddle midnight
 IFS= read -r TODAY < "${TMPDIR:-/tmp}/analyse-today-${CSID}" 2>/dev/null || TODAY=$(date +%Y-%m-%d)
 mkdir -p .reports/analyse/ecosystem  # timeout: 5000
 REPORT_FILE=".reports/analyse/ecosystem/output-analyse-ecosystem-$TODAY.md"
 # Sentinel rewritten here, before the report exists — enforce-analyse-header.js's Stop check reads this path (SKILL.md Step 6a)
-echo "$REPORT_FILE" > "${TMPDIR:-/tmp}/analyse-report-file-${CSID}";  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-report-file-${CSID}" -- "$REPORT_FILE" || exit $?;  # timeout: 5000
 echo "[analyse] report → $REPORT_FILE"
 ```
 

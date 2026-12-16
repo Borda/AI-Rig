@@ -21,14 +21,14 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _OSS_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null);  # timeout: 5000
 _OSS_RESOLVE=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/resolve 2>/dev/null);  # timeout: 5000
 [ -z "$_OSS_RESOLVE" ] && _OSS_RESOLVE="plugins/cc_oss/skills/resolve"
-echo "$_OSS_SHARED" > "${TMPDIR:-/tmp}/resolve-oss-shared-${CSID}";  # cross-block (Check 43)
-echo "$_OSS_RESOLVE" > "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-oss-shared-${CSID}" -- "$_OSS_SHARED" || exit $?;  # cross-block (Check 43)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-oss-resolve-${CSID}" -- "$_OSS_RESOLVE" || exit $?
 cat "$_OSS_SHARED/agent-resolution.md"  # timeout: 5000
 
 SAVED_BRANCH=$(git branch --show-current 2>/dev/null || echo "")
-echo "$SAVED_BRANCH" > "${TMPDIR:-/tmp}/resolve-saved-branch-${CSID}"
+printf '%s\n' "$SAVED_BRANCH" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-saved-branch-${CSID}" - || exit $?
 SAVED_SHA=$(git rev-parse HEAD 2>/dev/null || echo "")
-echo "$SAVED_SHA" > "${TMPDIR:-/tmp}/resolve-saved-sha-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-saved-sha-${CSID}" -- "$SAVED_SHA" || exit $?
 [ -n "$SAVED_BRANCH" ] || echo "⚠ Caller has detached HEAD at $SAVED_SHA — saved for recovery; Step 11 will report it instead of switching to an unnamed branch"
 python -I "$PLUGIN_ROOT/bin/resolve_preflight.py"
 _PREFLIGHT_RC=$?
@@ -39,7 +39,7 @@ IFS= read -r GH_OK < "${TMPDIR:-/tmp}/resolve-preflight-GH_OK-${CSID}" 2>/dev/nu
 # shared flag/--keep parser (C5; also analyse/review SKILL.md); --keep-state: no eval, writes resolve-{worktree,clean-args,keep-items}-${CSID} (compaction-contract.md §keep: semantics), owner-safe clear of a crashed run's stale contract (§Lifecycle)
 python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags worktree --keep-state resolve -- "$ARGUMENTS" >/dev/null;  # timeout: 5000
 IFS= read -r WT_ENABLED < "${TMPDIR:-/tmp}/resolve-worktree-${CSID}" 2>/dev/null || WT_ENABLED=false
-echo "$WT_ENABLED" > "${TMPDIR:-/tmp}/oss-resolve-worktree-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-resolve-worktree-${CSID}" -- "$WT_ENABLED" || exit $?
 
 # codemap: auto-on if installed; --no-codemap off; --codemap strict (stop if missing)
 # loads: detect_codemap.py — consumers: resolve/SKILL.md, review/SKILL.md
@@ -78,6 +78,7 @@ Execute its blocks (loaded above).
 Parse $ARGUMENTS:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -n "$CLAUDE_PLUGIN_ROOT" ] || { echo "Error: CLAUDE_PLUGIN_ROOT is unset — verify oss plugin installation and that skill is invoked via Claude Code plugin system"; exit 1; }  # timeout: 5000
 [ -f "${CLAUDE_PLUGIN_ROOT}/bin/parse-resolve-args.py" ] || { echo "Error: parse-resolve-args.py not found — verify oss plugin installation"; exit 1; }  # timeout: 5000
@@ -101,22 +102,22 @@ if [ "$_REST" != "$ARGUMENTS" ] && [ -n "$_REST" ] && ! python -I "${CLAUDE_PLUG
     echo "UNKNOWN_FLAGS=$(printf '%s\n' "$ARGUMENTS" | tr -s '[:space:]' '\n' | grep -E '^--[A-Za-z][A-Za-z-]*$' | tr '\n' ' ')"
     ARGUMENTS="$_REST"
 fi
-echo "${VALUE_AGENT:-}" > "${TMPDIR:-/tmp}/resolve-agent-override-${CSID}"
-echo skip > "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}";  # Step 3d push question overwrites; a run that never reaches it must not inherit last run's `open`
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-agent-override-${CSID}" -- "${VALUE_AGENT:-}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}" skip || exit $?;  # Step 3d push question overwrites; a run that never reaches it must not inherit last run's `open`
 # `unset`, not `skip`/`push`: a run that never records a Step 3d push answer must neither push nor inherit last run's `push` — Step 10 asks instead
-echo unset > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}"
-echo none > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # Step 10 overwrites with what happened; `none` = Step 10 never ran (no PR#, skip-all)
-: > "${TMPDIR:-/tmp}/resolve-pr-html-url-${CSID}";  # a run that skips checkout must not name a previous PR
-: > "${TMPDIR:-/tmp}/resolve-pr-head-${CSID}"
-: > "${TMPDIR:-/tmp}/resolve-local-head-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" unset || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" none || exit $?;  # Step 10 overwrites with what happened; `none` = Step 10 never ran (no PR#, skip-all)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-html-url-${CSID}" || exit $?;  # a run that skips checkout must not name a previous PR
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-head-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-local-head-${CSID}" || exit $?
 # same reason: a run that never reaches Step 3d (zero pending with no closed items, bulk skip-all) must not inherit last run's `stage`/`grouped`.
 # `unset`, not `each`: Step 8's merge fence aborts on it, so a skipped Step 3d block fails loud instead of landing per-item commits
-echo unset > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}"
-echo domain > "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" unset || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-group-strategy-${CSID}" domain || exit $?
 # Step 3d overwrites; `auto` (not `unset`) because a skipped Step 3d means no Phase 2 dispatch either — nothing to widen or serialize
-echo auto > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}"
-: > "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}";  # empty, not rm (danger filter): report mode skips Step 3b; a stale dir from the previous PR would feed its items into this run
-: > "${TMPDIR:-/tmp}/resolve-intake-degraded-${CSID}";  # gap triage Proceed writes the accepted report path; empty = full intake, never inherited
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}" auto || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || exit $?;  # empty, not rm (danger filter): report mode skips Step 3b; a stale dir from the previous PR would feed its items into this run
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-intake-degraded-${CSID}" || exit $?;  # gap triage Proceed writes the accepted report path; empty = full intake, never inherited
 # NUL-delimited data preserves multiline comments and quotes without evaluating parser output.
 tmpenv=$(mktemp)  # timeout: 3000
 trap 'rm -f "$tmpenv"' EXIT INT TERM
@@ -125,28 +126,30 @@ while IFS= read -r -d '' _K && IFS= read -r -d '' _V; do case "$_K" in PR_NUMBER
 # sets: PR_NUMBER, PR_URL, MODE, ARGUMENTS ('#' stripped, comment-dispatch only)
 # parser keeps a non-/pull/ GitHub URL as MODE=pr, empty PR_NUMBER (never comment dispatch); every PR step keys on PR_NUMBER
 if [ "$MODE" = pr ] && [ -z "$PR_NUMBER" ]; then echo "! BLOCKED — not a pull-request URL: $PR_URL — /oss:resolve takes a PR number or a .../pull/N URL"; exit 1; fi
-echo "${PR_NUMBER:-n/a}" > "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" || exit 1;  # timeout: 3000
-printf '%s\n' "$MODE" > "${TMPDIR:-/tmp}/resolve-parse-mode-${CSID}" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" -- "${PR_NUMBER:-n/a}" || exit $?;  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-parse-mode-${CSID}" -- "$MODE" || exit $?
 # liveness sentinel for oss:review's Step 7 already-running check; write-only here, cleared at report/reject-gate stops below + Step 11/12 (review/SKILL.md)
 # stale-tolerated like a crashed skill-contract.md, but no Step 0 rm: only overwritten when a later run reaches this line, so a stop before it
 # (Step 3d skip-all, `! BLOCKED` sentinel-loss guard) suppresses oss:review's gate for that PR all session — accepted, not chased into every exit
 # `report` value never numeric-matches a review's PR tag: a no-PR run must never suppress any review's gate
-case "$PR_NUMBER" in ''|n/a|*[!0-9]*) echo "report" > "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" ;; *) echo "$PR_NUMBER" > "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" ;; esac;  # timeout: 3000
-: > "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}";  # Step 4 or report mode must publish this run's base before Step 9
-: > "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}";  # empty = no PR branch; Step 9.0 would otherwise re-merge a prior PR's target into local work
-: > "${TMPDIR:-/tmp}/resolve-remote-head-ref-${CSID}"
-: > "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}";  # Step 4 or local report mode must publish this run's commit reference
+case "$PR_NUMBER" in ''|n/a|*[!0-9]*) _ACTIVE_TAG=report ;; *) _ACTIVE_TAG=$PR_NUMBER ;; esac
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" -- "$_ACTIVE_TAG" || exit $?;  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" || exit $?;  # Step 4 or report mode must publish this run's base before Step 9
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}" || exit $?;  # empty = no PR branch; Step 9.0 would otherwise re-merge a prior PR's target into local work
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-remote-head-ref-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}" || exit $?;  # Step 4 or local report mode must publish this run's commit reference
 # rest of Step 4's PR refs: report mode never publishes them, so a stale PR head would key its gap ledger and drift check
-: > "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}"
-: > "${TMPDIR:-/tmp}/resolve-remote-imports-${CSID}" || exit 1;  # Step 5 records the commits imported during this run
-: > "${TMPDIR:-/tmp}/resolve-fork-remote-${CSID}"
-: > "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}"
-: > "${TMPDIR:-/tmp}/resolve-head-repo-owner-${CSID}"
-: > "${TMPDIR:-/tmp}/resolve-head-repo-name-${CSID}"
-: > "${TMPDIR:-/tmp}/resolve-local-sha-${CSID}"
-echo targeted > "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}";  # Step 8 prelude overwrites; a run that skips Step 8 must not inherit last run's lint-only (it would skip QA)
-: > "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}";  # Step 9 mints this run's report dir; a stale one would let Step 11 overwrite the previous run's report
-git stash list --format=%H > "${TMPDIR:-/tmp}/resolve-stash-before-${CSID}" 2>/dev/null || echo unavailable > "${TMPDIR:-/tmp}/resolve-stash-before-${CSID}";  # Step 11 lists stashes that appeared during the run
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-remote-imports-${CSID}" || exit $?;  # Step 5 records the commits imported during this run
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-fork-remote-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-head-repo-owner-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-head-repo-name-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-local-sha-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}" targeted || exit $?;  # Step 8 prelude overwrites; a run that skips Step 8 must not inherit last run's lint-only (it would skip QA)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" || exit $?;  # Step 9 mints this run's report dir; a stale one would let Step 11 overwrite the previous run's report
+_STASH_BEFORE=$(git stash list --format=%H 2>/dev/null) || _STASH_BEFORE=unavailable; _NL=$'\n'
+printf '%s' "${_STASH_BEFORE:+$_STASH_BEFORE$_NL}" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-stash-before-${CSID}" - || exit $?;  # Step 11 lists stashes that appeared during the run
 ```
 
 **Run record at Step 1.** The resets above are the session sentinels' start values (`push-auth` `unset`, `commit-mode` `unset`, `group-strategy` `domain`, `dispatch-mode` `auto`, `push-status` `none`). No run record exists yet, so no `run_record.py set` runs here: `init` needs `$IMPL_DIR` and the PR head, which later steps produce, and `set` before `init` refuses with `run-record-missing`. A new record holds none of these decisions; one absent from it means the start value above. Each answer is recorded where it is given, beside its sentinel (Step 3d, `exec-approval.md`, Step 10, Phase 1); the sentinel stays the compatibility copy that hooks and prompt templates read.

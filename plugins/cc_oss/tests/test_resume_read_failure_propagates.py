@@ -1,9 +1,9 @@
-"""Pin that a resume fence stops when reading the record fails after its check passed.
+"""Pin that a resume fence stops when the record cannot be read.
 
-``check`` and the later ``read`` calls are separate processes: the record can change, or the read can fail, in between.
 A fence that pipes ``read`` into ``jq`` or runs a second ``read`` after a failed one exits 0 and resumes from nothing.
-Each fence must read one snapshot, test the helper's status, and only then project from it. The helper here passes
-``check`` and refuses every ``read``.
+Each fence must read one snapshot, test the helper's status, and only then project from it. A fence on ``resume`` checks
+and reads in one process, so the helper here refuses every ``resume``. A fence still on ``check`` then ``read`` is two
+processes, so the helper passes ``check`` and refuses every ``read``.
 """
 
 from __future__ import annotations
@@ -23,9 +23,10 @@ from _fence_harness import (
 )
 
 _FENCES = resume_fences(requires_read=True)
-#: ``run_record.py`` stand-in: every command but ``read`` goes to the real helper; ``read`` fails like a damaged record.
+#: ``run_record.py`` stand-in: every command but ``read`` and ``resume`` goes to the real helper; those two fail like a
+#: record damaged after the fence found it.
 _READ_FAILS = f"""import runpy, sys
-if len(sys.argv) > 1 and sys.argv[1] == "read":
+if len(sys.argv) > 1 and sys.argv[1] in ("read", "resume"):
     sys.stderr.write("run-record-unreadable: record changed after its check\\n")
     raise SystemExit(1)
 sys.argv[0] = {str(RECORD_SCRIPT)!r}
@@ -41,7 +42,10 @@ def test_resume_read_fence_inventory() -> None:
 @needs_shell_tools
 @pytest.mark.parametrize(("skill", "fence"), [pytest.param(*case, id=name) for name, case in _FENCES.items()])
 def test_failed_read_after_a_passing_check_stops_the_fence(tmp_path: Path, skill: str, fence: str) -> None:
-    """The fence exits non-zero when the record read fails, instead of projecting nothing and exiting 0."""
+    """The fence exits non-zero when the record read fails, instead of projecting nothing and exiting 0.
+
+    A fence on ``resume`` also stops through its own ``! BLOCKED`` guard, so the exit is not some unrelated error.
+    """
     harness = FenceHarness(tmp_path)
     harness.stub("run_record.py", _READ_FAILS)
     run_dir = tmp_path / "run"
@@ -56,3 +60,5 @@ def test_failed_read_after_a_passing_check_stops_the_fence(tmp_path: Path, skill
     done = harness.run(fence, cwd=tmp_path)
     assert done.returncode != 0, done.stdout + done.stderr
     assert "run-record-unreadable: record changed after its check" in done.stdout + done.stderr
+    if 'run_record.py" resume --run-dir' in fence:
+        assert "! BLOCKED" in done.stdout, done.stdout + done.stderr

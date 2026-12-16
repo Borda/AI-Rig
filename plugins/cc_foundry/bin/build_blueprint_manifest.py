@@ -1055,6 +1055,7 @@ _MUTATING_HELPER_NAMES = (
     # Forwards to the colab-session helper, whose billable and uploading subcommands sit behind an approval check.
     "colab_call.py",
     "dev_scope_findings.py",
+    "distill_snapshot.py",
     "evolution_scan.py",
     "heal_git_artifacts.py",
     "merge_specialist_batch.py",
@@ -1090,6 +1091,15 @@ _MUTATING_HELPERS = {
         "develop:refactor: reads the run's scope-findings and map files; its `reset` unlinks only the map, acceptance,"
         " node-list and JUnit files it wrote inside the run's own state dir; no git writes, never pushes"
     ),
+    "distill_snapshot.py": (
+        "foundry:distill external|memory: snapshot copies each listed target to a numbered file in <run>/pre/ of the"
+        " run dir named by the caller's own regular, same-owner session sentinel, refuses a `..` path, a symlinked"
+        " pre/ and a dangling link, never writes through an existing entry (exclusive create; bookkeeping through the"
+        " private sentinel writer) and keeps backups it already holds; delta only reads; revert (memory only,"
+        " argparse-closed) restores only targets recorded in this run's snapshot.json, only while the path still"
+        " resolves to the recorded file and the backup matches its recorded sha256, by writing a new file beside the"
+        " target and renaming it into place; never deletes, never touches git, never pushes"
+    ),
     "evolution_scan.py": (
         "oss:analyse evolution: writes only inside its containment-checked .evolution/<host>/<owner>/<repo>/ store"
         " and .reports/analyse/evolution/; --full deletes only that store's store/ subdir; clones and fetches only"
@@ -1109,8 +1119,10 @@ _MUTATING_HELPERS = {
         "oss:resolve: inspection only reads hook/configuration files; --decide and --refresh-approval write only the"
         " approval and decision files they are given, and a refresh only keeps, re-decides or empties an approval;"
         " --commit-merge requires MERGE_HEAD and"
-        " commits the existing merge index, never pushes; hooks are disabled unless RESOLVE_APPROVED_HOOKS"
-        " matches the displayed fingerprint; approved formatter recovery restages only selected paths and"
+        " commits the existing merge index, never pushes; with --run-dir it also refreshes only that run dir's"
+        " approved-hooks.txt and hooks-decision.txt and records the hooks decision in its run-record.json; hooks run only when the approval matches the"
+        " displayed fingerprint (RESOLVE_APPROVED_HOOKS, or with --run-dir that run's approved-hooks.txt, where the"
+        " variable is ignored), otherwise they stay disabled; approved formatter recovery restages only selected paths and"
         " retries once, refusing recovery after unrelated worktree or index changes"
     ),
     "resolve_group_replay.py": (

@@ -1,5 +1,6 @@
 """Protect QA scope and architect decision delivery in specialist spawn instructions."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -15,10 +16,25 @@ def _section(agent: str, start: str, end: str) -> list[str]:
         lines.append(line)
         marker = f'cat "${{CLAUDE_PLUGIN_ROOT}}/references/{agent}/'
         if marker in line:
-            relative = line.split('cat "${CLAUDE_PLUGIN_ROOT}/', 1)[1].split('"', 1)[0]
-            lines.extend((_AGENTS.parent / relative).read_text(encoding="utf-8").splitlines())
+            # One `cat` may read several contracts; each is spliced in, in the order the line names them.
+            for relative in re.findall(r'"\$\{CLAUDE_PLUGIN_ROOT\}/(references/[^"]+)"', line):
+                lines.extend((_AGENTS.parent / relative).read_text(encoding="utf-8").splitlines())
     first = next(index for index, line in enumerate(lines) if line.startswith(start))
     last = next(index for index in range(first + 1, len(lines)) if lines[index].startswith(end))
+    return lines[first:last]
+
+
+def _contract(agent: str, name: str, start: str = "") -> list[str]:
+    """Return a reference contract as lines, from the heading starting ``start`` to the next ``##`` heading.
+
+    The merged loads read these files at workflow start, outside the XML section that triggers them, so a check on a
+    contract's own text reads the file instead of a section of the agent.
+    """
+    lines = (_AGENTS.parent / "references" / agent / name).read_text(encoding="utf-8").splitlines()
+    if not start:
+        return lines
+    first = next(index for index, line in enumerate(lines) if line.startswith(start))
+    last = next((index for index in range(first + 1, len(lines)) if lines[index].startswith("## ")), len(lines))
     return lines[first:last]
 
 
@@ -94,7 +110,7 @@ def test_python_runner_does_not_bootstrap_unmanaged_projects(agent: str) -> None
 
 def test_qa_contract_questions_do_not_require_an_interactive_tool() -> None:
     """Send ambiguous emerging conventions to the caller without blocking the subagent."""
-    lines = _section("qa-specialist", "## Verify Before Asserting", "</code-review-assertions>")
+    lines = _contract("qa-specialist", "review-assertions.md", "## Verify Before Asserting")
     assert any("Emerging" in line and "Contract questions:" in line for line in lines)
     assert not any("prisma." in line or "`fetch`" in line for line in lines)
 
@@ -263,13 +279,13 @@ def test_qa_mocking_flags_external_overmocking() -> None:
 
 def test_qa_implementation_detail_flags_include_primary_call_order_assertions() -> None:
     """Catch tests whose primary oracle asserts call sequencing instead of the public contract."""
-    lines = _section("qa-specialist", "<antipatterns-to-flag>", "</antipatterns-to-flag>")
+    lines = _contract("qa-specialist", "test-antipatterns.md")
     assert any("implementation details" in line and "call order as primary" in line for line in lines)
 
 
 def test_qa_test_layout_keeps_io_and_system_tests_separate() -> None:
     """Preserve the definitions needed to distinguish unit, integration, system and smoke tests."""
-    lines = _section("qa-specialist", "## Test Organization", "</core-principles>")
+    lines = _contract("qa-specialist", "test-validation.md", "## Test Organization")
     assert any("tests/unit/" in line and "no I/O" in line for line in lines)
     assert any("tests/integration/" in line and "real deps/I/O" in line for line in lines)
     assert any("tests/e2e/" in line and "full system" in line for line in lines)

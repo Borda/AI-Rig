@@ -147,6 +147,8 @@ Foundry ships the shared rules; each companion ships its own `quality-gates` rul
 
 Prerequisite: a current Claude Code release with plugin support. The commands below follow Anthropic's [marketplace and plugin installation flow](https://code.claude.com/docs/en/discover-plugins).
 
+On native Windows, use Claude Code 2.1.340 or newer and leave `disableWindowsBashCommandSplit` off. Older releases can cut a long skill shell block short or change its backslashes.
+
 Register the marketplace once, then install only what you need:
 
 ```bash

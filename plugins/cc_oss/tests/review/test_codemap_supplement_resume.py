@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from _codemap_launcher import install_launcher, path_with
 from _fence_harness import (
     HEAD,
     OTHER_HEAD,
@@ -17,6 +18,13 @@ from _fence_harness import (
     needs_shell_tools,
     record,
 )
+
+#: Stand-in ``codemap-py`` that answers both queries of the one changed module, whatever it was asked.
+_STAND_IN = """import sys
+
+sys.stdin.read()
+print('{"batch":[{"result":{"ok":true}},{"result":{"ok":true}}]}')
+"""
 
 
 @needs_shell_tools
@@ -55,11 +63,12 @@ def test_resume_copies_required_supplement_before_recording(tmp_path: Path, fami
         ),
         encoding="utf-8",
     )
-    shutil.copy2(PLUGIN / "bin" / "codemap_batch.py", harness.root / "bin")
+    for helper in ("codemap_batch.py", "_path_executable.py"):
+        shutil.copy2(PLUGIN / "bin" / helper, harness.root / "bin")
     mode = REVIEW_MODES / "codemap-context.md"
     copy = fence_containing(REVIEW_MODES / "agent-launch.md", 'cp "$CODEMAP_CONTEXT_STAGE"')
     resume = fence_containing(mode, 'run_record.py" check')
-    supplement = fence_containing(mode, f'codemap_batch.py" build {family} ')
+    supplement = fence_containing(mode, f'codemap_batch.py" supplement {family} ')
     checkpoint = fence_containing(mode, "--decision codemap-context")
     copied = run / "codemap-context.md"
     marker = f"### {heading} queries: pkg.feature"
@@ -74,10 +83,15 @@ def test_resume_copies_required_supplement_before_recording(tmp_path: Path, fami
     assert "missing" in policy
     assert policy.index("supplement blocks") < policy.index("copy block") < policy.index("record block")
 
-    batch = 'codemap-py() { printf \'%s\\n\' \'{"batch":[{"result":{"ok":true}},{"result":{"ok":true}}]}\'; }\n'
-    assert harness.run(batch + supplement).returncode == 0
+    # The helper resolves codemap-py in its own child process, so the stand-in is a launcher file, not a function.
+    answers = tmp_path / "answers.py"
+    answers.write_text(_STAND_IN, encoding="utf-8", newline="\n")
+    install_launcher(tmp_path / "launcher", answers)
+    harness.env["PATH"] = path_with(tmp_path / "launcher", harness.env["PATH"])
+    assert harness.run(supplement).returncode == 0
     supplemented = stage.read_bytes()
-    assert harness.run(batch + supplement).returncode == 0
+    assert stage.read_text(encoding="utf-8").count('{"ok": true}') == 2
+    assert harness.run(supplement).returncode == 0
     assert stage.read_bytes() == supplemented
     assert harness.run(copy).returncode == 0
     assert marker in copied.read_text(encoding="utf-8")

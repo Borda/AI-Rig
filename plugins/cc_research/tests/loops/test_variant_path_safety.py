@@ -46,6 +46,26 @@ def test_ambient_worktree_override_cannot_redirect_selection(
     assert (run.parent / "fortify-variant-name-variant-path").read_text(encoding="utf-8") == "variant-full\n"
 
 
+@pytest.mark.parametrize("operation", ["check", "advance"])
+def test_cursor_rejects_matching_variant_outside_allowed_roots(
+    run: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], operation: str
+) -> None:
+    """Even a matching name in an unrelated run cannot authorize a cursor operation."""
+    project = run.parent / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(tempfile, "tempdir", str(project))
+    cursor = run.parent / "fortify-variant-idx-variant-path"
+    cursor.write_bytes(b"1\n")
+    (run.parent / "fortify-variant-name-variant-path").write_bytes(b"variant-full\n")
+
+    code = fortify_next_variant.main(["--cursor", operation, str(run)])
+
+    assert cursor.read_bytes() == b"1\n"
+    assert code == 1
+    assert "! BLOCKED — fortify_dir outside allowed roots" in capsys.readouterr().out
+
+
 @_skip_no_symlink
 def test_legacy_accumulator_symlink_is_not_followed(run: Path) -> None:
     """A leftover accumulator link cannot redirect the current workflow."""
@@ -54,6 +74,45 @@ def test_legacy_accumulator_symlink_is_not_followed(run: Path) -> None:
     (run / "worktree-paths.txt").symlink_to(target)
     assert fortify_next_variant.main([str(run)]) == 0
     assert target.read_text(encoding="utf-8") == "keep\n"
+
+
+@pytest.mark.parametrize(
+    ("origin", "requested", "checkout", "expected", "cursor_after"),
+    [
+        pytest.param("project", "current", "variant-full", 0, b"2\n", id="owning-run"),
+        pytest.param("project", "neighbor", "variant-full", 1, b"1\n", id="other-run"),
+        pytest.param("elsewhere", "current", "variant-full", 1, b"1\n", id="wrong-origin"),
+        pytest.param("project", "current", "variant-other", 1, b"1\n", id="wrong-checkout"),
+    ],
+)
+@pytest.mark.parametrize("project_in_temp", [False, True])
+def test_worktree_cursor_requires_matching_project_and_run(
+    run: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    project_in_temp: bool,
+    origin: str,
+    requested: str,
+    checkout: str,
+    expected: int,
+    cursor_after: bytes,
+) -> None:
+    """Recovery from a variant checkout may advance only the run containing that checkout."""
+    root = run.parent
+    experiments = root / "project" / ".experiments"
+    worktree = experiments / "current" / "worktrees" / checkout
+    worktree.mkdir(parents=True)
+    target = experiments / requested
+    target.mkdir(exist_ok=True)
+    (target / "variants.jsonl").write_bytes((run / "variants.jsonl").read_bytes())
+    (root / "fortify-orig-dir-variant-path").write_text((root / origin).as_posix(), encoding="utf-8", newline="\n")
+    (root / "fortify-variant-name-variant-path").write_bytes(b"variant-full\n")
+    cursor = root / "fortify-variant-idx-variant-path"
+    cursor.write_bytes(b"1\n")
+    monkeypatch.chdir(worktree)
+    monkeypatch.setattr(tempfile, "tempdir", str(root if project_in_temp else run))
+
+    assert fortify_next_variant.main(["--cursor", "advance", str(target)]) == expected
+    assert cursor.read_bytes() == cursor_after
 
 
 @_skip_no_symlink

@@ -91,7 +91,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _sentinel_io import write_private_text  # noqa: E402
+from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
 from agent_watch import msys_to_native  # noqa: E402
 from mint_finding_ids import read_jsonl  # noqa: E402
 from next_run_dir import pr_run_dirs  # noqa: E402
@@ -2044,8 +2044,8 @@ def _release_artifact(path: Path) -> bytes:
 def _allocated_release_run(report: Path) -> Path:
     """Locate the session's allocation and authenticate the selected report directory."""
     session = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or str(os.getppid())
-    temp = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     try:
+        temp = sentinel_dir(Path(os.environ.get("TMPDIR") or tempfile.gettempdir()))
         sentinel = _release_artifact(temp / f"oss-review-run-dir-{session}").decode("utf-8").strip()
         if not sentinel:
             raise ValueError("empty run-dir sentinel")

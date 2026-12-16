@@ -60,10 +60,7 @@ Use `ADVERSARIAL_BATCH_SIZE` grouping. Phase C deduplicates Phase A-prime findin
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status";  # timeout: 5000
-IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null && [ -n "$RUN_DIR" ] && [ -s "$RUN_DIR/codex-blocked.txt" ] && echo "codex-blocked:quota" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status";  # quota stop holds for the whole run
-IFS= read -r CODEX_STATUS < "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" || CODEX_STATUS="absent"
-[ "$CODEX_STATUS" = "available" ] && printf 'CODEX_AVAILABLE=%s\n' true || printf 'CODEX_AVAILABLE=%s\n' false  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/codex_run_status.py" --state-dir "${TMPDIR:-/tmp}/audit-state-${CSID}"  # timeout: 5000
 ```
 
 Phase B depends on the printed status:
@@ -71,7 +68,7 @@ Phase B depends on the printed status:
 - If the printed status is `CODEX_AVAILABLE=true`, render a brief per inventory batch with literal source paths and dispatch Phase B:
   - Use `Skill(skill="bridge:review", args="Inventory review of these files, including unchanged sources: <source paths>. Read every file; do not limit review to the working-tree diff. Find cross-file inconsistencies, circular dispatch chains, ambiguous agent routing, and instructions assuming unavailable tools. Return compact findings with source path, line, severity, category and proposed correction. Read-only: do not write files.")`.
   - This inventory pass does not use the diff-only codex-prepass.md contract.
-- Availability false: log the persisted bridge status and skip Phase B.
+- Availability false: log the printed `CODEX_STATUS=` value as the reason and skip Phase B.
 
 Quota stop for Phase B (SKILL.md §Bridge quota stop):
 

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from _research_shell_plugin import render_shell
+from _research_text import bash_block
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILL = _PLUGIN / "skills/judge/SKILL.md"
@@ -478,3 +479,292 @@ def test_snapshot_streams_large_file_hashes(dirty_repo: tuple[Path, Path], monke
     assert module.main([str(run_dir), "before"]) == 0
     snapshot = json.loads((run_dir / "dirty-before.json").read_text(encoding="utf-8"))
     assert snapshot["files"]["large.bin"]["sha256"] == hashlib.sha256(payload).hexdigest()
+
+
+def _judge_stub_root(tmp_path: Path, complexity: str, bridge: str) -> Path:
+    """Build a plugin root whose complexity gate and bridge probe print fixed answers.
+
+    The doubles write their answer as LF-terminated bytes, as plugin helpers do on every OS: a bare ``print`` on native
+    Windows ends the line with CRLF, and the block would compare ``true\\r``.
+    """
+    root = tmp_path / "plugin"
+    bin_dir = root / "bin"
+    bin_dir.mkdir(parents=True)
+    for name in ("make_run_dir.py", "find_judge_verdict.py", "_sentinel_io.py", "write_sentinel.py"):
+        shutil.copy(_PLUGIN / "bin" / name, bin_dir / name)
+    for name, answer in (("detect-complexity.py", complexity), ("check_bridge.py", bridge)):
+        (bin_dir / name).write_text(
+            f"import sys\nsys.stdout.buffer.write({(answer + chr(10)).encode()!r})\n", encoding="utf-8", newline="\n"
+        )
+    return root
+
+
+def _run_judge_block(block: str, root: Path, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    """Run one judge block in a fresh shell with session-scoped sentinels under ``tmp_path``."""
+    assert _BASH is not None
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    env = {
+        **os.environ,
+        "TMPDIR": str(state),
+        "CLAUDE_CODE_SESSION_ID": "t",
+        "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+    }
+    return subprocess.run(
+        [_BASH, "-c", render_shell(block, root, "research")],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="J3 path persistence requires Bash")
+def test_j3_preserves_transcript_path_across_git_bash_conversion(tmp_path: Path) -> None:
+    """Simulate MSYS drive conversion at the native process boundary and read the real program pin."""
+    assert _BASH is not None
+    block = bash_block(_section("## Step J3:", "## Step J4:"), "detect-complexity.py")
+    persist = next(line for line in block.splitlines() if "judge-program-path-" in line and "write_sentinel.py" in line)
+    shell = """
+CSID=t
+PROGRAM_PATH='/c/review dir/program.md'
+python() {
+    local value=$4
+    case "$value" in /c/*) value="C:/${value#/c/}" ;; esac
+    "$TEST_PYTHON" "$1" "$2" "$3" "$value"
+}
+"""
+    env = {
+        **os.environ,
+        "PLUGIN_ROOT": _PLUGIN.as_posix(),
+        "TMPDIR": tmp_path.as_posix(),
+        "TEST_PYTHON": Path(sys.executable).as_posix(),
+    }
+    subprocess.run([_BASH, "-c", shell + persist], env=env, cwd=tmp_path, check=True, timeout=60)
+    assert (tmp_path / "judge-program-path-t").read_bytes() == b"/c/review dir/program.md\n"
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="J3 pre-spawn block requires Bash")
+def test_j3_stops_before_pinning_relative_path_when_resolution_fails(tmp_path: Path) -> None:
+    """A failed absolute path lookup cannot leave a relative program identity for J6."""
+    block = bash_block(_section("## Step J3:", "## Step J4:"), "detect-complexity.py")
+    root = _judge_stub_root(tmp_path, "false", "available")
+    state = tmp_path / "state"
+    state.mkdir()
+    (tmp_path / "program.md").write_bytes(b"baseline\n")
+    (state / "judge-program-file-t").write_bytes(b"program.md\n")
+    result = _run_judge_block("realpath() { return 1; }\n" + block, root, tmp_path)
+    assert result.returncode != 0
+    assert not (state / "judge-program-path-t").exists()
+    assert "PROGRAM_PATH=" not in result.stdout
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="J3 pre-spawn block requires Bash")
+@pytest.mark.parametrize(
+    ("complexity", "spawn"),
+    [
+        pytest.param("false", "false", id="simple-program"),
+        pytest.param("true", "true", id="complex-program"),
+        pytest.param("maybe", "true", id="unknown-complexity-fails-closed"),
+    ],
+)
+def test_j3_records_dispatch_for_pre_validation_boundary(tmp_path: Path, complexity: str, spawn: str) -> None:
+    """J3 prints dispatch in the transcript and stages it only for the pre-validation boundary."""
+    block = bash_block(_section("## Step J3:", "## Step J4:"), "detect-complexity.py")
+    root = _judge_stub_root(tmp_path, complexity, "available")
+    state = tmp_path / "state"
+    state.mkdir()
+    program = tmp_path / "program.md"
+    program.write_text("# Program: demo\n", encoding="utf-8")
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "judge-j3-prompts.md").write_text("PROMPTS\n", encoding="utf-8")
+    (state / "judge-program-file-t").write_text(program.as_posix() + "\n", encoding="utf-8", newline="\n")
+    (state / "research-shared-t").write_text(shared.as_posix() + "\n", encoding="utf-8", newline="\n")
+    result = _run_judge_block(block, root, tmp_path)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert f"SPAWN_ARCHITECT={spawn}" in result.stdout.splitlines()
+    assert not (state / "judge-spawn-architect-t").exists()
+    run = tmp_path / (state / "judge-run-dir-t").read_text(encoding="utf-8").strip()
+    assert (run / "review-dispatch").read_bytes() == f"{spawn}\n".encode()
+    assert "PROMPTS" in result.stdout
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="J5a gate block requires Bash")
+@pytest.mark.parametrize(
+    ("complexity", "bridge", "expected"),
+    [
+        pytest.param("true", "available", "J5A_COMPLEX=true CODEX_STATUS=available", id="complex-bridge-available"),
+        pytest.param("true", "absent", "J5A_COMPLEX=true CODEX_STATUS=plugin-missing", id="complex-bridge-absent"),
+        pytest.param("maybe", "available", "J5A_COMPLEX=true CODEX_STATUS=available", id="unknown-fails-closed"),
+        pytest.param("false", "available", "J5A_COMPLEX=false CODEX_STATUS=skipped", id="simple-program"),
+    ],
+)
+def test_j5a_recomputes_gate_after_program_commands_ran(
+    tmp_path: Path, complexity: str, bridge: str, expected: str
+) -> None:
+    """J5a decides from the program file and a live bridge probe, whatever the temp directory claims.
+
+    J4 runs the program's own commands before this step, so a metric command can write any session file. Values planted
+    there must not skip the Codex pass or replace a methodology rating with ``sound``.
+    """
+    program = tmp_path / "program.md"
+    program.write_text("# Program: demo\n", encoding="utf-8")
+    block = _j5a_block(tmp_path, hashlib.sha256(program.read_bytes()).hexdigest())
+    root = _judge_stub_root(tmp_path, complexity, bridge)
+    state = tmp_path / "state"
+    (state / "judge-program-path-t").write_text(program.as_posix() + "\n", encoding="utf-8", newline="\n")
+    (state / "judge-spawn-architect-t").write_text("false\n", encoding="utf-8", newline="\n")
+    (state / "judge-codex-status-t").write_text("plugin-missing\n", encoding="utf-8", newline="\n")
+    result = _run_judge_block(block, root, tmp_path)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert expected in result.stdout.splitlines()
+
+
+def _j5a_block(tmp_path: Path, digest: str) -> str:
+    """Supply the original transcript path and digest after resetting any state planted by J4."""
+    lines = _section("## Step J5a:", "## Step J5b:")
+    pin = tmp_path / "state/judge-transcript-t.json"
+    pin.parent.mkdir(exist_ok=True)
+    pin.write_bytes(b"stale")
+    reset = _run_judge_block(bash_block(lines, "PIN_INPUT=%s"), _PLUGIN, tmp_path)
+    assert reset.returncode == 0, reset.stderr
+    assert pin.read_bytes() == b""
+    transcript = {"PROGRAM_PATH": (tmp_path / "program.md").as_posix(), "PROGRAM_SHA256": digest}
+    pin.write_text(json.dumps(transcript), encoding="utf-8", newline="\n")
+    return bash_block(lines, "detect-complexity.py")
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="J5a gate block requires Bash")
+def test_j5a_stops_without_program_path(tmp_path: Path) -> None:
+    """A lost program path blocks the gate instead of classifying an empty path."""
+    result = _run_judge_block(
+        _j5a_block(tmp_path, "0" * 64), _judge_stub_root(tmp_path, "false", "available"), tmp_path
+    )
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "! BLOCKED — judge-program-path sentinel missing" in result.stdout
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="J5a gate block requires Bash")
+@pytest.mark.parametrize("identical", [True, False])
+def test_j5a_rejects_redirected_program(tmp_path: Path, identical: bool) -> None:
+    """A program command that redirects the path sentinel to a simple program cannot skip the Codex pass.
+
+    A copy can still have the original digest after the reviewed program changes.
+    """
+    pinned = tmp_path / "program.md"
+    pinned.write_text("# Program: complex\n", encoding="utf-8")
+    planted = tmp_path / "simple.md"
+    planted.write_bytes(pinned.read_bytes() if identical else b"# Program: simple\n")
+    reviewed = hashlib.sha256(pinned.read_bytes()).hexdigest()
+    pinned.write_bytes(b"changed")
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "judge-program-path-t").write_text(planted.as_posix() + "\n", encoding="utf-8", newline="\n")
+    result = _run_judge_block(
+        _j5a_block(tmp_path, reviewed),
+        _judge_stub_root(tmp_path, "false", "available"),
+        tmp_path,
+    )
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "differ from the J3 pin" in result.stdout
+    assert "J5A_COMPLEX" not in result.stdout
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="J5a gate block requires Bash")
+def test_j5a_stops_without_transcript_pin(tmp_path: Path) -> None:
+    """A missing transcript pin stops the gate before it reads any session file."""
+    block = bash_block(_section("## Step J5a:", "## Step J5b:"), "detect-complexity.py")
+    result = _run_judge_block(block, _judge_stub_root(tmp_path, "false", "available"), tmp_path)
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "! BLOCKED — J3 transcript missing in J5a" in result.stdout
+
+
+def test_judge_contract_retains_transcript_pin_and_dispatch_before_validation() -> None:
+    """Compaction before J4 must retain the original digest and actual J3 dispatch."""
+    lines = _section("## Step J3:", "## Step J4:")
+    block = bash_block(lines, "validation-verdict (after J3").splitlines()
+    write = next(line for line in block if "write_skill_contract.py" in line)
+    assert "PROGRAM_SHA256=${PROGRAM_SHA256}" in write
+    assert "SPAWN_ARCHITECT=${SPAWN_ARCHITECT}" in write
+    assert "file and envelope ratings" in write
+    assert "Goodhart" in write
+    assert any("transcript" in line and "before J4" in line and "sweep" in line for line in lines)
+    assert any("restart at J1" in line and "J2" in line for line in lines)
+    assert any("restart at J1" in line for line in block)
+    verdict = next(line for line in _SKILL.read_text(encoding="utf-8").splitlines() if "Before finalizing" in line)
+    assert "PROGRAM_PATH=" in verdict
+    assert "PROGRAM_SHA256=" in verdict
+
+
+def test_agents_field_reports_actual_dispatch_after_classifier_recovery() -> None:
+    """A later simple classification cannot erase an architect review triggered by a failed read."""
+    report = _section("## Step J6:", "</workflow>")
+    assert any(line.startswith("- `SPAWN_ARCHITECT=true` →") and "merged" in line for line in report)
+    assert any(line.startswith("- `SPAWN_ARCHITECT=false` →") and "skipped" in line for line in report)
+
+
+def test_methodology_precedence_requires_j3_dispatch() -> None:
+    """Only a dispatched review can supply a file or envelope, regardless of J5a's later decision."""
+    items = [line for line in _section("## Step J5b:", "## Step J6:") if line[:3] in {"0. ", "1. ", "2. "}]
+    assert "SPAWN_ARCHITECT=false" in items[0]
+    assert 'methodology_rating="sound"' in items[0]
+    assert "ignore" in items[0]
+    assert "methodology.md" in items[0]
+    assert "envelope" in items[0]
+    assert "SPAWN_ARCHITECT=true" in items[1]
+    assert "methodology.md" in items[1]
+    assert "J5A_COMPLEX=false" in items[1]
+    assert "envelope" in items[2]
+
+
+def test_unsupported_flag_protocol_prints_from_the_flag_parse_block() -> None:
+    """The protocol load rides the flag-parse call instead of a separate cat-only block."""
+    lines = _section("## Step J1:", "## Step J2:")
+    flags = bash_block(lines, "parse-skill-flags.py")
+    assert "unsupported-flag-protocol.md" in flags
+    assert sum("unsupported-flag-protocol.md" in line for line in lines if line.startswith("cat ")) == 1
+    assert any(line.startswith("**Unsupported flag check**") and "--skip-validation" in line for line in lines)
+
+
+def test_report_path_comes_from_one_resolver_call() -> None:
+    """The report name, date and directory creation are the resolver's work, not hand-built shell."""
+    block = bash_block(_section("## Step J6:", "</workflow>"), "resolve-anti-overwrite-path.py")
+    assert "--branch-date --mkdir" in block
+    assert " judge " in block
+    assert "BRANCH=" not in block
+    assert "$(date" not in block
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="J3 boundary requires Bash")
+@pytest.mark.parametrize("changed", [False, True])
+def test_judge_boundary_preserves_only_reviewed_digest(tmp_path: Path, changed: bool) -> None:
+    """Compaction must never adopt a new program version that appeared during the review."""
+    run = tmp_path / "run"
+    run.mkdir()
+    state = tmp_path / "state"
+    state.mkdir()
+    program = tmp_path / "program.md"
+    digest = hashlib.sha256(b"reviewed").hexdigest()
+    program.write_bytes(b"edited" if changed else b"reviewed")
+    (run / "program.sha256").write_bytes(digest.encode() + b"\n")
+    (run / "review-dispatch").write_bytes(b"true\n")
+    (state / "judge-run-dir-t").write_bytes(b"run\n")
+    (state / "judge-program-path-t").write_bytes(b"program.md\n")
+    block = bash_block(_section("## Step J3:", "## Step J4:"), "validation-verdict (after J3")
+    stub = 'python() { case "$1" in */compaction_boundary.py) return 0;; *) command python "$@";; esac; }\n'
+    result = _run_judge_block(stub + block, _PLUGIN, tmp_path)
+    assert result.returncode == int(changed), result.stderr
+    contract = tmp_path / ".temp/state/skill-contract.md"
+    assert contract.exists() is not changed
+    assert changed or f"PROGRAM_SHA256={digest}, SPAWN_ARCHITECT=true" in contract.read_text(encoding="utf-8")

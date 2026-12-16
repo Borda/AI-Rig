@@ -37,6 +37,10 @@ Companion to `python-code.md` §Multi-OS Executables, same scope: projects suppo
 - A sentinel or state file a shell block reads is written with `newline="\n"`, and a path the block prints is converted back with `cygpath -w` before Python opens it.
 - No wall-clock bound under 30 s on a child process or collection: Windows runs the same work five to twenty times slower. Fix the cost before raising a bound.
 - **Cost is a defect on Windows legs (20 to 60 minutes).** A fixture or test over 10 s there is optimized: a `scope="module"` fixture runs once per xdist worker, so build an artifact once per run and share it through a lock file in the shared base temp directory, cut spawned processes, and read the CI `--durations` list after each change.
+- Assert the exception type or `errno`, never the OS message text: `No such file` reads `[WinError 2]` on Windows.
+- Compare existing paths with `samefile`, or resolve both sides: one directory has several spellings (Windows 8.3 short names such as `RUNNER~1`, the macOS `/var` link).
+- Every OS-specific branch has a test that forces it on every host, the missing-input and error cases included; a branch only one CI leg executes is found after the push.
+- A failure on one OS is fixed as a class: search every other use of the same construct, and report the fix as unproven until that OS's CI leg passes. A fix written for that leg is itself untested there.
 - **Recurrent defect guard**: a test simulating another OS must supply every host-only API and constant it exercises rather than assuming the runner exports them. For absent surfaces such as `os.killpg` or `signal.SIGKILL`, install test doubles with `monkeypatch.setattr(..., raising=False)`, and have the regression first use `monkeypatch.delattr(..., raising=False)` to prove the missing-attribute case. Run the simulated branch on every host — never add an OS skip for it.
 
 ## File Layout

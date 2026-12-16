@@ -36,9 +36,10 @@ credential helper is refused (``publication-credential-helper-missing``), so not
 unsupported helper name is a usage error. A refusal found while checking (dirty or unverifiable source, a source history
 that does not reach the approved tip such as a shallow clone, hook present, a moved tip, a run closed by a terminal
 record, or an authenticated dry run of the exact push that Git refuses) happens before the marker, spends nothing and
-reports ``not-sent``. A missing or unreadable base ref reports ``publication-target-unverifiable``. A live target whose
-ancestry the local source cannot prove reports ``publication-target-not-integrated``. This helper leaves the approved
-attempt unspent then, but whether it may run again is the publication gate's decision: the gate allows one rerun only
+reports ``not-sent``. The approved source must include the recorded integration target. An unreadable base ref or
+ancestry reports ``publication-target-unverifiable`` and a rewritten base reports ``publication-target-diverged``. A
+fast-forward of that base can be verified in the private object directory without requiring a new source. A refusal
+leaves the approved attempt unspent. The publication gate decides whether it may run again and allows one rerun only
 after ``publication-push-precheck-failed``. Once the marker exists, nothing runs again: a failed, interrupted or delayed
 run never retries publication. Removing the private transport directory never changes the reported result of a push that
 already happened.
@@ -1116,6 +1117,14 @@ def _isolated_push(
         hook.write_text(PRE_PUSH, encoding="utf-8", newline="\n")
         hook.chmod(0o700)
         _require_ancestor(git, scratch, transport_env, expected, source)
+        try:
+            _git(git, scratch, transport_env, "merge-base", "--is-ancestor", captured, source)
+        except subprocess.CalledProcessError as error:
+            if error.returncode == 1:
+                raise ValueError("publication-target-not-integrated") from error
+            raise ValueError("publication-target-unverifiable") from error
+        except subprocess.TimeoutExpired as error:
+            raise ValueError("publication-target-unverifiable") from error
         _verify_clean_delivery(git, scratch, {**transport_env, "GIT_WORK_TREE": str(checkout)}, source)
         _source_identity(git, checkout, env, branch, common_dir, source)
         remote_options = (
@@ -1163,29 +1172,51 @@ def _isolated_push(
             raise ValueError("publication-push-precheck-failed") from error
         _require_single_update(rehearsal, source, ref, "publication-push-precheck-failed")
         # The target may have advanced during consent or rehearsal, especially when the push goes to a fork.
-        # Inspect the authoritative base after rehearsal. Nothing is fetched and the execution marker is still absent.
+        # Inspect the authoritative base after rehearsal, while the execution marker is still absent.
         try:
             live_base = advertised_tip(base_url, base_ref)
+            for _ in range(2):
+                if live_base is None:
+                    raise ValueError("publication-target-unverifiable")
+                if captured == live_base:
+                    break
+                # Fetch into the private object store, then check whether the live ref changed during the fetch.
+                # Allow one more observation and proof without changing the user-approved source.
+                try:
+                    object_type = _git(git, scratch, transport_env, "cat-file", "-t", live_base)
+                except subprocess.CalledProcessError:
+                    _git(
+                        git,
+                        scratch,
+                        transport_env,
+                        *remote_options,
+                        "fetch",
+                        "--no-tags",
+                        "--no-recurse-submodules",
+                        "--no-write-fetch-head",
+                        "--no-auto-maintenance",
+                        "--",
+                        base_url,
+                        live_base,
+                    )
+                    observed = advertised_tip(base_url, base_ref)
+                    if observed != live_base:
+                        live_base = observed
+                        continue
+                    object_type = _git(git, scratch, transport_env, "cat-file", "-t", live_base)
+                if object_type != "commit":
+                    raise ValueError("publication-target-unverifiable")
+                try:
+                    _git(git, scratch, transport_env, "merge-base", "--is-ancestor", captured, live_base)
+                except subprocess.CalledProcessError as error:
+                    if error.returncode == 1:
+                        raise ValueError("publication-target-diverged") from error
+                    raise
+                break
+            else:
+                raise ValueError("publication-target-unverifiable")
         except subprocess.SubprocessError as error:
             raise ValueError("publication-target-unverifiable") from error
-        if live_base is None:
-            raise ValueError("publication-target-unverifiable")
-        try:
-            _git(git, scratch, transport_env, "merge-base", "--is-ancestor", live_base, source)
-        except subprocess.CalledProcessError as error:
-            # A fresh target absent from local objects also needs the normal refresh and verification workflow.
-            raise ValueError("publication-target-not-integrated") from error
-        except subprocess.TimeoutExpired as error:
-            raise ValueError("publication-target-unverifiable") from error
-        if captured != live_base:
-            try:
-                _git(git, scratch, transport_env, "merge-base", "--is-ancestor", captured, live_base)
-            except subprocess.CalledProcessError as error:
-                if error.returncode == 1:
-                    raise ValueError("publication-target-diverged") from error
-                raise ValueError("publication-target-unverifiable") from error
-            except subprocess.TimeoutExpired as error:
-                raise ValueError("publication-target-unverifiable") from error
         before_push()
         try:
             output = _git(git, scratch, transport_env, *push, *target)

@@ -11,21 +11,22 @@ Two audiences:
 
 See also: [bin/ Script Principles](../../README.md#bin-script-principles) in plugins/README.md — authoring motivation.
 
-## Language Policy (canonical — reproduced verbatim from `plugins/CLAUDE.md`)
+## Language Policy (same rule as `plugins/CLAUDE.md` §Installability)
 
-- `bin/` — optional: standalone executables (`.sh`, `.py`) auto-added to Bash `PATH` by Claude Code; invoked via `python "$PLUGIN_ROOT/bin/<script>"` after the consuming plugin's guarded resolver prologue inside skills
-  - **Language policy — `bin/`**: Python default (minimum 3.10); bash only for enumerated cases: (1) plugin install-path resolution, (2) `$ARGUMENTS` parsing where bash regex shorter and quoting-safe, (3) `find | sort | head` pipelines with no business logic
+- `bin/` — optional: standalone executables (`.py`) auto-added to Bash `PATH` by Claude Code; invoked via `python "$PLUGIN_ROOT/bin/<script>"` after the consuming plugin's guarded resolver prologue inside skills
+  - **Language policy — `bin/`**: Python only (minimum 3.10), never shell — native Windows does not execute `.sh`. Install-path resolution and `$ARGUMENTS` parsing included. Sole exception: the shipped launchers `bin/python` and `bin/python.cmd`, which run before Python can; never add another
     - Python scripts: type hints, module docstring, `if __name__ == "__main__"` guard; ruff-format 120-char line length (pre-commit enforced); aggregate related print output into single `print()` using `\n`/`\t`; pure functions (no I/O, no subprocess, no env-var reads) → `doctest` in docstring; anything with I/O/subprocess/argv → `pytest` with `capsys`/`monkeypatch` in `tests/` alongside `bin/`
     - bin/ scope: deterministic transforms only (parse args, resolve paths, compute one value); decision flow, branching prompts, agent-dispatch logic stays in SKILL.md prose
-    - **Complexity escalation (bin/ scripts only — not inline blocks)**: existing or new `bin/` bash script that hits any trigger → convert to Python (see **Complexity Escalation** section); triggers: (1) 3+ `if/elif` branches, (2) nested conditionals, (3) loop with conditional body, (4) multiple `sed`/`awk` patterns in one pipeline, (5) multiple distinct error-handling paths
+    - Existing `bin/` shell script → convert to Python (see **Shell Script Conversion** section)
+    - Every script ships the tests in **Mandatory Tests**
     - Reference design: `plugins/codemap-py/bin/` (typed, docstrings, `__name__` guards, dataclass serialization boundaries)
   - **Language policy — inline blocks in SKILL.md**: bash default; Python only when bash version requires JSON parsing, multi-line string manipulation, or numeric computation (and note: `Bash(python:*)` is allow-listed in every plugin, so bare inline `python …` never prompts; a capture form `VAR=$(python …)` still trips the "Contains expansion" gate)
 
 ## Cross-OS Compatibility
 
-`bin/` scripts run macOS, Linux, Windows (WSL/git-bash). Prefer Python over bash beyond the three allowed bash cases — Python portable by design, bash not.
+`bin/` scripts run macOS, Linux, Windows (WSL/git-bash). Inline SKILL.md blocks stay bash, so they carry the portability risk.
 
-**Bash: banned constructs** (GNU-only or platform-divergent):
+**Inline bash: banned constructs** (GNU-only or platform-divergent):
 
 | Construct | Problem | Use instead |
 | -- | -- | -- |
@@ -128,7 +129,7 @@ Token test (apply only when all REPLACE conditions hold): `tokens(block) > token
 `bin/` scripts enforce reproducibility and stay as executables. Deletion candidate only when ALL hold:
 
 - Logic is precision-equivalent (see definition above) — routing/switch with bounded input set; NOT free-form or range inputs
-- If test file exists (`tests/test_<name>.py` or `tests/test_<name>_sh.py`): evidence precision was non-obvious at authoring time. Before deleting, verify prose covers every non-happy-path test scenario — any test case producing ambiguous prose answer → keep script. Delete test file only after verification passes.
+- If test file exists (`tests/test_<name>.py`): evidence precision was non-obvious at authoring time. Before deleting, verify prose covers every non-happy-path test scenario — any test case producing ambiguous prose answer → keep script. Delete test file only after verification passes.
 - No cross-plugin consumers (not listed in `Known cross-plugin utilities` or any `<!-- file: ... consumers: ... -->` header)
 - Single consumer — called from exactly one `.md` file within the plugin; verify with `grep -rn "<script-basename>" plugins/*/skills/ plugins/*/agents/`
 - Token test: `tokens(call-site description in .md) > tokens(equivalent prose in .md)` — strict savings required
@@ -148,7 +149,7 @@ When all hold: delete script (and its test file if present), replace call-site w
 2. Any gate fails? Inline is correct — stop here.
 3. Gate passes. Score positive dimensions.
 4. Score < 2? Inline acceptable — stop here.
-5. Score 2–3? Prefer bin/ (MEDIUM verdict); use language policy to pick bash vs Python.
+5. Score 2–3? Prefer bin/ (MEDIUM verdict); Python per language policy; write tests.
 6. Score ≥ 4? bin/ required (HIGH verdict); use language policy; write tests.
 7. Wire into consumer — before commit: edit consumer SKILL.md, add its guarded resolver prologue and replace the inline twin with `python -I "$PLUGIN_ROOT/bin/<script>" …`; run `python -I "$PLUGIN_ROOT/bin/check_orphaned_bin.py"` after the foundry guarded resolver prologue; must exit 0.
 
@@ -161,7 +162,7 @@ How to invoke bin/ scripts from `.md` files:
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 # timeout enforced via annotation
-RESULT=$("$PLUGIN_ROOT/bin/<script-name>.sh" arg1 arg2 2>/dev/null || echo "fallback-value")  # timeout: 5000
+RESULT=$(python -I "$PLUGIN_ROOT/bin/<script-name>.py" arg1 arg2 2>/dev/null || echo "fallback-value")  # timeout: 5000
 
 # timeout enforced by --timeout default inside script
 RESULT=$(python -I "$PLUGIN_ROOT/bin/<script-name>.py" arg1 arg2)
@@ -239,15 +240,15 @@ INDEX=$(python resolve.py --field index)
 
 Every bin/ executable called from SKILL.md with `# timeout: N` comment must enforce timeout at runtime — not just a hint to Claude Code's Bash tool:
 
-**Bash scripts** — use `# timeout: N` annotation; do NOT wrap with `timeout S` shell command:
+**Call site** — use `# timeout: N` annotation; do NOT wrap with `timeout S` shell command:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 # ✓ — Claude Code kills Bash tool after N ms; annotation is correct
-RESULT=$("$PLUGIN_ROOT/bin/<script>.sh" args 2>/dev/null || echo "fallback")  # timeout: 5000
+RESULT=$(python -I "$PLUGIN_ROOT/bin/<script>.py" args 2>/dev/null || echo "fallback")  # timeout: 5000
 
 # ✗ timeout S inside $() redundant with # timeout: N — not allow-listed (permission prompt), same threshold + fork overhead
-RESULT=$(timeout 5 "$PLUGIN_ROOT/bin/<script>.sh" args 2>/dev/null || echo "fallback")  # timeout: 5000
+RESULT=$(timeout 5 python -I "$PLUGIN_ROOT/bin/<script>.py" args 2>/dev/null || echo "fallback")  # timeout: 5000
 ```
 
 Note: `timeout S` IS valid for scripts invoked outside Claude Code (CI pipelines, standalone shell, pytest helpers). In SKILL.md context only: use `# timeout: N`.
@@ -368,108 +369,35 @@ import script_name  # bin/ already on sys.path via conftest.py
 from script_name import pure_function
 ```
 
-## Bash Script Skeleton
+## Mandatory Tests
 
-For the three allowed cases only (see language policy above):
+Three per script, in its `tests/test_<script-name>.py`, argument parsers included:
 
-```bash
-#!/usr/bin/env bash
-# script-name.sh — one-line description.
-# Usage: script-name.sh [arg]
-# Exit codes: 0 = success, 1 = not found
-set -euo pipefail
-...
-```
+- Missing or wrong arguments → non-zero exit
+- Invalid input (path traversal `..`, special characters, non-integer where an integer is expected) → exit 2 + stderr message
+- Happy path with isolated home via `tmp_path`
 
-## Bash Script Testing
+**Home isolation** — always pass `HOME` and `USERPROFILE` (native Windows) as `str(tmp_path)` for scripts doing cache lookups. Never rely on the real `~/.claude/` in tests.
 
-Naming: `test_<basename_normalized>_sh.py` in `tests/` alongside `bin/`. Normalize: dashes → underscores, drop `.sh`, append `_sh` suffix. `_sh` suffix permanently distinguishes bash tests from Python tests with same base name.
-
-Example: `resolve-shared-path.sh` → `test_resolve_shared_path_sh.py`.
-
-**Self-contained helper** — each test file defines own `SCRIPT` path and `sh()` helper; no `conftest.py` changes needed for bash tests:
-
-```python
-import os, subprocess
-from pathlib import Path
-import pytest
-
-SCRIPT = Path(__file__).parent.parent / "bin" / "script-name.sh"
-
-
-def sh(*args: str, env: dict | None = None, cwd: str | None = None) -> subprocess.CompletedProcess:
-    e = {**os.environ, **(env or {})}
-    return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env=e, cwd=cwd)
-```
-
-**Three mandatory tests per script:**
-
-- Missing/wrong args → non-zero exit
-- Invalid input (path traversal `..`, special chars, non-integer where integer expected) → exit 2 + stderr message
-- Happy path with isolated `HOME` via `tmp_path` (prevents cache-dir reads from real `~`)
-
-Template:
-
-```python
-def test_missing_args() -> None:
-    assert sh().returncode != 0
-
-
-def test_invalid_input_traversal() -> None:
-    r = sh("../evil", "skills/_shared")
-    assert r.returncode == 2
-    assert "invalid" in r.stderr
-
-
-def test_happy_path(tmp_path: Path) -> None:
-    env = {"HOME": str(tmp_path)}
-    r = sh("foundry", "skills/_shared", env=env)
-    assert r.returncode == 0
-    assert "skills/_shared" in r.stdout
-```
-
-**HOME isolation** — always pass `HOME=str(tmp_path)` for scripts doing cache lookups. Never rely on real `~/.claude/` in tests.
-
-**Integration marking** — scripts requiring real git repo with history, `gh` auth, or network calls use explicit decorators on each test or an existing test class:
+**Integration opt-in** — a test needing real git history (`git describe`, `git log`), `gh` auth or network never runs by default. Decorate each such test, or an existing test class holding only such tests:
 
 ```python
 @pytest.mark.skipif(not os.getenv("RUN_INTEGRATION"), reason="requires real git/gh env — set RUN_INTEGRATION=1")
-class TestIntegration:
-    """Group tests requiring the explicitly enabled integration environment."""
-
-    # Add the integration test methods here.
 ```
 
-Apply decorators to an existing class for grouped integration tests, or to individual tests for mixed files (arg-validation unit + happy-path integration).
+Argument-validation tests in the same file stay undecorated.
 
-Integration-requiring conditions: `git describe`, `git log` on real history, `gh` auth/API, network calls.
+## Shell Script Conversion
 
-**Audit enforcement** — Check 34 (`/audit plugins`) verifies every `bin/*.sh` has corresponding `tests/test_<name>_sh.py`. Missing test files flagged as MEDIUM severity.
+Applies to `bin/` scripts only — inline SKILL.md blocks stay bash (inline Python triggers approval prompt every invocation). A `bin/*.sh` found while editing or auditing → convert, whatever its size. Exception: a documented compatibility shim — a deprecated `exec` wrapper that delegates to its `.py` sibling and is kept so existing Bash callers keep working (`codemap-py/bin/setup_scan_env.sh`, retained through version 1.0.0) — is neither converted further nor deleted; steps 3–4 below never apply to it:
 
-## Complexity Escalation
+1. Rewrite as Python using the Python Script Skeleton above — preserve CLI interface (arg names, exit codes, stdout contract)
+2. Add the **Mandatory Tests** plus one case per branch of the old script
+3. Replace invocation in source SKILL.md (Bash block or prose reference) with `python -I "$PLUGIN_ROOT/bin/<script_name>.py" ...`
+4. Delete old `.sh` file
+5. Delegate to **foundry:linting-expert** (ruff + mypy) and **foundry:qa-specialist** (edge-case matrix) per Quality Agents section
 
-Applies to `bin/` scripts only — inline SKILL.md blocks stay bash (inline Python triggers approval prompt every invocation). Extracted `bin/` bash script growing past a simple linear transform → convert to Python before complexity compounds.
-
-**Escalation triggers** — any one fires → convert:
-
-| Trigger | Example |
-| -- | -- |
-| 3+ `if/elif` branches | `if [[ $x == a ]]; then ... elif [[ $x == b ]]; ...` (3rd branch = trigger) |
-| Nested conditionals | `if ...; then if ...; fi; fi` |
-| Loop with conditional body | `for f in ...; do if ...; then ...; fi; done` |
-| Multiple `sed`/`awk` patterns | `sed -e 's/a/b/' -e 's/c/d/'` — 2nd `-e` is trigger |
-| Multiple distinct error paths | 2+ separate `exit N` calls at different failure points |
-
-**Conversion steps:**
-
-1. Identify bash script in `bin/` meeting a trigger
-2. Rewrite as Python using the Python Script Skeleton above — preserve CLI interface (arg names, exit codes, stdout contract)
-3. Add `pytest` test file in `tests/test_<script_name>.py` — cover all branches that triggered escalation plus happy path
-4. Replace invocation in source SKILL.md (Bash block or prose reference) with `python -I "$PLUGIN_ROOT/bin/<script_name>.py" ...`
-5. Delete old `.sh` file
-6. Delegate to **foundry:linting-expert** (ruff + mypy) and **foundry:qa-specialist** (edge-case matrix) per Quality Agents section
-
-**Check 33 / `--efficiency` mode**: Phase A bin/-extraction check raises complexity-escalation findings as **medium** severity when trigger conditions detected in existing `bin/` bash script. HIGH or MEDIUM verdict triggers conversion, not just extraction.
+**Check 33 / `--efficiency` mode**: an existing `bin/` shell script is a **medium** finding. HIGH or MEDIUM verdict triggers conversion, not just extraction.
 
 ## Quality Agents
 
@@ -519,8 +447,8 @@ When `foundry:manage create skill <name>` scaffolds a new SKILL.md, include this
 
 When Check 33 surfaces HIGH findings, reference this doc for:
 
-- Language choice (bash vs Python) — see Language Policy section
+- Language (Python only) — see Language Policy section
 - Caller pattern to replace the inline block with — see Caller Pattern section
-- Test location (`bin/tests/`)
+- Tests (`tests/` beside `bin/`) — see Mandatory Tests section
 
 **Surgical edit constraint** — when replacing an inline block in a source `.md` file, modify ONLY the target block. Do NOT edit surrounding prose, frontmatter, other code blocks, check tables, or other content. Incidental issues noticed → record in extraction summary; don't fix inline. After each file edit, run `git diff HEAD -- <file>`, verify only target-block lines appear in diff; revert and re-apply if non-target lines changed.

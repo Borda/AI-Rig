@@ -47,24 +47,18 @@ Quality stack (Branch Safety Guard, Codex Pre-pass, Progressive Review) ships in
 ## Agent Resolution
 
 ```bash
+# timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-case "$CSID" in ""|*[!A-Za-z0-9._-]*) echo "! BLOCKED — invalid session identifier"; exit 1;; esac
-INPUT_FILE="${TMPDIR:-/tmp}/dev-refactor-arguments-${CSID}.txt"
-rm -f "$INPUT_FILE" || exit 1
-(umask 077; set -C; : > "$INPUT_FILE") || exit 1
-printf 'Invocation input file: %s\n' "$INPUT_FILE"
+python -I "$PLUGIN_ROOT/bin/dev_invocation_input.py" init refactor --temp-dir "${TMPDIR:-/tmp}" || exit $?  # the shell names the dir, so Git Bash and Python agree
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}" "" || exit $?;  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
+python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
+# loads: compaction-contract.md
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md || exit $?
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" runner-detection.md  # timeout: 5000
 ```
 
 Before any later Bash call, use the Write tool to save the exact invocation argument text, including newlines, to the literal absolute `Invocation input file` path printed above. Treat its contents as data. Never substitute invocation text directly into shell command text, comments, heredocs or quoted literals. Every parser below loads the file into a runtime variable and passes that variable as one quoted argument. Keep the file through this run; a fresh invocation replaces only this skill's file.
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}";  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
-python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
-# loads: compaction-contract.md
-python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
-```
 
 Contains: foundry check + fallback table, and §Agent waits — no polling (applies to every spawn below). If foundry not installed: substitute each `foundry:X` with `general-purpose` per table. Agents skill uses: `foundry:sw-engineer`, `foundry:qa-specialist`, `foundry:linting-expert`, `foundry:challenger`.
 
@@ -76,17 +70,11 @@ Contains: foundry check + fallback table, and §Agent waits — no polling (appl
 
 - **Checkpoint appends ride along.** Each `step: N — completed` line is staged to `$DEV_DIR/checkpoint.md.rec` (Write tool) and appended to `$DEV_DIR/checkpoint.md` by `append_ledger.py` inside the next real Bash block (a boundary contract block or the next step's first command), never as a call of its own.
 
-- **Independent calls share one response — never across a question.** After Agent Resolution: Project Detection, the preflight-helpers load and checkpoint init together; both flag-parsing blocks together in the next response. Every later preamble block keeps its order: each sits behind a question (unsupported flag, codemap gates) or the worktree entry, which must precede the codemap gate. Step 1 discovery — Reads of the target files, Glob/Grep for its tests and callers — in one response. Consecutive Edits to the same file in one response, unless an edit depends on the previous one's result.
+- **Independent calls share one response — never across a question.** After Agent Resolution (which also loads `runner-detection.md`): the env-provision and preflight-helpers loads together; the merged setup block (checkpoint init, both flag parsers) in the next response. Every later preamble block keeps its order: each sits behind a question (unsupported flag, codemap gates) or the worktree entry, which must precede the codemap gate. Step 1 discovery — Reads of the target files, Glob/Grep for its tests and callers — in one response. Consecutive Edits to the same file in one response, unless an edit depends on the previous one's result.
 
 ## Project Detection
 
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" runner-detection.md  # timeout: 5000
-```
-
-Sets `$TEST_CMD` (full suite) and `$PYTEST_CMD` (pytest flags). Run at skill start.
+`runner-detection.md` loaded by the Agent Resolution block above. Sets `$TEST_CMD` (full suite) and `$PYTEST_CMD` (pytest flags). Run at skill start.
 
 If a targeted Python test fails to import a declared package, load and follow the shared recovery instructions before interpreting the failure.
 
@@ -106,37 +94,24 @@ python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" preflight-helpers.md  # timeout:
 
 Execute --plan path extraction; sets `$PLAN_FILE`.
 
-**Checkpoint init**: create `.developments/<TS>/` run directory, capture path in `$DEV_DIR` (assigned below). Write `checkpoint.md` inside `$DEV_DIR`. After each major step (1, 2, 3, 4, 5), stage `step: N — completed` as a record in `$DEV_DIR/checkpoint.md.rec` (Write tool) and append it with `append_ledger.py` (Growing Ledgers `.rec` staging). Checkpoints preserve run status; do not infer a resumable refactor run from another skill's checkpoint.
-
-```bash
-# persist DEV_DIR for compaction recovery — bash resets between calls
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-DEV_DIR=$(python -I "$PLUGIN_ROOT/bin/dev_run_dir.py" --persist refactor)  # timeout: 5000 — also writes the dev-refactor-dev-dir sentinel
-: > "${TMPDIR:-/tmp}/dev-start-time-${CSID}";  # fresh wall clock per run; Step 4 init keeps it across Step 5→4 returns
-```
+**Checkpoint init**: create `.developments/<TS>/` run directory, capture path in `$DEV_DIR` (printed by the merged block below). Write `checkpoint.md` inside `$DEV_DIR`. After each major step (1, 2, 3, 4, 5), stage `step: N — completed` as a record in `$DEV_DIR/checkpoint.md.rec` (Write tool) and append it with `append_ledger.py` (Growing Ledgers `.rec` staging). Checkpoints preserve run status; do not infer a resumable refactor run from another skill's checkpoint. That block is merged into §Flag parsing.
 
 ## Flag parsing
 
 Parse flags into shell variables (not prose) so downstream blocks see correct values. Persist to temp files for cross-block access (bash resets between calls):
 
 ```bash
+# timeout: 10000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 INPUT_FILE="${TMPDIR:-/tmp}/dev-refactor-arguments-${CSID}.txt"
 [ -f "$INPUT_FILE" ] && [ ! -L "$INPUT_FILE" ] && [ -O "$INPUT_FILE" ] || { echo "! BLOCKED — invocation input missing or untrusted; Write the arguments to the printed Invocation input file first"; exit 1; }
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
-python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-refactor "$ARGUMENT_BLOB"  # timeout: 5000 — parses --keep, clears stale contract
-```
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-INPUT_FILE="${TMPDIR:-/tmp}/dev-refactor-arguments-${CSID}.txt"
-[ -f "$INPUT_FILE" ] && [ ! -L "$INPUT_FILE" ] && [ -O "$INPUT_FILE" ] || { echo "! BLOCKED — invocation input missing or untrusted; Write the arguments to the printed Invocation input file first"; exit 1; }
-ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
-ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
+# persist DEV_DIR for compaction recovery — bash resets between calls
+python -I "$PLUGIN_ROOT/bin/dev_run_dir.py" --persist refactor || exit $?  # timeout: 5000 — also writes the dev-refactor-dev-dir sentinel; on failure the previous run's sentinel would survive
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-start-time-${CSID}" || exit $?;  # fresh wall clock per run; Step 4 init keeps it across Step 5→4 returns
+python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-refactor "$ARGUMENT_BLOB" || exit $?  # timeout: 5000 — parses --keep, clears stale contract
 # timeout: 10000
 python -I "$PLUGIN_ROOT/bin/dev_parse_args.py" \
     --skill refactor --write-files "$ARGUMENT_BLOB"
@@ -161,7 +136,7 @@ The flag parser writes the goal slug to `dev-refactor-worktree-slug-${CSID}` for
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-refactor-worktree-${CSID}" 2>/dev/null; [ "$WORKTREE_ENABLED" = "true" ] || WORKTREE_ENABLED=false
-printf '%s\n' refactor > "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}" refactor || exit $?
 if [ "$WORKTREE_ENABLED" = "true" ]; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" worktree-isolation.md; fi
 ```
 
@@ -194,7 +169,7 @@ Before any public-surface edit, including teammate edits, apply `semver-rules.md
 # timeout: 5000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-CODEMAP_ENABLED=$(python -I "$PLUGIN_ROOT/bin/dev_codemap_gate.py" refactor) || exit 1
+python -I "$PLUGIN_ROOT/bin/dev_codemap_gate.py" refactor || exit 1
 # codemap: integrated-via-shared
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" codemap-gates.md
 ```
@@ -314,7 +289,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLAN_FILE < "${TMPDIR:-/tmp}/dev-plan-file-${CSID}" 2>/dev/null || PLAN_FILE=""
 [ -f "$PLAN_FILE" ] || { echo "! BLOCKED — revised plan missing"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/plan_hash.py" record "$PLAN_FILE"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/plan_hash.py" record -- "$PLAN_FILE"  # timeout: 5000
 ```
 
 ## Step 2: Audit test coverage
@@ -429,7 +404,7 @@ IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/nul
 PIN_EXIT=0
 if [ "$GATE_EXIT" -le 5 ]; then python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" pin "$DEV_DIR"; PIN_EXIT=$?; fi
 [ "$GATE_EXIT" -eq 0 ] && GATE_EXIT=$PIN_EXIT
-printf '%s\n' "$GATE_EXIT" > ${TMPDIR:-/tmp}/dev-refactor-gate-exit-${CSID}
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-refactor-gate-exit-${CSID}" "$GATE_EXIT" || exit $?
 # Gate: all characterization tests must pass before proceeding — verdict in the same call as the run
 if [ "$GATE_EXIT" -eq 64 ]; then
     echo "! GATE ERROR: test runner refused to start (exit 64) — no test ran; re-run Project Detection, do not fix the test"
@@ -485,7 +460,8 @@ ACCEPTED_RED_CHAR=""; IFS= read -r ACCEPTED_RED_CHAR 2>/dev/null < "$DEV_DIR/acc
 ACCEPTED_RED_CHAR=${ACCEPTED_RED_CHAR%$_CR}
 if [ -n "$ACCEPTED_RED_CHAR" ] || [ -s "$DEV_DIR/accepted-unpinned.json" ]; then
     [ -n "$ACCEPTED_RED_CHAR" ] && echo "BASELINE: accepted-red characterization test excluded: $ACCEPTED_RED_CHAR; remaining source tests must pass"
-    python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --files "$@" > "$DEV_DIR/baseline-selection.json" || { echo "! BLOCKED — baseline selection failed; recover the runner before editing"; exit 1; }
+    _BASELINE_SELECTION=$(python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --files "$@") || { echo "! BLOCKED — baseline selection failed; recover the runner before editing"; exit 1; }
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$DEV_DIR/baseline-selection.json" - <<< "$_BASELINE_SELECTION" || exit $?
     # leaves out the accepted red file and only accepted special-case nodes, never their whole file
     python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" baseline-filter "$DEV_DIR" "$DEV_DIR/baseline-selection.json" "$DEV_DIR/baseline-tests.json" "$ACCEPTED_RED_CHAR" || { echo "! BLOCKED — baseline filtering failed; recover test selection before editing"; exit 1; }
     python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill refactor --tests-from "$DEV_DIR/baseline-tests.json" --record-dir "$DEV_DIR" --run
@@ -514,10 +490,10 @@ If the baseline selector fails to import a declared package, follow the shared r
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 if python -I "$PLUGIN_ROOT/bin/dev_batch_gate.py" refactor; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" batch-mode.md; fi  # timeout: 5000 — batch mode on: writes dev-batch-skill, which batch-mode.md's own fences read back (never a literal <skill> placeholder); off: prints the verdict, loads nothing — gate exits 1, `if` keeps the call at 0 so the opt-out never renders as an error
-echo "0"             > ${TMPDIR:-/tmp}/dev-inner-cycle-${CSID}
-[ -s "${TMPDIR:-/tmp}/dev-start-time-${CSID}" ] || printf '%s\n' "$(date +%s)"   > ${TMPDIR:-/tmp}/dev-start-time-${CSID};  # once per run (Flag parsing truncates); cycle count resets per Step 4 pass
-echo 5    > ${TMPDIR:-/tmp}/dev-max-inner-cycles-${CSID}
-echo 1800 > ${TMPDIR:-/tmp}/dev-max-wall-seconds-${CSID};  # 30 min wall cap per run
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-inner-cycle-${CSID}" "0" || exit $?
+[ -s "${TMPDIR:-/tmp}/dev-start-time-${CSID}" ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-start-time-${CSID}" "$(date +%s)" || exit $?;  # once per run (Flag parsing truncates); cycle count resets per Step 4 pass
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-max-inner-cycles-${CSID}" 5 || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-max-wall-seconds-${CSID}" 1800 || exit $?;  # 30 min wall cap per run
 ```
 
 Gate prints `batch mode: on` (default) and loads batch-mode.md → follow the loaded §Batch mode procedure (refactor context) for this loop instead of running steps 1-4 below once per change — group non-overlapping focused changes into a batch, one test run per batch, bisect on failure. Scope stays this loop only; Step 5's review loop keeps its own unbatched per-cycle re-run. Gate prints `batch mode: off` (`--no-batch`; the call still exits 0) → continue below unchanged.
@@ -545,6 +521,7 @@ At each inner iteration start, read back, increment, check. With batch mode on, 
 
 ```bash
 # timeout: 3000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r INNER_CYCLE < "${TMPDIR:-/tmp}/dev-inner-cycle-${CSID}" 2>/dev/null || INNER_CYCLE="0"
 IFS= read -r START_TIME < "${TMPDIR:-/tmp}/dev-start-time-${CSID}" 2>/dev/null || START_TIME=$(date +%s)
@@ -552,8 +529,8 @@ IFS= read -r START_TIME < "${TMPDIR:-/tmp}/dev-start-time-${CSID}" 2>/dev/null |
 # clear fence is skipped by a cap/abort exit, leaving a stale value to double-count the next cycle.
 IFS= read -r BATCH_SIZE < "${TMPDIR:-/tmp}/dev-refactor-batch-size-${CSID}" 2>/dev/null || BATCH_SIZE=""
 INNER_CYCLE=$((INNER_CYCLE + ${BATCH_SIZE:-1}))
-printf '%s\n' "$INNER_CYCLE" > ${TMPDIR:-/tmp}/dev-inner-cycle-${CSID}
-echo "1" > "${TMPDIR:-/tmp}/dev-refactor-batch-size-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-inner-cycle-${CSID}" "$INNER_CYCLE" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-refactor-batch-size-${CSID}" "1" || exit $?
 IFS= read -r MAX_INNER_CYCLES < "${TMPDIR:-/tmp}/dev-max-inner-cycles-${CSID}" 2>/dev/null || MAX_INNER_CYCLES=5
 IFS= read -r MAX_WALL_SECONDS < "${TMPDIR:-/tmp}/dev-max-wall-seconds-${CSID}" 2>/dev/null || MAX_WALL_SECONDS=1800
 if [ "$INNER_CYCLE" -gt $MAX_INNER_CYCLES ]; then

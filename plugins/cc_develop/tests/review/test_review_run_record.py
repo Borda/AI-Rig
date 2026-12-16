@@ -10,11 +10,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from _develop_shell_redirects import fenced_shell_blocks
 from _develop_symlinks import requires_symlinks
-from _develop_text import bash_blocks
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILL = _PLUGIN / "skills" / "review" / "SKILL.md"
+_PREFLIGHT = _PLUGIN / "skills" / "_shared" / "review-codemap-preflight.md"
 _BASH = shutil.which("bash")
 _ZSH = shutil.which("zsh")
 _SHA = "a" * 40
@@ -29,10 +30,11 @@ _SHELLS = pytest.mark.parametrize(
 
 
 def _run(
-    marker: str, root: Path, *, shell: str = _BASH, cwd: Path | None = None, **values: str
+    marker: str, root: Path, *, shell: str = _BASH, cwd: Path | None = None, source: Path = _SKILL, **values: str
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run the selected recipe with isolated staging and the test interpreter."""
-    block = next((block for block in bash_blocks(_SKILL.read_text(encoding="utf-8")) if marker in block), None)
+    """Run the selected recipe, from the skill or the doc it loads, with isolated staging and the test interpreter."""
+    blocks = fenced_shell_blocks(source.read_text(encoding="utf-8"))
+    block = next(("\n".join(b.lines) for b in blocks if any(marker in line for line in b.lines)), None)
     assert block is not None, f"Missing review record fence: {marker}"
     env = {
         **os.environ,
@@ -48,7 +50,8 @@ def _run(
         'python() { command "$TEST_PYTHON" "$@"; }\n'
         'git() { case "$*" in *--show-toplevel) if [ -n "$TEST_WORKSPACE" ]; then '
         'printf "%s\\n" "$TEST_WORKSPACE"; else command git "$@"; fi;; *) printf "%s\\n" "$TEST_HEAD";; esac; }\n'
-        'codemap-py() { printf "[]\\n"; }\n'
+        'codemap-py() { [ "$4" != "${TEST_CODEMAP_FAIL:-}" ] || { echo "query timed out" >&2; return 2; }; '
+        'printf "[]\\n"; }\n'
     )
     return subprocess.run(
         [shell, "-c", prefix + block], cwd=cwd or root, env=env, capture_output=True, timeout=30, check=False
@@ -60,7 +63,8 @@ def run_dir(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
     """Freeze an admitted path review and locate its generated run directory."""
     target = tmp_path / "example module.py"
     target.touch()
-    (tmp_path / "dev-review-clean-args-review-record").write_text(f"{target.name}\n", encoding="utf-8", newline="\n")
+    review_target = getattr(request, "param", target.name)
+    (tmp_path / "dev-review-clean-args-review-record").write_text(f"{review_target}\n", encoding="utf-8", newline="\n")
     (tmp_path / "dev-review-classification-review-record").write_bytes(b"FIX\n")
     (tmp_path / "dev-review-challenge-enabled-review-record").write_bytes(b"false\n")
     (tmp_path / "dev-review-codemap-enabled-review-record").write_bytes(b"true\n")
@@ -74,6 +78,29 @@ def run_dir(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
     result = _run("# Review record intake", tmp_path, shell=shell)
     assert result.returncode == 0, result.stderr
     return next(tmp_path.glob(".developments/review/*/run-record.json")).parent
+
+
+@_NEEDS_SHELL
+@pytest.mark.parametrize(
+    ("enabled", "loaded"), [pytest.param("true", True, id="enabled"), pytest.param("false", False, id="disabled")]
+)
+def test_intake_loads_codemap_preflight_only_when_enabled(tmp_path: Path, enabled: str, loaded: bool) -> None:
+    """The pre-flight doc prints at the end of the intake block when Codemap is on, and costs nothing when it is off."""
+    target = tmp_path / "example module.py"
+    target.touch()
+    (tmp_path / "dev-review-clean-args-review-record").write_text(f"{target.name}\n", encoding="utf-8", newline="\n")
+    (tmp_path / "dev-review-classification-review-record").write_bytes(b"FIX\n")
+    (tmp_path / "dev-review-codemap-enabled-review-record").write_bytes(f"{enabled}\n".encode())
+    (tmp_path / "dev-review-admitted-scope-review-record").write_text(
+        json.dumps({"paths": [target.name], "target_modules": ["pkg.example"]}), encoding="utf-8"
+    )
+    assert _run("REVIEWED_COMMIT_SHA=$(git", tmp_path).returncode == 0
+    result = _run("# Review record intake", tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert b"Review record: " in result.stdout
+    assert (b'CODEMAP_CONTEXT_STAGE=""' in result.stdout) is loaded
+    if loaded:
+        assert result.stdout.index(b"Review record: ") < result.stdout.index(b'CODEMAP_CONTEXT_STAGE=""')
 
 
 @_NEEDS_SHELL
@@ -171,7 +198,7 @@ def test_working_tree_branch_base_reaches_codex_scope_and_blind_solve(tmp_path: 
 
 def test_impact_tier_measures_reviewed_range() -> None:
     """The depth decision reads the same range as the review, not only uncommitted edits."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
+    lines = _PREFLIGHT.read_text(encoding="utf-8").splitlines()
     assert any('diff-impact --base "$RANGE_BASE"' in line for line in lines)
 
 
@@ -494,7 +521,7 @@ def test_review_scope_survives_same_head_resume(tmp_path: Path, run_dir: Path, s
     (tmp_path / "dev-review-admitted-scope-review-record").write_text(
         json.dumps({"paths": ["other.py"], "target_modules": ["other"]}), encoding="utf-8"
     )
-    preflight = _run("CODEMAP_CONTEXT_STAGE=", tmp_path, shell=shell, RUN_DIR=run_dir.as_posix())
+    preflight = _run("CODEMAP_CONTEXT_STAGE=", tmp_path, shell=shell, source=_PREFLIGHT, RUN_DIR=run_dir.as_posix())
     assert preflight.returncode == 0, preflight.stderr
     batch = json.loads((run_dir / "dev-review-codemap-batch.json-review-record").read_bytes())
     assert {tuple(row["args"]) for row in batch if row["cmd"] == "rdeps"} == {("pkg.example",)}
@@ -502,6 +529,109 @@ def test_review_scope_survives_same_head_resume(tmp_path: Path, run_dir: Path, s
     assert resumed.returncode == 0, resumed.stderr
     scope = json.loads(resumed.stdout)["scope"]
     assert (scope.get("paths"), scope.get("target_modules")) == (["example module.py"], ["pkg.example"])
+
+
+@_NEEDS_SHELL
+@requires_symlinks
+def test_preflight_replaces_linked_context_stage(tmp_path: Path, run_dir: Path) -> None:
+    """A link planted at the stage name in a resumed run dir is replaced, so its target keeps its content."""
+    victim = tmp_path / "source.py"
+    victim.write_text("keep = 1\n", encoding="utf-8")
+    stage = run_dir / "codemap-context.stage.md"
+    stage.symlink_to(victim)
+
+    result = _run("CODEMAP_CONTEXT_STAGE=", tmp_path, source=_PREFLIGHT, RUN_DIR=run_dir.as_posix())
+
+    assert (result.returncode, victim.read_text(encoding="utf-8"), stage.is_symlink()) == (0, "keep = 1\n", False)
+    assert stage.read_text(encoding="utf-8").startswith("## Structural Context")
+
+
+@_NEEDS_SHELL
+def test_preflight_stops_when_stage_cannot_be_replaced(tmp_path: Path, run_dir: Path) -> None:
+    """A directory at the stage name stops the block before any query, with no context recorded as available."""
+    (run_dir / "codemap-context.stage.md").mkdir()
+
+    result = _run("CODEMAP_CONTEXT_STAGE=", tmp_path, source=_PREFLIGHT, RUN_DIR=run_dir.as_posix())
+
+    assert result.returncode == 1, result.stderr
+    assert b"cannot write sentinel" in result.stderr
+
+
+@_NEEDS_SHELL
+@requires_symlinks
+def test_context_copy_replaces_linked_destination(tmp_path: Path, run_dir: Path) -> None:
+    """Step 2 copies the stage into the run dir; a link at the copy's name is replaced and its target untouched."""
+    staged = _run("CODEMAP_CONTEXT_STAGE=", tmp_path, source=_PREFLIGHT, RUN_DIR=run_dir.as_posix())
+    assert staged.returncode == 0, staged.stderr
+    victim = tmp_path / "source.py"
+    victim.write_text("keep = 1\n", encoding="utf-8")
+    copy = run_dir / "codemap-context.md"
+    copy.symlink_to(victim)
+
+    result = _run('write_sentinel.py" "$RUN_DIR/codemap-context.md"', tmp_path, RUN_DIR=run_dir.as_posix())
+
+    assert (result.returncode, victim.read_text(encoding="utf-8"), copy.is_symlink()) == (0, "keep = 1\n", False)
+    assert copy.read_text(encoding="utf-8") == (run_dir / "codemap-context.stage.md").read_text(encoding="utf-8")
+
+
+@_NEEDS_SHELL
+def test_context_copy_stops_when_destination_is_directory(tmp_path: Path, run_dir: Path) -> None:
+    """A directory at the copy's name stops Step 2 instead of copying the stage into it."""
+    staged = _run("CODEMAP_CONTEXT_STAGE=", tmp_path, source=_PREFLIGHT, RUN_DIR=run_dir.as_posix())
+    assert staged.returncode == 0, staged.stderr
+    (run_dir / "codemap-context.md").mkdir()
+    (run_dir / "codemap-context.md" / "codemap-context.stage.md").write_text("keep\n", encoding="utf-8")
+
+    result = _run('write_sentinel.py" "$RUN_DIR/codemap-context.md"', tmp_path, RUN_DIR=run_dir.as_posix())
+
+    assert result.returncode != 0, result.stderr
+    assert (run_dir / "codemap-context.md" / "codemap-context.stage.md").read_text(encoding="utf-8") == "keep\n"
+
+
+@_NEEDS_SHELL
+def test_failed_batch_query_is_recorded_as_gap(tmp_path: Path, run_dir: Path) -> None:
+    """A batch that fails leaves no context marked available, so agents read files instead of trusting headings."""
+    result = _run(
+        "CODEMAP_CONTEXT_STAGE=", tmp_path, source=_PREFLIGHT, RUN_DIR=run_dir.as_posix(), TEST_CODEMAP_FAIL="batch"
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "codemap batch query failed" in result.stdout.decode("utf-8")
+    assert b"query timed out" in result.stderr
+    resumed = _run("# Review record recovery", tmp_path, RUN_DIR=run_dir.as_posix())
+    scope = json.loads(resumed.stdout)["scope"]
+    assert (scope["codemap_available"], scope["codemap_stage"]) == (False, "")
+    assert scope["impact"].startswith("FULL · impact unknown")
+
+
+@_NEEDS_SHELL
+@pytest.mark.parametrize("run_dir", [pytest.param("", id="working-tree")], indirect=True)
+def test_failed_diff_impact_discards_successful_batch(tmp_path: Path, run_dir: Path) -> None:
+    """A failed working-tree impact query must leave no published context for resumed dispatch."""
+    result = _run(
+        "CODEMAP_CONTEXT_STAGE=",
+        tmp_path,
+        source=_PREFLIGHT,
+        RUN_DIR=run_dir.as_posix(),
+        TEST_CODEMAP_FAIL="diff-impact",
+    )
+    assert result.returncode == 0, result.stderr
+    scope = json.loads(_run("# Review record recovery", tmp_path, RUN_DIR=run_dir.as_posix()).stdout)["scope"]
+    assert (scope["codemap_available"], scope["codemap_stage"]) == (False, "")
+    assert scope["impact"] == "FULL · impact unknown: diff-impact query failed"
+    assert b"diff-impact query failed" in result.stdout + result.stderr
+
+
+@_NEEDS_SHELL
+def test_successful_batch_query_marks_context_available(tmp_path: Path, run_dir: Path) -> None:
+    """Control: the same preflight with a working batch records the stage and keeps the context available."""
+    result = _run("CODEMAP_CONTEXT_STAGE=", tmp_path, source=_PREFLIGHT, RUN_DIR=run_dir.as_posix())
+
+    assert result.returncode == 0, result.stderr
+    resumed = _run("# Review record recovery", tmp_path, RUN_DIR=run_dir.as_posix())
+    scope = json.loads(resumed.stdout)["scope"]
+    assert scope["codemap_available"] is True
+    assert scope["codemap_stage"].endswith("/codemap-context.stage.md")
 
 
 @_NEEDS_SHELL

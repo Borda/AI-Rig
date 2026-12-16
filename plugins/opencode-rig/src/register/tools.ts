@@ -704,7 +704,9 @@ const LOOP_INPUT = {
           },
           evidence: {
             type: "string",
-            description: "Evidence read or run. Required under the same condition as found.",
+            description:
+              "Evidence read or run. Required under the same condition as found. Put unindented origin, generation, " +
+              "invariant, class and component fields one per line before any probe: line, which begins quoted output.",
           },
           why: {
             type: "string",

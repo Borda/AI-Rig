@@ -62,6 +62,11 @@ from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
+#: Sibling imports: bin/ is not a package, and ``python -I`` leaves the script directory off the path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
 #: CWD-relative, exactly as the shell original: the contract belongs to the project the
 #: skill is running in, which is the caller's working directory, not this script's location.
 _CONTRACT = Path(".temp/state/skill-contract.md")
@@ -107,9 +112,17 @@ def _sentinel_path(name: str) -> Path:
         >>> _sentinel_path("fix-keep-items").name.startswith("fix-keep-items-")
         True
     """
-    tmp_fallback = tempfile.gettempdir() if os.name == "nt" else "/tmp"  # noqa: S108 - shell default of ${TMPDIR:-/tmp}
-    tmp_root = os.environ.get("TMPDIR") or tmp_fallback
-    return Path(tmp_root).resolve() / f"{name}-{_session_id()}"
+    # parse_kaggle_args publishes through write_private_text. The other keep producers still use
+    # native os.replace with the raw temp directory, including the state directories for --keep-file.
+    if name == "kaggle-keep-items":
+        # Imported here: standalone contract installations without the Kaggle producer omit its sibling helper.
+        from _sentinel_io import sentinel_dir
+
+        root = sentinel_dir()
+    else:
+        fallback = tempfile.gettempdir() if os.name == "nt" else "/tmp"  # noqa: S108 - shell default
+        root = Path(os.environ.get("TMPDIR") or fallback)
+    return root.resolve() / f"{name}-{_session_id()}"
 
 
 def _keep_file_path(raw: str) -> Path:
@@ -474,7 +487,7 @@ def main(argv: list[str] | None = None) -> int:
         args, metadata = _parse_metadata(args)
         if any(line.strip() == "- gate-metadata:" for arg in args for line in arg.splitlines()):
             raise ValueError("gate-metadata is a reserved line")
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         print(f"write_skill_contract: {exc}\n{_USAGE}", file=sys.stderr)
         return 2
 

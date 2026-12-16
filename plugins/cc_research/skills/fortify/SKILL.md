@@ -22,12 +22,12 @@ MAX_ABLATION_CANDIDATES:  8 (ceiling — scientist produces 3–8; --max-ablatio
 METRIC_TIMEOUT_MS:        config.metric_timeout_sec × 1000 (same effective metric limit as plan/judge/run; outer tool budget adds cleanup time)
 GUARD_TIMEOUT_MS:         360000
 GIT_OP_TIMEOUT_MS:        15000
-METRIC_RUNS_DEFAULT:      3 (metric runs per variant; --runs <N> overrides, 1–10; 1 = no σ, threshold = noise floor alone)
+METRIC_RUNS_DEFAULT:      3 (metric runs per variant; --runs <N> overrides, 1–10; 1 = no σ, threshold_pct = noise floor alone)
 SANITY_DIVERGENCE_PCT:    2.0 (full-variant mean vs best_metric tolerance, widened to 2σ_full; beyond it fortify aborts)
 NOISE_FLOOR_PCT:          2.0 (% of |full mean|; an ablation counts as an effect only beyond max(noise floor, 2σΔ))
 IMPORTANCE_CLASS_CRITICAL: 50.0 (% of full metric lost)
 IMPORTANCE_CLASS_SIGNIFICANT: 10.0
-IMPORTANCE_HARMFUL_PCT:   -5.0 (importance below this = Potentially Harmful; [-5.0, -threshold) = NEUTRAL)
+IMPORTANCE_HARMFUL_PCT:   -5.0 (importance_pct below this and beyond noise, |importance_pct| > threshold_pct = Potentially Harmful; [-5.0, -threshold_pct) = NEUTRAL)
 FORTIFY_DIR_BASE:         .experiments
 STATE_DIR_BASE:           .experiments/state
 METRIC_CMD_SOURCE:        state.json .config.metric_cmd (campaign's real metric — no fail-open default; env METRIC_CMD overrides)
@@ -54,6 +54,7 @@ The constants block defaults above are YAML-only — bash blocks read environmen
 - 4d inner loop is resume-safe too: the run count per variant comes from `metric-runs.jsonl`, never memory, so a compaction mid-variant resumes at the next run.
 - F4 loop is resume-safe: 4a-init's resume guard skips variants already terminal (non-timeout) in results.jsonl, so a mid-loop compaction resumes at the first pending variant — never re-runs a completed ablation; a timed-out variant still retries.
 - Clear at F1 start (stale prior run) and at start of F8 terminal summary.
+- Failed contract write → boundary block exits non-zero before the compaction gate: never compact on it; fix the path the helper names, re-run that block.
 
 </compaction>
 
@@ -65,13 +66,15 @@ The constants block defaults above are YAML-only — bash blocks read environmen
 
 ## Agent Resolution
 
-**Agent resolution**: load and follow the protocol below. Agent this skill dispatches: `research:scientist` (same plugin — always present while this skill runs, so no fallback row).
+**Agent resolution**: load and follow the protocol below. Agent this skill dispatches: `research:scientist` (same plugin — always present while this skill runs, so no fallback row). The same block extracts `--keep` / `--venue` (F1 and F6 read the sentinels) and prints the unsupported-flag protocol used by the F1 flag check.
 
 ```bash
 # loads: compaction-contract.md
+# loads: unsupported-flag-protocol.md
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared --emit agent-resolution.md || exit 1  # timeout: 5000 — cold resolve; every later site reads the research-shared sentinel instead of re-running python
+python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared --emit agent-resolution.md --emit unsupported-flag-protocol.md || exit 1  # timeout: 5000 — cold resolve; every later site reads the research-shared sentinel instead of re-running python
+python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" fortify "$ARGUMENTS" --venue-choices CVPR,NeurIPS,ICML,workshop || exit $?  # timeout: 5000 — keep-items + venue sentinels; empty venue → F6 skip rule; exit 2 on an invalid venue
 ```
 
 ## CRITICAL: Worktree-based isolation
@@ -86,16 +89,7 @@ python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared --emit 
 
 Extract flags: `--venue <VENUE>`, `--max-ablations <N>`, `--runs <N>`, `--skip-run`, `--keep "<items>"`.
 
-**Unsupported flag check**: one block extracts `--keep` / `--venue`, then loads the protocol below to follow. Supported flags for this skill: `--venue`, `--max-ablations`, `--runs`, `--skip-run`, `--keep`.
-
-```bash
-# loads: unsupported-flag-protocol.md
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" fortify "$ARGUMENTS" --venue-choices CVPR,NeurIPS,ICML,workshop || exit $?  # timeout: 5000 — keep-items + venue sentinels; empty venue → F6 skip rule; exit 2 on an invalid venue
-IFS= read -r _RESEARCH_SHARED < "${TMPDIR:-/tmp}/research-shared-${CSID}" 2>/dev/null || _RESEARCH_SHARED=""  # warm read (Check 41)
-cat "$_RESEARCH_SHARED/unsupported-flag-protocol.md"
-```
+**Unsupported flag check**: follow the protocol printed by the Agent Resolution block above (it also extracted `--keep` / `--venue`). Supported flags for this skill: `--venue`, `--max-ablations`, `--runs`, `--skip-run`, `--keep`.
 
 Automatic selection ranks completed and goal-achieved runs by timezone-aware `completed_at`, falling back to the `state.json` modification time when the stamp is missing or invalid. The greatest run ID in lexical order wins ties. Adding notes to a run directory never changes its rank.
 
@@ -116,7 +110,7 @@ Automatic selection ranks completed and goal-achieved runs by timezone-aware `co
 
 > `METRIC_CMD`/`GUARD_CMD` are NOT defaulted — sourced from source-run `state.json` after `$RUN_ID` resolves (block below). No fail-open default: `git diff --stat HEAD` always exits 0, so a defaulted guard would be a no-op that never catches ablation regressions.
 
-**One block** initializes the base directories (constants YAML is not auto-exported; environment overrides honored), assigns `$RUN_ID` from input resolution above, sources `metric_cmd`/`guard_cmd` from the campaign — env override first, then source-run `state.json` `.config`, fail closed if neither present — and scans for the judge verdict. Judge skill writes it to `.reports/research/judge-<branch>-<date>.md`; the scan looks for the APPROVED verdict line (exit 1 = BLOCKED):
+**One block** initializes the base directories (constants YAML is not auto-exported; environment overrides honored), assigns `$RUN_ID` from input resolution above, sources `metric_cmd`/`guard_cmd` from the campaign — env override first, then source-run `state.json` `.config`, fail closed if neither present — scans for the judge verdict, gates on it and pre-computes the run directory. Judge skill writes it to `.reports/research/judge-<branch>-<date>.md`; the scan looks for the APPROVED verdict line (exit 1 = BLOCKED), then an explicit bash gate stops anything but APPROVED before the run directory exists — prose alone never halts execution:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
@@ -133,7 +127,7 @@ IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/fortify-args-clean-args-${CSID}" 2>/d
 FORTIFY_RUNS="${VALUE_RUNS:-3}"  # METRIC_RUNS_DEFAULT
 case "$FORTIFY_RUNS" in ''|*[!0-9]*) echo "! BLOCKED — --runs '$FORTIFY_RUNS' is not an integer 1-10"; exit 1;; esac
 [ "$FORTIFY_RUNS" -ge 1 ] && [ "$FORTIFY_RUNS" -le 10 ] || { echo "! BLOCKED — --runs $FORTIFY_RUNS outside 1-10"; exit 1; }
-echo "$FORTIFY_RUNS" > "${TMPDIR:-/tmp}/fortify-runs-${CSID}";  # for 4d-record + post-loop rank (Check 41)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/fortify-runs-${CSID}" "$FORTIFY_RUNS" || exit $?;  # for 4d-record + post-loop rank (Check 41)
 # degenerate --max-ablations: non-numeric treated same as <=1 (avoids bash arithmetic error on e.g. "abc")
 if [ -n "$VALUE_MAX_ABLATIONS" ]; then
   case "$VALUE_MAX_ABLATIONS" in
@@ -151,7 +145,7 @@ else
   RUN_ID=$(python -I "$PLUGIN_ROOT/bin/find_run_id.py" "$STATE_DIR_BASE" 2>/dev/null)
 fi
 [ -z "$RUN_ID" ] && { echo "fortify: No completed run found. Run /research:run first."; exit 1; }
-echo "$RUN_ID" > "${TMPDIR:-/tmp}/fortify-run-id-${CSID}";  # for later blocks (Check 41)
+printf '%s\n' "$RUN_ID" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" - || exit $?;  # for later blocks (Check 41)
 STATE_JSON="$STATE_DIR_BASE/$RUN_ID/state.json"
 _SOURCE_STATUS=$(jq -b -r '.status // empty' "$STATE_JSON" 2>/dev/null)
 case "$_SOURCE_STATUS" in completed|goal-achieved) ;; *) echo "fortify: run $RUN_ID status '${_SOURCE_STATUS:-missing}' — fortify needs a completed or goal-achieved campaign. Finish it with /research:run first."; exit 1;; esac
@@ -165,42 +159,29 @@ if [ -z "$METRIC_CMD" ] || [ -z "$GUARD_CMD" ]; then
   echo "Re-run /research:run to regenerate state.json, or set METRIC_CMD/GUARD_CMD in the environment."
   exit 1
 fi
-# echo not printf — 4d/4e reload via `read -r VAR<f||VAR=""`; no trailing newline → read fails → || wipes value → false BLOCK
-echo "$METRIC_CMD" > "${TMPDIR:-/tmp}/fortify-metric-cmd-${CSID}";  # for 4d (Check 41)
-echo "$GUARD_CMD" > "${TMPDIR:-/tmp}/fortify-guard-cmd-${CSID}";  # for 4e (Check 41)
+# value + LF through stdin (a command may start with `-`) — 4d/4e reload via `read -r VAR<f||VAR=""`; no trailing newline → read fails → || wipes value → false BLOCK
+printf '%s\n' "$METRIC_CMD" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/fortify-metric-cmd-${CSID}" - || exit $?;  # for 4d (Check 41)
+printf '%s\n' "$GUARD_CMD" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/fortify-guard-cmd-${CSID}" - || exit $?;  # for 4e (Check 41)
 python -I "$PLUGIN_ROOT/bin/find_judge_verdict.py" --state-dir-base "${STATE_DIR_BASE:-.experiments/state}" --run-id "$RUN_ID" || exit 1  # timeout: 5000 — writes program-file + judge-verdict sentinels; exit 1 = BLOCKED
-```
-
-Verify `JUDGE_VERDICT == "APPROVED"`. The program cross-match above guarantees the verdict was issued for the current experiment — fortify cannot ablate against a different program's verdict. Apply explicit bash gate — prose alone never halts execution:
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-# REJECTED default = fail closed; gate appends actual verdict itself, message never interpolates it
-_GATE_MSG="fortify: BLOCKED — no APPROVED judge verdict found for this program; stopping before implementation (F1–F7).
-Ablation studies require an approved baseline. Run: /research:judge <program.md>"
+# REJECTED default = fail closed; gate appends actual verdict itself, message never interpolates it; one line, a multi-line quote would drop this block's per-command manifest entries
+_GATE_MSG="fortify: BLOCKED — no APPROVED judge verdict found for this program; stopping before implementation (F1–F7). Ablation studies require an approved baseline. Run: /research:judge <program.md>"
 python -I "$PLUGIN_ROOT/bin/gate-on-sentinel.py" "${TMPDIR:-/tmp}/fortify-judge-verdict-${CSID}" APPROVED REJECTED "$_GATE_MSG" || exit 1
+FORTIFY_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" "fortify" ".experiments" 2>/dev/null)  # timeout: 5000
+[ -z "$FORTIFY_DIR" ] && { echo "! make_run_dir.py failed — ensure research plugin installed"; exit 1; }
+mkdir -p "$FORTIFY_DIR"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/fortify-dir-${CSID}" "$FORTIFY_DIR" || exit $?;  # for F2/F4-loop/F6; make_run_dir non-idempotent (Check 41)
+WORKTREE_BASE="$FORTIFY_DIR/worktrees"
+mkdir -p "$WORKTREE_BASE"
+echo "FORTIFY_DIR=$FORTIFY_DIR"  # prose paths ($FORTIFY_DIR/diff.txt …) substitute this printed value
 ```
+
+The gate enforces `JUDGE_VERDICT == "APPROVED"`. The program cross-match above guarantees the verdict was issued for the current experiment — fortify cannot ablate against a different program's verdict.
 
 > Note: do NOT infer from `methodology.md` alone — `methodology_rating: sound` is one input to verdict, not verdict itself. Only `## Verdict` line in judge output file is authoritative.
 
 Read from `state.json`: `goal`, `best_metric`, `best_commit`, `config` (including `metric_cmd`, `guard_cmd`, `compute`), `program_file`.
 
 Also read `baseline_commit` — iteration 0 commit from `experiments.jsonl` (first line, `status: "baseline"`, field `"commit"`).
-
-**Pre-compute run directory** (each in separate Bash call):
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-FORTIFY_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" "fortify" ".experiments" 2>/dev/null)  # timeout: 5000
-[ -z "$FORTIFY_DIR" ] && { echo "! make_run_dir.py failed — ensure research plugin installed"; exit 1; }
-mkdir -p "$FORTIFY_DIR"
-echo "$FORTIFY_DIR" > "${TMPDIR:-/tmp}/fortify-dir-${CSID}";  # for F2/F4-loop/F6; make_run_dir non-idempotent (Check 41)
-WORKTREE_BASE="$FORTIFY_DIR/worktrees"
-mkdir -p "$WORKTREE_BASE"
-echo "FORTIFY_DIR=$FORTIFY_DIR"  # prose paths ($FORTIFY_DIR/diff.txt …) substitute this printed value
-```
 
 ## Step F2: Identify ablation candidates via scientist
 
@@ -263,7 +244,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # boundary 1: F2 done, candidates ready (compaction-contract.md §Lifecycle)
 IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" 2>/dev/null || _RUN_ID=""
 IFS= read -r _FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FORTIFY_DIR=""
-python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel fortify-keep-items "research:fortify" "ablation-execution (after F2 candidates identified)" "${_FORTIFY_DIR}" "run-id=${_RUN_ID}, fortify-dir=${_FORTIFY_DIR}, candidates=${_FORTIFY_DIR}/ablation-candidates.jsonl, variants=${_FORTIFY_DIR}/variants.jsonl" "F3 generate variants → F4 run worktrees sequentially" -- calls_ahead=80 "drop=git diff, scientist prompt and candidate analysis"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel fortify-keep-items "research:fortify" "ablation-execution (after F2 candidates identified)" "${_FORTIFY_DIR}" "run-id=${_RUN_ID}, fortify-dir=${_FORTIFY_DIR}, candidates=${_FORTIFY_DIR}/ablation-candidates.jsonl, variants=${_FORTIFY_DIR}/variants.jsonl" "F3 generate variants → F4 run worktrees sequentially" -- calls_ahead=80 "drop=git diff, scientist prompt and candidate analysis" || exit $?  # timeout: 5000
 python -I "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints the Boundary step, then the foundry gate decision; follow it
 ```
 
@@ -295,17 +276,18 @@ Run each variant **sequentially** — parallel worktrees would conflict.
 **Before loop — store original working directory and initialize the cursor:**
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 ORIG_DIR=$(python -c 'import sys; from pathlib import Path; sys.stdout.buffer.write(Path.cwd().resolve().as_posix().encode("utf-8"))') || exit $?  # timeout: 3000
-echo "$ORIG_DIR" > "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}";  # for 4f cleanup cd (Check 41)
+printf '%s\n' "$ORIG_DIR" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}" - || exit $?;  # for 4f cleanup cd (Check 41)
 IFS= read -r FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || FORTIFY_DIR="";  # reload (Check 41)
 [ -n "$FORTIFY_DIR" ] || { echo "! BLOCKED — fortify-dir sentinel missing; cannot initialize the loop"; exit 1; }
-echo 1 > "${TMPDIR:-/tmp}/fortify-variant-idx-${CSID}";  # 1-based cursor — loop's only identity across fences (Check 41)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/fortify-variant-idx-${CSID}" 1 || exit $?;  # 1-based cursor — loop's only identity across fences (Check 41)
 
 STATE_DIR_BASE="${STATE_DIR_BASE:-.experiments/state}"  # default (Check 41)
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" 2>/dev/null || RUN_ID="";  # reload (Check 41)
 best_commit=$(jq -b -r '.best_commit // empty' "$STATE_DIR_BASE/$RUN_ID/state.json" 2>/dev/null)
-echo "$best_commit" > "${TMPDIR:-/tmp}/fortify-source-best-commit-${CSID}";  # raw value (Check 41)
+printf '%s\n' "$best_commit" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/fortify-source-best-commit-${CSID}" - || exit $?;  # raw value (Check 41)
 
 # F-04: must be concrete SHA — branch tip would advance + pollute history on later revert
 if ! best_commit_sha=$(git rev-parse --verify "$best_commit^{commit}" 2>/dev/null); then
@@ -313,14 +295,14 @@ if ! best_commit_sha=$(git rev-parse --verify "$best_commit^{commit}" 2>/dev/nul
     exit 1
 fi
 best_commit="$best_commit_sha"  # worktree add always sees a SHA → detached HEAD
-echo "$best_commit" > "${TMPDIR:-/tmp}/fortify-best-commit-${CSID}";  # for 4a worktree-add (Check 41)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/fortify-best-commit-${CSID}" "$best_commit" || exit $?;  # for 4a worktree-add (Check 41)
 ```
 
 **On interrupt** (user abort or unexpected error mid-loop): `cd "$ORIG_DIR"` in a separate call, then run the post-loop sweep below. Leave unrelated registrations alone.
 
 **Loop control**: run 4a-init through 4g-advance once per line of `variants.jsonl`, in file order. The iteration cursor lives in the `fortify-variant-idx-${CSID}` sentinel (initialized to 1 above, advanced at 4g-advance — or by the resume guard on skip) — never in a shell variable, which would die between blocks. Stop the loop when 4a-init reports the cursor is past the last line.
 
-Each Bash call costs a ~12 s round-trip, so 4a-init combines the cursor read and resume guard in one block. The remaining splits protect sequencing (4b/4b-assert and the 4f pair keep `cd` out of compound commands; 4c separates revert input from execution; 4d and 4e each hold a `timeout: 360000` and cannot share one call under the 600 s ceiling; 4g-advance must follow 4g's on-disk record). Repeated metric runs add, per run, one 4d call plus a `.rec` Write and the 4d-record block — N runs cannot share one call for the same 600 s reason.
+Each Bash call costs a ~12 s round-trip, so 4a-init combines the cursor read and resume guard in one block. The remaining splits protect sequencing (4b and the 4f pair keep `cd` out of compound commands, and 4b-assert leads 4c call 1, where no `cd` rides along; 4c separates revert input from execution; 4d and 4e each hold a `timeout: 360000` and cannot share one call under the 600 s ceiling; 4g-advance is the tail of 4g's block, so it can only run after the on-disk record). Repeated metric runs add, per run, one 4d call plus a `.rec` Write and the 4d-record block — N runs cannot share one call for the same 600 s reason.
 
 **4a-init. Read the current variant's spec by cursor and apply the resume guard** (run before 4a/4b/4c/4d/4e, which read the name it persists):
 
@@ -331,22 +313,24 @@ IFS= read -r FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || 
 python -I "$PLUGIN_ROOT/bin/fortify_next_variant.py" -- "$FORTIFY_DIR"  # timeout: 5000 — cursor + resume guard
 ```
 
-`! BLOCKED` or `FORTIFY_LOOP_DONE=1` printed → do NOT run 4a–4g for this iteration; halt the loop and continue at the post-loop step. `! BLOCKED` covers the full-first gate too: line 1 not `full`, or — past line 1 — the `full` record not `completed` (`diverged`, `metric-failed`, absent). `FORTIFY_SKIP_VARIANT=1` printed → the cursor is already advanced: go straight back to 4a-init for the next variant. `FORTIFY_STALE_WORKTREE=1` printed → an interrupted earlier attempt left this variant's path occupied: run both 4f blocks once, then 4a. 4f removes only a tree it can prove is this loop's own and holding no work; 4a stops when the path stays occupied → report it and run the post-loop sweep. A kept or retired checkout keeps its path, and a fresh Fortify run gets a fresh variant directory.
+`! BLOCKED` or `FORTIFY_LOOP_DONE=1` printed → do NOT run 4a–4g for this iteration; halt the loop and continue at the post-loop step. `! BLOCKED` covers the full-first gate too: line 1 not `full`, or — past line 1 — the `full` record not `completed` (`diverged`, `metric-failed`, absent). `FORTIFY_SKIP_VARIANT=1` printed → the cursor is already advanced: go straight back to 4a-init for the next variant; with `FORTIFY_STALE_WORKTREE=1` after it, an interrupted run recorded this variant but never cleaned it up → run both 4f blocks once first. `FORTIFY_STALE_WORKTREE=1` printed without a skip → an interrupted earlier attempt left this variant's path occupied: run both 4f blocks once, then 4a. 4f removes only a tree it can prove is this loop's own and holding no work; 4a stops when the path stays occupied → report it and run the post-loop sweep. A kept or retired checkout keeps its path, and a fresh Fortify run gets a fresh variant directory.
 
 **4a. Create isolated worktree at best_commit:**
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" || exit 1
 IFS= read -r _VNAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CSID}" || exit 1
 IFS= read -r _BEST < "${TMPDIR:-/tmp}/fortify-best-commit-${CSID}" || exit 1
-case "$_VNAME" in */*|*\\*|*[[:cntrl:]]*|variant-) exit 1 ;; variant-*) ;; *) exit 1 ;; esac
+case "$_VNAME" in */*|*'\'*|*[[:cntrl:]]*|variant-) exit 1 ;; variant-*) ;; *) exit 1 ;; esac
 [ -n "$_FDIR" ] && [ -n "$_BEST" ] || exit 1
 _WT="$_FDIR/worktrees/$_VNAME"
 [ ! -e "$_WT" ] && [ ! -L "$_WT" ] || { echo "! BLOCKED — variant path already occupied: $_WT"; exit 1; }
 git worktree add --detach -- "$_WT" "$_BEST" || exit $?  # timeout: 15000
 _ADMIN=$(git -C "$_WT" rev-parse --absolute-git-dir) || exit 1
-git -C "$_WT" rev-parse --verify HEAD > "$_ADMIN/fortify-owned-head" || exit 1
+_OWNED=$(git -C "$_WT" rev-parse --verify HEAD) || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_ADMIN/fortify-owned-head" "$_OWNED" || exit $?
 echo "FORTIFY_WORKTREE_READY=1"
 ```
 
@@ -361,50 +345,49 @@ Continue to 4b only after `FORTIFY_WORKTREE_READY=1`. Any other result → repor
 cd "$(IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CLAUDE_CODE_SESSION_ID:-$PPID}" && printf '%s' "$_FDIR")/worktrees/$(IFS= read -r _VNAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CLAUDE_CODE_SESSION_ID:-$PPID}" && printf '%s' "$_VNAME")"  # timeout: 3000
 ```
 
-**4b-assert. Confirm the `cd` actually landed inside a worktree** — run before 4c, in its own Bash call so CWD carries over:
+**4b-assert. Confirm the `cd` actually landed inside a worktree** — the first lines of 4c Bash call 1, which runs in its own Bash call after 4b so CWD carries over.
 
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r ORIG_DIR < "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}" 2>/dev/null || ORIG_DIR=""  # reload (Check 41)
-IFS= read -r FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || FORTIFY_DIR=""  # reload (Check 41)
-IFS= read -r VARIANT_NAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CSID}" 2>/dev/null || VARIANT_NAME=""  # reload (Check 41)
-# FORTIFY_DIR is relative to ORIG_DIR; the assert runs from the worktree, so anchor it first
-case "$FORTIFY_DIR" in /*) ;; *) FORTIFY_DIR="$ORIG_DIR/$FORTIFY_DIR";; esac
-# Compare directory identity: Git Bash and native tools can spell the same Windows path differently.
-[ -n "$ORIG_DIR" ] && [ -n "$VARIANT_NAME" ] && [ . -ef "$FORTIFY_DIR/worktrees/$VARIANT_NAME" ] || { echo "! BLOCKED — not inside a variant worktree (4b cd failed); refusing to run revert/metric/guard against the main repo"; exit 1; }  # timeout: 3000
-```
+> **Not merged into 4b — deliberate.** Folding the assertion into the `cd` call would put directory navigation and a command in one Bash call, which `claude-config.md` §Directory Navigation Commands forbids outright: a prefix allow-rule earned by the leading `cd` covers whatever rides behind the `&&`, and here what rides behind it is the gate protecting the main working tree from 4c's `git revert`. The assertion therefore leads 4c Bash call 1 — same cwd, no `cd` in that call, no extra round-trip.
 
-> **Not merged into 4b — deliberate.** Folding the assertion into the `cd` call would put directory navigation and a command in one Bash call, which `claude-config.md` §Directory Navigation Commands forbids outright: a prefix allow-rule earned by the leading `cd` covers whatever rides behind the `&&`, and here what rides behind it is the gate protecting the main working tree from 4c's `git revert`. The saved ~12 s isn't worth widening that grant.
-
-`! BLOCKED` printed → do NOT run 4c/4d/4e. Nothing was created to clean up beyond the worktree itself: go to 4f, then 4g, then 4g-advance. Without this assertion a failed `cd` leaves CWD at the repo root and 4c's `git revert` commits into the user's checked-out branch.
+`! BLOCKED` printed → do NOT run 4c/4d/4e. Nothing was created to clean up beyond the worktree itself: go to 4f, then record the variant at 4g with `status: "metric-failed"`, `metric: null`, so an unmeasured variant stays visible in the report. Call 1 empties the sorted-revert sentinel before asserting, so a stray Bash call 2 cannot replay the previous variant's SHAs. Without this assertion a failed `cd` leaves CWD at the repo root and 4c's `git revert` commits into the user's checked-out branch.
 
 **4c. Apply revert (skip for `full` variant):**
 
-For `full` variant: no changes — skip both Bash calls below and go to 4d.
+For `full` variant: no changes — run Bash call 1 only (it asserts the worktree, then prints the full-variant skip), skip call 2 and go to 4d.
 
 For `no-<component>` variant: revert component's commits.
 
-**IMPORTANT — order matters**: revert **newest first** to avoid conflicts. The block orders the SHAs itself from the commit graph, whatever order the scientist wrote `revert_commits` in.
+The block orders the SHAs newest first (a walk of the commit graph puts every commit before its parents, whatever order the scientist wrote `revert_commits` in and even for commits made in the same second), which avoids revert conflicts. An entry that is not a commit id (blank, non-hex or not a string) makes the whole set unresolvable, so the variant is recorded `revert-missing` and skipped: a component is reverted entirely or not at all.
 
-**Bash call 1 — extract and order revert_commits via jq + `git rev-list`** (jq-based JSONL filter avoids per-iteration approval prompt):
+**Bash call 1 — assert the worktree, extract and order revert_commits via jq + `git rev-list`** (jq-based JSONL filter avoids per-iteration approval prompt):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r ORIG_DIR < "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}" 2>/dev/null || ORIG_DIR=""
 IFS= read -r FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || FORTIFY_DIR="";  # reload (Check 41)
 IFS= read -r VARIANT_NAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CSID}" 2>/dev/null || VARIANT_NAME="";  # reload (Check 41)
+# empty first: a BLOCKED assert, the full skip or a revert-missing skip must not leave the previous variant's SHAs for a stray Bash call 2
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/fortify-revert-sorted-${CSID}" || exit $?
 [ -n "$ORIG_DIR" ] && [ -n "$FORTIFY_DIR" ] || { echo "! BLOCKED — orig-dir/fortify-dir sentinel missing; cannot read revert commits"; exit 1; }
+# FORTIFY_DIR is relative to ORIG_DIR; the assert runs from the worktree, so anchor it first
 case "$FORTIFY_DIR" in /*) ;; *) FORTIFY_DIR="$ORIG_DIR/$FORTIFY_DIR";; esac
-# full has nothing to revert; empty the sorted sentinel so a stray Bash call 2 cannot replay the previous variant's SHAs
-case "$VARIANT_NAME" in variant-full) : > "${TMPDIR:-/tmp}/fortify-revert-sorted-${CSID}"; echo "full variant — no revert; skip Bash call 2, run 4d"; exit 0;; esac
+# Compare directory identity: Git Bash and native tools can spell the same Windows path differently.
+[ -n "$ORIG_DIR" ] && [ -n "$VARIANT_NAME" ] && [ . -ef "$FORTIFY_DIR/worktrees/$VARIANT_NAME" ] || { echo "! BLOCKED — not inside a variant worktree (4b cd failed); refusing to run revert/metric/guard against the main repo"; exit 1; }  # timeout: 3000
+# full has nothing to revert; the assert above already covered its worktree
+case "$VARIANT_NAME" in variant-full) echo "full variant — no revert; skip Bash call 2, run 4d"; exit 0;; esac
 # mirror normalise_variant_name (spaces→hyphens, lowercase, strip `variant-`); non-string name never matches
-REVERT_COMMITS_RAW=$(jq -b -r --arg vn "$VARIANT_NAME" 'def n: if type=="string" then gsub(" ";"-")|ascii_downcase|ltrimstr("variant-") else null end; ($vn|n) as $k | select($k != "" and (.variant_name|n)==$k) | .revert_commits[]' "$FORTIFY_DIR/variants.jsonl" 2>/dev/null)  # timeout: 5000
+# no backslash pairs: MSYS bash launched by a native process halves them, jq then fails to compile; `$` + non-hex test = end anchor
+REVERT_COMMITS_RAW=$(jq -b -rs --arg vn "$VARIANT_NAME" 'def n: if type=="string" then gsub(" ";"-")|ascii_downcase|ltrimstr("variant-") else null end; ($vn|n) as $k | map(select($k != "" and (.variant_name|n)==$k)) | select(length==1) | .[0].revert_commits | select(type=="array" and all(.[]; type=="string" and test("^[0-9A-Fa-f]{4,64}$") and (test("[^0-9A-Fa-f]")|not))) | .[]' "$FORTIFY_DIR/variants.jsonl" 2>/dev/null) || REVERT_COMMITS_RAW=""  # timeout: 5000
 # no shell loop — emit skip token so 4d/4e are genuinely bypassed
 [ -z "$REVERT_COMMITS_RAW" ] && { echo "⚠ No revert_commits for $VARIANT_NAME — skipping"; echo '{"variant":"'$VARIANT_NAME'","status":"revert-missing"}' >> "$FORTIFY_DIR/results.jsonl"; echo "FORTIFY_SKIP_VARIANT=1"; exit 0; }
-# topo-order newest-first, independent of input order; one unresolvable SHA fails the whole call → empty → skip
+# resolve to full SHAs; one unresolvable SHA (a blank or non-hex entry included) fails the whole call → empty → skip, never a partial revert
 REVERT_COMMITS_SORTED=$(printf '%s\n' "$REVERT_COMMITS_RAW" | git rev-list --topo-order --no-walk --stdin 2>/dev/null | tr '\n' ' ')
+# --no-walk keeps input order on equal commit dates → take the same set from a real walk: children before parents
+_PICKED=$(printf '%s' "$REVERT_COMMITS_SORTED" | tr ' ' '\n')
+[ -z "$_PICKED" ] || REVERT_COMMITS_SORTED=$(printf '%s\n' "$_PICKED" | git rev-list --topo-order --stdin 2>/dev/null | grep -Fx "$_PICKED" | tr '\n' ' ')  # timeout: 15000
 [ -z "$REVERT_COMMITS_SORTED" ] && { echo "⚠ revert_commits do not resolve for $VARIANT_NAME — skipping"; echo '{"variant":"'$VARIANT_NAME'","status":"revert-missing"}' >> "$FORTIFY_DIR/results.jsonl"; echo "FORTIFY_SKIP_VARIANT=1"; exit 0; }
-echo "$REVERT_COMMITS_SORTED" > "${TMPDIR:-/tmp}/fortify-revert-sorted-${CSID}";  # for git-revert (Check 41)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/fortify-revert-sorted-${CSID}" "$REVERT_COMMITS_SORTED" || exit $?;  # for git-revert (Check 41)
 ```
 
 **Bash call 2 — apply revert** (separated so first-token allow-list matches `git`):
@@ -417,12 +400,14 @@ _ADMIN=$(git rev-parse --absolute-git-dir) || exit 1
 [ -f "$_ADMIN/fortify-owned-head" ] || exit 1
 # A conflict left in the variant would keep 4f from removing it; only an owned variant tree is aborted.
 [ "$_REVERT_EXIT" -eq 0 ] || { git revert --abort >/dev/null 2>&1; exit "$_REVERT_EXIT"; }
-git rev-parse --verify HEAD > "$_ADMIN/fortify-owned-head"
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+_OWNED=$(git rev-parse --verify HEAD) || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_ADMIN/fortify-owned-head" "$_OWNED" || exit $?
 ```
 
-`FORTIFY_SKIP_VARIANT=1` printed by the revert-setup block → jump to 4f (cleanup), skipping 4d/4e. The block already wrote this variant's `results.jsonl` line, so 4g has nothing to add. Run 4g-advance to avoid repeating the variant.
+`FORTIFY_SKIP_VARIANT=1` printed by the revert-setup block → jump to 4f (cleanup), skipping 4d/4e. The block already wrote this variant's `results.jsonl` line, so 4g has nothing to stage: after 4f run 4g's block (it finds that line in the ledger and only advances) to avoid repeating the variant.
 
-If revert produces merge conflicts: Write `{"variant":"<name>","status":"revert-conflict",...}` to `$FORTIFY_DIR/results.jsonl.rec` with the Write tool and run 4g's append block, then jump to 4f (cleanup), then 4g-advance.
+If revert produces merge conflicts: jump to 4f (cleanup) first, then Write `{"variant":"<name>","status":"revert-conflict",...}` to `$FORTIFY_DIR/results.jsonl.rec` with the Write tool and run 4g's block (it appends the record and advances the cursor). Never 4g before 4f: an interruption between them would resume at the next variant and leave this checkout behind.
 
 **4d. Run metric_cmd in worktree:**
 
@@ -436,8 +421,8 @@ IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FDIR=
 IFS= read -r VARIANT_NAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CSID}" 2>/dev/null || VARIANT_NAME=""
 [ -n "$ORIG_DIR" ] && [ -n "$_FDIR" ] && [ -n "$VARIANT_NAME" ] || { echo "! BLOCKED — metric checkout sentinels missing"; exit 1; }
 case "$_FDIR" in /*) ;; *) _FDIR="$ORIG_DIR/$_FDIR";; esac
-: > "$_FDIR/metric-checkout.json" || exit 1
-: > "$_FDIR/metric-checkout-verified.json" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_FDIR/metric-checkout.json" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_FDIR/metric-checkout-verified.json" || exit $?
 [ . -ef "$_FDIR/worktrees/$VARIANT_NAME" ] || { echo "! BLOCKED — metric cwd does not match variant checkout"; exit 1; }
 # Native Python spelling keeps receipts consistent with native helpers, including under Git Bash.
 _CHECKOUT_CWD=$(python -c 'import sys; from pathlib import Path; sys.stdout.buffer.write(Path.cwd().resolve().as_posix().encode("utf-8"))') || exit $?
@@ -446,7 +431,8 @@ IFS= read -r _BEST < "${TMPDIR:-/tmp}/fortify-best-commit-${CSID}" 2>/dev/null |
 IFS= read -r _REVERTS < "${TMPDIR:-/tmp}/fortify-revert-sorted-${CSID}" 2>/dev/null || _REVERTS=""
 case "$VARIANT_NAME" in variant-full) _REVERTS="";; *) [ -n "$_REVERTS" ] || { echo "! BLOCKED — variant checkout is not best_commit plus its reverts"; exit 1; };; esac
 [ -n "$_BEST" ] && git merge-base --is-ancestor "$_BEST" HEAD && [ "$(git rev-list --count "$_BEST..HEAD")" -eq "$(printf '%s' "$_REVERTS" | wc -w)" ] || { echo "! BLOCKED — variant checkout is not best_commit plus its reverts"; exit 1; }
-jq -b -cn --arg variant "$VARIANT_NAME" --arg cwd "$_CHECKOUT_CWD" --arg head "$_CHECKOUT_HEAD" '{variant:$variant,cwd:$cwd,head:$head}' > "$_FDIR/metric-checkout.json" || exit 1
+_RECEIPT=$(jq -b -cn --arg variant "$VARIANT_NAME" --arg cwd "$_CHECKOUT_CWD" --arg head "$_CHECKOUT_HEAD" '{variant:$variant,cwd:$cwd,head:$head}') || exit 1
+printf '%s\n' "$_RECEIPT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_FDIR/metric-checkout.json" - || exit $?
 jq -b -c . "$_FDIR/metric-checkout.json" >> "$_FDIR/checkouts.jsonl" || exit 1
 IFS= read -r METRIC_CMD < "${TMPDIR:-/tmp}/fortify-metric-cmd-${CSID}" 2>/dev/null || METRIC_CMD=""  # reload (Check 41)
 [ -z "$METRIC_CMD" ] && { echo "fortify: BLOCKED — metric_cmd not initialized in F1"; exit 1; }
@@ -454,7 +440,8 @@ IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" 2>/dev/null || _
 _STATE_BASE="${STATE_DIR_BASE:-.experiments/state}"; case "$_STATE_BASE" in /*) ;; *) _STATE_BASE="$ORIG_DIR/$_STATE_BASE";; esac
 python -I "$PLUGIN_ROOT/bin/run_config_command.py" --state-json "$_STATE_BASE/$_RUN_ID/state.json" --kind metric --command-override "$METRIC_CMD"; METRIC_EXIT=$?  # timeout: 360000 — use the persisted metric timeout plus cleanup allowance as the actual tool timeout
 [ . -ef "$_CHECKOUT_CWD" ] && [ "$(git rev-parse --verify HEAD)" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — metric changed variant checkout"; exit 1; }
-jq -b --argjson exit "$METRIC_EXIT" '. + {exit:$exit,verified:true}' "$_FDIR/metric-checkout.json" > "$_FDIR/metric-checkout-verified.json" || exit 1
+_VERIFIED=$(jq -b --argjson exit "$METRIC_EXIT" '. + {exit:$exit,verified:true}' "$_FDIR/metric-checkout.json") || exit 1
+printf '%s\n' "$_VERIFIED" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_FDIR/metric-checkout-verified.json" - || exit $?
 echo "METRIC_EXIT=$METRIC_EXIT"
 exit "$METRIC_EXIT"  # a trailing assignment would make the block exit 0 and hide the status
 ```
@@ -480,13 +467,15 @@ IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" 2>/dev/null || _
 case "$_FDIR" in /*) ;; *) _FDIR="$ORIG_DIR/$_FDIR";; esac
 _STATE_BASE="${STATE_DIR_BASE:-.experiments/state}"; case "$_STATE_BASE" in /*) ;; *) _STATE_BASE="$ORIG_DIR/$_STATE_BASE";; esac
 _CHECKOUT_CWD=$(python -c 'import sys; from pathlib import Path; sys.stdout.buffer.write(Path.cwd().resolve().as_posix().encode("utf-8"))') || exit $?
-jq -b -e -s --arg variant "$VARIANT_NAME" --arg cwd "$_CHECKOUT_CWD" --arg head "$(git rev-parse --verify HEAD)" '
+_BOUND=$(jq -b -e -s --arg variant "$VARIANT_NAME" --arg cwd "$_CHECKOUT_CWD" --arg head "$(git rev-parse --verify HEAD)" '
   if length==2 and .[0].variant==$variant and .[1].variant==$variant and .[1].cwd==$cwd and .[1].head==$head and .[1].verified==true and .[0].exit==.[1].exit
   then .[0] + {checkout:.[1]} else error("metric checkout evidence missing or mismatched") end
-' "$_FDIR/metric-runs.jsonl.rec" "$_FDIR/metric-checkout-verified.json" > "$_FDIR/metric-run-bound.json" || { echo "! BLOCKED — metric checkout evidence missing or mismatched"; exit 1; }
-jq -b -c . "$_FDIR/metric-run-bound.json" > "$_FDIR/metric-runs.jsonl.rec" || exit 1
+' "$_FDIR/metric-runs.jsonl.rec" "$_FDIR/metric-checkout-verified.json") || { echo "! BLOCKED — metric checkout evidence missing or mismatched"; exit 1; }
+printf '%s\n' "$_BOUND" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_FDIR/metric-run-bound.json" - || exit $?
+_BOUND_ROW=$(jq -b -c . "$_FDIR/metric-run-bound.json") || exit 1
+printf '%s\n' "$_BOUND_ROW" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_FDIR/metric-runs.jsonl.rec" - || exit $?
 python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$_FDIR/metric-runs.jsonl" || exit 1  # timeout: 5000
-: > "$_FDIR/metric-checkout-verified.json" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_FDIR/metric-checkout-verified.json" || exit $?
 python -I "$PLUGIN_ROOT/bin/fortify_metric_stats.py" status "$_FDIR" --variant "$VARIANT_NAME" --runs "$FORTIFY_RUNS" --state-json "$_STATE_BASE/$_RUN_ID/state.json" --divergence-pct "${SANITY_DIVERGENCE_PCT:-2.0}"  # timeout: 5000 — full variant: divergence gate vs best_metric
 ```
 
@@ -496,7 +485,7 @@ Branch on the printed marker:
 | -- | -- |
 | `FORTIFY_METRIC_NEXT_RUN=<k>` | run 4d again (same worktree) |
 | `FORTIFY_METRIC_DONE=1 … mean=… sigma=…` | 4e; carry `mean`/`sigma` into the 4g record |
-| `FORTIFY_METRIC_FAILED=1` | `status: "metric-failed"`; 4f, 4g, 4g-advance |
+| `FORTIFY_METRIC_FAILED=1` | `status: "metric-failed"`; 4f, 4g (appends and advances) |
 | `FORTIFY_FULL_DIVERGED=1` + `! BLOCKED` | full only: `status: "diverged"`; skip 4e; 4f, 4g, then halt the loop → post-loop step |
 
 **4e. Run guard_cmd in worktree:**
@@ -529,13 +518,13 @@ Record guard result: `"pass"` (exit 0) or `"fail"` (non-zero).
 cd "$(grep -m1 . "${TMPDIR:-/tmp}/fortify-orig-dir-${CLAUDE_CODE_SESSION_ID:-$PPID}" 2>/dev/null || echo /fortify-orig-dir-missing)"  # timeout: 3000
 ```
 
-`cd` errors → do NOT run the remove call below (CWD still the variant worktree): print `! BLOCKED — fortify-orig-dir sentinel missing or empty; worktree left in place for manual cleanup` and continue at 4g.
+`cd` errors → do NOT run the remove call below (CWD still the variant worktree): print `! BLOCKED — fortify-orig-dir sentinel missing or empty; worktree left in place for manual cleanup`, halt the loop and report. 4g and the post-loop sweep need the same sentinel and refuse to run without it.
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" || exit 1
 IFS= read -r _VNAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CSID}" || exit 1
-case "$_VNAME" in */*|*\\*|*[[:cntrl:]]*|variant-) exit 1 ;; variant-*) ;; *) exit 1 ;; esac
+case "$_VNAME" in */*|*'\'*|*[[:cntrl:]]*|variant-) exit 1 ;; variant-*) ;; *) exit 1 ;; esac
 [ -n "$_FDIR" ] || exit 1
 _WT="$_FDIR/worktrees/$_VNAME"
 _ROOT=$(git -C "$_WT" rev-parse --show-toplevel 2>/dev/null) || _ROOT=""
@@ -595,22 +584,101 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FDIR=""
 IFS= read -r ORIG_DIR < "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}" 2>/dev/null || ORIG_DIR=""
-[ -n "$_FDIR" ] && [ -n "$ORIG_DIR" ] || { echo "! fortify: BLOCKED — orig-dir/fortify-dir sentinel missing; results.jsonl.rec left in place"; exit 1; }
+IFS= read -r _VNAME < "${TMPDIR:-/tmp}/fortify-variant-name-${CSID}" 2>/dev/null || _VNAME=""
+[ -n "$_FDIR" ] && [ -n "$ORIG_DIR" ] && [ -n "$_VNAME" ] || { echo "! fortify: BLOCKED — orig-dir/fortify-dir/variant-name sentinel missing; results.jsonl.rec left in place"; exit 1; }
 case "$_FDIR" in /*) ;; *) _FDIR="$ORIG_DIR/$_FDIR";; esac
-python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$_FDIR/results.jsonl"  # timeout: 5000
+# cursor and record agree: the cursor must still point at the variant this record names
+_IDX_FILE="${TMPDIR:-/tmp}/fortify-variant-idx-${CSID}"
+_IDX=1
+if [ -e "$_IDX_FILE" ]; then IFS= read -r _IDX < "$_IDX_FILE" || exit 1; fi
+case "$_IDX" in ''|0*|*[!0-9]*) echo "! BLOCKED — invalid variant cursor"; exit 1;; esac
+python -I "$PLUGIN_ROOT/bin/fortify_next_variant.py" --cursor check -- "$_FDIR" || exit 1  # timeout: 5000
+_REC="$_FDIR/results.jsonl.rec"; _LEDGER="$_FDIR/results.jsonl"
+# append_ledger.py exits 0 with nothing staged and appends every staged line: one staged record, or a variant the ledger already finished
+# a last ledger line without its newline would swallow the record into one malformed line
+[ ! -s "$_LEDGER" ] || [ "$(tail -c 1 "$_LEDGER" | wc -l)" -eq 1 ] || { echo "! fortify: BLOCKED — results.jsonl does not end with a newline; repair its last line, then re-run this block; cursor not advanced"; exit 1; }
+_EXPECTED=$(python -I -c '
+import hashlib, json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[4])
+from append_ledger import MAX_INPUT_BYTES, _read_source, _validate_paths, terminated
+ledger, record = map(Path, sys.argv[1:3])
+try:
+    _validate_paths(ledger, [], None, [], [])
+except OSError as error:
+    print(error, file=sys.stderr)
+    sys.exit(2)
+variant = sys.argv[3].removeprefix("variant-")
+if any(ledger.parent.glob(ledger.name + ".*.rec")) or record.is_symlink() or ledger.is_symlink():
+    sys.exit("unexpected result writer")
+digest = hashlib.sha256()
+result = {}
+if ledger.exists():
+    with ledger.open("rb") as history:
+        for line in history:
+            digest.update(line)
+            row = json.loads(line.decode("utf-8"))
+            if row.get("variant", "").removeprefix("variant-") == variant:
+                result = row
+allowed = {"completed", "revert-conflict", "metric-failed", "diverged"}
+staged = record.is_file()
+if staged:
+    if result.get("status") == "revert-missing":
+        sys.exit("staged result conflicts with recorded skip")
+    data = _read_source(record, MAX_INPUT_BYTES)
+    rows = data.splitlines()
+    result = json.loads(rows[0].decode("utf-8")) if len(rows) == 1 else {}
+    allowed.add("timeout")
+    digest.update(terminated(data))
+elif record.exists():
+    sys.exit("invalid result file")
+else:
+    allowed.add("revert-missing")
+if result.get("variant", "").removeprefix("variant-") != variant or result.get("status") not in allowed:
+    sys.exit("mismatched result")
+sys.stdout.write(("append:" if staged else "logged:") + digest.hexdigest())
+' "$_LEDGER" "$_REC" "$_VNAME" "$PLUGIN_ROOT/bin") || {  # timeout: 5000
+    [ "$?" -ne 2 ] || { echo "! fortify: BLOCKED — unauthorized result ledger; cursor not advanced"; exit 1; }
+    echo "! fortify: BLOCKED — no one-line result with a valid status for $_VNAME in results.jsonl.rec; cursor not advanced"
+    exit 1
+}
+case "$_EXPECTED" in
+    append:*) python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$_FDIR/results.jsonl" || exit 1 ;;  # timeout: 5000
+    logged:*) ;;
+    *) exit 1 ;;
+esac
+# Only advance the index validated before append, even if a resume selected another variant meanwhile.
+python -I -c '
+import hashlib, sys
+from pathlib import Path
+sys.stderr.reconfigure(encoding="utf-8", newline="\n")
+sys.path.insert(0, sys.argv[1])
+from append_ledger import _validate_paths
+from fortify_next_variant import bind_cursor, normalise_variant_name, read_variant_name
+ledger = Path(sys.argv[2]) / "results.jsonl"
+digest = hashlib.sha256()
+_validate_paths(ledger, [], None, [], [])
+if not ledger.is_file():
+    sys.exit("! BLOCKED — missing result ledger")
+with ledger.open("rb") as stream:
+    for chunk in iter(lambda: stream.read(65536), b""):
+        digest.update(chunk)
+if digest.hexdigest() != sys.argv[7]:
+    sys.exit("! BLOCKED — result ledger differs from validated append")
+directory, expected, index_file, name_file = sys.argv[2:6]
+index = int(sys.argv[6])
+cursor = Path(index_file)
+current = int(cursor.read_text(encoding="utf-8")) if cursor.exists() else 1
+selected = read_variant_name(Path(directory) / "variants.jsonl", index)
+if current != index or not selected or normalise_variant_name(selected) != expected:
+    sys.exit("! BLOCKED — variant selection changed after append")
+sys.exit(bind_cursor(directory, index, Path(name_file), cursor, advance=True))
+' "$PLUGIN_ROOT/bin" "$_FDIR" "$_VNAME" "$_IDX_FILE" "${TMPDIR:-/tmp}/fortify-variant-name-${CSID}" "$_IDX" "${_EXPECTED#*:}" || exit 1  # timeout: 5000
 ```
 
 Deltas are not part of this record — the post-loop step writes them to the `results-deltas.jsonl` sidecar once the `full` baseline is known.
 
-**4g-advance. Move the cursor to the next variant** — runs only after 4g's append block put the line in `results.jsonl`, so cursor and record advance together:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r _VIDX < "${TMPDIR:-/tmp}/fortify-variant-idx-${CSID}" 2>/dev/null || _VIDX=1
-echo "$((_VIDX + 1))" > "${TMPDIR:-/tmp}/fortify-variant-idx-${CSID}"
-```
-
-Then return to 4a-init.
+**4g-advance** — the last line of 4g's block moves the cursor to the next variant only after the append succeeded (`|| exit 1`), so cursor and record advance together. `fortify_next_variant.py --cursor check` first requires the cursor to still point at the variant the record names, and `bind_cursor` advances only the captured index after rechecking the original variant and cursor, so a cursor that moved while the variant ran never skips the variant it points at. `append_ledger.py` exits 0 when nothing is staged and appends every staged line, so the block first requires exactly one staged line, valid JSON naming this variant, after a `results.jsonl` line that ends in a newline; with nothing staged, a finished record for this variant already in the ledger (4c call 1 writes `revert-missing` there itself). The resulting ledger must match the validated history plus the staged row byte for byte. Conflicting staging after a recorded skip blocks advancement. A lost, empty, linked, foreign or multi-line record never advances. `no one-line result` printed → Write the record again and re-run this block once. Any other non-zero exit or `! BLOCKED`, or that one twice, leaves the cursor in place: halt the loop, report it and continue at the post-loop sweep, never re-run the variant. 4f ran before 4g on every path, so that sweep starts from the original directory. Only a clean exit returns to 4a-init.
 
 **Full-first gate** — `full` is `variants.jsonl` line 1, so its 4g record exists before any ablation ran. A worktree holds tracked files only: gitignored inputs (data, venv, `.env`) are absent. Absolute paths in `metric_cmd` can still measure the main tree even when the baseline matches; 4d's source inspection and per-run checkout evidence are separate requirements. The `full` mean over its N runs must reproduce `best_metric` within `max(SANITY_DIVERGENCE_PCT, 2σ_full)` — the 2σ term (not σ/√N: `best_metric` is one draw) keeps a legitimately noisy metric from aborting. 4d-record decides it in code: `FORTIFY_FULL_DIVERGED=1` → record `diverged`. Any full status but `completed` → print `⚠ fortify: full variant <status> — worktree does not reproduce the source run`, halt the loop at once and continue at the post-loop step (its guard reports `full-variant-failed`); no ablation compute is spent on an unreproduced baseline. 4a-init enforces the same gate if the loop is resumed past line 1.
 
@@ -629,6 +697,9 @@ Sweep the variant root, then write the boundary-2 compaction contract in the sam
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FDIR=""
+IFS= read -r ORIG_DIR < "${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}" 2>/dev/null || ORIG_DIR=""
+# run-dir and contract paths are relative: from inside a variant the sweep would miss every tree
+[ -n "$ORIG_DIR" ] && [ . -ef "$ORIG_DIR" ] || { echo "! BLOCKED — not in the original project directory; run 4f's cd call, then this block again"; exit 1; }
 if [ -n "$_FDIR" ]; then
     _SWEEP=(); _SWEEP[1]=worktrees; _SWEEP[2]=--root; _SWEEP[3]="$_FDIR/worktrees"; _SWEEP[4]=--managed-prefix; _SWEEP[5]='variant-'; _SWEEP[6]=--include-orphans; _SWEEP[7]=--min-age-days; _SWEEP[8]=1
     _STATUS=0
@@ -644,7 +715,7 @@ fi
 # boundary 2: F4 all variants complete (compaction-contract.md §Lifecycle)
 IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/fortify-run-id-${CSID}" 2>/dev/null || _RUN_ID=""
 IFS= read -r _FORTIFY_DIR < "${TMPDIR:-/tmp}/fortify-dir-${CSID}" 2>/dev/null || _FORTIFY_DIR=""
-python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel fortify-keep-items "research:fortify" "post-ablation (after F4 worktrees complete)" "${_FORTIFY_DIR}" "run-id=${_RUN_ID}, fortify-dir=${_FORTIFY_DIR}, results=${_FORTIFY_DIR}/results.jsonl, metric-runs=${_FORTIFY_DIR}/metric-runs.jsonl, deltas=${_FORTIFY_DIR}/results-deltas.jsonl (post-loop)" "F5 rank importance → F6 reviewer Q&A → F7 report" -- calls_ahead=12 "drop=per-variant worktree, metric and guard output"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel fortify-keep-items "research:fortify" "post-ablation (after F4 worktrees complete)" "${_FORTIFY_DIR}" "run-id=${_RUN_ID}, fortify-dir=${_FORTIFY_DIR}, results=${_FORTIFY_DIR}/results.jsonl, metric-runs=${_FORTIFY_DIR}/metric-runs.jsonl, deltas=${_FORTIFY_DIR}/results-deltas.jsonl (post-loop)" "F5 rank importance → F6 reviewer Q&A → F7 report" -- calls_ahead=12 "drop=per-variant worktree, metric and guard output" || exit $?  # timeout: 5000
 python -I "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints the Boundary step, then the foundry gate decision; follow it
 ```
 
@@ -680,41 +751,32 @@ For each `no-<component>` variant with `status: "completed"`, take `importance_p
 
 - `direction` from the `## Metric` block in `program_file` (`higher` or `lower`); absent → `higher`.
 
-- **Signed delta** (positive = removal hurt metric → component helpful), on the run means:
+- **Sidecar fields**, never recomputed by hand: `importance_pct` is the direction-normalized signed delta of the run means in percent of `|full mean|` (positive = removal hurt the metric → component helpful), and `signed_delta_pct` in `importance-ranking.json` equals it; `sigma_delta_pct` is the standard error of the difference (sample σ, 0 for one run); `threshold_pct` is `max(NOISE_FLOOR_PCT, 2 * sigma_delta_pct)`; `class` is assigned from `importance_pct` against `threshold_pct`; `delta_pct` is the raw `ablated − full` change in percent.
 
-  ```python
-  signed_delta = (full_mean - ablated_mean) * (1 if direction == "higher" else -1)
-  importance = signed_delta / abs(full_mean) * 100 if full_mean != 0 else 0
-  sigma_delta = sqrt(
-      full_sigma**2 / full_runs + ablated_sigma**2 / ablated_runs
-  )  # SE of the difference; sigma = sample σ (n-1), 0 for one run
-  threshold = max(NOISE_FLOOR_PCT, 2 * sigma_delta / abs(full_mean) * 100)
-  ```
+- **BORDERLINE**: `|importance_pct| <= threshold_pct` — the effect is within run-to-run noise (its ±2σΔ interval spans zero). Never ranked as an effect; see Borderline below.
 
-- **BORDERLINE**: `|importance| <= threshold` — the effect is within run-to-run noise (its ±2σΔ interval spans zero). Never ranked as an effect; see Borderline below.
+- Importance class (helpful components — `importance_pct > threshold_pct`):
 
-- Importance class (helpful components — `importance > threshold`):
+  - **CRITICAL**: `importance_pct` > 50%
+  - **SIGNIFICANT**: `importance_pct` 10–50%
+  - **MARGINAL**: `importance_pct` < 10%
 
-  - **CRITICAL**: importance > 50%
-  - **SIGNIFICANT**: importance 10–50%
-  - **MARGINAL**: importance < 10%
+- **NEUTRAL**: `-5% <= importance_pct < -threshold_pct` — removal moved the metric beyond noise but within tolerance in the improving direction. Ranked after the helpful components, marked as such (empty when the threshold reaches 5%).
 
-- **NEUTRAL**: `-5% <= importance < -threshold` — removal moved the metric beyond noise but within tolerance in the improving direction. Ranked after the helpful components, marked as such (empty when the threshold reaches 5%).
+**Sign convention check** — after reading `importance_pct` for all variants, verify:
 
-**Sign convention check** — after computing signed_delta for all variants, verify:
+- For `direction == 'higher'`: all helpful components should have `importance_pct >= 0` (ablated metric < full)
 
-- For `direction == 'higher'`: all helpful components should have `signed_delta >= 0` (ablated metric < full)
+- For `direction == 'lower'`: all helpful components should have `importance_pct >= 0` (ablated metric > full; removing component worsened metric)
 
-- For `direction == 'lower'`: all helpful components should have `signed_delta >= 0` (ablated metric > full; removing component worsened metric)
+- Any component where `importance_pct` has unexpected sign: flag explicitly in report as "sign anomaly — verify ablation ran correctly"
 
-- Any component where `signed_delta` has unexpected sign: flag explicitly in report as "sign anomaly — verify ablation ran correctly"
+- **Potentially Harmful** (sidecar `class` `HARMFUL`): `importance_pct < -5%` and `|importance_pct| > threshold_pct` (percents, never a raw metric-unit delta) — removing component IMPROVED metric beyond noise. Within `threshold_pct` the class is BORDERLINE, whatever the size. Surface in dedicated `Potentially Harmful Components` report section; not ranked in main table.
 
-- **Potentially Harmful** class: `importance < -5%` (compare `importance`, not raw `signed_delta`, which is in metric units) — removing component IMPROVED metric. Surface in dedicated `Potentially Harmful Components` report section; not ranked in main table.
-
-**Borderline components** (class `BORDERLINE` — `importance ± 2σΔ` spans zero, or the effect sits under the noise floor). Do NOT classify as MARGINAL. Instead:
+**Borderline components** (class `BORDERLINE` — `importance_pct ± 2σΔ` spans zero, or the effect sits under the noise floor). Do NOT classify as MARGINAL. Instead:
 
 - Add to a "Borderline Components" subsection in the F7 report, with `importance_pct` and `threshold_pct`
-- Note: "within noise (|importance| ≤ threshold) — component may be neutral or harmful; more runs (`--runs`) required before including in model"
+- Note: "within noise (|importance_pct| ≤ threshold_pct) — component may be neutral or harmful; more runs (`--runs`) required before including in model"
 - Do not rank these in the main importance table; surface separately
 
 **Coupling check** — before sorting, scan the ablation candidates (from `ablation-candidates.jsonl`) for notes on architectural dependencies. For any pair where one component explicitly requires the other (noted in `description` field or `candidates-analysis.md`):
@@ -774,10 +836,7 @@ Pre-compute the report path (anti-overwrite appends a counter suffix — `-2.md`
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-mkdir -p .reports/research  # timeout: 3000
-BRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')  # timeout: 3000
-OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "fortify-$BRANCH-$(date +%Y-%m-%d)")  # timeout: 5000
-echo "OUT=$OUT"
+printf 'OUT='; python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research fortify --branch-date --mkdir  # timeout: 5000
 ```
 
 Write full report to the printed `OUT` via Write tool.
@@ -816,8 +875,8 @@ Full metric: <mean> ± <σ> over <N> runs (expected from run: <best_metric>) —
 ### Potentially Harmful or Borderline Components
 
 Components that either:
-- Improved the metric when removed (`importance < -5%`) — **Potentially Harmful**
-- Sit within noise (`|importance| ≤ max(noise floor, 2σΔ)`) — **Borderline** (insufficient evidence of contribution)
+- Improved the metric beyond noise when removed (class `HARMFUL`: `importance_pct < -5%` and `|importance_pct| > threshold_pct`) — **Potentially Harmful**
+- Sit within noise (`|importance_pct| ≤ threshold_pct`, the larger of the noise floor and 2σΔ) — **Borderline** (insufficient evidence of contribution)
 
 | Component | Full Metric | Ablated Metric | Signed Δ | Status |
 |-----------|-------------|----------------|----------|--------|

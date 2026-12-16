@@ -25,7 +25,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from shutil import which
 
@@ -34,6 +33,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _sentinel_io import sentinel_dir  # noqa: E402
 from resolve_commit_hooks import commit_with_hooks  # noqa: E402
 
 #: Fixed commit message, including the co-author trailer, for the lint auto-fix commit.
@@ -136,9 +136,8 @@ def _read_sentinel(name: str) -> str:
         The stripped first line, or an empty string when the sentinel is absent or empty.
     """
     csid = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
-    tmp_fallback = tempfile.gettempdir() if os.name == "nt" else "/tmp"  # noqa: S108 - shell default of ${TMPDIR:-/tmp}
-    path = Path(os.environ.get("TMPDIR") or tmp_fallback) / f"{name}-{csid}"
     try:
+        path = sentinel_dir() / f"{name}-{csid}"
         return next(iter(path.read_text(encoding="utf-8").splitlines()), "").strip()
     except OSError:
         return ""

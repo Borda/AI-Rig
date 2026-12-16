@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from _develop_shell_plugin import render_shell
 from _develop_text import bash_blocks
 
 _PLUGIN = Path(__file__).resolve().parents[2]
@@ -35,7 +36,12 @@ def _run_capture(cwd: Path, tmp_path: Path, csid: str) -> subprocess.CompletedPr
     """Run the capture block in ``cwd`` with sentinels redirected into ``tmp_path``."""
     env = {**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": csid}
     return subprocess.run(
-        [_BASH, "-c", _capture_block()], cwd=cwd, env=env, capture_output=True, text=True, check=False
+        [_BASH, "-c", render_shell(_capture_block(), _PLUGIN, "develop")],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 

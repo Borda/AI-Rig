@@ -44,7 +44,7 @@ _BASE=$(git rev-parse HEAD) || exit $?  # timeout: 3000
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot record the base-sha"; exit 1; }
 jq -bcn --arg v "$_BASE" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision base-sha --step step-7b --value-stdin || exit $?  # timeout: 5000
-printf '%s\n' "$_BASE" > "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" || { echo "! BLOCKED — cannot mirror the recorded merge fingerprint"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" -- "$_BASE" || { echo "! BLOCKED — cannot mirror the recorded merge fingerprint"; exit 1; }
 ```
 
 The refreshed `base-sha` is the Phase 3 reset anchor. Step 9 still uses the original `qa-suite-base` to cover edits in the merge commit.

@@ -477,12 +477,13 @@ def test_iteration_contract_checks_colab_pending_before_next_iteration(tmp_path:
     """The compaction contract tells a resumed lead to finish an in-flight Colab iteration and release first.
 
     The contract is written after the previous iteration, so its ``next`` field carries an unconditional check rather
-    than a recorded state: without it a compaction mid-batch restarts ideation with the runtime still assigned.
+    than a recorded state: without it a compaction mid-batch restarts ideation with the runtime still assigned. The
+    off-Colab block writes its own contract without that clause, so the Colab block is selected by its Colab text.
     """
     _state(tmp_path, {"iteration": 2, "best_metric": 0.5, "program_file": "/p.md"})
     capture = tmp_path / "contract"
     stub = 'python() {\n    case "$1" in */write_skill_contract.py) printf \'%s\\n\' "$@" > "$CAPTURE" ;; esac\n}\n'
-    done = _run(stub + _block("SKILL.md", "write_skill_contract.py"), tmp_path, CAPTURE=capture.as_posix())
+    done = _run(stub + _block("SKILL.md", "Colab compute: first"), tmp_path, CAPTURE=capture.as_posix())
     args = capture.read_text(encoding="utf-8").splitlines()
     next_step = args[args.index("research:run") + 4]
     assert done.returncode == 0, (done.stdout, done.stderr)
@@ -861,7 +862,7 @@ def test_resume_prints_selected_iteration_for_every_recovery_branch(
 
 def test_compaction_and_remeasure_references_point_to_executed_blocks() -> None:
     """Compaction finds the state read, and only the experiment-commit case finds the re-measure block."""
-    assert "(modes/resume.md Colab state block)" in _block("SKILL.md", "write_skill_contract.py")
+    assert "(modes/resume.md Colab state block)" in _block("SKILL.md", "Colab compute: first")
     assert "Re-measure block (case 2)" in _text("modes/resume.md")
 
 

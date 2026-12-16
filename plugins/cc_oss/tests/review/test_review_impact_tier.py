@@ -265,7 +265,7 @@ class TestFailSafe:
         payload = _payload(_module("src/pkg/viz/draw.py", *symbols))
         assert rit.classify(payload, _callers())[0] == "FULL"
 
-    @mock.patch("review_impact_tier.shutil.which", new=mock.create_autospec(shutil.which, return_value=None))
+    @mock.patch("_path_executable.shutil.which", new=mock.create_autospec(shutil.which, return_value=None))
     def test_missing_codemap_binary_is_full(self) -> None:
         """Without a codemap-py binary on PATH the real fn-blast runner fails safe to FULL.
 

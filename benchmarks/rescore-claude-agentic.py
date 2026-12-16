@@ -9,8 +9,8 @@ would replace exact values with approximations for no benefit.
 
 Approximation (rescored rows only): ``report_text`` is taken from the last
 ``BEGIN_ANSWER_JSON`` marker onward instead of "all text after the last tool call". The
-marker may precede the actual final response, so recovered semantic scores and RREC remain
-diagnostic only; they cannot restore strict-envelope or pooling eligibility.
+marker may precede the actual final response, so recovered semantic scores remain
+diagnostic only. The runtime report recall is preserved.
 
 The input snapshot is never modified; output is a sibling ``<stem>-rescored.json`` with a
 ``rescore`` provenance block recording parser hash, changed rows, and the approximation.
@@ -58,11 +58,10 @@ def _load_runner_module():
 
 
 def _approximate_report_text(output_text: str) -> str:
-    """Return the final-answer region used as the rrec corpus for rescored rows.
+    """Estimate the answer region for diagnostic parsing.
 
     The exact report boundary (text after the last tool call) is not persisted in the
-    snapshot, so the region from the LAST answer-envelope marker onward stands in for it:
-    that region is always part of the final report, making rrec a lower bound.
+    snapshot. The last envelope may include earlier text or omit part of the report.
 
     Args:
         output_text: Full agent output text stored in the snapshot row.
@@ -80,6 +79,30 @@ def _approximate_report_text(output_text: str) -> str:
     marker = "BEGIN_ANSWER_JSON"
     pos = output_text.rfind(marker)
     return output_text[pos:] if pos >= 0 else output_text
+
+
+def _unparsed_rows(results: list[dict]) -> list[dict]:
+    """Select the rows whose answer failed to parse at run time and were never scored.
+
+    A runtime parse failure leaves ``answer_scored`` false with the parse error set. Rows already scored, at run time
+    or by an earlier rescore (which sets ``answer_scored``), keep their scores.
+
+    Args:
+        results: The ``results`` rows of a saved snapshot.
+
+    Returns:
+        The rows to rescore, in snapshot order.
+
+    Examples:
+        >>> rows = [
+        ...     {"id": 1, "answer_scored": False, "answer_error": "no envelope"},
+        ...     {"id": 2, "answer_scored": True, "answer_error": "diagnostic only"},
+        ...     {"id": 3, "answer_scored": True, "answer_error": ""},
+        ... ]
+        >>> [r["id"] for r in _unparsed_rows(rows)]
+        [1]
+    """
+    return [r for r in results if not r.get("answer_scored") and r.get("answer_error")]
 
 
 def _rescore_row(row: dict, task, oracle, module) -> dict | None:
@@ -123,6 +146,9 @@ def _rescore_row(row: dict, task, oracle, module) -> dict | None:
     row["answer_quality_score"] = score.quality_score
     row["answer_correct"] = score.correct
     row["answer_components"] = dict(score.components)
+    row["answer_graded_score"] = score.graded_score
+    row["answer_graded_components"] = dict(score.graded_components)
+    row["answer_failure_details"] = agentic_contracts.answer_failure_details(oracle, assessment.answer)
     row["answer_contract_valid"] = False
     row["answer_diagnostic_only"] = True
     row["answer_pooling_eligible"] = False
@@ -132,7 +158,6 @@ def _rescore_row(row: dict, task, oracle, module) -> dict | None:
     row["answer_scored"] = True
     row["quality"]["scored"] = score.scored
     row["quality"]["erec"] = score.erec
-    row["quality"]["rrec"] = score.rrec
     row["quality"]["deff"] = score.deff
     row["rescored"] = True
     return {
@@ -144,7 +169,7 @@ def _rescore_row(row: dict, task, oracle, module) -> dict | None:
             "answer_quality_score": score.quality_score,
             "answer_correct": score.correct,
             "erec": score.erec,
-            "rrec": f"{score.rrec} (lower bound — approximated report region)",
+            "rrec": row["quality"].get("rrec"),
         },
     }
 
@@ -188,7 +213,7 @@ def main(
     }
 
     changes: list[dict] = []
-    candidates = [r for r in data["results"] if r.get("answer_scored") and r.get("answer_error")]
+    candidates = _unparsed_rows(data["results"])
     for row in candidates:
         task = task_by_id.get(row["task_id"])
         oracle = oracles.get(row["task_id"])
@@ -205,7 +230,7 @@ def main(
         "parser": "agentic_contracts.assess_answer_response",
         "parser_sha256": hashlib.sha256(parser_src.encode("utf-8")).hexdigest(),
         "policy": "only rows with a non-empty runtime answer_error are rescored; parsed-OK rows keep exact runtime scores",
-        "rrec_approximation": "rescored rows use text from the last BEGIN_ANSWER_JSON onward as a diagnostic report corpus; strict envelope and pooling eligibility remain unrecoverable",
+        "rrec_approximation": "Runtime recall retained. The estimated answer boundary is for diagnostic parsing only.",
         "rows_considered": len(candidates),
         "changes": changes,
     }

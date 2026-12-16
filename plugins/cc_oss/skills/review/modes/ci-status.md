@@ -5,6 +5,7 @@ Run this block once at the calling step. Step 0 keeps the initial observation fo
 Every observation records a gate in a run-scoped state file (Step 0's flag parse deletes it). An unavailable refresh holds an earlier gate only when gate, status, head and observation path are present and the head matches the frozen snapshot. Preserve the earlier observation's head and path when holding its gate. An unavailable refresh names the reason in `CI_STATUS`, including an earlier same-head `BLOCK` when held. A record that cannot be written adds `gate record not written` to `CI_STATUS`; an unavailable observation in that state holds `BLOCK`. Only the initial observation starts without a record: the preflight snapshot grants it once, the observation consumes that grant, and the Step 5 block withdraws any grant left before its own observation. A missing, consumed or unconsumable grant marks a later observation, so a failed Step 5 destination switch cannot pass the final observation off as the initial one. A later observation without a complete same-head record holds `BLOCK` and names the missing evidence.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CR=$'\r'
 IFS= read -r PR_TAG < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || PR_TAG=""
@@ -22,7 +23,7 @@ if [[ -z "$PR_HEAD_SHA" || "$HELD_HEAD" != "$PR_HEAD_SHA" || -z "$HELD_STATUS" |
 fi
 # initial = consumed preflight's grant; lost, used or unconsumable grant = later observation, so no failed write fakes it
 IFS= read -r CI_GRANT < "$CI_GRANT_FILE" 2>/dev/null || CI_GRANT=""
-[ "$CI_GRANT" = granted ] && printf 'consumed\n' > "$CI_GRANT_FILE" || CI_GRANT=""
+[ "$CI_GRANT" = granted ] && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_GRANT_FILE" consumed || CI_GRANT=""
 # failed or partial write leaves no complete record; only the initial observation may lack one
 if [ "$HELD_GATE" = BLOCK ]; then
     HELD_NOTE=" · gate held from earlier same-head observation: $HELD_STATUS"
@@ -75,10 +76,10 @@ else
 fi
 _WRITE_RC=0
 if [ "$CI_OK" = true ]; then
-    printf 'CI_GATE=%s\nCI_STATUS=%s\nCI_HEAD=%s\nCI_OBSERVED=%s\n' "$CI_GATE" "$CI_STATUS" "$CI_HEAD" "$CI_DIR" > "$CI_GATE_FILE" || { _WRITE_RC=$?; CI_STATUS="$CI_STATUS · gate record not written"; }
+    printf 'CI_GATE=%s\nCI_STATUS=%s\nCI_HEAD=%s\nCI_OBSERVED=%s\n' "$CI_GATE" "$CI_STATUS" "$CI_HEAD" "$CI_DIR" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_GATE_FILE" - || { _WRITE_RC=$?; CI_STATUS="$CI_STATUS · gate record not written"; }
 else
     # unwritable record may also have lost an earlier failure: an unavailable observation then blocks
-    printf 'CI_GATE=%s\nCI_STATUS=%s\nCI_HEAD=%s\nCI_OBSERVED=%s\n' "$HELD_GATE" "$HELD_STATUS" "$HELD_HEAD" "$HELD_OBSERVED" > "$CI_GATE_FILE" || { _WRITE_RC=$?; CI_GATE=BLOCK; HELD_NOTE="$HELD_NOTE · gate record not written"; }
+    printf 'CI_GATE=%s\nCI_STATUS=%s\nCI_HEAD=%s\nCI_OBSERVED=%s\n' "$HELD_GATE" "$HELD_STATUS" "$HELD_HEAD" "$HELD_OBSERVED" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_GATE_FILE" - || { _WRITE_RC=$?; CI_GATE=BLOCK; HELD_NOTE="$HELD_NOTE · gate record not written"; }
     CI_STATUS="$CI_STATUS$HELD_NOTE"
 fi
 printf 'CI_STATUS=%s\nCI_GATE=%s\n' "$CI_STATUS" "$CI_GATE"

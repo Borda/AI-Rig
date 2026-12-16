@@ -495,7 +495,7 @@ The report covers direction-aware significance, dead plateaus and churn, suspici
 
 `bin/retro_scan.py` deterministically records dead windows and suspicious jumps in `dead-iters.json` and `suspicious-jumps.json`; null or timed-out measurements never enter jump arithmetic.
 
-- `--compare` requires matching program and metric and stops with `Cannot compare runs with different metrics` otherwise. A run started before `state.json` recorded its `config` has no metric command to compare, so retro only warns, and assumes `higher` when it has no recorded direction.
+- `--compare` requires matching program file, goal, program SHA-256 and metric command. A mismatch or a value recorded by only one run stops comparison with `Cannot compare runs of different programs` or `Cannot compare runs with different metrics`. If neither run records a field, retro warns that identity is unverified. Retro warns and substitutes `higher` for each missing direction, so it matches an explicit `higher`. Different effective directions stop comparison with `Cannot compare runs with different metric directions`.
 - Both compared runs use the same truncation rule, and significance is computed over kept iterations only.
 - A scale advisory automatically adjusts the default dead-iteration threshold and reports the applied value. An explicit `--threshold` stays unchanged; the advisory instead suggests a re-run with its proposed value.
 - Timed-out measurements are classified as `unreliable-timeout` and excluded from valid improvement evidence.

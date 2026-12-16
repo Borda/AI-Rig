@@ -34,7 +34,7 @@ def _payload(home: Path, plugin: str, files: tuple[str, ...]) -> Path:
     [
         pytest.param(
             "develop",
-            ("dev_load_shared.py", "dev_shared_resolve.py", "dev_run_dir.py"),
+            ("dev_load_shared.py", "dev_shared_resolve.py", "dev_run_dir.py", "_sentinel_io.py"),
             ("dev_load_shared.py", "doc.md"),
             "skills/_shared/doc.md",
             id="develop-shared",

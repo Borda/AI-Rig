@@ -37,11 +37,18 @@ Rule adherence test: for each resolved rule file (user-level `~/.claude/rules/*.
 Resolve rule files — `rules/*.md` globs are one level deep, so `_full/` detail files never enter; dedupe by resolved target because installed rules are symlinks:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/calibrate-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 RULE_GLOBS='~/.claude/rules/*.md .claude/rules/*.md'; [ "$LOCAL_MODE" = "true" ] && RULE_GLOBS='plugins/*/rules/*.md .claude/rules/*.md'
-python -c "import glob,os,sys;s=set();[s.add(r) or print(p) for g in sys.argv[1].split() for p in sorted(glob.glob(os.path.expanduser(g))) for r in [os.path.realpath(p)] if r not in s]" "$RULE_GLOBS" > "${TMPDIR:-/tmp}/calibrate-state-${CSID}/rule-files";  # timeout: 5000
-[ -s "${TMPDIR:-/tmp}/calibrate-state-${CSID}/rule-files" ] && cat "${TMPDIR:-/tmp}/calibrate-state-${CSID}/rule-files" || echo "! INCOMPLETE — no rule files resolved from: $RULE_GLOBS"
+_RULES=$(python -c "import glob,os,sys;s=set();[s.add(r) or print(p) for g in sys.argv[1].split() for p in sorted(glob.glob(os.path.expanduser(g))) for r in [os.path.realpath(p)] if r not in s]" "$RULE_GLOBS");  # timeout: 5000
+if [ -n "$_RULES" ]; then
+    printf '%s\n' "$_RULES" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/calibrate-state-${CSID}/rule-files" - || exit $?
+    printf '%s\n' "$_RULES"
+else
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/calibrate-state-${CSID}/rule-files" || exit $?
+    echo "! INCOMPLETE — no rule files resolved from: $RULE_GLOBS"
+fi
 ```
 
 **Empty-set stop** — `! INCOMPLETE` printed: never report rules as calibrated or under-enforced. Target `rules` alone → hard stop, verdict `incomplete`, print the line, no spawns. Inside `all` → print `⚠ rules — no rule files resolved; adherence not measured`, mark "Calibrate rules" completed with verdict `incomplete`, continue other categories.

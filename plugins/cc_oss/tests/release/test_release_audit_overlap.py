@@ -115,6 +115,8 @@ def test_audit_setup_stops_without_resolvable_range(tmp_path: Path, last_tag: st
 
 
 _HEAD_WARNING = "HEAD is not the audited commit"
+# audit finds its drift block by the helper it calls; the warning text now lives in that helper
+_AUDIT_DRIFT_BLOCK = "release_head_drift.py"
 
 
 def _block(relative: str, marker: str) -> str:
@@ -264,7 +266,7 @@ def test_prepare_final_head_check_names_checkout_writes(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("relative", "marker"),
     [
-        pytest.param("modes/audit.md", _HEAD_WARNING, id="audit-join"),
+        pytest.param("modes/audit.md", _AUDIT_DRIFT_BLOCK, id="audit-join"),
         pytest.param("modes/prepare.md", "GATHER_REUSE=1", id="prepare-reuse"),
     ],
 )
@@ -278,6 +280,19 @@ def test_pinned_head_check_warns_when_pinned_range_is_missing(tmp_path: Path, re
 
     assert completed.returncode == 0, completed.stderr
     assert any("pinned range missing" in line for line in completed.stdout.splitlines()), completed.stdout
+
+
+@_skip_shell_unavailable
+def test_prepare_reuse_survives_failed_drift_helper(tmp_path: Path) -> None:
+    """A drift helper that fails prints a warning but never hides the reuse verdict the later steps read."""
+    repo, state, _ = _prepare_gathered_state(tmp_path, gathered=True)
+    stub = 'python() { case "$*" in *release_head_drift.py*) return 3 ;; *) command python "$@" ;; esac; }\n'
+
+    completed = _run(stub + _block("modes/prepare.md", "GATHER_REUSE=1"), repo, state)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "⚠ HEAD drift check failed — HEAD not compared with the audited commit" in completed.stdout.splitlines()
+    assert _reuse(completed.stdout) == f"GATHER_REUSE=1 GATHER_FILE={_GATHER} BREAKING=2"
 
 
 @_skip_shell_unavailable
@@ -365,7 +380,7 @@ def test_audit_final_head_check_warns_after_drift(tmp_path: Path, head_moved: bo
     repo, base, head = _released_repo(tmp_path)
     state = tmp_path / "state"
     _sentinel(state, "release-range-overlap", f"{base}..{head}")
-    block = _block("modes/audit.md", _HEAD_WARNING)
+    block = _block("modes/audit.md", _AUDIT_DRIFT_BLOCK)
     initial = _run(block, repo, state)
     assert initial.returncode == 0, initial.stderr
     assert not _head_warnings(initial.stdout)
@@ -383,7 +398,7 @@ def test_audit_final_head_check_warns_after_drift(tmp_path: Path, head_moved: bo
 @pytest.mark.parametrize(
     ("mode", "marker"),
     [
-        pytest.param("audit", _HEAD_WARNING, id="audit"),
+        pytest.param("audit", _AUDIT_DRIFT_BLOCK, id="audit"),
         pytest.param("prepare", "GATHER_REUSE=1", id="prepare"),
     ],
 )
@@ -405,7 +420,7 @@ def test_pinned_head_check_reports_rewind(tmp_path: Path, mode: str, marker: str
 @_skip_shell_unavailable
 @pytest.mark.parametrize(
     ("mode", "marker"),
-    [pytest.param("audit", _HEAD_WARNING, id="audit"), pytest.param("prepare", "GATHER_REUSE=1", id="prepare")],
+    [pytest.param("audit", _AUDIT_DRIFT_BLOCK, id="audit"), pytest.param("prepare", "GATHER_REUSE=1", id="prepare")],
 )
 def test_pinned_head_check_reports_both_sides_of_divergence(tmp_path: Path, mode: str, marker: str) -> None:
     """Diverged HEAD reports distinct live and pinned commit counts while continuing."""
@@ -427,7 +442,7 @@ def test_pinned_head_check_reports_both_sides_of_divergence(tmp_path: Path, mode
 @_skip_shell_unavailable
 @pytest.mark.parametrize(
     ("mode", "marker"),
-    [pytest.param("audit", _HEAD_WARNING, id="audit"), pytest.param("prepare", "GATHER_REUSE=1", id="prepare")],
+    [pytest.param("audit", _AUDIT_DRIFT_BLOCK, id="audit"), pytest.param("prepare", "GATHER_REUSE=1", id="prepare")],
 )
 def test_head_warning_identifies_checkout_evidence(tmp_path: Path, mode: str, marker: str) -> None:
     """The drift warning identifies the CVE inputs and changelog schedule as checkout reads."""
@@ -470,7 +485,7 @@ def test_cve_attribution_gap_blocks_even_with_verified_empty_runtime_set() -> No
     """Zero scanned packages cannot overrule missing pinned dependency attribution."""
     lines = _text("templates/audit-checks.md").splitlines()
     scope = lines[lines.index("### Check 6 scope: new versus pre-existing CVEs") : lines.index("### Output")]
-    clean = next(line for line in scope if line.startswith("- Both zero"))
+    clean = next(line for line in scope if line.startswith("- Every bucket zero"))
     no_split = next(line for line in scope if line.startswith("- Line has no"))
 
     assert "complete range attribution" in clean
@@ -976,6 +991,50 @@ def test_audit_preflight_bypasses_gh_without_remotes(tmp_path: Path, relative: s
     assert completed.returncode == 0, completed.stderr
     assert marker in completed.stdout
     assert not (state / "gh-called").exists()
+
+
+#: First line of the moved Codex procedure; printed only when the preflight block renders ``modes/audit-codex.md``.
+_CODEX_PROCEDURE = "Runner result:"
+
+
+@_skip_shell_unavailable
+@pytest.mark.parametrize(
+    ("bridge", "remote", "gh_status", "expected_auth", "rendered"),
+    [
+        pytest.param("absent", False, 0, "not-applicable", False, id="no-bridge"),
+        pytest.param("available", False, 0, "not-applicable", True, id="bridge-without-remote"),
+        pytest.param("available", True, 0, "1", True, id="bridge-with-gh-auth"),
+        pytest.param("available", True, 1, "0", False, id="bridge-without-gh-auth"),
+    ],
+)
+def test_codex_procedure_renders_only_when_pass_can_run(
+    tmp_path: Path, bridge: str, remote: bool, gh_status: int, expected_auth: str, rendered: bool
+) -> None:
+    """The preflight block prints the Codex procedure only for an available bridge with usable GitHub state."""
+    repo = init_repo(tmp_path / "repo")
+    if remote:
+        git(repo, "remote", "add", "origin", "https://example.invalid/repo.git")
+    state = tmp_path / "state"
+    _sentinel(state, "release-setup-overlap/SKILL_DIR", bash_path(_RELEASE))
+    stubs = (
+        f'python() {{ case "$*" in *check_bridge.py*) echo {bridge} ;; *) command python "$@" ;; esac; }}\n'
+        f"gh() {{ return {gh_status}; }}\n"
+    )
+
+    completed = _run(stubs + _block("modes/audit.md", "GH_AUTH=0\n"), repo, state)
+
+    assert completed.returncode == 0, completed.stderr
+    assert f"GH_AUTH={expected_auth} CODEX_AVAILABLE={int(bridge == 'available')}" in completed.stdout.splitlines()
+    assert (_CODEX_PROCEDURE in completed.stdout) is rendered, completed.stdout
+
+
+def test_audit_mode_file_holds_no_codex_procedure() -> None:
+    """The always-loaded audit file keeps only the preflight and a pointer, never the runner or its result handling."""
+    lines = _text("modes/audit.md").splitlines()
+
+    assert not any(line.startswith(("Agent(subagent_type=", _CODEX_PROCEDURE)) for line in lines)
+    assert any(line == "> loads: modes/audit-codex.md" for line in lines)
+    assert any(line.startswith(_CODEX_PROCEDURE) for line in _text("modes/audit-codex.md").splitlines())
 
 
 @_skip_shell_unavailable
@@ -1617,7 +1676,7 @@ def test_codex_run_files_are_unique_per_invocation(tmp_path: Path) -> None:
     state = tmp_path / "state"
     _sentinel(state, "release-setup-overlap/BRANCH", "main")
     _sentinel(state, "release-setup-overlap/DATE", "2000-01-01")
-    block = _block("modes/audit.md", "PARTITION_FILE=")
+    block = _block("modes/audit-codex.md", "PARTITION_FILE=")
 
     runs = [_run(block, repo, state) for _ in range(2)]
 
@@ -1631,6 +1690,49 @@ def test_codex_run_files_are_unique_per_invocation(tmp_path: Path) -> None:
     timeouts = [Path(found["ADVERSARIAL_TIMEOUT_FILE"]) for found in paths]
     assert [path.parent for path in timeouts] == run_dirs, "the parent's timeout file stays in this run's directory"
     assert all(path.name != "codex-audit.md" for path in timeouts), "a still-live runner may still write its own file"
+
+
+@_skip_shell_unavailable
+def test_codex_run_path_refuses_unsaved_run_directory(tmp_path: Path) -> None:
+    """A run directory the session sentinel cannot hold prints no path, so no runner starts without a reload target."""
+    repo, _, _ = _released_repo(tmp_path)
+    state = tmp_path / "state"
+    _sentinel(state, "release-setup-overlap/BRANCH", "main")
+    _sentinel(state, "release-setup-overlap/DATE", "2000-01-01")
+    (state / "release-codex-run-overlap").mkdir()
+
+    completed = _run(_block("modes/audit-codex.md", "PARTITION_FILE="), repo, state)
+
+    assert completed.returncode == 1
+    assert completed.stdout.startswith("! BLOCKED — Codex run directory not saved"), completed.stdout
+    assert "PARTITION_FILE=" not in completed.stdout
+
+
+@_skip_shell_unavailable
+@pytest.mark.parametrize(
+    ("suffix", "ending"),
+    [
+        pytest.param("", "\n", id="initial"),
+        pytest.param("-11", "\r\n", id="continuation-crlf"),
+        pytest.param("-21", "", id="continuation-eof"),
+    ],
+)
+def test_dispatched_codex_pass_reloads_without_bridge(tmp_path: Path, suffix: str, ending: str) -> None:
+    """After a compaction the reload block prints the procedure and this run's paths even with the bridge gone."""
+    repo, _, _ = _released_repo(tmp_path)
+    state = tmp_path / "state"
+    _sentinel(state, "release-setup-overlap/SKILL_DIR", bash_path(_RELEASE))
+    _sentinel(state, "release-codex-run-overlap", ".temp/release-codex-main-run")
+    audit = f".temp/release-codex-main-run/codex-audit{suffix}.md"
+    watch = state / "release-setup-overlap/agent-watch-codex-audit.tsv"
+    watch.write_bytes(f"codex-audit-waves{suffix}\t{audit}\t7200{ending}".encode())
+    bridge_gone = 'python() { case "$*" in *check_bridge.py*) echo absent ;; *) command python "$@" ;; esac; }\n'
+
+    completed = _run(bridge_gone + _block("modes/audit.md", "run-dir-lost"), repo, state)
+
+    assert completed.returncode == 0, completed.stderr
+    assert _CODEX_PROCEDURE in completed.stdout
+    assert f"ADVERSARIAL_AUDIT_FILE={audit}" in completed.stdout.splitlines()
 
 
 #: Test boundary: the bridge reports itself installed, so only the run's provider-stop record can skip the call.
@@ -1650,7 +1752,7 @@ def test_demo_codex_advice_respects_provider_stop(tmp_path: Path, stopped: bool,
     repo, _, _ = _released_repo(tmp_path)
     state = tmp_path / "state"
     state.mkdir()
-    record_stop = _block("modes/audit.md", "release-codex-stop-") if stopped else ":"
+    record_stop = _block("modes/audit-codex.md", "release-codex-stop-") if stopped else ":"
     recorded = _run(record_stop, repo, state)
     assert recorded.returncode == 0, recorded.stderr
 
@@ -1808,9 +1910,11 @@ def test_prepare_resolves_changelog_without_delegate_path(tmp_path: Path) -> Non
         pytest.param("modes/audit.md", "5. **Join before the verdict**", "no verdict line", id="join-before-verdict"),
         pytest.param("modes/audit.md", "5. **Join before the verdict**", "contributors agent", id="join-contributors"),
         pytest.param("modes/audit.md", "4. **Gather returned**", "Agent A envelope", id="current-changelog-rows"),
-        pytest.param("modes/audit.md", "Agent(subagent_type=", "on every return", id="audit-file-before-return"),
-        pytest.param("modes/audit.md", "Agent(subagent_type=", "never restart at wave 1", id="changed-partition-ends"),
-        pytest.param("modes/audit.md", "Agent(subagent_type=", "telling you to stop", id="runner-stop-message"),
+        pytest.param("modes/audit-codex.md", "Agent(subagent_type=", "on every return", id="audit-file-before-return"),
+        pytest.param(
+            "modes/audit-codex.md", "Agent(subagent_type=", "never restart at wave 1", id="changed-partition-ends"
+        ),
+        pytest.param("modes/audit-codex.md", "Agent(subagent_type=", "telling you to stop", id="runner-stop-message"),
         pytest.param("modes/audit.md", "- The run stops early", "`SendMessage`", id="early-stop-messages"),
         pytest.param("modes/audit.md", "- The run stops early", "`audit-rc: 2`", id="data-block-failure-stops-early"),
         pytest.param(
@@ -1822,11 +1926,11 @@ def test_prepare_resolves_changelog_without_delegate_path(tmp_path: Path) -> Non
             "wait for every spawned agent, including the current Codex runner",
             id="data-block-failure-waits-for-runner",
         ),
-        pytest.param("modes/audit.md", "- ⏱ `timed_out`", "`SendMessage`", id="timeout-stops-runner"),
-        pytest.param("modes/audit.md", "- ⏱ `timed_out`", "<ADVERSARIAL_TIMEOUT_FILE>", id="timeout-own-file"),
-        pytest.param("modes/audit.md", "- `done` →", "skipped", id="skipped-path-not-done"),
-        pytest.param("modes/audit.md", "Agent(subagent_type=", "skipped-paths", id="runner-reports-skipped"),
-        pytest.param("modes/audit.md", "- `not-completed`", "Dependency CVEs", id="skipped-lock-static-check"),
+        pytest.param("modes/audit-codex.md", "- ⏱ `timed_out`", "`SendMessage`", id="timeout-stops-runner"),
+        pytest.param("modes/audit-codex.md", "- ⏱ `timed_out`", "<ADVERSARIAL_TIMEOUT_FILE>", id="timeout-own-file"),
+        pytest.param("modes/audit-codex.md", "- `done` →", "skipped", id="skipped-path-not-done"),
+        pytest.param("modes/audit-codex.md", "Agent(subagent_type=", "skipped-paths", id="runner-reports-skipped"),
+        pytest.param("modes/audit-codex.md", "- `not-completed`", "Dependency CVEs", id="skipped-lock-static-check"),
         pytest.param("templates/audit-checks.md", "`audit-rc: 2`", "early stop", id="rc2-routes-through-join"),
         pytest.param("templates/audit-checks.md", "`audit-rc: 2`", "invalid --range", id="rc2-names-range-cause"),
         pytest.param("modes/prepare.md", "`GATHER_REUSE=1`", "the checkout", id="prepare-names-checkout-writes"),

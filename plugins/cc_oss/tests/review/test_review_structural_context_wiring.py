@@ -19,6 +19,7 @@ from unittest import mock
 import _fence_harness
 import pytest
 import review_impact_tier as rit
+from _codemap_launcher import install_launcher, path_with
 from _fence_harness import BASH, SESSION, FenceHarness, fence_containing, needs_shell_tools
 
 _PLUGIN = Path(__file__).resolve().parents[2]
@@ -341,19 +342,40 @@ class TestContextRecordCli:
         assert rit.cause_of(proc.stdout.strip()) is (rit.ImpactCause.HEAD_MISMATCH if tier == "FULL" else None)
 
 
+#: Stand-in ``codemap-py``: logs ``CODEMAP_INDEX_DIR|index|root|--no-heal|timeout`` per call and answers one item of
+#: every batch, tagged ``initial`` for the whole request and ``retried`` for a one-item retry.
+_CODEMAP_STAND_IN = """import json
+import os
+import sys
+
+argv = sys.argv[1:]
+fields = [os.environ.get("CODEMAP_INDEX_DIR", ""), argv[2], argv[4], argv[5], argv[7]]
+with open(os.environ["CALLS"], "a", encoding="utf-8", newline="\\n") as handle:
+    handle.write("|".join(fields) + "\\n")
+items = json.load(sys.stdin)
+key = "retried" if len(items) == 1 else "initial"
+print(json.dumps({"batch": [{"result": {key: items[0]["args"][-1]}}]}))
+"""
+
+
 class TestCodemapBlock:
     """The review's Step 1 codemap block asks for the per-head record and tiers from it."""
 
     @pytest.mark.parametrize("family", [pytest.param("qa", id="qa"), pytest.param("docs", id="docs")])
     def test_supplements_require_the_reviewed_index(self, family: str) -> None:
-        """Bind module selection, batch queries and fallback queries to the same reviewed record."""
+        """Hand the helper this review's record and frozen snapshot, and let only its output reach the stage.
+
+        The head, index and module checks run inside ``codemap_batch.py supplement`` (``test_codemap_batch.py``); the
+        fence must give it the structural-context record, the snapshot naming the head and the stage, query nothing
+        itself and append through its own redirect.
+        """
         mode = _MODES / "codemap-context.md"
-        block = fence_containing(mode, f'codemap_batch.py" build {family} ')
-        assert ".head == $head and .expected_head == $head" in block
-        assert ".diff_impact.changed_modules" in block
-        assert 'CODEMAP_INDEX_DIR="$_REVIEWED_INDEX_DIR"' in block
-        assert '--index "$_REVIEWED_INDEX" --root "$_REVIEWED_ROOT" --no-heal' in block
-        assert "QA/docs evidence unavailable: checkout not at reviewed head" in block
+        block = fence_containing(mode, f'codemap_batch.py" supplement {family} ')
+        assert '--context "${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.json"' in block
+        assert '--snapshot "${_SNAP_DIR:+$_SNAP_DIR/pr-meta.json}"' in block
+        assert '--stage "$CODEMAP_CONTEXT_STAGE"' in block
+        assert '>> "$CODEMAP_CONTEXT_STAGE"' in block
+        assert "codemap-py query" not in block
 
     @needs_shell_tools
     @pytest.mark.parametrize(
@@ -388,19 +410,19 @@ class TestCodemapBlock:
             index={"path": f"{index_dir}/index", "dir": index_dir},
             diff_impact={"changed_modules": [{"module": "pkg.reviewed"}]},
         )
-        shutil.copy2(_PLUGIN / "bin/codemap_batch.py", harness.root / "bin")
+        for helper in ("codemap_batch.py", "_path_executable.py"):
+            shutil.copy2(_PLUGIN / "bin" / helper, harness.root / "bin")
         harness.env["CALLS"] = calls.as_posix()
-        provider = """codemap-py() {
-    printf '%s|%s|%s|%s|%s\n' "$CODEMAP_INDEX_DIR" "$3" "$5" "$6" "$8" >> "$CALLS"
-    jq -bc 'if length == 1 then {batch: [{result: {retried: .[0].args[-1]}}]} else
-        {batch: [{result: {initial: .[0].args[-1]}}]} end'
-}
-"""
-        block = fence_containing(_MODES / "codemap-context.md", f'codemap_batch.py" build {family} ')
+        # The helper resolves codemap-py in its own child process, so the provider is a launcher file, not a function.
+        provider = tmp_path / "provider.py"
+        provider.write_text(_CODEMAP_STAND_IN, encoding="utf-8", newline="\n")
+        install_launcher(tmp_path / "launcher", provider)
+        harness.env["PATH"] = path_with(tmp_path / "launcher", harness.env["PATH"])
+        block = fence_containing(_MODES / "codemap-context.md", f'codemap_batch.py" supplement {family} ')
         for head in (None, _OTHER_HEAD, _HEAD):
             if head:
                 record_path.write_text(json.dumps(record | {"head": head}), encoding="utf-8", newline="\n")
-            done = harness.run(provider + block)
+            done = harness.run(block)
             assert done.returncode == 0, done.stdout + done.stderr
             if head != _HEAD:
                 assert "QA/docs evidence unavailable: checkout not at reviewed head" in stage.read_text(
@@ -450,6 +472,8 @@ class TestCodemapBlock:
         harness = FenceHarness(tmp_path, crlf_jq=True)
         harness.sentinel("review-codemap-enabled", "true")
         harness.sentinel("review-codemap-currency", "current")
+        # the fence runs in a fresh shell: the PR tag comes from its sentinel, never from the environment
+        harness.sentinel("oss-review-pr-tag", "pr")
         snap = tmp_path / "snapshot"
         snap.mkdir()
         harness.sentinel("oss-review-snap-dir", snap)
@@ -486,7 +510,6 @@ class TestCodemapBlock:
         calls = tmp_path / "calls"
         calls.touch()
         env = harness.env | {
-            "CLEAN_ARGS": "pr",
             "RECORD_STUB": (snap / "record.json").as_posix(),
             "CALLS": calls.as_posix(),
             "CALLER_ANSWER": caller_answer,
@@ -531,7 +554,9 @@ class TestCodemapBlock:
         export = next(i for i, line in enumerate(lines) if "export SCAN_NO_AUTOBUILD=1" in line)
         call = next(line for line in lines if "codemap-py context " in line)
         assert capture < export
-        assert call.lstrip().startswith('SCAN_NO_AUTOBUILD="$_INHERITED_FREEZE" codemap-py context ')
+        assert call.lstrip().startswith(
+            '_CONTEXT_ERR_TEXT=$(SCAN_NO_AUTOBUILD="$_INHERITED_FREEZE" codemap-py context '
+        )
 
     @pytest.mark.parametrize(
         "fragment",
@@ -587,7 +612,9 @@ class TestCodemapBlock:
             'return "$STUB_QUERY_RC"; }\n'
             'git() { if [ "$2" = --show-toplevel ]; then echo /repo; '
             'else [ -n "$STUB_HEAD" ] && echo "$STUB_HEAD"; fi; }\n'
-            'jq() { echo "$STUB_PR_HEAD"; }\npython() { echo "PY $*"; }\n'
+            'jq() { echo "$STUB_PR_HEAD"; }\npython() { case "$2" in */write_sentinel.py) shift 2; command python -I "'
+            + (Path(__file__).resolve().parents[2] / "bin" / "write_sentinel.py").as_posix()
+            + '" "$@"; return;; esac; echo "PY $*"; }\n'
         )
         script = stubs + "\n".join(lines[start : end + 1]) + "\n"
         env = os.environ | {"TMPDIR": str(tmp_path), "CLEAN_ARGS": "t", "CSID": "s", "PLUGIN_ROOT": "/p",

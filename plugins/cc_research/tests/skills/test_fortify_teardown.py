@@ -3,9 +3,11 @@
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+from _research_shell_plugin import render_shell
 
 _SKILL = Path(__file__).resolve().parents[2] / "skills/fortify/SKILL.md"
 _BASH = shutil.which("bash")
@@ -69,9 +71,15 @@ class _Run:
         """Run the shipped Bash fence holding ``marker`` with the isolated sentinels."""
         assert _BASH is not None
         return subprocess.run(
-            [_BASH, "-c", _fence(self.skill, marker)],
+            [
+                _BASH,
+                "-c",
+                render_shell(
+                    'python() { "$TEST_PYTHON" "$@"; }\n' + _fence(self.skill, marker), _SKILL.parents[2], "research"
+                ),
+            ],
             cwd=cwd or self.repo,
-            env=self.env,
+            env={**self.env, "TEST_PYTHON": sys.executable},
             capture_output=True,
             timeout=60,
         )

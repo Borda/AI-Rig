@@ -2,9 +2,13 @@
 
 How well does `codemap-py` answer structural questions about Flask 3.1.0 compared with text search? We ran both tools against the same source tree.
 
-## Rerun with codemap-py 0.47.0
+## Rerun with codemap-py 0.48.0
 
-<!-- gallery-record: codemap-py 0.47.0 -->
+<!-- gallery-record: codemap-py 0.48.0 -->
+
+On 2026-12-16 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0. All 83 Python files indexed without degradation. The queries returned the same answers and completeness flags as the 0.47.0 rerun below, and the searches returned the line and file counts shown on this page. No Flask code ran.
+
+## Rerun with codemap-py 0.47.0
 
 On 2026-12-11 UTC, we rebuilt the index from the same Flask commit with CPython 3.12.16 and repeated all eight queries and twelve `rg` searches. All 83 Python files indexed without degradation. Seven query answers matched the fields shown below. [Question 4](#a-module-on-the-packages-import-spine) changed.
 

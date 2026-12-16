@@ -203,19 +203,19 @@ class TestSetupMerge:
         assert after_second.get("theme") == settings.get("theme")
 
     @staticmethod
-    def _run_backup_and_merge(home: Path, corruption: str) -> subprocess.CompletedProcess[str]:
-        """Run the real backup and merge blocks with ``python`` replaced by a shim and ``jq`` forbidden.
+    def _run_backup_and_merge(home: Path, corruption: str, prelude: str = "") -> subprocess.CompletedProcess[str]:
+        """Run the real backup-and-merge block with ``python`` replaced by a shim and ``jq`` forbidden.
 
         The shim runs the real interpreter, then executes ``corruption`` (a shell command) after the call, so the
         shipped backup, merge and validation commands stay real while the interpreter boundary is controlled.
+        ``prelude`` is shell text run first, for injecting a fault into one boundary command.
         """
         blocks = _bash_blocks(_read("skills/setup/SKILL.md"))
-        backup = next(block for block in blocks if "SETUP_BAK_TS=$(date" in block)
-        merge = next(block for block in blocks if "merge_settings_permissions.py" in block)
+        block = next(block for block in blocks if "merge_settings_permissions.py" in block)
         shell_functions = f"""python() {{ "{Path(sys.executable).as_posix()}" "$@" || return $?; {corruption}; }}
 jq() {{ printf 'unexpected jq invocation\\n' >&2; return 127; }}
 """
-        return _run_bash(shell_functions + backup + "\n" + merge, home)
+        return _run_bash(prelude + "\n" + shell_functions + block, home)
 
     @pytest.fixture
     def original_settings(self, tmp_path: Path) -> str:
@@ -237,6 +237,19 @@ jq() {{ printf 'unexpected jq invocation\\n' >&2; return 127; }}
         assert settings["theme"] == "dark"
         assert settings["permissions"]["allow"] == shipped
         assert "restored from" not in result.stdout
+        backups = list((tmp_path / ".claude").glob("settings.json.bak-*"))
+        assert [backup.read_text(encoding="utf-8") for backup in backups] == [original_settings]
+        assert "Backed up ~/.claude/settings.json → ~/.claude/settings.json.bak-" in result.stdout
+
+    def test_backup_failure_exits_before_the_merge(self, tmp_path: Path, original_settings: str) -> None:
+        """A failed backup copy exits 1 before the merge runs, so settings.json is never written without a backup."""
+        result = self._run_backup_and_merge(tmp_path, ":", prelude="cp() { return 1; }")
+
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert "backup failed" in result.stdout
+        assert "Backed up" not in result.stdout
+        assert (tmp_path / ".claude/settings.json").read_text(encoding="utf-8") == original_settings
+        assert not list((tmp_path / ".claude").glob("settings.json.bak-*"))
 
     def test_invalid_json_restores_exact_backup(self, tmp_path: Path, original_settings: str) -> None:
         """Genuinely invalid JSON after the merge restores the exact backup and exits 1.

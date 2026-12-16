@@ -1,17 +1,17 @@
 """Contract tests over ``quality-stack.md``'s flaky-retry and xdist-probe text.
 
-Static assertions over the markdown source, not a bash-execution harness — this skill's bash blocks run only inside a
-live Claude Code session, so pinning the specific patterns is the available regression guard, the way
-``test_check_codemap_guard.py`` pins its own bash-preamble invariants. A future edit that silently reintroduces the old
-blind double-retry, or drops the degenerate-empty-set guard, fails collection here instead of shipping.
+Exercise the shipped shell fences against private log destinations and check the retry and runner contracts. The full
+log must survive test failures and the retry set must come from the captured failure IDs.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -78,6 +78,22 @@ def _retry_a_block(text: str) -> str:
     return text[start : start + 1400]
 
 
+def _run_capture(shell: str, block: str, tmp_path: Path) -> subprocess.CompletedProcess[bytes]:
+    """Fail pytest after emitting a diagnostic while running the real log and sentinel writers."""
+    (tmp_path / "quality-stack-runner-probe").write_bytes(b"python -m\n")
+    (tmp_path / "quality-stack-test-dir-probe").write_bytes(b"tests\n")
+    (tmp_path / "quality-stack-target-modules-probe").write_bytes(b"pkg\n")
+    stub = 'python() { if [ "$1" = -m ]; then echo collect-error >&2; return 2; fi; "$REAL_PYTHON" "$@"; }\n'
+    env = {
+        **os.environ,
+        "TMPDIR": tmp_path.as_posix(),
+        "CLAUDE_CODE_SESSION_ID": "probe",
+        "CLAUDE_PLUGIN_ROOT": _FOUNDRY.as_posix(),
+        "REAL_PYTHON": Path(sys.executable).as_posix(),
+    }
+    return subprocess.run([shell, "-c", stub + block], cwd=tmp_path, env=env, capture_output=True, timeout=30)
+
+
 class TestFlakyRetryRedesign:
     """Pins the redesigned retry contract — see plan blockers 2, 3, 7."""
 
@@ -96,7 +112,7 @@ class TestFlakyRetryRedesign:
         cut off by a ``tail``.
         """
         assert "FAILED_IDS" in text
-        assert "grep -E '^(FAILED|ERROR) '" in text
+        assert "grep -aE '^(FAILED|ERROR) '" in text
 
     def test_node_id_extraction_anchors_on_id_structure_not_dash_search(self, text: str) -> None:
         """Node-id extraction matches pytest's own node-id grammar, not a `` - `` text search.
@@ -203,22 +219,35 @@ class TestFlakyRetryRedesign:
         assert text.count("${PIPESTATUS") == 1
         assert "set -o pipefail" in text
 
-    def test_wide_run_redirects_to_log_not_through_a_pipe(self, text: str) -> None:
-        """The wide run's exit code comes from ``$?`` after a plain redirect, never a pipe.
+    def test_wide_run_redirects_to_private_log_before_publishing(self, fences: list[str]) -> None:
+        """Pytest writes directly to a private file and its status survives display-log publication."""
+        lines = next(fence for fence in fences if "SUITE_EXIT=$?" in fence).splitlines()
+        capture = lines.index("SUITE_EXIT=$?") - 1
+        assert any(line.startswith("_QS_RAW=$(mktemp ") for line in lines[:capture])
+        assert lines[capture].startswith('"${R[@]}" pytest "$TEST_DIR"')
+        assert lines[capture].endswith('> "$_QS_RAW" 2>&1;  # timeout: 600000')
+        assert lines[capture + 2] == 'echo "SUITE_EXIT=$SUITE_EXIT"'
+        assert "os.replace(" in lines[capture + 3]
+        assert '"$_QS_RAW" "$_QS_LOG"' in lines[capture + 3]
+        assert lines[capture + 3].endswith("|| {")
+        assert lines[capture + 4].strip() == "_QS_RC=$?"
+        assert lines[capture + 6].strip() == 'exit "$_QS_RC"'
+        assert any("grep -aE" in line and '"$_QS_LOG"' in line for line in lines[capture + 3 :])
+        assert any("retained" in line and "$_QS_RAW" in line for line in lines[capture + 3 :])
 
-        ``pytest | tee log | tail -20`` under ``pipefail`` returns the rightmost *non-zero* command's status — a ``tee``
-        failure (unwritable ``$TMPDIR``) can outrank a genuine pytest exit 5, masking the CONFIG ERROR branch. A
-        process-substitution form (``> >(tee ...) 2>&1``) was tried and reverted: it runs asynchronously, so a
-        ``grep``/``rm`` immediately after could race a still-flushing ``tee``. A plain ``> "$_QS_LOG" 2>&1`` is
-        synchronous and pipe-free — ``$?`` is pytest's own exit, unconditionally, and the log is complete before the
-        next line runs. The async form survives only as an explanatory comment, never as a live code line.
-        """
-        wide_run = (
-            '"${R[@]}" pytest "$TEST_DIR" "${_QS_DOCTEST_ARGS[@]}" -v --tb=short -rfE "${XDIST[@]}" > "$_QS_LOG" 2>&1'
-        )
-        assert wide_run in text
-        assert not any("> >(tee" in line and not line.strip().startswith("#") for line in text.splitlines())
-        assert '2>&1 | tee "$_QS_LOG" | tail -20' not in text
+    @pytest.mark.parametrize("shell", _SHELLS)
+    def test_failed_log_publication_reports_suite_status_and_retains_evidence(
+        self, shell: str, fences: list[str], tmp_path: Path
+    ) -> None:
+        """A blocked display destination cannot hide pytest's exit or destroy the original output."""
+        block = next(block for block in fences if "SUITE_EXIT=$?" in block)
+        (tmp_path / "quality-stack-run1-probe.log").mkdir()
+        result = _run_capture(shell, block, tmp_path)
+        assert result.returncode != 0
+        assert b"SUITE_EXIT=2" in result.stdout.splitlines()
+        (raw,) = tmp_path.glob("quality-stack-probe.*")
+        assert raw.read_bytes() == b"collect-error\n"
+        assert raw.name.encode() in result.stdout
 
     def test_xdist_args_and_doctest_merged_persist_across_fences(self, text: str) -> None:
         """``XDIST_ARGS``/``DOCTEST_MERGED`` are written to a CSID sentinel and read back.
@@ -227,25 +256,24 @@ class TestFlakyRetryRedesign:
         (proven by ``set -o pipefail`` being re-issued in every new fence). A value only ever assigned in one fence and
         read bare in a later one is always empty there, silently degrading item 3/6 to a permanent no-op.
         """
-        assert 'echo "$XDIST_ARGS" > "${TMPDIR:-/tmp}/quality-stack-xdist-args-${CSID}"' in text
+        assert (
+            'python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-xdist-args-${CSID}" "$XDIST_ARGS"'
+            in text
+        )
         assert 'IFS= read -r XDIST_ARGS < "${TMPDIR:-/tmp}/quality-stack-xdist-args-${CSID}"' in text
-        assert 'echo "$DOCTEST_MERGED" > "${TMPDIR:-/tmp}/quality-stack-doctest-merged-${CSID}"' in text
+        assert (
+            'python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-doctest-merged-${CSID}" "$DOCTEST_MERGED"'
+            in text
+        )
         assert text.count('IFS= read -r DOCTEST_MERGED < "${TMPDIR:-/tmp}/quality-stack-doctest-merged-${CSID}"') == 2
 
-    def test_log_removed_on_success_path_too(self, text: str, fences: list[str]) -> None:
-        """The session-scoped run log is cleaned up in a trailing fence, not inline in the wide-run fence.
-
-        Round-3 adversarial review (R2) found an inline ``rm -f`` inside the 47-command wide-run fence flagged the whole
-        fence ``is_dangerous`` — ``blueprint-allow.js`` re-runs the danger check on the whole submitted block before any
-        manifest lookup, so the fence lost its manifest entry and prompted on every call. The fix moves cleanup to a
-        standalone one-line fence, isolating the danger cost to that single line. The cleanup fence must be its own
-        fence, separate from the wide-run fence containing FLAKY_DETECTED — fence-boundary matching, since two fences
-        both open with "export CSID".
-        """
-        wide_run_fence = next(f for f in fences if "FLAKY_DETECTED=true" in f)
-        assert 'rm -f "$_QS_LOG"' not in text
-        assert 'rm -f "${TMPDIR:-/tmp}/quality-stack-run1-${CSID}.log"' in text
-        assert "rm -f" not in wide_run_fence
+    def test_display_log_cleanup_follows_retries(self, fences: list[str]) -> None:
+        """Only the trailing cleanup block unlinks the two session display logs."""
+        retry = next(i for i, block in enumerate(fences) if "FLAKY_DETECTED=true" in block)
+        cleanup = next(i for i, block in enumerate(fences) if 'unlink "${TMPDIR:-/tmp}/quality-stack-run1-' in block)
+        assert cleanup > retry
+        assert 'unlink "${TMPDIR:-/tmp}/quality-stack-doctest-collect-${CSID}.log"' in fences[cleanup]
+        assert all('unlink "$_QS_LOG"' not in block for block in fences)
 
 
 class TestRunnerCaseExecution:
@@ -341,17 +369,16 @@ class TestDoctestFold:
         merge_flag_idx = text.index("_QS_DOCTEST_ARGS[1]=--doctest-modules")
         assert check_idx < merge_flag_idx
 
-    def test_failed_collection_degrades_to_not_merged_not_a_halt(self, text: str) -> None:
-        """A failed collection check degrades gracefully — it never exits the stack.
-
-        Scenario: target and runner validation may halt before collection. Once targets are valid, a failed collection
-        must still leave the merge flag false without halting the stack.
-        """
-        check_block_start = text.index("_QS_COLLECT_LOG=")
-        check_block_end = text.index("\n```", check_block_start)
-        check_block = text[check_block_start:check_block_end]
-        assert "exit 1" not in check_block
-        assert 'echo "$DOCTEST_MERGED"' in check_block
+    @pytest.mark.parametrize("shell", _SHELLS)
+    def test_failed_collection_preserves_log_and_runs_doctests_separately(
+        self, shell: str, fences: list[str], tmp_path: Path
+    ) -> None:
+        """A collection error publishes its raw log and a false merge flag without halting the stack."""
+        block = next(block for block in fences if "--collect-only -q" in block)
+        result = _run_capture(shell, block, tmp_path)
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / "quality-stack-doctest-collect-probe.log").read_bytes() == b"collect-error\n"
+        assert (tmp_path / "quality-stack-doctest-merged-probe").read_bytes() == b"false\n"
 
     def test_doctest_failure_never_enters_flaky_retry(self, text: str) -> None:
         """A doctest node-id among the failures is a genuine failure, never flaky-eligible.

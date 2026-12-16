@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 from _research_text import load_module
@@ -135,6 +135,15 @@ class TestMainHappyPath:
 
         assert rc == 0
         assert Path(capsys.readouterr().out.strip()).is_dir()
+
+    def test_prints_forward_slashes_for_native_windows_path(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A native Windows run directory is printed with ``/``: shells and prompts append further ``/`` parts to it."""
+        monkeypatch.setattr(_mod, "make_run_dir", lambda slug, base: PureWindowsPath(base, f"{slug}-ts"))
+
+        assert main(["plan", ".experiments"]) == 0
+        assert capsys.readouterr().out == ".experiments/plan-ts\n"
 
     def test_output_has_no_crlf(self, workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """Stdout must not contain CR (Windows text-mode regression guard)."""

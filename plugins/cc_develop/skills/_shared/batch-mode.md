@@ -18,6 +18,7 @@ Codemap absent, or an edit fails either check against the current batch → clos
 `BATCH_ID`/`N` are derived, not assumed — both persisted, since shell state does not survive across Bash() calls. Identity is stamped with its owning run (`<skill>:<DEV_DIR>`): a run aborted mid-batch (cap stop, user abort, halt) leaves `dev-batch-id`/`dev-batch-n` behind, and a later run in the same session would otherwise continue its `N` and bisect — then revert — the aborted run's edits. A stamp mismatch discards the leftover identity; a compaction resume inside the same run keeps it:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _SKILL < "${TMPDIR:-/tmp}/dev-batch-skill-${CSID}" 2>/dev/null || _SKILL="feature"
 IFS= read -r _DEV_DIR < "${TMPDIR:-/tmp}/dev-${_SKILL}-dev-dir-${CSID}" 2>/dev/null || _DEV_DIR=""
@@ -26,18 +27,19 @@ IFS= read -r BATCH_ID < "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" 2>/dev/null || BA
 [ "$_OWNER" = "${_SKILL}:${_DEV_DIR}" ] || BATCH_ID=""
 if [ -z "$BATCH_ID" ]; then
     BATCH_ID=$(date -u +%Y%m%dT%H%M%SZ)
-    echo "$BATCH_ID" > "${TMPDIR:-/tmp}/dev-batch-id-${CSID}"
-    echo 0 > "${TMPDIR:-/tmp}/dev-batch-n-${CSID}"
-    echo "${_SKILL}:${_DEV_DIR}" > "${TMPDIR:-/tmp}/dev-batch-run-${CSID}"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" "$BATCH_ID" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-n-${CSID}" 0 || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-run-${CSID}" "${_SKILL}:${_DEV_DIR}" || exit $?
 fi
 IFS= read -r N < "${TMPDIR:-/tmp}/dev-batch-n-${CSID}" 2>/dev/null || N=0
 N=$((N + 1))
-echo "$N" > "${TMPDIR:-/tmp}/dev-batch-n-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-n-${CSID}" "$N" || exit $?
 ```
 
 Snapshot the working tree **before** edit N is applied — a real commit object, not a diff, so an isolated per-edit patch can be computed later by diffing two snapshots directly. A plain `git diff` (no `HEAD`) omits staged changes and drops untracked files entirely — a batch member adding a new test file would be unrevertable — and a diff-of-diffs is not a meaningful patch:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r BATCH_ID < "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" 2>/dev/null || BATCH_ID=""
 IFS= read -r N < "${TMPDIR:-/tmp}/dev-batch-n-${CSID}" 2>/dev/null || N=0
@@ -46,7 +48,7 @@ GIT_INDEX_FILE="$_TMP_IDX" git read-tree HEAD    # timeout: 5000 — overwrites 
 GIT_INDEX_FILE="$_TMP_IDX" git add -A :/         # timeout: 5000 — `:/` pathspec magic = repo root regardless of cwd; a bare `.` is CWD-scoped and would miss edits outside the directory the skill happens to run from (R4)
 _TREE=$(GIT_INDEX_FILE="$_TMP_IDX" git write-tree)  # timeout: 5000
 _PRE=$(git commit-tree "$_TREE" -p HEAD -m "batch snapshot")  # timeout: 5000
-echo "$_PRE" > "${TMPDIR:-/tmp}/dev-batch-pre-${BATCH_ID}-${N}-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-pre-${BATCH_ID}-${N}-${CSID}" "$_PRE" || exit $?
 ```
 
 **`git stash create` was tried first and empirically fails here**: `git stash create` never captures untracked files at all (no `--include-untracked` on `create`, only on `push`), and combining it with `git add -N` intent-to-add entries reproducibly errors `error: Entry '<file>' not up-to-date. Cannot merge.` — confirmed against a live scratch repo.
@@ -78,7 +80,7 @@ echo "BATCH_RUN_EXIT=$BATCH_RUN_EXIT"
 if [ "${BATCH_RUN_EXIT:-1}" -eq 0 ]; then
     # N counted every snapshot taken, including the one closing "after last edit" snapshot
     # (see "one more N increment" above) — edits processed = N - 1, not N.
-    echo "$((N - 1))" > "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}" "$((N - 1))" || exit $?
 fi
 exit "$BATCH_RUN_EXIT"
 ```

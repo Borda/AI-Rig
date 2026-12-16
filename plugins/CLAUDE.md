@@ -217,6 +217,15 @@ No plugin dependency system in Claude Code — never propose "install `foo` as p
 - **Markdown contract tests parse line by line** (`python-testing.md` §Tests Reading Markdown or Prose). Never reflow or edit instruction Markdown to make a test pass.
 - Codex counterpart: same rules, `plugins/AGENTS.md` §Plugin Tests.
 
+## Windows Failure Shapes
+
+Each of these passed on macOS and failed only on the Windows legs. Check a plugin change against them before handoff.
+
+- **Shipped shell blocks grow.** A test runs a whole skill Bash block from a file, not as `bash -c` (`cc_oss` tests: `run_shell_script`; elsewhere write the script under `tmp_path`, outside the directory under test). The root `conftest.py` refuses a `-c` script over 8,191 characters on every OS; convert the launch, never raise the limit.
+- **`sentinel_dir()` and `physical_path()` walk paths only on Windows.** A change to either, or to a caller, is tested with the Windows branch forced (the `lexical_host` fixture in `cc_oss/tests/common/test_write_sentinel.py`), missing directory included.
+- **A walked path is spelled differently.** Short names expand and links resolve, so compare it with `samefile` or resolve both sides, in product code and tests.
+- **Python 3.10 `pathlib` copies `os` calls at import.** A simulation that patches `os` also patches `pathlib._NormalAccessor`, or `Path` methods keep the host behaviour on the 3.10 leg.
+
 ## README Sync
 
 **Edit agents/skills/rules/hooks → update plugin `README.md` before done. Unsynced change = incomplete.**

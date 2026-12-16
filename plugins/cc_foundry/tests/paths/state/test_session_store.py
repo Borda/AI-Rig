@@ -4,9 +4,12 @@ import os
 import stat
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
+import session_store
 from _hook_env import _symlinks_supported
 from project_state_dir import project_state_dir
 
@@ -234,3 +237,105 @@ def test_put_creates_private_state(checkout: Path) -> None:
     directory = project_state_dir(checkout) / "session"
     assert stat.S_IMODE(directory.stat().st_mode) == 0o700
     assert stat.S_IMODE((directory / "demo.md").stat().st_mode) == 0o600
+
+
+def _stage(project: Path, name: str, data: bytes) -> str:
+    """Stage ``data`` under the checkout's .temp/state and return its checkout-relative path."""
+    staged = project / ".temp" / "state" / name
+    staged.write_bytes(data)
+    return str(staged.relative_to(project))
+
+
+def test_create_only_put_never_replaces_a_stored_handover(checkout: Path) -> None:
+    """A handover stored by another session since the caller looked survives a create-only put."""
+    first = _run(
+        checkout, "put", "session/demo.md", "--create-only", "--from", _stage(checkout, "one", b"created: 1\n")
+    )
+    assert first.returncode == 0, first.stderr
+    second = _run(
+        checkout, "put", "session/demo.md", "--create-only", "--from", _stage(checkout, "two", b"created: 2\n")
+    )
+    assert second.returncode == 1
+    assert b"already exists" in second.stderr
+    assert _run(checkout, "get", "session/demo.md").stdout == b"created: 1\n"
+    assert (checkout / ".temp" / "state" / "two").exists()
+
+
+def test_replace_created_put_checks_the_stamp_at_the_write(checkout: Path) -> None:
+    """An approved overwrite replaces only the handover carrying the approved created stamp."""
+    stored = _run(checkout, "put", "session/demo.md", "--from", _stage(checkout, "one", b"created: 1\nold\n"))
+    assert stored.returncode == 0, stored.stderr
+    stale = _run(
+        checkout, "put", "session/demo.md", "--replace-created", "0", "--from", _stage(checkout, "two", b"created: 2\n")
+    )
+    assert stale.returncode == 1
+    assert b"changed since approval" in stale.stderr
+    assert _run(checkout, "get", "session/demo.md").stdout == b"created: 1\nold\n"
+    approved = _run(
+        checkout,
+        "put",
+        "session/demo.md",
+        "--replace-created",
+        "1",
+        "--from",
+        _stage(checkout, "three", b"created: 3\n"),
+    )
+    assert approved.returncode == 0, approved.stderr
+    assert _run(checkout, "get", "session/demo.md").stdout == b"created: 3\n"
+
+
+def test_replace_created_put_refuses_a_missing_handover(checkout: Path) -> None:
+    """An approved overwrite of a handover that no longer exists writes nothing."""
+    done = _run(
+        checkout, "put", "session/demo.md", "--replace-created", "1", "--from", _stage(checkout, "one", b"created: 1\n")
+    )
+    assert done.returncode == 1
+    assert b"no stored handover" in done.stderr
+
+
+def test_concurrent_replacements_consume_approval_once(tmp_path, monkeypatch):
+    """Hold the first writer after its stamp read while another writer attempts the same replacement."""
+    path = tmp_path / "demo.md"
+    path.write_bytes(b"created: old\n")
+    read_stamp = session_store._created_stamp
+    first_read = Event()
+    second_done = Event()
+
+    def pause_first(target):
+        """Let an unguarded competitor publish before the first writer resumes."""
+        stamp = read_stamp(target)
+        if not first_read.is_set():
+            first_read.set()
+            second_done.wait(timeout=1)
+        return stamp
+
+    monkeypatch.setattr(session_store, "_created_stamp", pause_first)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(session_store._put, path, b"created: first\n", replace_created="old")
+        assert first_read.wait(timeout=30)
+        second = pool.submit(session_store._put, path, b"created: second\n", replace_created="old")
+        second.add_done_callback(lambda future: second_done.set())
+        first.result()
+        with pytest.raises(ValueError, match="changed since approval"):
+            second.result()
+    assert path.read_bytes() == b"created: first\n"
+
+
+def test_create_only_readable_before_cleanup(tmp_path, monkeypatch):
+    """Publication must leave a single readable link even when cleanup never runs."""
+    path = tmp_path / "demo.md"
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", lambda *args, **kwargs: None)
+        session_store._put(path, b"created: now\n", create_only=True)
+    assert session_store._read(path, session_store._file_stat(path)) == b"created: now\n"
+    assert not list(tmp_path.glob(".state-*"))
+
+
+@pytest.mark.parametrize("data", [b"no metadata\n", b"created:   \n"])
+def test_empty_approval_never_replaces_unstamped_handover(tmp_path, data):
+    """A missing or blank creation stamp cannot authorize replacement."""
+    path = tmp_path / "demo.md"
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="changed since approval"):
+        session_store._put(path, b"replacement", replace_created="")
+    assert path.read_bytes() == data

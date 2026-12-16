@@ -2,7 +2,7 @@
 name: session
 description: 'Session state that outlives a context reset — `dump` sweeps the live conversation and writes a compact handover doc (goal, decisions + why, lessons, standing instructions, files-touched table, outstanding items, next step), then prints `/clear`; the `session-restore.js` SessionStart hook re-injects it automatically. `status`, the default when no mode is given, prints a plain-English readout (purpose, accomplished, discovered, pending, safe to close) with TaskList-only task tracking and no file writes; `park` stashes a diverging idea mid-session without derailing; `sweep` audits the conversation for unlanded work. TRIGGER when, by mode: `status` (no args) for "what is this session about", "what did we accomplish", "what is still pending", "anything unfinished before I close", "safe to close this session"; `dump` for "dump the session", "handover before clear", "save state before clearing", "carry this over", "I want to clear but keep the plan"; `park` for "park this for later"; `sweep` for "what did we defer", "audit what never landed"; `list` for "what is parked", "show parked items". Run `sweep` only when the user asks to audit or park unlanded ideas. SKIP: surviving auto-compact (that is the skill contract in `.temp/state/skill-contract.md` per `compaction.md`, written by the running skill); reviving a *finished* conversation (Claude Code native `/resume`).'
 argument-hint: '[status] | dump [name] | recall [name] | list | park <idea> | sweep | drop <item>'
-allowed-tools: Read, Write, Edit, Glob, Bash, TaskList, TaskUpdate, AskUserQuestion
+allowed-tools: Read, Write, Bash, TaskList, TaskUpdate, AskUserQuestion
 effort: low
 ---
 
@@ -81,17 +81,27 @@ Each mode option's label is the mode name and its description is that mode's one
 
 ### Substep 1a: Derive slug and timestamp
 
+One read-only bundle gathers everything `dump` reads before composing:
+
 ```bash
-git branch --show-current 2>/dev/null; date -u +%Y-%m-%dT%H:%M:%SZ; date -u +%Y-%m-%dT%H-%M-%SZ; echo "--- file evidence (Substep 1c) ---"; git diff --stat HEAD 2>/dev/null; echo "--- candidate commits (last 8 hours) ---"; git log --name-only --pretty=format:'%h %s' --since="8 hours ago" 2>/dev/null | head -60; echo "--- artifact dirs (Substep 1d) ---"; find .temp .reports .experiments .developments -maxdepth 2 -type d -mtime -1 2>/dev/null | head -20  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+git branch --show-current 2>/dev/null; date -u +%Y-%m-%dT%H:%M:%SZ; date -u +%Y-%m-%dT%H-%M-%SZ; echo "--- file evidence (Substep 1c) ---"; git diff --stat HEAD 2>/dev/null; echo "--- candidate commits (last 8 hours) ---"; git log --name-only --pretty=format:'%h %s' --since="8 hours ago" 2>/dev/null | head -60; echo "--- artifact dirs (Substep 1d) ---"; find .temp .reports .experiments .developments -maxdepth 2 -type d -mtime -1 2>/dev/null | head -20
+CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+case "$CSID" in ""|*[!A-Za-z0-9_-]*) echo "! BLOCKED — invalid session ID"; exit 1;; esac
+printf 'CSID=%s\n' "$CSID"
+echo "--- parked items (Substep 1b) ---"; python -I "$PLUGIN_ROOT/bin/session_store.py" get session/PARKED.md || true
+echo "--- store path (Substeps 1c, 1g) ---"; python -I "$PLUGIN_ROOT/bin/session_store.py" path || true
+echo "--- LATEST pointer (Substep 1f) ---"; python -I "$PLUGIN_ROOT/bin/session_store.py" get session/LATEST || true
+echo "--- stored handovers (Substep 1f) ---"; python -I "$PLUGIN_ROOT/bin/session_store.py" list session/ || true  # timeout: 15000
 ```
 
 > git parses the relative date itself — no BSD/GNU `date` flag split needed.
 
-This one call also gathers the Substep 1c file evidence and the Substep 1d artifact listing (read-only, independent of the slug). First three lines out: branch, ISO `created` stamp, filesystem-safe stamp. For a slug, lowercase the supplied `<name>` and replace non-ASCII-alphanumerics with `-`. Without a name, normalize the branch the same way, using `detached` for detached HEAD, and append `-<filesystem-safe stamp>`. Trim leading hyphens and shorten the name or branch as needed for a maximum of 64 characters, keeping the timestamp intact. Slugs must match `[a-z0-9][a-z0-9-]{0,63}`. Reject a name containing `/` or `..`, one that produces no valid slug, or one that normalizes to `latest`, `parked` or `dropped`. Re-ask via `AskUserQuestion`.
+This one call also gathers the Substep 1c file evidence, the Substep 1d artifact listing, the parked items, the store path, the pointer content and the stored handover names (read-only, independent of the slug). An absent parked or pointer entry prints nothing; a helper diagnostic on stderr stops the dump. First three lines out: branch, ISO `created` stamp, then the filesystem-safe stamp. For a slug, lowercase the supplied `<name>` and replace non-ASCII-alphanumerics with `-`. Without a name, normalize the branch the same way, using `detached` for detached HEAD, and append `-<filesystem-safe stamp>`. Trim leading hyphens and shorten the name or branch as needed for a maximum of 64 characters, keeping the timestamp intact. Slugs must match `[a-z0-9][a-z0-9-]{0,63}`. Reject a name containing `/` or `..`, one that produces no valid slug, or one that normalizes to `latest`, `parked` or `dropped`. Re-ask via `AskUserQuestion`.
 
 ### Substep 1b: Sweep for unlanded work
 
-Run **Step 5 / Mode: sweep** detection only — collect its rows; skip its `unlanded.md` Write, its `AskUserQuestion` and any parking (the doc's `## Outstanding` carries the items). Get the parked items with this block, skipping an absent entry silently. Union becomes doc's `## Outstanding` section. Nothing found and no parked items: omit section.
+Run **Step 5 / Mode: sweep** detection only — collect its rows; skip its `unlanded.md` Write, its `AskUserQuestion` and any parking (the doc's `## Outstanding` carries the items). `dump` takes the parked items from the `--- parked items ---` section of the Substep 1a bundle, with no separate read. Union becomes doc's `## Outstanding` section. Nothing found and no parked items: omit section. The block below is the standalone parked-items read (absent entry skipped silently) that `park`, `drop` and `status` use.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
@@ -107,12 +117,7 @@ Evidence comes from the Substep 1a call: `git diff --stat HEAD`, then candidate 
 1. **Conversation history — authoritative.** Every `Edit`/`Write` of this session is visible to this skill; that's the touched-file list, and the only source that also knows *what* each change was (`Change`) and whether it landed (`State`).
 2. `git diff --stat HEAD` → `Ref` column (`+N/-M`). A file with no diff entry and no commit is `Ref: uncommitted-new`, or dropped when it was temp scratch.
 3. `git log --name-only --since=…` → candidate committed files no longer appearing in `git diff HEAD`; include only when conversation evidence confirms they belong to this session.
-4. `session-context.md` in the checkout's state store → `## Files Modified This Session` — **fallback only**. `task-log.js` writes that section from its PreCompact branch, firing only when auto-compact triggers (`autoCompactThreshold`, 0.7 in foundry's guidance); a session dumping before any compaction has no such section, or a stale one from a prior session. When sources 1–3 come up empty, run the path block below and Read `session-context.md` directly inside the printed directory if present.
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python -I "$PLUGIN_ROOT/bin/session_store.py" path  # timeout: 5000
-```
+4. `session-context.md` in the checkout's state store → `## Files Modified This Session` — **fallback only**. `task-log.js` writes that section from its PreCompact branch, firing only when auto-compact triggers (`autoCompactThreshold`, 0.7 in foundry's guidance); a session dumping before any compaction has no such section, or a stale one from a prior session. When sources 1–3 come up empty, Read `session-context.md` directly inside the directory printed under `--- store path ---` in the Substep 1a bundle, if present.
 
 **Column rules**: `Change` ≤6 words, what changed, never why (why belongs in `## Decisions`). `State` ∈ `done` / `wip` / `needs-test` / `reverted`. Cap 25 rows — over that, group by directory, state elided count explicitly, never silently truncate (`quality-gates.md`). Scratchpad and `.temp/` paths are never rows; belong in `## Artifacts`.
 
@@ -181,26 +186,53 @@ implementation detail, tool output, exploration transcript
 
 ### Substep 1f: Write the doc and the pointer
 
-Check the slug with the handover read block in Substep 2b. A slug that already exists is overwritten only after `AskUserQuestion` confirms. Otherwise try `-2`, `-3`, …, shortening the base if needed to fit the 64-character limit. Use the Write tool to stage the composed doc at `.temp/state/session-stage-<slug>.md`. Replace the placeholder with the validated slug.
+The `LATEST` pointer is read before it is replaced: the `--- LATEST pointer ---` section of the Substep 1a bundle holds its current value (the Substep 2a block is the standalone read). Use the `CSID=` value printed in Substep 1a and the validated slug to stage the composed doc with Write at `.temp/state/session-stage-<CSID>.<slug>.md`. The block stages the pointer itself as `.temp/state/session-stage-LATEST-<CSID>.<slug>`, a per-session, per-slug name, so a dump running beside this one never publishes another handover's slug. Stage relative to the checkout root. Prepend the validated `SLUG` assignment to each Bash call and run this create-only block. It lists the store again right before the write, because another session can take the slug while the doc is composed; the `--- stored handovers ---` names from Substep 1a are older and never authorize a write. The pointer is stored only after the doc was stored:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-SLUG="<resolved slug>"
-python -I "$PLUGIN_ROOT/bin/session_store.py" put "session/$SLUG.md" --from ".temp/state/session-stage-$SLUG.md"  # timeout: 5000
+CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+case "$CSID" in ""|*[!A-Za-z0-9_-]*) echo "! BLOCKED — invalid session ID"; exit 1;; esac
+case "$SLUG" in *'<'*|*'>'*|""|*[!a-z0-9-]*) echo "! BLOCKED — slug not substituted or invalid"; exit 1;; esac
+STORED=$(python -I "$PLUGIN_ROOT/bin/session_store.py" list session/) || exit $?
+if printf '%s\n' "$STORED" | grep -qxF "session/$SLUG.md"; then
+    IDENTITY=$(python -I "$PLUGIN_ROOT/bin/session_store.py" get "session/$SLUG.md" --identity) || exit $?
+    echo "! EXISTS — session/$SLUG.md $IDENTITY; nothing written"; exit 1
+fi
+python -I "$PLUGIN_ROOT/bin/session_store.py" put "session/$SLUG.md" --create-only --from ".temp/state/session-stage-$CSID.$SLUG.md" || exit $?
+CHECKOUT=$(python -I "$PLUGIN_ROOT/bin/session_store.py" checkout) || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CHECKOUT/.temp/state/session-stage-LATEST-$CSID.$SLUG" "$SLUG" || exit $?
+python -I "$PLUGIN_ROOT/bin/session_store.py" put session/LATEST --from ".temp/state/session-stage-LATEST-$CSID.$SLUG"  # timeout: 15000
 ```
 
-After the doc is stored, use the `session/LATEST` read block in Substep 2a before replacing the pointer. Use the Write tool to stage the slug alone on one line at `.temp/state/session-stage-LATEST`, then run this block.
+`! EXISTS`: a slug that already exists is overwritten only after `AskUserQuestion` confirms, with the slug, `created` stamp and SHA-256 from `! EXISTS` in the question text: (a) **Overwrite** that handover · (b) **Keep both** — save under the next free `-2`, `-3`, … suffix, recommended. On (b), shorten the base if needed to fit the 64-character limit, stage the document again with the new slug and rerun the create-only block. On (a), run this block with the slug and the `created` stamp the user approved. Prepend shell-quoted assignments for `SLUG`, `APPROVED` (stamp) and `APPROVED_SHA256` (full digest) from that question in the same call. Preserve any surrounding timestamp quotes as data, e.g. `APPROVED="'2026-01-01T00:00:00Z'"`. It replaces only that handover:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python -I "$PLUGIN_ROOT/bin/session_store.py" put session/LATEST --from .temp/state/session-stage-LATEST  # timeout: 5000
+CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+case "$CSID" in ""|*[!A-Za-z0-9_-]*) echo "! BLOCKED — invalid session ID"; exit 1;; esac
+case "$SLUG" in *'<'*|*'>'*|""|*[!a-z0-9-]*) echo "! BLOCKED — slug not substituted or invalid"; exit 1;; esac
+case "$APPROVED" in ""|*'<'*|*'>'*) echo "! BLOCKED — approved created stamp missing"; exit 1;; esac
+STORE=$(python -I "$PLUGIN_ROOT/bin/session_store.py" path) || exit $?
+[ -n "$STORE" ] || exit 1
+# Serialize approval checks and publication across sessions sharing this store, even from different checkouts.
+LOCK="$STORE/session/.$SLUG.lock"
+mkdir "$LOCK" || { echo "! BLOCKED — cannot lock handover; retry after verifying no writer is active"; exit 1; }
+trap 'rmdir "$LOCK"' EXIT
+python -I "$PLUGIN_ROOT/bin/session_store.py" put "session/$SLUG.md" --replace-created "$APPROVED" --replace-sha256 "$APPROVED_SHA256" --from ".temp/state/session-stage-$CSID.$SLUG.md" || exit $?
+CHECKOUT=$(python -I "$PLUGIN_ROOT/bin/session_store.py" checkout) || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CHECKOUT/.temp/state/session-stage-LATEST-$CSID.$SLUG" "$SLUG" || exit $?
+python -I "$PLUGIN_ROOT/bin/session_store.py" put session/LATEST --from ".temp/state/session-stage-LATEST-$CSID.$SLUG"  # timeout: 15000
 ```
+
+`changed since approval`: the store moved on since the answer; rerun the create-only block.
+
+The create-only block stores the handover with `put --create-only`, which publishes it only when no entry exists, so a session that took the slug since the list check is never replaced. The overwrite block uses `put --replace-created "$APPROVED" --replace-sha256 "$APPROVED_SHA256"` to check the approved stamp and exact document bytes again while holding the store mutation lock. A per-slug lock covers the overwrite check and publication. A busy lock never authorizes a retry with a changed identity. If interrupted, verify the writer has exited before clearing a leftover empty lock directory.
 
 `PARKED.md` is **not** cleared by a dump — doc copies items, doesn't consume them. An item leaves only via `drop`.
 
 ### Substep 1g: Print the next step
 
-Terminal only, short. Use the directory from the Substep 1c path block to confirm the stored file, with the files table row count.
+Terminal only, short. Use the directory printed under `--- store path ---` in the Substep 1a bundle to confirm the stored file, with the files table row count.
 
 ```text
 → <store>/session/<slug>.md (N files, M decisions, K outstanding)
@@ -228,18 +260,37 @@ Missing target file: print the miss, fall through to a `list` render so user see
 
 ### Substep 2b: Print it into context
 
-Read the doc with this block, replacing the placeholder with the validated slug. Print its body verbatim, frontmatter stripped, under a one-line banner naming slug and age. **Terminal only — never route this to a file**: landing it in context *is* the mechanism, output-routing to `.temp/` would defeat it.
+Prepend the validated `SLUG` assignment to this block. Save its first `CSID=` line for staging. The remaining output is the document. Print its body verbatim, frontmatter stripped, under a one-line banner naming slug and age. **Terminal only — never route this to a file**: landing it in context *is* the mechanism, output-routing to `.temp/` would defeat it.
 
 ```bash
+CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+case "$CSID" in ""|*[!A-Za-z0-9_-]*) echo "! BLOCKED — invalid session ID"; exit 1;; esac
+printf 'CSID=%s\n' "$CSID"
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-SLUG="<resolved slug>"
 python -I "$PLUGIN_ROOT/bin/session_store.py" get "session/$SLUG.md"  # timeout: 5000
 ```
 
 ### Substep 2c: Mark consumed
 
-1. Use the Write tool to stage the full doc at `.temp/state/session-stage-<slug>.md`, changing only `consumed: false` to `consumed: true` in the frontmatter. Run the handover `put` block in Substep 1f.
-2. Read `session/LATEST` with the Substep 2a block (reuse that read when the target was unnamed) and compare its content to the resolved slug. **Only when they match**, use the Write tool to stage empty content at `.temp/state/session-stage-LATEST` and run the pointer `put` block in Substep 1f. The hook treats blank and missing alike. Preserve a pointer that names a different pending handover.
+1. Use the Write tool to stage the full doc at `.temp/state/session-stage-<CSID>.<slug>.md` using the `CSID=` line from Substep 2b, changing only `consumed: false` to `consumed: true` in the frontmatter, then prepend the validated `SLUG` assignment to this block.
+2. Read `session/LATEST` with the Substep 2a block (reuse that read when the target was unnamed) and compare its content to the resolved slug. **Only when they match**, prepend the validated `SLUG` assignment to the pointer block below in the same shell call; it stages the empty pointer itself. The hook treats blank and missing alike. Preserve a pointer that names a different pending handover.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+case "$CSID" in ""|*[!A-Za-z0-9_-]*) echo "! BLOCKED — invalid session ID"; exit 1;; esac
+python -I "$PLUGIN_ROOT/bin/session_store.py" put "session/$SLUG.md" --from ".temp/state/session-stage-$CSID.$SLUG.md"  # timeout: 5000
+```
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+case "$CSID" in ""|*[!A-Za-z0-9_-]*) echo "! BLOCKED — invalid session ID"; exit 1;; esac
+case "$SLUG" in *'<'*|*'>'*|""|*[!a-z0-9-]*) echo "! BLOCKED — slug not substituted or invalid"; exit 1;; esac
+CHECKOUT=$(python -I "$PLUGIN_ROOT/bin/session_store.py" checkout) || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CHECKOUT/.temp/state/session-stage-LATEST-$CSID.$SLUG" || exit $?
+python -I "$PLUGIN_ROOT/bin/session_store.py" put session/LATEST --from ".temp/state/session-stage-LATEST-$CSID.$SLUG"  # timeout: 5000
+```
 
 End with a `## Confidence` block per `quality-gates.md` — score on: target resolved unambiguously, doc printed intact, consumed marker written.
 
@@ -250,31 +301,35 @@ End with a `## Confidence` block per `quality-gates.md` — score on: target res
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 set -o pipefail
+_CR=$'\r'; _NL=$'\n'
 CUTOFF=$(date -u -v-30d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ) || exit $?
 python -I "$PLUGIN_ROOT/bin/session_store.py" list session/ | while IFS= read -r NAME; do
+    NAME=${NAME%$_CR}
     [[ "$NAME" =~ ^session/[a-z0-9][a-z0-9-]{0,63}\.md$ ]] || continue
-    DOC=$(python -I "$PLUGIN_ROOT/bin/session_store.py" get "$NAME") || continue
+    DOC=$(python -I "$PLUGIN_ROOT/bin/session_store.py" get "$NAME" --with-sha256 | sed $'s/\r$//') || continue  # a CRLF doc would match no field below
+    DIGEST=${DOC%%$_NL*}
+    DOC=${DOC#*$_NL}
     FRONTMATTER=$(printf '%s\n' "$DOC" | sed -n '1{/^---$/!q;d;}; /^---$/q; p')
-    CREATED=$(printf '%s\n' "$FRONTMATTER" | sed -n 's/^created: *//p' | head -1 | sed "s/^['\"]//; s/['\"]$//")
-    [[ "$CREATED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || continue
-    CONSUMED=$(printf '%s\n' "$FRONTMATTER" | sed -n 's/^consumed: *//p' | head -1)
-    if [ "$CONSUMED" = true ] && [[ "$CREATED" < "$CUTOFF" ]]; then
-        python -I "$PLUGIN_ROOT/bin/session_store.py" remove "$NAME" || exit $?
+    CREATED=$(printf '%s\n' "$FRONTMATTER" | awk '/^created:/ { count++; sub(/^created: */, ""); value=$0 } END { if (count == 1) print value }' | sed "s/^['\"]//; s/['\"]$//")
+    CONSUMED=$(printf '%s\n' "$FRONTMATTER" | awk '/^consumed:/ { count++; sub(/^consumed: */, ""); value=$0 } END { if (count == 1) print value }') || exit $?
+    BRANCH=$(printf '%s\n' "$FRONTMATTER" | sed -n 's/^branch: *//p' | head -1)
+    if [ "$CONSUMED" = true ] && [[ "$CREATED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] && [[ "$CREATED" < "$CUTOFF" ]]; then
+        python -I "$PLUGIN_ROOT/bin/session_store.py" remove "$NAME" --if-sha256 "$DIGEST" || exit $?
         echo "expired: $NAME"
+        continue
     fi
-done  # timeout: 5000
+    printf 'handover|%s|%s|%s|%s\n' "${NAME#session/}" "$CREATED" "$CONSUMED" "$BRANCH"
+done || exit $?
+echo "--- parked items ---"; python -I "$PLUGIN_ROOT/bin/session_store.py" get session/PARKED.md || true  # timeout: 5000
 ```
 
-> `PARKED.md` excluded by name — parked items have no TTL, only `drop` removes them. Unconsumed docs are kept. Strip surrounding quotes from `created` and require the ISO-8601 UTC shape before comparing; missing or malformed timestamps are kept, never guessed old. Normalized ISO-8601 UTC stamps compare correctly as strings.
+> `PARKED.md` excluded by name — parked items have no TTL, only `drop` removes them. Unconsumed docs and duplicate `consumed` or `created` fields are kept. Strip surrounding quotes from `created` and require the ISO-8601 UTC shape before comparing; missing or malformed timestamps are kept, never guessed old. Normalized ISO-8601 UTC stamps compare correctly as strings. Each kept handover prints one `handover|<slug.md>|<created>|<consumed>|<branch>` row (the file's own frontmatter values, from the single read the sweep already made); the parked items follow under `--- parked items ---`.
 
-### Substep 3b: Collect and render
+Expiry removes only the version inspected. If the store reports `changed since inspection`, report the interruption and rerun list to inspect the replacement.
 
-List the remaining entries with this block. For each lower-case slug handover, use the Substep 2b read block and parse its frontmatter for `slug`, `created`, `consumed`, `branch`. Age comes from `created` because marking a doc consumed rewrites the file. Use the Substep 1b read block for the separate parked-items table and take each item's age from its `Raised:` date.
+### Substep 3b: Render
 
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python -I "$PLUGIN_ROOT/bin/session_store.py" list session/  # timeout: 5000
-```
+Render from the rows and the parked text printed by Substep 3a — no per-handover reads, no second `list`. Age comes from `created` (a row whose `created` is not an ISO-8601 UTC stamp shows age `unknown`) because marking a doc consumed rewrites the file. Take each parked item's age from its `Raised:` date.
 
 ```markdown
 ## Session store — [date]
@@ -360,25 +415,34 @@ End with a `## Confidence` block per `quality-gates.md` — score on: every row 
 
 ### Substep 6a: Fuzzy-match the target
 
-Use the parked-items read block in Substep 1b. Match everything after `drop ` against the slugs and summaries. Ambiguous (2+ equally close): `AskUserQuestion` to disambiguate, one option per candidate (closest 4; label = slug, description = its summary). No match: render parked list, stop.
+Read the parked items with this block (read-only):
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/session_store.py" get session/PARKED.md || true  # timeout: 5000
+```
+
+Match everything after `drop ` against the slugs and summaries. Ambiguous (2+ equally close): `AskUserQuestion` to disambiguate, one option per candidate (closest 4; label = slug, description = its summary). After that answer run the block above again and use its output: another session may have parked an item while the question waited. No match: render parked list, stop.
 
 ### Substep 6b: Remove the bullet and log the closure
 
-Use the Write tool to stage the complete parked-items text at `.temp/state/session-stage-PARKED.md` with only the matched bullet removed. Run this block.
+Use the Write tool to stage the complete parked-items text at `.temp/state/session-stage-PARKED.md` with only the matched bullet removed. Prepend a shell-quoted `ITEM` assignment with the validated slug to this block. It builds the audit record itself (`ts`, `item`, `action`), stamped and appended only after the parked rewrite was stored.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python -I "$PLUGIN_ROOT/bin/session_store.py" put session/PARKED.md --from .temp/state/session-stage-PARKED.md  # timeout: 5000
-```
-
-Get the UTC timestamp with `date -u +%Y-%m-%dT%H:%M:%SZ`. Use the Write tool to stage one JSON object at `.temp/state/session-stage-dropped.jsonl`, with fields `ts` (timestamp), `item` (matched slug) and `action` (the string `dropped`). Replace the slug placeholder with that same validated slug and run this block.
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-ITEM="<matched slug>"
+CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+case "$CSID" in ""|*[!A-Za-z0-9_-]*) echo "! BLOCKED — invalid session ID"; exit 1;; esac
 SLUG_RE='^[a-z0-9]+(-[a-z0-9]+)*$'
 [[ "$ITEM" =~ $SLUG_RE ]] || { echo "! BLOCKED — resolve the matched slug before logging"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/session_store.py" append session/dropped.jsonl --from .temp/state/session-stage-dropped.jsonl  # timeout: 5000
+# same checkout root as session_store.py, so a call from a subdirectory stages where the helper reads
+CHECKOUT=$(python -I "$PLUGIN_ROOT/bin/session_store.py" checkout) || exit $?
+RECORD="$CHECKOUT/.temp/state/session-stage-dropped-$CSID.jsonl"
+python -I "$PLUGIN_ROOT/bin/session_store.py" put session/PARKED.md --from .temp/state/session-stage-PARKED.md || exit $?
+# ts after the removal: the closure is never dated before it happened
+STAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ) || exit $?
+[ -n "$STAMP" ] || { echo "! BLOCKED — closure timestamp unavailable"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RECORD" '{"ts":"'"$STAMP"'","item":"'"$ITEM"'","action":"dropped"}' || exit $?
+python -I "$PLUGIN_ROOT/bin/session_store.py" append session/dropped.jsonl --from ".temp/state/session-stage-dropped-$CSID.jsonl"  # timeout: 10000
 ```
 
 Print `Dropped: [slug]` plus remaining open count. Terminal only.

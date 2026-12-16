@@ -39,6 +39,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import shlex
@@ -47,6 +48,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# Isolated Python omits the plugin directory from the module search path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
 
 #: Program name used as the argparse ``prog`` and as the prefix of this script's stderr messages.
 _SCRIPT_NAME = "resolve_index_env"
@@ -209,29 +217,50 @@ def _tmpdir_unsafe_reason(path: str) -> str | None:
     return None
 
 
-def _resolve_tmpdir() -> str:
-    """Return a safe temp directory: ``TMPDIR`` only when absolute, owned by this user, and not replaceable by others.
+def _shell_tmpdir() -> str:
+    """Return the directory the skills' ``${TMPDIR:-/tmp}`` names, so Python writes where Bash reads.
 
-    An untrusted ``TMPDIR`` is a write-anywhere primitive; a directory owned by another user, one others may write
-    into without the sticky bit, or a path through another user's symlink can be a swap target (see
-    :func:`_tmpdir_unsafe_reason`). A rejected value is reported on stderr and removed from this process's environment,
-    then :func:`tempfile.gettempdir` picks the platform default: left in place, ``gettempdir`` would read the very value
-    just rejected, and child processes would inherit it.
+    ``tempfile.gettempdir`` is not that directory on POSIX: with ``TMPDIR`` unset it honours ``TEMP`` and ``TMP``
+    first, so a sentinel written there would never be read, and the shell would read an earlier run's copy instead.
+    Native Windows has no ``/tmp``, so there the platform temp directory stands in for it.
+
+    Examples:
+        >>> import os, tempfile
+        >>> from unittest.mock import patch
+        >>> with patch.dict(os.environ, {"TEMP": "/elsewhere"}):
+        ...     _ = os.environ.pop("TMPDIR", None)
+        ...     _shell_tmpdir() == (tempfile.gettempdir() if os.name == "nt" else "/tmp")
+        True
+    """
+    return os.environ.get("TMPDIR") or (tempfile.gettempdir() if os.name == "nt" else "/tmp")  # noqa: S108
+
+
+def _resolve_tmpdir() -> str:
+    """Return the shell's temp directory, refusing it when another user could plant or replace files in it.
+
+    The positive model is "write exactly where the reading block reads": the directory is :func:`_shell_tmpdir`, the
+    one ``${TMPDIR:-/tmp}`` names. A ``TMPDIR`` that is relative, owned by another user, writable by others without
+    the sticky bit or reached through another user's symlink (see :func:`_tmpdir_unsafe_reason`) is refused with an
+    ``OSError``. Falling back to some other directory would publish fresh values where the shell never looks while it
+    keeps reading whatever sits in the refused one.
 
     Returns:
-        Absolute path to a temp directory safe for this process to write into.
+        Absolute path to the temp directory the shell reads.
+
+    Raises:
+        OSError: ``TMPDIR`` is set but unsafe; the message names the reason and the value.
 
     Examples:
         >>> import os, tempfile
         >>> from unittest.mock import patch
         >>> with patch.dict(os.environ), patch.object(tempfile, "tempdir", tempfile.tempdir):
         ...     _ = os.environ.pop("TMPDIR", None)
-        ...     _resolve_tmpdir() == tempfile.gettempdir()
+        ...     _resolve_tmpdir() == _shell_tmpdir()
         True
     """
     tmpdir = os.environ.get("TMPDIR")
     if not tmpdir:
-        return tempfile.gettempdir()
+        return _shell_tmpdir()
     reason = None if os.path.isabs(tmpdir) else "not an absolute path"
     if reason is None and hasattr(os, "getuid"):
         try:
@@ -242,10 +271,7 @@ def _resolve_tmpdir() -> str:
     reason = reason or _tmpdir_unsafe_reason(tmpdir)
     if reason is None:
         return tmpdir
-    print(f"{_SCRIPT_NAME}: TMPDIR {reason} — ignoring: {tmpdir!r}", file=sys.stderr)
-    os.environ.pop("TMPDIR", None)
-    tempfile.tempdir = None  # a value cached while the rejected TMPDIR was set must not survive
-    return tempfile.gettempdir()
+    raise OSError(f"TMPDIR {reason}: {tmpdir!r} — point TMPDIR at a directory only you can write, or unset it")
 
 
 def _validate_output_prefix(prefix: str) -> str:
@@ -361,39 +387,23 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _write_sentinel_file(path: Path, content: str) -> None:
-    """Write ``content`` to ``path`` without following an existing symlink.
-
-    A predictable sentinel filename in a shared ``TMPDIR`` is a symlink-plant target —
-    ``Path.write_text`` follows an existing symlink and truncates whatever it points at.
-    ``O_NOFOLLOW`` makes the open fail (``ELOOP``) instead of following, and the file is
-    created ``0o600`` regardless of umask (mirrors the pattern already used by
-    ``anonymize.py``'s ``_load_salt``). ``O_EXCL`` is deliberately not used here — unlike a
-    write-once salt file, this sentinel is legitimately overwritten on every resolver
-    invocation within the same session. A file already at the path but owned by another
-    user (planted in a shared temp dir) is refused through the open descriptor, before
-    anything is truncated: its owner could rewrite it after the caller reads it back.
-
-    Args:
-        path: Destination file path.
-        content: Text to write (caller supplies any trailing newline).
-
-    Raises:
-        OSError: When ``path`` is a symlink or an existing file owned by another user.
-    """
-    if path.is_symlink():
-        raise OSError(f"refusing to write through symlink: {path}")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    """Replace owned sentinels privately without opening existing links or pipes."""
+    path = sentinel_dir(path.parent) / path.name
     try:
-        if hasattr(os, "getuid") and os.fstat(fd).st_uid != os.getuid():
+        info = path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if stat.S_ISLNK(info.st_mode):
+            raise OSError(f"refusing to write through symlink: {path}")
+        if hasattr(os, "getuid") and info.st_uid != os.getuid():
             raise OSError(f"refusing to write sentinel owned by another user: {path}")
-        os.ftruncate(fd, 0)
-    except BaseException:
-        os.close(fd)
-        raise
-    with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
-        if hasattr(os, "fchmod"):
-            os.fchmod(fh.fileno(), 0o600)
-        fh.write(content)
+    # Publish by one atomic replace: removing the old entry first would leave the name claimable in a shared
+    # directory. Stage under a short name so the writer's random suffix stays off the potentially full-length name.
+    with tempfile.TemporaryDirectory(dir=path.parent) as staging:
+        prepared = Path(staging) / "value"
+        write_private_text(prepared, content)
+        os.replace(prepared, path)
 
 
 def _write_temp_vars(proj: str, index: str, prefix: str = "codemap") -> None:
@@ -413,10 +423,17 @@ def _write_temp_vars(proj: str, index: str, prefix: str = "codemap") -> None:
         prefix: Validated temp file name prefix (default: ``"codemap"``). Pass
             ``"codemap-<proj>"`` to scope per-project and avoid concurrent collisions.
     """
-    tmpdir = _resolve_tmpdir()
+    tmpdir = sentinel_dir(Path(_resolve_tmpdir()))
     csid = _resolve_csid()
     for key, val in (("proj", proj), ("index", index)):
-        _write_sentinel_file(Path(tmpdir, f"{prefix}-resolve-{key}-{csid}"), f"{val}\n")
+        target = Path(tmpdir, f"{prefix}-resolve-{key}-{csid}")
+        try:
+            _write_sentinel_file(target, f"{val}\n")
+        except OSError:
+            # A failed write must not leave the previous project's value readable: drop it, then report the failure.
+            with contextlib.suppress(OSError):
+                target.unlink(missing_ok=True)
+            raise
 
 
 def _run_resolver(plugin_root: str) -> str:
@@ -480,7 +497,11 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
     # untrusted input. Without this, a plugin-root validation failure below used to leave a
     # stale, unrelated-project's sentinel readable — the exit code is discarded by the
     # documented shell consumer, whose only liveness check is `[ -n "$PROJ" ]`.
-    _write_temp_vars("", "", prefix=prefix)
+    try:
+        _write_temp_vars("", "", prefix=prefix)
+    except OSError as exc:
+        sys.stderr.write(f"{_SCRIPT_NAME}: cannot write sentinels — {exc}\n")
+        return 1
 
     try:
         plugin_root = _resolve_plugin_root()

@@ -11,28 +11,11 @@ Surfaces skill subdirectory files and rule files that exist on disk but are neve
 Mode files in `*/skills/*/modes/` that are not referenced from the parent skill's `SKILL.md` are never executed. They create maintenance confusion and may contain outdated logic that silently diverges from the live mode.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 [ "$LOCAL_MODE" = "true" ] && _ROOT="plugins" || _ROOT=".claude"
-printf "=== Check 32a: Dead mode files ===\n"
-found=0
-while IFS= read -r mode_file; do  # timeout: 5000
-    skill_dir="$(dirname "$(dirname "$mode_file")")"
-    [ -f "$skill_dir/SKILL.md" ] || continue
-    mode_name=$(basename "$mode_file")
-    hit=0
-    # dispatch can be multi-level: a mode may be loaded from a sibling mode file, not only SKILL.md
-    while IFS= read -r consumer; do
-        # a shared file's own `<!-- file: -->` header names it — self-match is not a reference
-        [ "$consumer" = "$mode_file" ] && continue
-        /usr/bin/grep -qF "$mode_name" "$consumer" 2>/dev/null && { hit=1; break; }
-    done < <(find "$skill_dir" \( -name "SKILL.md" -o -path "*/modes/*.md" \) 2>/dev/null | sort)
-    if [ "$hit" -eq 0 ]; then
-        printf "⚠ 32a: %s — not referenced in %s/SKILL.md or any sibling modes/*.md\n" "$mode_file" "$skill_dir"
-        found=1
-    fi
-done < <(find "$_ROOT" -path "*/skills/*/modes/*.md" 2>/dev/null | sort)
-[ "$found" -eq 0 ] && printf "✓: Check 32a — all mode files referenced in SKILL.md or a sibling mode file\n"
+python -I "$PLUGIN_ROOT/bin/check_dead_fragments.py" --kind modes --root "$_ROOT"  # timeout: 5000
 ```
 
 Severity: **medium** — dead mode file = unreachable code; may diverge silently from live workflow. Auto-fix: delete the file, or add a reference in SKILL.md if omission was accidental.
@@ -42,27 +25,11 @@ Severity: **medium** — dead mode file = unreachable code; may diverge silently
 Template files in `*/skills/*/templates/` not referenced from the parent `SKILL.md` are never injected into prompts.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 [ "$LOCAL_MODE" = "true" ] && _ROOT="plugins" || _ROOT=".claude"
-printf "=== Check 32b: Dead template files ===\n"
-found=0
-while IFS= read -r tpl_file; do  # timeout: 5000
-    skill_dir="$(dirname "$(dirname "$tpl_file")")"
-    [ -f "$skill_dir/SKILL.md" ] || continue
-    tpl_name=$(basename "$tpl_file")
-    hit=0
-    # templates are routinely loaded from a mode file, not SKILL.md (audit/modes/steps-4-5-7.md loads every checks-*.md)
-    while IFS= read -r consumer; do
-        [ "$consumer" = "$tpl_file" ] && continue
-        /usr/bin/grep -qF "$tpl_name" "$consumer" 2>/dev/null && { hit=1; break; }
-    done < <(find "$skill_dir" \( -name "SKILL.md" -o -path "*/modes/*.md" \) 2>/dev/null | sort)
-    if [ "$hit" -eq 0 ]; then
-        printf "⚠ 32b: %s — not referenced in %s/SKILL.md or any sibling modes/*.md\n" "$tpl_file" "$skill_dir"
-        found=1
-    fi
-done < <(find "$_ROOT" -path "*/skills/*/templates/*" -type f 2>/dev/null | sort)
-[ "$found" -eq 0 ] && printf "✓: Check 32b — all template files referenced in SKILL.md or a mode file\n"
+python -I "$PLUGIN_ROOT/bin/check_dead_fragments.py" --kind templates --root "$_ROOT"  # timeout: 5000
 ```
 
 Severity: **low** — templates may be referenced indirectly via agent spawn prompts that mention the filename inline; human review required before deletion. Auto-fix: delete if confirmed unused; no auto-delete.

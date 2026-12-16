@@ -2,8 +2,8 @@
  * Adversarial convergence ledger.
  *
  * The ledger is append-only: correcting a round means appending a new record,
- * never rewriting history. Convergence is a strict decrease in the open
- * weighted total after a validated baseline.
+ * never rewriting history. Convergence requires halving the open weighted
+ * total after a validated baseline and passing the structural checks.
  */
 
 import { appendFileSync } from "node:fs"
@@ -21,6 +21,7 @@ export const WEIGHTS: Record<Severity, number> = {
 
 export const STOP_REASONS = [
   "converged",
+  "slow",
   "plateau",
   "non-converging",
   "round-limit",
@@ -66,6 +67,10 @@ export interface RoundScore {
   readonly weighted: number
   readonly bySeverity: Record<Severity, { old: number; new: number }>
   readonly open: number
+  readonly shares?: { old: number; induced: number; missed: number }
+  readonly plateauKind: "none" | "stuck" | "mixed" | "whack-a-mole"
+  readonly regression: boolean
+  readonly unknownOrigins: number
 }
 
 function isSeverity(value: string): value is Severity {
@@ -98,6 +103,46 @@ export function score(findings: readonly LoopFinding[]): Residue {
 }
 
 const ENTRY_FIELDS = ["found", "evidence", "why"] as const
+
+/** Read decision fields line by line. A `probe:` line starts quoted output, whose entire body is opaque. */
+function evidenceLines(finding: LoopFinding) {
+  const origins = new Set<string>()
+  const keys = [`signature:${finding.signature}`]
+  let limited = false
+  let component = ""
+  let defect = ""
+  for (const line of finding.evidence?.split("\n") ?? []) {
+    const field = /^(origin|generation|invariant|component|class):/i.exec(line)
+    if (!field) {
+      if (/^\s*probe:/i.test(line)) break
+      continue
+    }
+    const text = line.slice(field[0].length).trim().replace(/\s+/g, " ")
+    const value = text.toLowerCase()
+    if (!text) continue
+    switch (field[0].toLowerCase()) {
+      case "origin:": {
+        const label = value.split(" ", 1)[0]?.replace(/[.,;:]+$/, "")
+        if (label && ["resolver-edit", "original-change", "earlier-snapshot", "scope-added", "undated"].includes(label))
+          origins.add(label)
+        break
+      }
+      case "generation:":
+        limited ||= Number(/^[0-9]+\b/.exec(value)?.[0]) >= 2
+        break
+      case "invariant:":
+        keys.push("invariant:" + text)
+        break
+      case "component:":
+        component ||= text
+        break
+      case "class:":
+        defect ||= text
+    }
+  }
+  if (component && defect) keys.push("pair:" + JSON.stringify([defect, component]))
+  return { origins, keys, limited }
+}
 
 /** Treat Unicode White_Space and the byte order mark as blank entry text. */
 function isBlankFindingEntry(value: string): boolean {
@@ -140,6 +185,13 @@ export function validateFindingEntries(findings: readonly LoopFinding[], previou
       if (typeof value !== "string" || isBlankFindingEntry(value))
         throw new Error(`finding-missing-${field}: ${finding.signature}`)
     }
+    // A closure may replace the original evidence with proof of the fix.
+    const priorLimited = before && evidenceLines(before).limited
+    const { limited } = evidenceLines(finding)
+    if (finding.status === "fixed" && (priorLimited || limited))
+      throw new Error(`generation-limit: revert the fix chain and escalate or reject ${finding.signature}`)
+    if (finding.status === "open" && priorLimited && !limited)
+      throw new Error(`generation-downgrade: ${finding.signature}`)
   }
 }
 
@@ -177,7 +229,16 @@ export function latestRecord(records: readonly LoopRecord[]): LoopRecord | undef
   return validatedLoopRounds(records).at(-1)
 }
 
+/** A mandatory stop permits a terminal marker on the assessed round, never another assessment. */
 export function appendLoopRecord(path: string, record: LoopRecord): void {
+  const rows = progress(readLoop(path))
+  const { stop } = convergence(rows)
+  if (record.stop_reason === "slow" && stop !== "slow")
+    throw new Error("cannot record a slow stop without consecutive slow rounds")
+  if (stop === "authority-required" || stop === "slow") {
+    if (record.round !== rows.at(-1)?.round || !record.stop_reason || record.stop_reason === "converged")
+      throw new Error(`round-after-stop: ${stop}. Finalize the loop and request approval for a replacement run.`)
+  }
   appendFileSync(path, `${JSON.stringify(record)}\n`, "utf8")
 }
 
@@ -203,9 +264,8 @@ function isSeverityRecord(record: LoopRecord): boolean {
 }
 
 /**
- * Build the cumulative progress rows. Old counts a signature seen in an earlier
- * round; new counts a signature that first appears in this round. A terminal
- * marker on the same round supersedes the scored record.
+ * Match identities against earlier rounds only, including closed findings.
+ * An old identity takes precedence in the shares, but never hides a regression.
  */
 export function progress(records: readonly LoopRecord[]): RoundScore[] {
   const seen = new Set<string>()
@@ -215,17 +275,35 @@ export function progress(records: readonly LoopRecord[]): RoundScore[] {
       Severity,
       { old: number; new: number }
     >
-    let weighted = 0
-    let open = 0
+    const { weighted, open } = score(record.findings)
+    const previous = rows.at(-1)
+    const current: string[] = []
+    let old = 0
+    let induced = 0
+    let missed = 0
+    let regression = false
+    let unknownOrigins = 0
     for (const finding of record.findings) {
+      const { origins, keys } = evidenceLines(finding)
+      current.push(...keys)
       if (finding.status !== "open") continue
-      open += 1
-      weighted += WEIGHTS[finding.severity]
-      if (seen.has(finding.signature)) bySeverity[finding.severity].old += 1
-      else bySeverity[finding.severity].new += 1
+      if (origins.has("resolver-edit")) regression = true
+      const repeated = keys.some((key) => seen.has(key))
+      bySeverity[finding.severity][repeated ? "old" : "new"] += 1
+      if (origins.has("original-change")) continue
+      if (repeated) old += 1
+      else if (origins.has("resolver-edit")) induced += 1
+      else {
+        missed += 1
+        if (origins.size !== 1 || !origins.has("earlier-snapshot")) unknownOrigins += 1
+      }
     }
-    for (const finding of record.findings) seen.add(finding.signature)
-    rows.push({ round: record.round, weighted, bySeverity, open })
+    for (const key of current) seen.add(key)
+    const count = previous?.open
+    const shares = count ? { old: old / count, induced: induced / count, missed: missed / count } : undefined
+    const repeats = SEVERITIES.reduce((total, severity) => total + bySeverity[severity].old, 0)
+    const plateauKind = !previous || !open ? "none" : !repeats ? "whack-a-mole" : repeats === open ? "stuck" : "mixed"
+    rows.push({ round: record.round, weighted, bySeverity, open, shares, plateauKind, regression, unknownOrigins })
   }
   return rows
 }
@@ -236,15 +314,45 @@ export interface Convergence {
   readonly reason: string
 }
 
-/**
- * Evaluate convergence after at least one validated round.
- *
- * A clean round (no open findings) converges immediately; otherwise any
- * decrease converges. An equal total is a plateau and an increase is
- * non-converging; both stop the loop rather than starting another fix round.
- */
+/** A decrease is slow when more than half of the previous weight remains. */
+function slow(previous: RoundScore, latest: RoundScore): boolean {
+  return latest.weighted < previous.weighted && latest.weighted * 2 > previous.weighted
+}
+
+/** Apply structural stops independently of score, including on a fast decrease. */
 export function convergence(rows: readonly RoundScore[]): Convergence {
   if (rows.length === 0) return { converged: false, stop: "unavailable-reviewer", reason: "no validated rounds" }
+  // Replay mandatory stops before a later score (including zero) can erase them.
+  for (const [index, latest] of rows.entries()) {
+    const previous = rows[index - 1]
+    if (!previous) {
+      if (latest.regression)
+        return { converged: false, stop: "authority-required", reason: "resolver-edit regression at baseline" }
+      continue
+    }
+    const churn = previous.plateauKind === "whack-a-mole" && latest.plateauKind === "whack-a-mole"
+    const change = `${previous.weighted} -> ${latest.weighted}`
+    const before = rows[index - 2]
+    const isSlow = slow(previous, latest)
+    const repeatedSlow = isSlow && before && slow(before, previous)
+    const triggers = []
+    if (latest.regression) triggers.push("resolver-edit regression")
+    if (churn) triggers.push("consecutive whack-a-mole rounds")
+    if (triggers.length) {
+      const reading = repeatedSlow ? "consecutive slow decreases" : isSlow ? "slow" : "score"
+      return {
+        converged: false,
+        stop: repeatedSlow ? "slow" : "authority-required",
+        reason: `${reading} ${change}, ${triggers.join(" and ")}. Stop patching. Ask about a structural alternative.`,
+      }
+    }
+    if (repeatedSlow)
+      return {
+        converged: false,
+        stop: "slow",
+        reason: `consecutive slow decreases (${change}). Stop for user decision.`,
+      }
+  }
   const latest = rows[rows.length - 1]
   if (!latest) return { converged: false, reason: "incomplete history" }
   if (latest.weighted === 0) return { converged: true, stop: "converged", reason: "no open findings" }
@@ -252,8 +360,10 @@ export function convergence(rows: readonly RoundScore[]): Convergence {
     return { converged: false, reason: "baseline only; convergence needs a second validated round" }
   const previous = rows[rows.length - 2]
   if (!previous) return { converged: false, reason: "incomplete history" }
-  if (latest.weighted < previous.weighted)
-    return { converged: true, stop: "converged", reason: `${previous.weighted} -> ${latest.weighted}` }
+  const change = `${previous.weighted} -> ${latest.weighted}`
+  if (slow(previous, latest))
+    return { converged: false, reason: `slow ${change}. Change tactics before dispatching more fixes.` }
+  if (latest.weighted < previous.weighted) return { converged: true, stop: "converged", reason: change }
   if (latest.weighted === previous.weighted)
     return { converged: false, stop: "plateau", reason: `weight stayed at ${latest.weighted}` }
   return {
@@ -263,13 +373,46 @@ export function convergence(rows: readonly RoundScore[]): Convergence {
   }
 }
 
+/** Show every tripped tactic, including requirements for an approved continuation. */
+function tactics({ shares }: RoundScore): string[] {
+  if (!shares) return []
+  const actions: string[] = []
+  if (shares.old > 0.15)
+    actions.push("OLD >15% — no instance fix. Prove the root cause and request redesign on the third occurrence.")
+  if (shares.induced > 0.2)
+    actions.push(
+      "INDUCED >20% — halve lines per finding. Before full review sweep sibling writes by class, rerun all probes and get a clean independent delta review.",
+    )
+  if (shares.missed > 0.15)
+    actions.push(
+      "MISSED >15% — hold fixes. Re-review frozen bytes with another engine or higher effort until ≤10% new findings, at most three passes.",
+    )
+  return actions
+}
+
+/** Print the cumulative scores, share denominators and latest dispatch constraints. */
 export function renderProgressTable(rows: readonly RoundScore[]): string {
-  if (rows.length === 0) return ""
+  const latest = rows.at(-1)
+  if (!latest) return ""
   const header = "| Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score |"
   const divider = "| --- | --- | --- | --- | --- | --- | --- | --- |"
+  const percent = (value: number) => `${Number((100 * value).toFixed(2))}%`
   const body = rows.map((row) => {
     const cell = (severity: Severity) => `${row.bySeverity[severity].old} + ${row.bySeverity[severity].new}`
-    return `| ${row.round} | ${cell("security")} | ${cell("critical")} | ${cell("high")} | ${cell("medium")} | ${cell("low")} | ${cell("nit")} | ${row.weighted} |`
+    return `| ${[row.round, ...SEVERITIES.map(cell), row.weighted].join(" | ")} |`
   })
-  return [header, divider, ...body].join("\n")
+  // The table keeps its exact shape; the shares and plateau kind follow as one line per round.
+  const shares = rows.map((row) => {
+    const parts = row.shares
+      ? [
+          `OLD ${percent(row.shares.old)}`,
+          `INDUCED ${percent(row.shares.induced)}`,
+          `MISSED ${percent(row.shares.missed)}${row.unknownOrigins ? " (origin-unknown)" : ""}`,
+        ]
+      : ["no previous open count"]
+    return `Shares round ${row.round}: ${parts.join(", ")}; plateau-kind: ${row.plateauKind}`
+  })
+  const legend =
+    "Severity cells = old + new. Shares use the previous open count: OLD repeated, INDUCED resolver edits, MISSED coverage gaps (unknown origins included). Original changes are excluded."
+  return [header, divider, ...body, "", legend, ...shares, ...tactics(latest)].join("\n")
 }

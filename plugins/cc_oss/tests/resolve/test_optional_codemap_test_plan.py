@@ -124,7 +124,7 @@ class TestCodemapLauncher:
     """How ``resolve_test_plan.codemap_tests`` locates and invokes the Codemap provider."""
 
     @mock.patch("resolve_test_plan._run", autospec=True, return_value=(0, _TEST_IMPACT))
-    @mock.patch("resolve_test_plan.shutil.which", autospec=True)
+    @mock.patch("_path_executable.shutil.which", autospec=True)
     def test_uses_the_resolved_windows_launcher(
         self, mock_which: mock.MagicMock, mock_run: mock.MagicMock, tmp_path: Path
     ) -> None:
@@ -141,7 +141,7 @@ class TestCodemapLauncher:
         mock_run.assert_called_once_with([executable, "query", "test-impact", "leaf"], tmp_path, 120)
 
     @mock.patch("resolve_test_plan._run", autospec=True, return_value=(0, "{}"))
-    @mock.patch("resolve_test_plan.shutil.which", autospec=True, return_value=r"C:\Tools\codemap-py.cmd")
+    @mock.patch("_path_executable.shutil.which", autospec=True, return_value=r"C:\Tools\codemap-py.cmd")
     def test_batch_query_rejects_shell_metacharacters(
         self, mock_which: mock.MagicMock, mock_run: mock.MagicMock, tmp_path: Path
     ) -> None:
@@ -154,7 +154,7 @@ class TestCodemapLauncher:
         mock_run.assert_not_called()
 
     @mock.patch("resolve_test_plan._run", autospec=True, return_value=(0, "{}"))
-    @mock.patch("resolve_test_plan.shutil.which", autospec=True, return_value="bin/codemap-py")
+    @mock.patch("_path_executable.shutil.which", autospec=True, return_value="bin/codemap-py")
     def test_relative_launcher_is_anchored_before_changing_cwd(
         self, mock_which: mock.MagicMock, mock_run: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

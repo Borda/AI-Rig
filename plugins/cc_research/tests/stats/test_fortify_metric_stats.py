@@ -10,6 +10,10 @@ Covers:
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -21,6 +25,30 @@ _mod = load_module(_SCRIPT, "research_fortify_metric_stats", register=True)
 classify = _mod.classify
 summarise = _mod.summarise
 main = _mod.main
+
+
+@pytest.mark.parametrize(
+    ("reader", "content", "fallback"),
+    [
+        pytest.param(_mod._read_jsonl, b'{"metric":1}\n', [], id="ledger"),
+        pytest.param(_mod.best_metric, b'{"best_metric":1}', None, id="state"),
+        pytest.param(_mod.metric_direction, b"## Metric\ndirection: lower\n", "higher", id="program"),
+    ],
+)
+def test_file_probe_failure_preserves_unreadable_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reader: Callable[[Path], object], content: bytes, fallback: object
+) -> None:
+    """A failed metadata probe uses the same fallback as a failed read."""
+    source = tmp_path / "source"
+    source.write_bytes(content)
+    assert reader(source) != fallback
+
+    def fail_probe(path: Path) -> bool:
+        assert path == source
+        raise OSError("metadata unavailable")
+
+    monkeypatch.setattr(Path, "is_file", fail_probe)
+    assert reader(source) == fallback
 
 
 def _runs(fortify: Path, variant: str, metrics: list[float | None], exit_code: int = 0) -> None:
@@ -155,6 +183,7 @@ class TestClassify:
             pytest.param(12.0, 15.0, "BORDERLINE", id="noise-swallows-significant"),
             pytest.param(-4.0, 2.0, "NEUTRAL", id="neutral"),
             pytest.param(-6.0, 2.0, "HARMFUL", id="harmful"),
+            pytest.param(-6.0, 8.0, "BORDERLINE", id="harmful-size-within-noise"),
         ],
     )
     def test_class_against_noise_threshold(self, importance: float, threshold: float, expected: str) -> None:
@@ -227,3 +256,36 @@ def test_runs_out_of_range_is_argument_error(tmp_path: Path, runs: str) -> None:
         main(["status", str(tmp_path), "--variant", "full", "--runs", runs])
 
     assert excinfo.value.code == 2
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires FIFO creation capability")
+@pytest.mark.parametrize(
+    ("name", "code", "expected"),
+    [
+        pytest.param("metric-runs.jsonl", 0, "FORTIFY_METRIC_NEXT_RUN=1", id="ledger"),
+        pytest.param("state.json", 1, "! BLOCKED — best_metric unreadable", id="source-state"),
+    ],
+)
+def test_fifo_input_never_waits_for_writer(tmp_path: Path, name: str, code: int, expected: str) -> None:
+    """A named pipe in place of an input file reads as unreadable instead of blocking the status call.
+
+    The real script runs in a child process, because opening a pipe would hang the whole test interpreter.
+    """
+    _runs(tmp_path, "full", [10.0])
+    (tmp_path / name).unlink(missing_ok=True)
+    os.mkfifo(tmp_path / name)
+
+    result = subprocess.run(
+        [
+            *[sys.executable, "-I", str(_SCRIPT), "status", str(tmp_path), "--variant", "full", "--runs", "1"],
+            *["--state-json", str(tmp_path / "state.json")],
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == code
+    assert expected in result.stdout

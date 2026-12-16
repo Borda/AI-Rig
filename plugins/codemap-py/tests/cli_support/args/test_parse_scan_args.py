@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 from unittest import mock
 
 import pytest
-from parse_scan_args import main
+import setup_scan_env
+from parse_scan_args import main, validate_scan_args
 from parse_scan_args import parse_scan_args as parse
 
 
@@ -51,6 +53,8 @@ class TestParseScanArgs:
             pytest.param("--unknown foo --other bar", [], id="no-recognised-flags"),
             pytest.param("   ", [], id="only-whitespace"),
             pytest.param("prefix-noise --root /abs/path", ["--root", "/abs/path"], id="leading-noise"),
+            pytest.param("--root .", [], id="root-dot-means-default-root"),
+            pytest.param("--root ./ --incremental", ["--incremental"], id="root-dot-slash-means-default-root"),
             pytest.param("--root /abs/path trailing-noise", ["--root", "/abs/path"], id="trailing-noise"),
         ],
     )
@@ -61,6 +65,69 @@ class TestParseScanArgs:
         flags must neither leak into the result nor change which tokens are returned.
         """
         assert parse(arguments) == expected
+
+
+class TestNamelessRoot:
+    """The scanner names its index after the root's last component, so every output must agree on that root."""
+
+    @pytest.mark.parametrize("root", [".", "./"])
+    def test_dot_root_prints_default_root(self, capsys: pytest.CaptureFixture[str], root: str) -> None:
+        """``--root .`` is the default root for the report too, matching the scanner that no longer receives it."""
+        assert main([f"--root {root}", "--print-root"]) == 0
+        assert capsys.readouterr().out == ".\n"
+
+    @pytest.mark.parametrize("root", ["README.md/..", "missing/..", "README.md/../sub/.."])
+    def test_untraversable_parent_root_stops_before_output(self, tmp_path, monkeypatch, capsys, root) -> None:
+        """A parent component cannot erase an invalid directory from the requested scan scope."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "README.md").touch()
+        (tmp_path / "sub").mkdir()
+        arguments = f"--root {root}"
+        assert main([arguments, "--print-root"]) == 1
+        captured = capsys.readouterr()
+        assert not captured.out
+        assert root in captured.err
+        assert root in validate_scan_args(arguments)
+
+    @pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="requires POSIX search permissions")
+    def test_parent_root_requires_search_permission(self, tmp_path, monkeypatch) -> None:
+        """A directory must be searchable before traversing its parent."""
+        monkeypatch.chdir(tmp_path)
+        locked = tmp_path / "locked"
+        locked.mkdir(mode=0)
+        try:
+            assert main(["--root locked/..", "--print-root"]) == 1
+        finally:
+            locked.chmod(0o700)
+
+    def test_scan_tokens_follow_rejected_temp_fallback(self, tmp_path, monkeypatch) -> None:
+        """Setup and argument parsing start with identical environments in separate processes."""
+        monkeypatch.setenv("TEMP", str(tmp_path))
+        monkeypatch.setenv("TMPDIR", "relative")
+        monkeypatch.setattr(tempfile, "tempdir", None)
+        target = setup_scan_env._resolve_tmpdir() / "scan-args"
+        monkeypatch.setenv("TMPDIR", "relative")
+        assert main(["--incremental", "--nul-output", str(target)]) == 0
+        assert target.read_bytes() == b"--incremental\0"
+
+    def test_scan_tokens_follow_setup_temp_directory(self, tmp_path, monkeypatch) -> None:
+        """Without TMPDIR scan setup and the NUL writer use the same platform temp base."""
+        monkeypatch.delenv("TMPDIR", raising=False)
+        monkeypatch.setenv("TEMP", str(tmp_path))
+        monkeypatch.setattr(tempfile, "tempdir", None)
+        target = setup_scan_env._resolve_tmpdir() / "scan-args"
+        assert target.parent.parent.resolve() == tmp_path.resolve()
+        assert main(["--incremental", "--nul-output", str(target)]) == 0
+        assert target.read_bytes() == b"--incremental\x00"
+
+    def test_parent_root_is_forwarded_absolute(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A root ending in ``..`` reaches the scanner as the named directory it denotes, not as ``...json``."""
+        (tmp_path / "project" / "sub").mkdir(parents=True)
+        monkeypatch.chdir(tmp_path / "project" / "sub")
+
+        tokens = parse("--root ..")
+
+        assert tokens == ["--root", str((tmp_path / "project").resolve())]
 
 
 class TestMain:

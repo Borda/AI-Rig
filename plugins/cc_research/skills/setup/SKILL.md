@@ -102,28 +102,20 @@ This plugin ships its own `permissions-allow.json` and `permissions-deny.json`. 
 
 Merge is idempotent: existing entries never duplicate. Each plugin merges only its own pair; the allow merge removes exactly the entries in `permissions-allow-retired.json` and preserves every other entry.
 
-The validation below uses Python’s standard JSON parser, so jq is not required. Create the file when this is a first install, and back it up before any write — a standalone install may reach this step with no `~/.claude/settings.json` at all:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-SETUP_BAK_TS=$(date -u +%Y-%m-%dT%H-%M-%SZ)
-echo "$SETUP_BAK_TS" > "${TMPDIR:-/tmp}/research-setup-bak-ts-${CSID}"
-[ -f ~/.claude/settings.json ] || printf '{}\n' > ~/.claude/settings.json;  # created in-bash — no Write-tool prompt, headless-safe
-cp ~/.claude/settings.json "$HOME/.claude/settings.json.bak-${SETUP_BAK_TS}"  # timeout: 5000
-```
-
-Report: "Backed up ~/.claude/settings.json → ~/.claude/settings.json.bak-<timestamp>"
+The validation below uses Python’s standard JSON parser, so jq is not required. The one block below creates the file when this is a first install and backs it up before any write — a standalone install may reach this step with no `~/.claude/settings.json` at all — then merges and validates.
 
 Before merging, remove exactly the entries in `permissions-allow-retired.json`: the obsolete `Bash(gh api repos/*:*)` entry and the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` shell grants. Nothing replaces those retired entries. Preserve the four broad allow entries already in settings, because foundry uses the same strings: `Bash(gh api repos/*)`, `Bash(gh api graphql:*)`, `Bash(git branch:*)`, and `Bash(git tag:*)`. Preserve every other user allow entry, all deny entries, and unrelated settings.
 
-Writes merged `permissions.allow` and `permissions.deny` arrays via `merge_settings_permissions.py` — one atomic write covers both arrays, so allow never lands without deny. A missing or invalid shipped file aborts the block with settings unchanged. The same block then validates what was written: settings.json that no longer parses is restored from the backup taken above, the failure is printed, and the block exits 1 — report it and stop; zero exit → continue to Step 5:
+Writes merged `permissions.allow` and `permissions.deny` arrays via `merge_settings_permissions.py` — one atomic write covers both arrays, so allow never lands without deny. A missing or invalid shipped file aborts the block with settings unchanged. The block backs up first and exits 1 when the copy fails, so no merge ever runs without a backup; report its printed `Backed up` line. It then validates what was written: settings.json that no longer parses is restored from that backup, the failure is printed, and the block exits 1 — report it and stop; zero exit → continue to Step 5:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+SETUP_BAK_TS=$(date -u +%Y-%m-%dT%H-%M-%SZ)
+[ -f ~/.claude/settings.json ] || printf '{}\n' > ~/.claude/settings.json;  # created in-bash — no Write-tool prompt, headless-safe
+cp ~/.claude/settings.json "$HOME/.claude/settings.json.bak-${SETUP_BAK_TS}" || { printf "! settings.json backup failed — permissions not merged\n"; exit 1; }  # timeout: 5000 — fail closed: the backup precedes every write
+printf "Backed up ~/.claude/settings.json → ~/.claude/settings.json.bak-%s\n" "$SETUP_BAK_TS"
 python -I "$PLUGIN_ROOT/bin/merge_settings_permissions.py" --allow "$PLUGIN_ROOT/.claude-plugin/permissions-allow.json" --drop-allow-file "$PLUGIN_ROOT/.claude-plugin/permissions-allow-retired.json" --deny "$PLUGIN_ROOT/.claude-plugin/permissions-deny.json" || { printf "! permissions merge failed — settings.json unchanged\n"; exit 1; }  # timeout: 5000
 if ! python -m json.tool ~/.claude/settings.json > /dev/null; then  # timeout: 5000
-    IFS= read -r SETUP_BAK_TS < "${TMPDIR:-/tmp}/research-setup-bak-ts-${CSID}" 2>/dev/null || SETUP_BAK_TS=$(ls -t "$HOME/.claude/settings.json.bak-"* 2>/dev/null | head -1 | sed 's/.*\.bak-//')
     cp "$HOME/.claude/settings.json.bak-${SETUP_BAK_TS}" ~/.claude/settings.json  # timeout: 5000
     printf "! settings.json failed validation after the merge — restored from %s\n" "$HOME/.claude/settings.json.bak-${SETUP_BAK_TS}"
     exit 1

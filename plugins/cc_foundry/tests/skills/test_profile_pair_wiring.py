@@ -106,6 +106,8 @@ def test_setup_refuses_to_truncate_a_multiline_label(tmp_path: Path, label: str)
 
 def test_step_two_c_records_after_the_cost_step() -> None:
     """Step 2c follows Step 2b, so a run's cost total exists before its side is recorded."""
+    block = SKILL.read_text(encoding="utf-8").split("```bash\n", 1)[1].split("\n```", 1)[0]
+    assert block.index("bin/cost_analyzer.py") < block.index("bin/profile_pair.py")
     headings = [line for line in _lines() if line.startswith("## Step 2")]
     assert headings.index("## Step 2c: Record a paired side (only with `--pair-label`)") > next(
         index for index, heading in enumerate(headings) if heading.startswith("## Step 2b")
@@ -134,8 +136,8 @@ def test_record_command_preserves_valid_label(tmp_path: Path, label: str) -> Non
     script = (
         'PLUGIN_ROOT="$1"; TMPDIR="$2"; CSID=label-test; PROFILE_PYTHON="$3"\n'
         'python() { "$PROFILE_PYTHON" "$@"; }\n'
-        + _line_with("REPORT_DIR) REPORT_DIR=$V;; PAIR_LABEL)")
-        + "\n"
+        + 'while IFS== read -r K V; do case "$K" in REPORT_DIR) REPORT_DIR=$V;; PAIR_LABEL) PAIR_LABEL=$V;;'
+        + ' PAIR_SIDE) PAIR_SIDE=$V;; esac; done < "$TMPDIR/foundry-profile-state-$CSID"\n'
         + _line_with('/bin/profile_pair.py" record')
     )
     run = subprocess.run(
@@ -161,7 +163,7 @@ def test_every_profile_fence_is_admitted_as_a_block() -> None:
         }
         for block in fences
     ]
-    assert len(fences) == 3
+    assert len(fences) == 1
     assert all("block" in found for found in kinds), kinds
 
 

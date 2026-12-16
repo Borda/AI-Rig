@@ -18,19 +18,16 @@ echo "VERIFY_TIMEOUT_MS=$VERIFY_TIMEOUT_MS"
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-command -v jq >/dev/null 2>&1 || { echo "! MISSING — jq not on PATH; install jq and retry"; exit 1; }
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
 [ -n "$RUN_ID" ] || { echo "! BLOCKED — Phase 5: run-id sentinel missing"; exit 1; }
-METRIC_CMD=$(jq -b -r '.config.metric_cmd // empty' ".experiments/state/$RUN_ID/state.json") || { echo "! BLOCKED — Phase 5: state.json unreadable"; exit 1; }
-[ -n "$METRIC_CMD" ] || { echo "! BLOCKED — Phase 5: config.metric_cmd missing from state.json"; exit 1; }
 IFS= read -r VERIFY_TIMEOUT_MS < "${TMPDIR:-/tmp}/research-run-verify-timeout-ms-${CSID}" 2>/dev/null || VERIFY_TIMEOUT_MS=""
 [ -n "$VERIFY_TIMEOUT_MS" ] || { echo "! BLOCKED — R2 verify-timeout sentinel missing"; exit 1; }
 IFS= read -r _CFG_NET < "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" 2>/dev/null || _CFG_NET=""
 _CFG_NET="${_CFG_NET:-none}"
-SANDBOX_NETWORK="${SANDBOX_NETWORK:-$_CFG_NET}" SANDBOX_TIMEOUT_SEC="$((VERIFY_TIMEOUT_MS / 1000))" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify "$METRIC_CMD"
+SANDBOX_NETWORK="${SANDBOX_NETWORK:-$_CFG_NET}" SANDBOX_TIMEOUT_SEC="$((VERIFY_TIMEOUT_MS / 1000))" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify --state-json ".experiments/state/$RUN_ID/state.json" --kind metric
 ```
 
-Wrapper mounts project read-only, `.experiments` read-write, runs under `python:3.11-slim` with read-only rootfs, dropped Linux caps, `no-new-privileges` (network via `SANDBOX_NETWORK`, default `none`). In-container quotas `--cpus 2 --memory 2g --pids-limit 512` (override via `SANDBOX_CPUS` / `SANDBOX_MEMORY` / `SANDBOX_PIDS_LIMIT`; loosen or tighten, never disable); host-side kill uses the persisted metric timeout through `SANDBOX_TIMEOUT_SEC`. Each call starts a fresh container. Use Bash tool `timeout` parameter (not shell `timeout`): `timeout: $VERIFY_TIMEOUT_MS`, plus 30 seconds for Docker cleanup; the metric's execution cap stays unchanged.
+The wrapper reads `config.metric_cmd` itself: an unreadable `state.json` or a missing or unusable command (a NUL character, text that cannot be encoded) exits 2 with a `docker_sandbox_run.py: state command …` diagnostic, which stops as `! BLOCKED` (R2 check 3), never as a rejected command or a failed metric: revert nothing, the iteration was not measured. Wrapper mounts project read-only, `.experiments` read-write, runs under `python:3.11-slim` with read-only rootfs, dropped Linux caps, `no-new-privileges` (network via `SANDBOX_NETWORK`, default `none`). In-container quotas `--cpus 2 --memory 2g --pids-limit 512` (override via `SANDBOX_CPUS` / `SANDBOX_MEMORY` / `SANDBOX_PIDS_LIMIT`; loosen or tighten, never disable); host-side kill uses the persisted metric timeout through `SANDBOX_TIMEOUT_SEC`. Each call starts a fresh container. Use Bash tool `timeout` parameter (not shell `timeout`): `timeout: $VERIFY_TIMEOUT_MS`, plus 30 seconds for Docker cleanup; the metric's execution cap stays unchanged.
 
 **If `compute = colab`** (check first: Colab keeps `sandbox_mode = "local"`): `modes/colab-setup.md` §Batch steps 1–4 — `up`, `sync` of the experiment commit, `setup`, then one metric job running all `metric_repeats` runs, each under the remote limit `metric_timeout_sec`. Docker is never used (`--colab` + `--compute=docker` conflict caught at R2). `up` verifies the allocated hardware and `sync` deploys the exact commit, so no identity cell is needed. Use each run's `exit` and whole saved stdout (`run<k>.out` under `LOGS=`, per Batch step 4), never the call's success: `TIMED_OUT>0` alone routes to the timeout block below; a missing result is infrastructure (`modes/colab-setup.md` §Failures), never an outcome.
 

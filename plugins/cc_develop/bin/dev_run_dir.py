@@ -6,7 +6,8 @@ Sentinel name is sanitized to ``[a-zA-Z0-9_-]+`` to prevent path traversal.
 
 With ``--persist <skill>``, also writes the run-dir path to ``<sentinel-dir>/dev-<skill>-dev-dir-<CSID>`` — the sentinel
 every later block of that skill reads back with ``IFS= read -r DEV_DIR`` — so the caller needs no ``echo`` of its own.
-``CSID`` is ``$CSID``, else ``$CLAUDE_CODE_SESSION_ID``, else ``shared``.
+``CSID`` is ``$CSID``, else ``$CLAUDE_CODE_SESSION_ID``, else ``shared``, kept exactly as the shell spells it in
+``${CSID}`` except for characters a file name cannot safely carry.
 
 Sentinel dir honors ``$TMPDIR`` when set, else ``/tmp`` (``tempfile.gettempdir()`` on native Windows) — the Python
 equivalent of the shell ``${TMPDIR:-/tmp}`` idiom callers use to poll the sentinel.
@@ -18,7 +19,9 @@ Output (stdout):
     Path of the created run directory, absolute with ``--persist`` so it survives a worktree cwd change.
 
 Exit codes:
-    0 — always (matches bash behaviour)
+    0 — run directory created (and, with ``--persist``, recorded; a slug that sanitizes to nothing only warns)
+    1 — the run directory cannot be created, or the ``--persist`` sentinel cannot be written; one ``! BLOCKED`` line
+        names the cause, because a previous run's sentinel would otherwise still name the old directory
     2 — bad/missing required argument (argparse default)
 """
 
@@ -34,8 +37,18 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _sentinel_io import sentinel_dir  # noqa: E402
+
 #: Matches every character outside letters, digits, underscore and hyphen, so it can be stripped from sentinel names.
 _SAFE_NAME_RE = re.compile(r"[^a-zA-Z0-9_-]")
+#: A session id shell readers can spell verbatim as ``${CSID}``: the rule ``dev_invocation_input.py`` and the flag
+#: parsers enforce. Dots are allowed anywhere, since the id only follows a ``<name>-`` prefix and no path component can
+#: be ``..``. A stricter rule here would map ``a..b`` to another file than the shell writes, the file of session ``ab``.
+_PLAIN_CSID_RE = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def _sentinel_dir() -> Path:
@@ -54,7 +67,10 @@ def _sentinel_dir() -> Path:
 def sentinel_path(name: str) -> Path:
     """Return the session-scoped sentinel file ``<sentinel-dir>/<name>-<CSID>`` that shell blocks read back.
 
-    ``CSID`` is ``$CSID``, else ``$CLAUDE_CODE_SESSION_ID``, else ``shared``, stripped to ``[a-zA-Z0-9_-]``.
+    ``CSID`` is ``$CSID``, else ``$CLAUDE_CODE_SESSION_ID``, else ``shared``. A plain identifier (letters, digits,
+    ``.``, ``_``, ``-``, ``..`` included) is used verbatim, so the name is the one a shell block builds from
+    ``${CSID}``; any other value is stripped to ``[a-zA-Z0-9_-]``, so the name always stays inside the sentinel
+    directory.
 
     Args:
         name: Sentinel base name, without the ``-<CSID>`` suffix.
@@ -65,9 +81,20 @@ def sentinel_path(name: str) -> Path:
     Examples:
         >>> sentinel_path("dev-pytest-cmd").name.startswith("dev-pytest-cmd-")
         True
+        >>> from unittest import mock
+        >>> with mock.patch.dict(os.environ, {"CSID": "run.1"}):
+        ...     sentinel_path("qs-shared-dir").name
+        'qs-shared-dir-run.1'
+        >>> with mock.patch.dict(os.environ, {"CSID": "a..b"}):
+        ...     sentinel_path("qs-shared-dir").name
+        'qs-shared-dir-a..b'
+        >>> with mock.patch.dict(os.environ, {"CSID": "a/../b"}):
+        ...     sentinel_path("qs-shared-dir").name
+        'qs-shared-dir-ab'
     """
     csid = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
-    return _sentinel_dir() / f"{name}-{_SAFE_NAME_RE.sub('', csid)}"
+    suffix = csid if _PLAIN_CSID_RE.fullmatch(csid) else _SAFE_NAME_RE.sub("", csid)
+    return sentinel_dir() / f"{name}-{suffix}"
 
 
 def _owned_by_caller(status: os.stat_result) -> bool:
@@ -208,6 +235,7 @@ def write_atomic(path: Path, value: str) -> None:
         ...     target.read_bytes()
         b'x\\n'
     """
+    path = sentinel_dir(path.parent) / path.name
     _refuse_foreign_destination(path)
     fd, temporary_path = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
@@ -232,8 +260,8 @@ def write_sentinel(name: str, value: str) -> Path | None:
     Returns:
         The sentinel path, or ``None`` when the write failed.
     """
-    target = sentinel_path(name)
     try:
+        target = sentinel_path(name)
         write_atomic(target, value)
     except OSError:
         return None
@@ -265,7 +293,8 @@ def main(argv: list[str] | None = None) -> int:
         argv: Argument list (defaults to sys.argv[1:]).
 
     Returns:
-        ``0`` always; argparse exits ``2`` on bad args.
+        ``0`` on success, ``1`` when the run directory or the requested ``--persist`` sentinel cannot be written;
+        argparse exits ``2`` on bad args.
 
     No doctest — creates directories and touches sentinel files; covered by pytest.
     """
@@ -285,8 +314,16 @@ def main(argv: list[str] | None = None) -> int:
     run_dir = Path(".developments") / ts
     if args.persist:
         run_dir = run_dir.resolve()
-    run_dir.mkdir(parents=True, exist_ok=True)
-    if args.persist and persist_dev_dir(args.persist, run_dir) is None:
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f"! BLOCKED — cannot create run directory {run_dir.as_posix()}: {exc.strerror or exc}")
+        return 1
+    if args.persist and _SAFE_NAME_RE.sub("", args.persist) and persist_dev_dir(args.persist, run_dir) is None:
+        # the previous run's sentinel still names its own directory; continuing would write into that run
+        print(f"! BLOCKED — cannot record the run directory for {args.persist!r} in {_sentinel_dir()}")
+        return 1
+    if args.persist and not _SAFE_NAME_RE.sub("", args.persist):
         print(f"dev_run_dir: could not persist dev-dir sentinel for {args.persist!r}", file=sys.stderr)
 
     if args.sentinel:
@@ -296,19 +333,19 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 fd, temporary_path = tempfile.mkstemp(prefix=".sentinel-", dir=sentinel_path.parent)
             except OSError:
-                pass  # sentinel skipped — never abort the caller's always-exit-0 contract
+                pass  # sentinel skipped — the --sentinel touch is best-effort and never fails the caller
             else:
                 try:
                     os.close(fd)
                     # `link` atomically creates a new final entry, so an attacker link cannot be followed.
                     os.link(temporary_path, sentinel_path)
                 except OSError:
-                    pass  # sentinel skipped — never abort the caller's always-exit-0 contract
+                    pass  # sentinel skipped — the --sentinel touch is best-effort and never fails the caller
                 finally:
                     try:
                         os.unlink(temporary_path)
                     except OSError:
-                        pass  # best-effort cleanup preserves the caller's always-exit-0 contract
+                        pass  # best-effort cleanup never fails the caller
 
     sys.stdout.write(run_dir.as_posix() + "\n")
     return 0

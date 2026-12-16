@@ -80,17 +80,143 @@ def test_run_slug_preserves_label_without_windows_reserved_separators(
 def test_local_resolution_loads_each_source_layout(
     tmp_path: Path, shell_env: dict[str, str], shell: str, target: str, relative: str
 ) -> None:
-    """Both supported shells resolve real fixture files instead of treating a list as one path."""
+    """Both supported shells accept the orchestrator-resolved fixture file in every source layout."""
     source = tmp_path / "plugins/cc_example" / relative
     source.parent.mkdir(parents=True)
     source.write_text("fixture\n", encoding="utf-8")
     script = _block("templates/pipeline-prompt.md", "LOCAL_MODE=")
     script = script.replace("<LOCAL_MODE>", "true").replace("<TARGET>", target)
+    script = script.replace("<TARGET_SOURCE_PATH>", f"plugins/cc_example/{relative}")
     result = subprocess.run(
         [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == f"local mode: using plugins/cc_example/{relative}"
+
+
+@_BASH
+@pytest.mark.parametrize(
+    ("local_mode", "source_path", "expected_lines"),
+    [
+        pytest.param(
+            "true",
+            "",
+            [
+                "! local mode: no TARGET_SOURCE_PATH supplied by the orchestrator — "
+                "aborting, not silently falling back to installed cache",
+                "TARGET_FILE=",
+            ],
+            id="blank-path-aborts",
+        ),
+        pytest.param(
+            "true",
+            "<TARGET_SOURCE_PATH>",
+            [
+                "! local mode: no TARGET_SOURCE_PATH supplied by the orchestrator — "
+                "aborting, not silently falling back to installed cache",
+                "TARGET_FILE=",
+            ],
+            id="unsubstituted-aborts",
+        ),
+        pytest.param(
+            "true",
+            "plugins/cc_example/agents/gone.md",
+            [
+                "! local mode: scope-resolved source file missing: plugins/cc_example/agents/gone.md — aborting",
+                "TARGET_FILE=",
+            ],
+            id="missing-file-aborts",
+        ),
+        pytest.param(
+            "false", "plugins/cc_example/agents/gone.md", ["TARGET_FILE="], id="installed-mode-resolves-nothing"
+        ),
+    ],
+)
+def test_local_preflight_aborts_without_a_resolved_file(
+    tmp_path: Path, local_mode: str, source_path: str, expected_lines: list[str]
+) -> None:
+    """The pipeline never searches for a target: an absent or missing path leaves the target file empty."""
+    script = _block("templates/pipeline-prompt.md", "LOCAL_MODE=")
+    script = script.replace("<LOCAL_MODE>", local_mode).replace("<TARGET>", "/example:inspect")
+    script = script.replace("<TARGET_SOURCE_PATH>", source_path)
+    script += '\nprintf "TARGET_FILE=%s\\n" "$TARGET_FILE"'
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == expected_lines
+
+
+@_BASH
+def test_communication_mode_resolves_the_curator_for_the_pipeline_preflight(
+    tmp_path: Path, shell_env: dict[str, str]
+) -> None:
+    """The curator file the communication mode resolves is the one the pipeline pre-flight accepts."""
+    plugin = tmp_path / "plugins/cc_foundry"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin/plugin.json").write_text('{"name":"foundry"}', encoding="utf-8")
+    (plugin / "agents").mkdir()
+    (plugin / "agents/curator.md").write_text("curator\n", encoding="utf-8")
+    state = tmp_path / "calibrate-state-calibrate-safety"
+    state.mkdir()
+    (state / "local-mode").write_text("true\n", encoding="utf-8")
+    resolve = _block("modes/communication.md", 'python -I "$PLUGIN_ROOT/bin/resolve_agent_file.py"')
+    printed = subprocess.run(
+        ["bash", "-c", resolve], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+    )
+    assert printed.returncode == 0, printed.stderr
+    agent_file = next(line.removeprefix("agent-file=") for line in printed.stdout.splitlines() if "agent-file=" in line)
+    assert agent_file == "plugins/cc_foundry/agents/curator.md"
+    script = _block("templates/pipeline-prompt.md", "LOCAL_MODE=")
+    script = script.replace("<LOCAL_MODE>", "true").replace("<TARGET_SOURCE_PATH>", agent_file)
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"local mode: using {agent_file}"
+
+
+@_BASH
+@pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
+def test_flag_parsing_replaces_linked_state_entries(tmp_path: Path, shell_env: dict[str, str], link_kind: str) -> None:
+    """A link inside the calibration state directory is replaced by a private file; its target keeps its text."""
+    state = tmp_path / "calibrate-state-calibrate-safety"
+    state.mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    if link_kind == "symlink":
+        (state / "local-mode").symlink_to(victim)
+    else:
+        os.link(victim, state / "local-mode")
+    script = _block("SKILL.md", 'python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py"')
+    result = subprocess.run(
+        ["bash", "-c", script],
+        cwd=tmp_path,
+        env={**shell_env, "ARGUMENTS": "--fast"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert victim.read_text(encoding="utf-8") == "keep"
+    assert not (state / "local-mode").is_symlink()
+    assert (state / "local-mode").read_text(encoding="utf-8") == "false\n"
+
+
+@_BASH
+def test_communication_mode_skips_source_lookup_for_installed_runs(tmp_path: Path, shell_env: dict[str, str]) -> None:
+    """An installed run in a project without ``plugins/`` succeeds with an empty source path and no warning."""
+    resolve = _block("modes/communication.md", 'python -I "$PLUGIN_ROOT/bin/resolve_agent_file.py"')
+    result = subprocess.run(
+        ["bash", "-c", resolve], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["agent-file="]
+
+
+def test_communication_mode_passes_the_resolved_path_as_a_template_substitution() -> None:
+    """The substitution list names `<TARGET_SOURCE_PATH>` and sources it from the resolver's `agent-file=` line."""
+    lines = (_CALIBRATE / "modes/communication.md").read_text(encoding="utf-8").splitlines()
+    assert any("resolve_agent_file.py" in line and "--name foundry:curator" in line for line in lines)
+    substitution = next(line for line in lines if line.startswith("Use the standard pipeline template"))
+    assert "`<TARGET_SOURCE_PATH>` = the `agent-file=` value" in substitution
 
 
 @_BASH

@@ -7,7 +7,9 @@ malformed payload degrades to an empty map or a clean exit code instead of a tra
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 from unittest import mock
 
 import pytest
@@ -94,6 +96,48 @@ class TestMainExitCodes:
         traceback."""
         monkeypatch.setattr("sys.stdin", io.StringIO(stdin_text))
         assert rc.main(["--files", "a.py"]) == 1
+
+    @pytest.mark.parametrize(
+        "stdin_text",
+        [
+            pytest.param('{"error": "index failed self-check"}', id="error-object"),
+            pytest.param("{}", id="empty-object"),
+            pytest.param('{"central": {"a": 1}}', id="central-not-list"),
+        ],
+    )
+    def test_object_without_central_list_is_no_answer(self, monkeypatch: pytest.MonkeyPatch, stdin_text: str) -> None:
+        """A failed query can still print a JSON object; only a payload holding a central list is an answer."""
+        monkeypatch.setattr("sys.stdin", io.StringIO(stdin_text))
+        assert rc.main(["--files", "a.py"]) == 1
+
+    def test_error_object_is_never_stamped_as_a_map(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+        """With --map-dir an error object leaves the map empty, so the next --check does not reuse it."""
+        index = tmp_path / "index.json"
+        index.write_text("{}", encoding="utf-8")
+        monkeypatch.setattr("sys.stdin", io.StringIO('{"error": "index failed self-check"}'))
+        stamp = rc.index_stamp(index)
+        assert rc.main(["--map-dir", str(tmp_path), "--index", str(index), "--files", "a.py", "--stamp", stamp]) == 0
+        assert not rc.maps_are_current(tmp_path, index, ["a.py"])
+
+    @pytest.mark.parametrize(
+        "centrality",
+        [
+            pytest.param({"a": None}, id="null-score"),
+            pytest.param({"a": "3"}, id="text-score"),
+            pytest.param({"a": -1}, id="negative-score"),
+            pytest.param({"a": True}, id="bool-score"),
+        ],
+    )
+    def test_saved_map_with_bad_score_is_not_current(self, tmp_path, centrality: dict) -> None:
+        """A saved map whose scores are not non-negative integers reads as not current instead of failing later."""
+        index = tmp_path / "index.json"
+        index.write_text("{}", encoding="utf-8")
+        maps = {"centrality": centrality, "file_module": {"a.py": "a"}}
+        payload = json.dumps(maps).encode("utf-8")
+        (tmp_path / rc.MAPS_FILE).write_bytes(payload)
+        stamp = f"{rc.index_stamp(index)}\n{hashlib.sha256(payload).hexdigest()}\n"
+        (tmp_path / rc.STAMP_FILE).write_text(stamp, encoding="utf-8", newline="\n")
+        assert not rc.maps_are_current(tmp_path, index, ["a.py"])
 
     @mock.patch.object(rc, "_MAX_STDIN_CHARS", 8)
     @mock.patch("sys.stdin", new_callable=io.StringIO, initial_value='{"central": []}')

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -25,6 +26,7 @@ from project_state_dir import project_state_dir
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _BASH = pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX bash unavailable")
+_LINK = pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
 _REFTABLE = pytest.mark.skipif(
     b"--ref-format" not in subprocess.run(["git", "init", "-h"], capture_output=True, check=False, timeout=30).stdout,
     reason="Git init does not support selecting the reftable ref format",
@@ -52,7 +54,8 @@ def _run(script: str, tmp_path: Path, **values: str) -> subprocess.CompletedProc
         cwd=tmp_path,
         env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(_PLUGIN), "TMPDIR": str(tmp_path), **values},
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=20,
     )
@@ -95,8 +98,11 @@ def test_profile_timing_errors_stop_the_shell(tmp_path: Path, exit_code: int) ->
     """A failed timing analyzer cannot return a successful recipe or reach the next action."""
     script = _bash_block("profile/SKILL.md", "## Step 2: Run analyzers — clock time, then tokens/cost")
     script = script.replace('python -I "$PLUGIN_ROOT/bin/timing_analyzer.py"', "timing_stub")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/cost_analyzer.py"', "cost_stub")
     result = _run(
-        'timing_stub() { return "$TIMING_EXIT"; }\n' + script + '\nprintf "REACHED_NEXT_STEP\\n"',
+        'timing_stub() { return "$TIMING_EXIT"; }\ncost_stub() { return 0; }\n'
+        + script
+        + '\nprintf "REACHED_NEXT_STEP\\n"',
         tmp_path,
         ARGUMENTS="",
         CLAUDE_CODE_SESSION_ID="timing-test",
@@ -108,37 +114,170 @@ def test_profile_timing_errors_stop_the_shell(tmp_path: Path, exit_code: int) ->
 
 @_BASH
 @pytest.mark.parametrize(
-    ("exit_code", "status"),
+    ("timing_exit", "cost_exit", "label", "status", "cost_runs", "pair_runs"),
     [
-        pytest.param(0, "complete", id="cost-present"),
-        pytest.param(1, "complete", id="no-transcripts"),
-        pytest.param(2, "partial", id="cost-crash"),
+        pytest.param(0, 0, "", "complete", True, False, id="cost-present"),
+        pytest.param(0, 1, "", "complete", True, False, id="no-transcripts"),
+        pytest.param(0, 2, "", "partial", True, False, id="cost-crash"),
+        pytest.param(0, 2, "claim", "partial", True, True, id="cost-crash-still-records-pair"),
+        pytest.param(1, 0, "claim", None, False, False, id="no-sessions-stops-before-cost-and-pair"),
+        pytest.param(2, 0, "claim", None, False, False, id="timing-crash-stops-before-cost-and-pair"),
     ],
 )
-def test_profile_cost_result_records_failure_without_losing_clock_report(
-    tmp_path: Path, exit_code: int, status: str
+def test_profile_single_block_keeps_cost_best_effort_and_pair_after_it(
+    tmp_path: Path, timing_exit: int, cost_exit: int, label: str, status: str | None, cost_runs: bool, pair_runs: bool
 ) -> None:
-    """Best-effort cost failures stay visible in the result while the clock report survives."""
-    report = tmp_path / "report.md"
-    report.write_text("Clock report\n", encoding="utf-8")
-    (tmp_path / "foundry-profile-state-cost-test").write_text(
-        f"REPORT_DIR={tmp_path.as_posix()}\nSINCE=24h\nSESSION_ID=\nTOP_N=5\n", encoding="utf-8"
+    """Cost failures stay visible without losing the clock report; stops precede cost and pair recording."""
+    script = _bash_block("profile/SKILL.md", "## Step 2: Run analyzers — clock time, then tokens/cost")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/timing_analyzer.py"', "timing_stub")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/cost_analyzer.py"', "cost_stub")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/profile_pair.py"', "pair_stub")
+    stubs = (
+        'timing_stub() { printf "Clock report\\n" > "$REPORT_DIR/report.md"; return "$TIMING_EXIT"; }\n'
+        'cost_stub() { printf "Cost report\\n" > "$REPORT_DIR/cost.md"; echo ran > "$MARKS/cost"; return "$COST_STATUS"; }\n'
+        'pair_stub() { echo "$@" > "$MARKS/pair"; }\n'
     )
-    script = _bash_block("profile/SKILL.md", "## Step 2b: Run analyzer — tokens/cost (best-effort, appended)")
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    arguments = f"--pair-label={label} --pair-side=before" if label else ""
+    result = _run(
+        stubs + script,
+        tmp_path,
+        ARGUMENTS=arguments,
+        CLAUDE_CODE_SESSION_ID="cost-test",
+        TIMING_EXIT=str(timing_exit),
+        COST_STATUS=str(cost_exit),
+        MARKS=marks.as_posix(),
+    )
+    assert (marks / "cost").exists() is cost_runs
+    assert (marks / "pair").exists() is pair_runs
+    if status is None:
+        assert result.returncode == 1
+        return
+    assert result.returncode == 0, result.stderr
+    assert f"cost_exit={cost_exit}" in result.stdout
+    assert ("pair=not-requested" in result.stdout) is (not label)
+    (report_dir,) = (tmp_path / ".reports/profile").iterdir()
+    row = json.loads((report_dir / "result.jsonl").read_text(encoding="utf-8"))
+    assert row["cost_exit"] == cost_exit
+    assert row["status"] == status
+    assert (report_dir / "report.md").read_text(encoding="utf-8") == (
+        "Clock report\n\nCost report\n" if cost_exit == 0 else "Clock report\n"
+    )
+    if pair_runs:
+        assert f"--label={label} --side before --report" in (marks / "pair").read_text(encoding="utf-8")
+
+
+@_BASH
+@pytest.mark.parametrize("label", ["", "claim"])
+def test_profile_unwritable_completion_record_fails_block(tmp_path: Path, label: str) -> None:
+    """A run whose ``result.jsonl`` cannot be written exits non-zero before any pair status is printed."""
+    script = _bash_block("profile/SKILL.md", "## Step 2: Run analyzers — clock time, then tokens/cost")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/timing_analyzer.py"', "timing_stub")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/cost_analyzer.py"', "cost_stub")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/profile_pair.py"', "echo PAIR_RAN")
+    stubs = (
+        'timing_stub() { printf "Clock report\\n" > "$REPORT_DIR/report.md"; mkdir "$REPORT_DIR/result.jsonl"; }\n'
+        "cost_stub() { return 1; }\n"
+    )
+    arguments = f"--pair-label={label} --pair-side=before" if label else ""
+    result = _run(stubs + script, tmp_path, ARGUMENTS=arguments, CLAUDE_CODE_SESSION_ID="record-test")
+    assert result.returncode != 0
+    assert "! BLOCKED — " in result.stdout
+    assert "result.jsonl" in result.stdout
+    assert "pair=not-requested" not in result.stdout
+    assert "PAIR_RAN" not in result.stdout
+
+
+@_BASH
+def test_profile_failed_cost_append_marks_run_partial(tmp_path: Path) -> None:
+    """A cost section that never reached ``report.md`` is recorded as partial, not complete."""
+    script = _bash_block("profile/SKILL.md", "## Step 2: Run analyzers — clock time, then tokens/cost")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/timing_analyzer.py"', "timing_stub")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/cost_analyzer.py"', "cost_stub")
+    stubs = (
+        'timing_stub() { printf "Clock report\\n" > "$REPORT_DIR/report.md"; }\n'
+        'cost_stub() { mkdir "$REPORT_DIR/cost.md"; }\n'
+    )
+    result = _run(stubs + script, tmp_path, ARGUMENTS="", CLAUDE_CODE_SESSION_ID="append-test")
+    assert result.returncode == 0, result.stderr
+    (report_dir,) = (tmp_path / ".reports/profile").iterdir()
+    row = json.loads((report_dir / "result.jsonl").read_text(encoding="utf-8"))
+    assert row["status"] == "partial"
+    assert row["cost_exit"] == 0
+
+
+@_BASH
+@_LINK
+@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
+def test_profile_state_write_replaces_link(tmp_path: Path, link_kind: str) -> None:
+    """A link planted at the state file name is replaced by a private file; the linked file keeps its text."""
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    planted = tmp_path / "foundry-profile-state-link-test"
+    if link_kind == "symlink":
+        planted.symlink_to(victim)
+    else:
+        os.link(victim, planted)
+    script = _bash_block("profile/SKILL.md", "## Step 2: Run analyzers — clock time, then tokens/cost")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/timing_analyzer.py"', "timing_stub")
+    result = _run("timing_stub() { return 1; }\n" + script, tmp_path, ARGUMENTS="", CLAUDE_CODE_SESSION_ID="link-test")
+    assert result.returncode == 1
+    assert victim.read_text(encoding="utf-8") == "keep"
+    assert not planted.is_symlink()
+    assert planted.read_text(encoding="utf-8").startswith("REPORT_DIR=")
+
+
+_ANALYZER_STUBS = (
+    'timing_stub() { while [ $# -gt 0 ]; do [ "$1" = --output ] && [ "$WRITE_REPORT" = yes ] && printf "clock\\n" > "$2"; '
+    "shift; done; return 0; }\n"
+    'cost_stub() { while [ $# -gt 0 ]; do [ "$1" = --output ] && printf "cost\\n" > "$2"; shift; done; return 0; }\n'
+)
+
+
+def _run_profile_with_stubs(
+    tmp_path: Path, arguments: str, write_report: str
+) -> tuple[subprocess.CompletedProcess[str], dict]:
+    """Run profile Step 2 with stub analyzers; return the result and the parsed completion record."""
+    script = _bash_block("profile/SKILL.md", "## Step 2: Run analyzers — clock time, then tokens/cost")
+    script = script.replace('python -I "$PLUGIN_ROOT/bin/timing_analyzer.py"', "timing_stub")
     script = script.replace('python -I "$PLUGIN_ROOT/bin/cost_analyzer.py"', "cost_stub")
     result = _run(
-        'cost_stub() { printf "Cost report\\n" > "$REPORT_DIR/cost.md"; return "$COST_STATUS"; }\n' + script,
+        _ANALYZER_STUBS + script,
         tmp_path,
-        CLAUDE_CODE_SESSION_ID="cost-test",
-        COST_STATUS=str(exit_code),
+        ARGUMENTS=arguments,
+        CLAUDE_CODE_SESSION_ID="stub-test",
+        WRITE_REPORT=write_report,
     )
+    record = next((tmp_path / ".reports/profile").glob("*/result.jsonl"))
+    return result, json.loads(record.read_text(encoding="utf-8"))
+
+
+@_BASH
+def test_profile_completion_record_is_parseable_for_leading_zero_top_n(tmp_path: Path) -> None:
+    """``--top-n 05`` is accepted and recorded as the JSON number 5, so paired recording can parse the record."""
+    result, record = _run_profile_with_stubs(tmp_path, "--top-n 05", "yes")
     assert result.returncode == 0, result.stderr
-    row = json.loads((tmp_path / "result.jsonl").read_text(encoding="utf-8"))
-    assert row["cost_exit"] == exit_code
-    assert row["status"] == status
-    assert report.read_text(encoding="utf-8") == (
-        "Clock report\n\nCost report\n" if exit_code == 0 else "Clock report\n"
-    )
+    assert record["top_n"] == 5
+    assert record["status"] == "complete"
+
+
+@_BASH
+@pytest.mark.parametrize(
+    ("write_report", "status"),
+    [pytest.param("yes", "complete", id="report-present"), pytest.param("no", "partial", id="report-missing")],
+)
+def test_profile_status_needs_a_report_for_the_cost_append(tmp_path: Path, write_report: str, status: str) -> None:
+    """A missing report never records ``complete``: the cost section has nowhere to go."""
+    result, record = _run_profile_with_stubs(tmp_path, "", write_report)
+    assert record["status"] == status
+    report = next((tmp_path / ".reports/profile").glob("*/report.md"), None)
+    if write_report == "yes":
+        assert report is not None
+        assert report.read_text(encoding="utf-8").endswith("cost\n")
+    else:
+        assert report is None
+        assert "cost section not appended" in result.stdout
 
 
 def test_session_reads_pointer_and_grants_triage_tool() -> None:
@@ -168,6 +307,8 @@ def test_session_commit_window_is_candidate_evidence_only() -> None:
     ("created", "consumed", "keep"),
     [
         pytest.param("old", "true", False, id="expired-consumed"),
+        pytest.param("old", "tr\rue", True, id="embedded-return-consumed"),
+        pytest.param("broken", "true", True, id="embedded-return-date"),
         pytest.param("old", "false", True, id="expired-unconsumed"),
         pytest.param("recent-quoted", "true", True, id="recent-double-quoted"),
         pytest.param("recent-single-quoted", "true", True, id="recent-single-quoted"),
@@ -189,6 +330,7 @@ def test_session_expiry_preserves_pending_and_invalid_handovers(
         "recent-quoted": f'"{recent}"',
         "recent-single-quoted": f"'{recent}'",
         "invalid": "0000-invalid",
+        "broken": old[:8] + "\r" + old[8:],
         "": "",
     }
     checkout, env = session_plugin
@@ -214,51 +356,428 @@ def session_plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pat
     home = tmp_path.resolve() / "home"
     checkout = tmp_path.resolve() / "checkout"
     checkout.mkdir()
+    (checkout / ".git").mkdir()
     root = home / ".claude" / "plugins" / "cache" / "borda-ai-rig" / "foundry" / "1.0.0"
     (root / ".claude-plugin").mkdir(parents=True)
     (root / "bin").mkdir()
     shutil.copyfile(_PLUGIN / ".claude-plugin/plugin.json", root / ".claude-plugin/plugin.json")
-    for name in ("resolve_plugin_root.py", "project_state_dir.py", "session_store.py"):
+    for name in (
+        "resolve_plugin_root.py",
+        "project_state_dir.py",
+        "session_store.py",
+        "write_sentinel.py",
+        "_sentinel_io.py",
+    ):
         shutil.copyfile(_PLUGIN / "bin" / name, root / "bin" / name)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "config"))
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(checkout))
-    return checkout, {"CLAUDE_PLUGIN_ROOT": root.as_posix()}
+    return checkout, {"CLAUDE_CODE_SESSION_ID": "first", "CLAUDE_PLUGIN_ROOT": root.as_posix()}
 
 
-def _stage_drop(project: Path) -> Path:
-    """Simulate the Write tool staging one drop record."""
-    stage = project / ".temp" / "state" / "session-stage-dropped.jsonl"
-    stage.parent.mkdir(parents=True)
-    stage.write_text('{"ts":"2026-01-01T00:00:00Z","item":"retry-backoff","action":"dropped"}', encoding="utf-8")
-    return stage
+def _stage_drop(project: Path) -> tuple[Path, Path]:
+    """Simulate the Write tool staging the rewritten parked items; return it with the block's own record path."""
+    stage = project / ".temp" / "state"
+    stage.mkdir(parents=True)
+    parked = stage / "session-stage-PARKED.md"
+    parked.write_text("# Parked items\n\n- **other-item** — still open.\n", encoding="utf-8")
+    return parked, stage / "session-stage-dropped-first.jsonl"
+
+
+_DROP_WRITE = "### Substep 6b: Remove the bullet and log the closure"
 
 
 @_BASH
 def test_session_drop_rejects_unresolved_placeholder(session_plugin: tuple[Path, dict[str, str]]) -> None:
-    """A copied drop recipe cannot log the literal placeholder as a real closure."""
+    """A copied drop recipe cannot rewrite the parked items or log the literal placeholder as a closure."""
     checkout, env = session_plugin
-    staged = _stage_drop(checkout)
-    script = _bash_block("session/SKILL.md", "### Substep 6b: Remove the bullet and log the closure", index=1)
+    parked, record = _stage_drop(checkout)
+    result = _run(_bash_block("session/SKILL.md", _DROP_WRITE), checkout, **env)
+    assert result.returncode != 0
+    assert parked.is_file()
+    assert not record.exists()
+    assert not (project_state_dir(checkout) / "session").exists()
+
+
+@_BASH
+def test_session_drop_stores_parked_rewrite_before_audit_line(
+    session_plugin: tuple[Path, dict[str, str]],
+) -> None:
+    """One block rewrites the parked items first and appends the closure only afterwards, creating a missing store."""
+    checkout, env = session_plugin
+    parked, record = _stage_drop(checkout)
+    script = _bash_block("session/SKILL.md", _DROP_WRITE)
+    subdirectory = checkout / "src"
+    subdirectory.mkdir()
+    result = _run(script, subdirectory, ITEM="retry-backoff", **env)
+    assert result.returncode == 0, result.stderr
+    assert not parked.exists()
+    assert not record.exists()
+    store = project_state_dir(checkout) / "session"
+    assert "other-item" in (store / "PARKED.md").read_text(encoding="utf-8")
+    row = json.loads((store / "dropped.jsonl").read_text(encoding="utf-8"))
+    assert row["item"] == "retry-backoff"
+    assert row["action"] == "dropped"
+
+
+@_BASH
+def test_drop_uses_checkout_despite_inherited_git_root(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """A redirected Git worktree cannot redirect a closure away from the session store's stage."""
+    checkout, env = session_plugin
+    _stage_drop(checkout)
+    other = checkout / "other"
+    (other / ".temp/state").mkdir(parents=True)
+    script = "ITEM=retry-backoff\n" + _bash_block("session/SKILL.md", _DROP_WRITE)
+    result = _run('git() { echo "$GIT_WORK_TREE"; }\n' + script, checkout, GIT_WORK_TREE=other.as_posix(), **env)
+    assert result.returncode == 0, result.stderr
+    assert not list((other / ".temp/state").iterdir())
+    rows = (project_state_dir(checkout) / "session/dropped.jsonl").read_bytes().splitlines()
+    assert len(rows) == 1
+    assert json.loads(rows[0])["item"] == "retry-backoff"
+
+
+@_BASH
+def test_drop_reports_failed_clock_without_empty_audit_timestamp(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """A failed clock leaves an explicit error after removal and no invalid closure."""
+    checkout, env = session_plugin
+    _stage_drop(checkout)
+    script = "ITEM=retry-backoff\n" + _bash_block("session/SKILL.md", _DROP_WRITE)
+    result = _run("date() { return 7; }\n" + script, checkout, **env)
+    assert result.returncode == 7
+    assert not (project_state_dir(checkout) / "session/dropped.jsonl").exists()
+
+
+@_BASH
+def test_session_drop_skips_audit_line_when_parked_rewrite_fails(
+    session_plugin: tuple[Path, dict[str, str]],
+) -> None:
+    """A missing staged parked file stops the block before the closure is logged."""
+    checkout, env = session_plugin
+    parked, record = _stage_drop(checkout)
+    parked.unlink()
+    script = "ITEM=retry-backoff\n" + _bash_block("session/SKILL.md", _DROP_WRITE)
     result = _run(script, checkout, **env)
     assert result.returncode != 0
-    assert staged.is_file()
+    assert not record.exists()
     assert not (project_state_dir(checkout) / "session" / "dropped.jsonl").exists()
 
 
 @_BASH
-def test_session_drop_creates_missing_log_parent(session_plugin: tuple[Path, dict[str, str]]) -> None:
-    """An explicit drop recipe can append its closure even when the store is absent."""
+def test_session_drop_stamps_closure_after_parked_rewrite(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """The audit timestamp is taken after the removal was stored, so a long disambiguation cannot date it early.
+
+    ``date`` records whether the rewritten parked items were already in the store when it ran.
+    """
     checkout, env = session_plugin
-    staged = _stage_drop(checkout)
-    script = _bash_block("session/SKILL.md", "### Substep 6b: Remove the bullet and log the closure", index=1)
-    result = _run(script.replace("<matched slug>", "retry-backoff"), checkout, **env)
+    _stage_drop(checkout)
+    store = project_state_dir(checkout) / "session"
+    script = "ITEM=retry-backoff\n" + _bash_block("session/SKILL.md", _DROP_WRITE)
+    probe = 'date() { [ -f "$STORED_PARKED" ] && echo after-removal || echo before-removal; }\n'
+    result = _run(probe + script, checkout, STORED_PARKED=(store / "PARKED.md").as_posix(), **env)
     assert result.returncode == 0, result.stderr
-    assert not staged.exists()
-    row = json.loads((project_state_dir(checkout) / "session" / "dropped.jsonl").read_text(encoding="utf-8"))
-    assert row["item"] == "retry-backoff"
-    assert row["action"] == "dropped"
+    assert json.loads((store / "dropped.jsonl").read_text(encoding="utf-8"))["ts"] == "after-removal"
+
+
+@_BASH
+@_LINK
+@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
+def test_session_drop_replaces_linked_record(session_plugin: tuple[Path, dict[str, str]], link_kind: str) -> None:
+    """A link at the staged record path is replaced by the closure row; the linked file keeps its text."""
+    checkout, env = session_plugin
+    _, record = _stage_drop(checkout)
+    victim = checkout / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    if link_kind == "symlink":
+        record.symlink_to(victim)
+    else:
+        os.link(victim, record)
+    script = "ITEM=retry-backoff\n" + _bash_block("session/SKILL.md", _DROP_WRITE)
+    result = _run(script, checkout, **env)
+    assert result.returncode == 0, result.stderr
+    assert victim.read_text(encoding="utf-8") == "keep"
+    store = project_state_dir(checkout) / "session"
+    assert json.loads((store / "dropped.jsonl").read_text(encoding="utf-8"))["item"] == "retry-backoff"
+
+
+@_BASH
+def test_session_drop_read_block_prints_parked_items(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """The read block prints the parked text alone; a question after it triggers a second read."""
+    checkout, env = session_plugin
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    (store / "PARKED.md").write_text("# Parked items\n\n- **retry-backoff** — revisit.\n", encoding="utf-8")
+    result = _run(_bash_block("session/SKILL.md", "### Substep 6a: Fuzzy-match the target"), checkout, **env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "- **retry-backoff** — revisit."
+    match = next(line for line in _lines("session/SKILL.md") if line.startswith("Match everything after `drop `"))
+    assert "run the block above again" in match
+
+
+_DUMP_WRITE = "### Substep 1f: Write the doc and the pointer"
+
+
+def _stage_dump(project: Path, slug: str, *, doc: bool = True) -> tuple[Path, Path]:
+    """Simulate the Write tool staging a handover doc; return it with the per-slug pointer path the block stages."""
+    stage = project / ".temp" / "state"
+    stage.mkdir(parents=True, exist_ok=True)
+    doc_path = stage / f"session-stage-first.{slug}.md"
+    if doc:
+        doc_path.write_text(f"---\nslug: {slug}\nconsumed: false\n---\n\n## Goal\nx\n", encoding="utf-8")
+    return doc_path, stage / f"session-stage-LATEST-first.{slug}"
+
+
+@_BASH
+def test_session_dump_stores_the_pointer_after_the_doc_in_one_block(
+    session_plugin: tuple[Path, dict[str, str]],
+) -> None:
+    """The one write block stores the doc, then points LATEST at it."""
+    checkout, env = session_plugin
+    doc, latest = _stage_dump(checkout, "plan-x")
+    script = _bash_block("session/SKILL.md", _DUMP_WRITE)
+    result = _run(script, checkout, SLUG="plan-x", **env)
+    assert result.returncode == 0, result.stderr
+    store = project_state_dir(checkout) / "session"
+    assert "slug: plan-x" in (store / "plan-x.md").read_text(encoding="utf-8")
+    assert (store / "LATEST").read_text(encoding="utf-8").strip() == "plan-x"
+    assert not doc.exists()
+    assert not latest.exists()
+
+
+@_BASH
+def test_session_dump_leaves_the_pointer_alone_when_the_doc_is_not_stored(
+    session_plugin: tuple[Path, dict[str, str]],
+) -> None:
+    """A failed doc put never advances the pointer, and an unsubstituted slug stores nothing."""
+    checkout, env = session_plugin
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    (store / "LATEST").write_text("older\n", encoding="utf-8")
+    _, latest = _stage_dump(checkout, "plan-x", doc=False)
+    block = _bash_block("session/SKILL.md", _DUMP_WRITE)
+    failed = _run(block, checkout, SLUG="plan-x", **env)
+    assert failed.returncode != 0
+    assert (store / "LATEST").read_text(encoding="utf-8") == "older\n"
+    assert not latest.exists()
+    unsubstituted = _run(block, checkout, **env)
+    assert unsubstituted.returncode != 0
+    assert "BLOCKED" in unsubstituted.stdout
+    assert (store / "LATEST").read_text(encoding="utf-8") == "older\n"
+
+
+@_BASH
+def test_session_dump_keeps_handover_saved_during_composition(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """A slug another session took after the read bundle is reported, not replaced.
+
+    The bundle listing is empty, the other session stores its handover, and only then does the write block run.
+    """
+    checkout, env = session_plugin
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    (store / "LATEST").write_text("plan-x\n", encoding="utf-8")
+    other = store / "plan-x.md"
+    other.write_bytes(b"---\r\nslug: plan-x\r\ncreated: 2026-01-01T00:00:00Z\r\n---\r\nOther session\r\n")
+    before = other.read_bytes()
+    doc, latest = _stage_dump(checkout, "plan-x")
+    script = _bash_block("session/SKILL.md", _DUMP_WRITE)
+    result = _run(script, checkout, SLUG="plan-x", **env)
+    assert result.returncode != 0
+    digest = hashlib.sha256(before).hexdigest()
+    assert result.stdout.splitlines() == [
+        f"! EXISTS — session/plan-x.md created=2026-01-01T00:00:00Z sha256={digest}; nothing written"
+    ]
+    assert other.read_bytes() == before
+    assert (store / "LATEST").read_text(encoding="utf-8") == "plan-x\n"
+    assert doc.is_file()
+    assert not latest.exists()
+
+
+@_BASH
+@pytest.mark.parametrize(
+    ("approved", "replaced"),
+    [
+        pytest.param("2026-01-01T00:00:00Z", True, id="approved-handover"),
+        pytest.param("2025-12-31T00:00:00Z", False, id="newer-handover-than-approved"),
+        pytest.param("<created stamp>", False, id="unsubstituted"),
+    ],
+)
+def test_session_dump_overwrites_only_approved_handover(
+    session_plugin: tuple[Path, dict[str, str]], approved: str, replaced: bool
+) -> None:
+    """The overwrite block replaces the handover named in the question and no other version of that slug."""
+    checkout, env = session_plugin
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    stored = store / "plan-x.md"
+    stored.write_text("---\nslug: plan-x\ncreated: 2026-01-01T00:00:00Z\n---\nOld goal\n", encoding="utf-8")
+    _stage_dump(checkout, "plan-x")
+    script = _bash_block("session/SKILL.md", _DUMP_WRITE, index=1)
+    digest = hashlib.sha256(stored.read_bytes()).hexdigest()
+    result = _run(script, checkout, SLUG="plan-x", APPROVED=approved, APPROVED_SHA256=digest, **env)
+    assert (result.returncode == 0) is replaced
+    assert ("Old goal" not in stored.read_text(encoding="utf-8")) is replaced
+    assert (store / "LATEST").exists() is replaced
+
+
+@_BASH
+def test_overwrite_refuses_unseen_version_with_same_timestamp(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """A same-second edit changes approval identity even when the displayed timestamp stays identical."""
+    checkout, env = session_plugin
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    stamp = "2026-01-01T00:00:00Z"
+    original = f"---\ncreated: {stamp}\n---\nOriginal\n".encode()
+    unseen = original.replace(b"Original", b"Revised")
+    stored = store / "notes.md"
+    stored.write_bytes(unseen)
+    staged, _ = _stage_dump(checkout, "notes")
+    script = _bash_block("session/SKILL.md", _DUMP_WRITE, index=1)
+    digest = hashlib.sha256(original).hexdigest()
+    result = _run(script, checkout, SLUG="notes", APPROVED=stamp, APPROVED_SHA256=digest, **env)
+    assert result.returncode != 0
+    assert stored.read_bytes() == unseen
+    assert staged.is_file()
+    assert not (store / "LATEST").exists()
+
+
+@_BASH
+def test_session_dump_bundle_reads_parked_pointer_and_handovers_in_one_call(
+    session_plugin: tuple[Path, dict[str, str]],
+) -> None:
+    """One read bundle prints each section the dump later needs, tolerating absent entries."""
+    checkout, env = session_plugin
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    (store / "PARKED.md").write_text("# Parked items\n\n- **retry-backoff** — revisit.\n", encoding="utf-8")
+    (store / "LATEST").write_text("older\n", encoding="utf-8")
+    (store / "older.md").write_text("---\nslug: older\n---\n", encoding="utf-8")
+    block = _bash_block("session/SKILL.md", "### Substep 1a: Derive slug and timestamp")
+    result = _run(block, checkout, **env)
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    markers = [line for line in lines if line.startswith("--- ")]
+    assert [m.split(" (")[0] for m in markers] == [
+        "--- file evidence",
+        "--- candidate commits",
+        "--- artifact dirs",
+        "--- parked items",
+        "--- store path",
+        "--- LATEST pointer",
+        "--- stored handovers",
+    ]
+    assert "- **retry-backoff** — revisit." in lines
+    assert "older" in lines
+    assert "session/older.md" in lines
+    absent = _run(block, checkout.parent, **{**env, "CLAUDE_PROJECT_DIR": str(checkout.parent / "empty")})
+    assert absent.returncode == 0, absent.stderr
+
+
+@_BASH
+def test_session_list_prints_one_row_per_kept_handover_and_the_parked_text(
+    session_plugin: tuple[Path, dict[str, str]],
+) -> None:
+    """The sweep reads each handover once, removes only the expired consumed one and prints rows plus parked items."""
+    checkout, env = session_plugin
+    now = datetime.now(timezone.utc)
+    old = (now - timedelta(days=40)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    recent = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    docs = {
+        "expired-done": (old, "true", "main"),
+        "old-open": (old, "false", "feat/auth"),
+        "fresh-done": (recent, "true", "main"),
+        "bad-date": ("0000-invalid", "true", "main"),
+    }
+    for slug, (created, consumed, branch) in docs.items():
+        body = f"---\nslug: {slug}\ncreated: {created}\nconsumed: {consumed}\nbranch: {branch}\n---\nGoal\n"
+        (store / f"{slug}.md").write_text(body, encoding="utf-8")
+    (store / "PARKED.md").write_text("# Parked items\n\n- **retry-backoff** — revisit.\n", encoding="utf-8")
+    result = _run(
+        _bash_block("session/SKILL.md", "### Substep 3a: Sweep expired handover docs (≥ 30 days)"),
+        checkout,
+        **env,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert "expired: session/expired-done.md" in lines
+    assert not (store / "expired-done.md").exists()
+    assert sorted(line for line in lines if line.startswith("handover|")) == sorted(
+        [
+            f"handover|old-open.md|{old}|false|feat/auth",
+            f"handover|fresh-done.md|{recent}|true|main",
+            "handover|bad-date.md|0000-invalid|true|main",
+        ]
+    )
+    assert lines[lines.index("--- parked items ---") + 1 :][-1] == "- **retry-backoff** — revisit."
+    render = "\n".join(_section("session/SKILL.md", "### Substep 3b: Render"))
+    assert "```bash" not in render
+
+
+@pytest.mark.integration
+@_BASH
+@pytest.mark.parametrize("created", ["2026-01-01T00:00:00Z", "2000-01-01T00:00:00Z"])
+def test_expiry_preserves_replacement_after_crlf_read(
+    session_plugin: tuple[Path, dict[str, str]], created: str
+) -> None:
+    """A competing approved dump survives expiry even when the creation stamp matches."""
+    checkout, env = session_plugin
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    doc = store / "notes.md"
+    original = b"---\r\ncreated: 2000-01-01T00:00:00Z\r\nconsumed: true\r\n---\r\n"
+    doc.write_bytes(original)
+    staged = checkout / ".temp/state/fresh.md"
+    staged.parent.mkdir(parents=True)
+    fresh = f"---\ncreated: {created}\nconsumed: false\n---\nNew goal\n".encode()
+    staged.write_bytes(fresh)
+    lines = _bash_block("session/SKILL.md", "### Substep 3a: Sweep expired handover docs (≥ 30 days)").splitlines()
+    remove = next(i for i, line in enumerate(lines) if 'session_store.py" remove ' in line)
+    lines.insert(
+        remove,
+        'python -I "$PLUGIN_ROOT/bin/session_store.py" put session/notes.md --from .temp/state/fresh.md '
+        f"--replace-created 2000-01-01T00:00:00Z --replace-sha256 {hashlib.sha256(original).hexdigest()} || exit $?",
+    )
+    result = _run("\n".join(lines), checkout, **env)
+    assert not staged.exists(), result.stderr
+    assert doc.read_bytes() == fresh
+    assert "expired: session/notes.md" not in result.stdout
+    assert result.returncode != 0
+    assert "changed since inspection" in result.stderr
+
+
+@_BASH
+def test_sweep_keeps_conflicting_crlf_consumption_flags(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """A later pending field makes a handover ineligible for automatic deletion."""
+    checkout, env = session_plugin
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    doc = store / "notes.md"
+    doc.write_bytes(b"---\r\ncreated: 2000-01-01T00:00:00Z\r\nconsumed: true\r\nconsumed: false\r\n---\r\n")
+    block = _bash_block("session/SKILL.md", "### Substep 3a: Sweep expired handover docs (≥ 30 days)")
+    result = _run(block, checkout, **env)
+    assert result.returncode == 0, result.stderr
+    assert doc.exists()
+
+
+@_BASH
+def test_session_list_reads_crlf_handovers(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """Handovers saved with Windows line endings list their fields and expire like any other."""
+    checkout, env = session_plugin
+    now = datetime.now(timezone.utc)
+    old = (now - timedelta(days=40)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    recent = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    body = "---\r\ncreated: {}\r\nconsumed: true\r\nbranch: main\r\n---\r\nGoal\r\n"
+    (store / "fresh-done.md").write_bytes(body.format(recent).encode())
+    (store / "expired-done.md").write_bytes(body.format(old).encode())
+    block = _bash_block("session/SKILL.md", "### Substep 3a: Sweep expired handover docs (≥ 30 days)")
+    result = _run(block, checkout, **env)
+    assert result.returncode == 0, result.stderr
+    rows = [line for line in result.stdout.split("\n") if line.startswith("handover|")]
+    assert rows == [f"handover|fresh-done.md|{recent}|true|main"]
+    assert not (store / "expired-done.md").exists()
 
 
 _STATUS_EVIDENCE = "### Substep 7a: Gather evidence"
@@ -1530,3 +2049,76 @@ def test_session_description_routes_each_phrase_to_one_mode() -> None:
     )
     assert "what did we defer" in routes["sweep"]
     assert "dump the session" in routes["dump"]
+
+
+@_BASH
+def test_same_slug_dumps_consume_only_session_owned_stage(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """A second writer staging the same slug cannot supply this dump's document."""
+    checkout, env = session_plugin
+    own, _ = _stage_dump(checkout, "notes")
+    expected = own.read_bytes()
+    other = own.with_name("session-stage-second.notes.md")
+    other.write_bytes(b"other document")
+    script = _bash_block("session/SKILL.md", _DUMP_WRITE)
+    result = _run(script, checkout, SLUG="notes", **env)
+    assert result.returncode == 0, result.stderr
+    assert (project_state_dir(checkout) / "session/notes.md").read_bytes() == expected
+    assert not own.exists()
+    assert other.read_bytes() == b"other document"
+
+
+@_BASH
+def test_concurrent_dumps_publish_their_own_pointer(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """A pointer staged by another dump never reaches this dump's LATEST: each block stages its own per-slug file."""
+    checkout, env = session_plugin
+    _stage_dump(checkout, "alpha")
+    _, other_pointer = _stage_dump(checkout, "beta")
+    other_pointer.write_text("beta\n", encoding="utf-8")
+    script = _bash_block("session/SKILL.md", _DUMP_WRITE)
+    result = _run(script, checkout, SLUG="alpha", **env)
+    assert result.returncode == 0, result.stderr
+    store = project_state_dir(checkout) / "session"
+    assert (store / "LATEST").read_text(encoding="utf-8").strip() == "alpha"
+    assert other_pointer.read_text(encoding="utf-8") == "beta\n"
+
+
+@_BASH
+@pytest.mark.parametrize("locked", [False, True])
+def test_session_quoted_approval_requires_exclusive_store_lock(
+    session_plugin: tuple[Path, dict[str, str]], locked: bool
+) -> None:
+    """An approved quoted stamp is literal and a competing writer retains its lock and handover."""
+    checkout, env = session_plugin
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    stamp = "2026-01-01T00:00:00Z" if locked else "'2026-01-01T00:00:00Z'"
+    stored = store / "plan-x.md"
+    stored.write_bytes(f"---\r\ncreated: {stamp}\r\n---\r\nOld goal\r\n".encode())
+    lock = store / ".plan-x.lock"
+    (lock if locked else store / ".other.lock").mkdir()
+    _stage_dump(checkout, "plan-x")
+    script = _bash_block("session/SKILL.md", _DUMP_WRITE, index=1)
+    digest = hashlib.sha256(stored.read_bytes()).hexdigest()
+    result = _run(script, checkout, SLUG="plan-x", APPROVED=stamp, APPROVED_SHA256=digest, **env)
+    assert (result.returncode == 0) is not locked, result.stderr
+    assert (b"Old goal" in stored.read_bytes()) is locked
+    assert lock.exists() is locked
+
+
+@_BASH
+def test_session_dump_and_recall_stage_pointer_at_checkout_root(
+    session_plugin: tuple[Path, dict[str, str]],
+) -> None:
+    """Nested invocations publish and clear LATEST using the same checkout as the store."""
+    checkout, env = session_plugin
+    nested = checkout / "nested"
+    nested.mkdir()
+    _, pointer = _stage_dump(checkout, "plan-x")
+    pointer.write_bytes(b"stale\n")
+    dump = _bash_block("session/SKILL.md", _DUMP_WRITE)
+    assert _run(dump, nested, SLUG="plan-x", **env).returncode == 0
+    latest = project_state_dir(checkout) / "session/LATEST"
+    assert latest.read_bytes() == b"plan-x\n"
+    clear = _bash_block("session/SKILL.md", "### Substep 2c: Mark consumed", index=1)
+    assert _run(clear, nested, SLUG="plan-x", **env).returncode == 0
+    assert latest.read_bytes() == b""

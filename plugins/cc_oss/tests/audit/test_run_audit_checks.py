@@ -7,6 +7,7 @@ parsing, the tag-injection guard, the gh preflight, check-banner emission, the g
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -210,6 +211,7 @@ class TestOutput:
         assert pr_call[pr_call.index("--base") + 1] == "develop"
         assert ("team/project" in repo_call, "--repo=team/project" in pr_call) == (bool(repo), bool(repo))
         assert ("--repo=team/project" in ci_call) == bool(repo)
+        assert "headSha" in ci_call[ci_call.index("--json") + 1].split(",")
 
     def test_source_scans_start_at_repo_root_from_subdirectory(
         self,
@@ -690,8 +692,13 @@ def _cve_dispatch(
     requirements: list[str] | None = None,
     lock_text: str = _LOCKED_REQUESTS,
     diff: str = "",
+    baseline: dict[str, str] | None = None,
+    tags: str = "v1.0.0\n",
 ) -> Callable[..., subprocess.CompletedProcess[str]]:
     """Build a ``subprocess.run`` stub for the CVE scan that records every command in ``calls``.
+
+    ``baseline`` maps the dependency files the published baseline holds; by default it matches the shipped project file.
+    ``tags`` lists the tags on the range start.
 
     ``pip-audit`` exits 1 by default, as the real tool does whenever it finds a vulnerability. A successful ``uv`` run
     writes the ``-o`` file it is asked for, and the contents of a ``-r`` requirements file are appended to
@@ -709,10 +716,18 @@ def _cve_dispatch(
             Path(cmd[cmd.index("-o") + 1]).write_text(lock_text)
         if name == "pip-audit" and requirements is not None and "-r" in cmd:
             requirements.append(Path(cmd[cmd.index("-r") + 1]).read_text())
+        held = {"pyproject.toml": _SHIPPED_PYPROJECT} if baseline is None else baseline
+        git_out = diff
+        if cmd[1:2] == ["ls-tree"]:
+            git_out = "\n".join(held)
+        elif cmd[1:2] == ["tag"]:
+            git_out = tags
+        elif cmd[1:2] == ["show"]:
+            git_out = held[cmd[2].split(":./", 1)[1]]
         canned = {
             "uv": (uv_rc, ""),
             "pip-audit": (audit_rc, audit_out),
-            "git": (0, diff),
+            "git": (0, git_out),
         }.get(name)
         return (
             subprocess.CompletedProcess(cmd, *canned, stderr=f"{name} failed") if canned else _REAL_RUN(cmd, **kwargs)
@@ -978,6 +993,20 @@ class TestDependencyCveScan:
         ran_pip_audit = any(Path(c[0]).name == "pip-audit" for c in calls)
         assert (ran_pip_audit, f"scan-skipped: {reason}" in capsys.readouterr().out.replace("; ", ";")) == (False, True)
 
+    def test_scans_core_and_reports_unscanned_dynamic_extras(
+        self, audit: SimpleNamespace, repo_dir: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A scan of static requirements must disclose missing backend-defined extras."""
+        project = _SHIPPED_PYPROJECT + 'dynamic = ["optional-dependencies"]\n'
+        (repo_dir / "pyproject.toml").write_text(project, encoding="utf-8")
+        requirements: list[str] = []
+        audit.run.side_effect = _cve_dispatch([], requirements=requirements)
+
+        rac._check_code_signals("git", "v1.0.0..HEAD")
+
+        assert requirements == ["requests==2.19.0\n"]
+        assert "scan-partial: dynamic extras (optional-dependencies) not scanned" in capsys.readouterr().out
+
     def test_skips_unlocked_scan_for_dynamic_dependencies(
         self, audit: SimpleNamespace, repo_dir: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -1092,3 +1121,297 @@ def test_release_finds_installed_auditor(
     output = capsys.readouterr().out
     assert "JSON parsing failed (exit 2: scanner failed)" in output
     assert rac.PIP_AUDIT_MISSING_SIGNAL not in output
+
+
+_HEAD_SHA = "a" * 40
+
+
+def _ci_dispatch(
+    calls: list[list[str]], head_runs: str, by_event: dict[str, str] | None = None
+) -> Callable[..., subprocess.CompletedProcess[str]]:
+    """Answer the commit and branch run listings, recording each command."""
+
+    def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        """Return the canned response for one command."""
+        calls.append(list(cmd))
+        out = "main"
+        if "--commit" in cmd:
+            event = cmd[cmd.index("--event") + 1] if "--event" in cmd else ""
+            out = head_runs if by_event is None else by_event.get(event, "[]")
+        elif "--branch" in cmd:
+            out = "[]"
+        elif "--verify" in cmd:
+            out = _HEAD_SHA
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    return _fake_run
+
+
+@pytest.mark.parametrize(
+    ("head_runs", "signal"),
+    [
+        pytest.param("[]", "ci-head: no-runs", id="head-without-run"),
+        pytest.param(json.dumps([{"name": "ci"}]), "", id="head-with-run"),
+        pytest.param(json.dumps([{"name": "ci", "event": "push"}]), "", id="head-with-push-run"),
+        pytest.param(json.dumps([{"name": "nightly", "event": "schedule"}]), "ci-head: no-runs", id="optional-only"),
+    ],
+)
+def test_ci_health_lists_release_head_by_commit(
+    audit: SimpleNamespace, capsys: pytest.CaptureFixture[str], head_runs: str, signal: str
+) -> None:
+    """A failing head run cannot drop out of a short branch listing, and a head without runs is stated."""
+    calls: list[list[str]] = []
+    audit.run.side_effect = _ci_dispatch(calls, head_runs)
+
+    rac._check_ci_health("git", "gh", "", "v1.0.0..HEAD")
+
+    out = capsys.readouterr().out
+    head_call = next(call for call in calls if "--commit" in call)
+    assert head_call[head_call.index("--commit") + 1] == _HEAD_SHA
+    assert int(head_call[head_call.index("--limit") + 1]) >= 100
+    assert [line for line in ("ci-head: no-runs", "scan-partial: release-head run list") if line in out] == (
+        [signal] if signal else []
+    )
+
+
+_NIGHTLY = json.dumps([{"name": "nightly", "event": "schedule", "databaseId": n} for n in range(100)])
+_PUSHES = json.dumps([{"name": "ci", "event": "push", "databaseId": n} for n in range(100)])
+_FAILED_PUSH = json.dumps([{"name": "ci", "event": "push", "conclusion": "failure", "databaseId": 7000}])
+
+
+def test_required_listing_replaces_unfinished_head_run(
+    audit: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A required run can finish between the unfiltered and push listings."""
+    pending = json.dumps([{"event": "push", "status": "in_progress", "databaseId": 7000}])
+    audit.run.side_effect = _ci_dispatch([], "[]", {"": pending, "push": _FAILED_PUSH})
+
+    rac._check_ci_health("git", "gh", "", "v1.0.0..HEAD")
+
+    out = capsys.readouterr().out
+    assert out.count('"databaseId":7000') == 1
+    assert '"conclusion":"failure"' in out
+
+
+@pytest.mark.parametrize(
+    ("by_event", "shown", "signal"),
+    [
+        pytest.param(
+            {"": _NIGHTLY, "push": _FAILED_PUSH}, '"databaseId":7000', "scan-partial: release-head", id="behind-cap"
+        ),
+        pytest.param({"push": _PUSHES}, '"databaseId":99', "check-incomplete: release-head", id="required-cut-off"),
+    ],
+)
+def test_ci_health_cannot_lose_a_required_run_behind_the_listing_cap(
+    audit: SimpleNamespace,
+    capsys: pytest.CaptureFixture[str],
+    by_event: dict[str, str],
+    shown: str,
+    signal: str,
+) -> None:
+    """Each required event is listed on its own, and a cut-off required listing is not treated as complete."""
+    audit.run.side_effect = _ci_dispatch([], "[]", by_event)
+
+    rac._check_ci_health("git", "gh", "", "v1.0.0..HEAD")
+
+    out = capsys.readouterr().out
+    assert shown in out
+    assert signal in out
+
+
+_BASE_FILES = {"pyproject.toml": "[project]\n", "poetry.lock": "one\n", "requirements.txt": "six==1\n"}
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(rac.which("git") is None, reason="Git is required to compare commits")
+@pytest.mark.parametrize(
+    ("committed", "checkout", "changed"),
+    [
+        pytest.param({}, {}, False, id="no-change"),
+        pytest.param({"pyproject.toml": "[project]\nversion = '2'\n"}, {}, False, id="compared-file"),
+        pytest.param({"uv.lock": ""}, {}, False, id="compared-new"),
+        pytest.param({"poetry.lock": "two\n"}, {}, True, id="lock-content"),
+        pytest.param({"requirements.txt": None}, {}, True, id="removed-file"),
+        pytest.param({"requirements.txt": None, "requirements-b.txt": "six==1\n"}, {}, True, id="renamed-file"),
+        pytest.param({"setup.cfg": ""}, {}, True, id="empty-new"),
+        pytest.param({"requirements/dev.txt": "six==2\n"}, {}, True, id="nested-new"),
+        pytest.param({}, {"requirements.txt": "six==2\n"}, True, id="checkout-edit"),
+        pytest.param({}, {"poetry.lock": None}, True, id="checkout-removal"),
+        pytest.param({}, {"requirements-local.txt": "six==9\n"}, False, id="untracked-file"),
+    ],
+)
+def test_changed_manifest_outside_the_comparison_keeps_cves_in_release_scope(
+    local_git: Callable[..., bytes],
+    repo_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    committed: dict[str, str | None],
+    checkout: dict[str, str | None],
+    changed: bool,
+) -> None:
+    """A dependency file the structured comparison never reads still counts, whatever Git prints for a diff."""
+    monkeypatch.chdir(repo_dir)
+    identity = ("-c", "user.email=t@example.invalid", "-c", "user.name=t")
+    local_git("config", "color.diff", "always")
+    local_git("config", "core.autocrlf", "false")
+
+    def write(files: dict[str, str | None]) -> None:
+        """Create, replace or delete the named files."""
+        for name, content in files.items():
+            path = repo_dir / name
+            if content is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(content, encoding="utf-8", newline="\n")
+
+    for files in (_BASE_FILES, committed):
+        write(files)
+        local_git("add", "--all", "--", ".")
+        local_git(*identity, "commit", "--quiet", "--allow-empty", "-m", "step")
+    write(checkout)
+
+    assert rac._other_manifests_changed("git", "HEAD^..HEAD", rac.monotonic() + 30) is changed
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(rac.which("git") is None, reason="Git is required to compare commits")
+def test_unreadable_commit_counts_as_changed_manifest(
+    local_git: Callable[..., bytes], repo_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A commit Git cannot read never proves that dependency files are unchanged."""
+    monkeypatch.chdir(repo_dir)
+
+    assert rac._other_manifests_changed("git", "missing..HEAD", rac.monotonic() + 30) is True
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(rac.which("git") is None or os.name == "nt", reason="needs Git and POSIX symlinks")
+@pytest.mark.parametrize(
+    "target",
+    [pytest.param("shared.txt", id="linked-file"), pytest.param("gone.txt", id="dangling-link")],
+)
+def test_unchanged_linked_manifest_is_not_reported_changed(
+    local_git: Callable[..., bytes], repo_dir: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """A tracked link is compared as Git stores it, never through the file it points to."""
+    monkeypatch.chdir(repo_dir)
+    identity = ("-c", "user.email=t@example.invalid", "-c", "user.name=t")
+    (repo_dir / "shared.txt").write_text("six==1\n", encoding="utf-8")
+    (repo_dir / "requirements.txt").symlink_to(target)
+    local_git("add", "--all", "--", ".")
+    for _ in range(2):
+        local_git(*identity, "commit", "--quiet", "--allow-empty", "-m", "step")
+
+    assert rac._other_manifests_changed("git", "HEAD^..HEAD", rac.monotonic() + 30) is False
+
+
+@pytest.mark.parametrize(
+    ("overrides", "attribution"),
+    [
+        pytest.param({"failing": "--quiet"}, "unclassified: 1 [requests]", id="checkout-comparison-fails"),
+        pytest.param({"baseline": {}}, "unclassified: 1 [requests]", id="baseline-without-project"),
+        pytest.param({"failing": "show"}, "unclassified: 1 [requests]", id="baseline-read-fails"),
+    ],
+)
+def test_unproven_baseline_never_blocks_the_audit(
+    audit: SimpleNamespace,
+    repo_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+    overrides: dict[str, Any],
+    attribution: str,
+) -> None:
+    """A dependency change or an unreadable baseline leaves CVEs unclassified without marking the audit incomplete."""
+    (repo_dir / "pyproject.toml").write_text(_SHIPPED_PYPROJECT, encoding="utf-8")
+    failing = overrides.pop("failing", "")
+    stub = _cve_dispatch([], **overrides)
+
+    def _run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        """Fail the chosen git read and otherwise answer as the scan stub does."""
+        if failing and failing in cmd[1:3]:
+            return subprocess.CompletedProcess(cmd, 128, stdout="", stderr="missing object")
+        return stub(cmd, **kwargs)
+
+    audit.run.side_effect = _run
+
+    rac._check_code_signals("git", "v1.0.0..HEAD")
+
+    out = capsys.readouterr().out
+    assert attribution in out
+    assert "check-incomplete:" not in out
+
+
+@pytest.mark.parametrize(
+    ("event", "gate"),
+    [
+        pytest.param("push", "required", id="push"),
+        pytest.param("pull_request", "required", id="pull-request"),
+        pytest.param("pull_request_target", "required", id="pull-request-target"),
+        pytest.param("merge_group", "required", id="merge-queue"),
+        pytest.param("", "required", id="unreadable-event"),
+        pytest.param("schedule", "optional", id="scheduled"),
+        pytest.param("workflow_dispatch", "optional", id="manual"),
+    ],
+)
+def test_ci_health_marks_which_head_runs_are_required(
+    audit: SimpleNamespace, capsys: pytest.CaptureFixture[str], event: str, gate: str
+) -> None:
+    """Only push and pull-request failures on the release head are gates the user cannot waive."""
+    audit.run.side_effect = _ci_dispatch([], json.dumps([{"name": "ci", "event": event}]))
+
+    rac._check_ci_health("git", "gh", "", "v1.0.0..HEAD")
+
+    assert f'"gate":"{gate}"' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("tags", "attribution"),
+    [
+        pytest.param("v1.0.0\n", "new: 0 [] | pre-existing: 1 [requests]", id="release-tag"),
+        pytest.param("", "unclassified: 1 [requests]", id="untagged-start"),
+        pytest.param("v1.0.0rc1\nnightly\n", "unclassified: 1 [requests]", id="no-stable-tag"),
+    ],
+)
+def test_cve_is_pre_existing_only_after_a_published_release(
+    audit: SimpleNamespace, repo_dir: Path, capsys: pytest.CaptureFixture[str], tags: str, attribution: str
+) -> None:
+    """A range starting at an unreleased commit, as in a first release, defers no vulnerability."""
+    (repo_dir / "pyproject.toml").write_text(_SHIPPED_PYPROJECT, encoding="utf-8")
+    audit.run.side_effect = _cve_dispatch([], tags=tags)
+
+    rac._check_code_signals("git", "v1.0.0..HEAD")
+
+    assert attribution in capsys.readouterr().out
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(rac.which("git") is None, reason="Git is required to read baseline files")
+@pytest.mark.parametrize(
+    ("tag_args", "published"),
+    [
+        pytest.param(("v1.0.0",), True, id="lightweight-tag"),
+        pytest.param(("-a", "-m", "release", "1.2"), True, id="annotated-tag"),
+        pytest.param(("v1.0.0rc1",), False, id="pre-release-tag"),
+        pytest.param((), False, id="untagged"),
+    ],
+)
+def test_baseline_manifests_come_from_published_commit(
+    local_git: Callable[..., bytes],
+    repo_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tag_args: tuple[str, ...],
+    published: bool,
+) -> None:
+    """Proof of what predates the release is read at a released range start, not from the checkout."""
+    monkeypatch.chdir(repo_dir)
+    (repo_dir / "pyproject.toml").write_text("published\n", encoding="utf-8", newline="\n")
+    local_git("add", "pyproject.toml")
+    identity = ("-c", "user.email=t@example.invalid", "-c", "user.name=t")
+    local_git(*identity, "commit", "--quiet", "-m", "published")
+    if tag_args:
+        local_git(*identity, "tag", *tag_args)
+    base = local_git("rev-parse", "HEAD").decode().strip()
+    (repo_dir / "pyproject.toml").write_text("changed\n", encoding="utf-8", newline="\n")
+
+    manifests = rac._baseline_manifests("git", f"{base}..HEAD", rac.monotonic() + 30)
+
+    assert manifests == ({"lock": None, "pyproject": "published"} if published else None)

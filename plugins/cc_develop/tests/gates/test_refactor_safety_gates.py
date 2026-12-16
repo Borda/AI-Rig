@@ -35,7 +35,13 @@ def _quality_stack_blocks() -> str:
 
 
 def _run(block: str, tmp_path: Path, plugin: Path = _PLUGIN) -> subprocess.CompletedProcess[str]:
-    """Run the shipped block with isolated session state and the existing interpreter."""
+    """Run the shipped block with isolated session state and the existing interpreter.
+
+    A stand-in plugin root also receives the real sentinel writer the blocks call for every state file.
+    """
+    for helper in ("write_sentinel.py", "_sentinel_io.py"):
+        if plugin != _PLUGIN and (plugin / "bin").is_dir() and not (plugin / "bin" / helper).exists():
+            shutil.copy(_PLUGIN / "bin" / helper, plugin / "bin" / helper)
     env = {
         **os.environ,
         "TMPDIR": tmp_path.as_posix(),

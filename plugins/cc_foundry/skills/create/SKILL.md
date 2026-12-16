@@ -140,27 +140,18 @@ created: YYYY-MM-DD
 
 - **Short video prerequisites**: Node ≥22 with npm and npx installed by the user, plus network access to the npm registry and scaffold dependency sources. HyperFrames uses deliberate latest-tracking (`npx hyperframes@latest init`) so new projects receive the current scaffold; repeat runs may use a different CLI version. Before the generation gate, disclose that generation will download and execute the latest npm package and install project dependencies under `<video-dir>`; include this effect in option (a)'s description. If network access is unavailable, retain the outline and print the resume commands; never retry with broader permissions. Existing project scripts retain the CLI version selected at scaffold time.
 
-- **Short video prerequisite probe** (short video only, main thread, before the generation gate; read-only), one block each:
+- **Short video prerequisite probe** (short video only, main thread, before the generation gate; read-only): one block whose lines never exit non-zero, so a tool that is missing or cannot run prints a `MISSING` line instead of failing the call; issue it in the same response as the short video directory listing above (independent calls):
 
   ```bash
-  node --version  # timeout: 5000
+  node --version 2>&1 || echo "node: MISSING"  # timeout: 20000 — four probes, 5000 ms each; a lower sum starves the later ones
+  npm --version 2>&1 || echo "npm: MISSING"
+  npx --version 2>&1 || echo "npx: MISSING"
+  ffmpeg -version >/dev/null 2>&1 && echo "ffmpeg: present" || echo "ffmpeg: MISSING"
   ```
 
-  ```bash
-  npm --version  # timeout: 5000
-  ```
-
-  ```bash
-  npx --version  # timeout: 5000
-  ```
-
-  ```bash
-  ffmpeg -version  # timeout: 5000
-  ```
-
-  - Node missing or major < 22 → print `**! MISSING — short video needs Node ≥22**`, keep the outline, print the resume lines below, end at (b) **Stop here** — no question asked.
-  - npm or npx missing → print `**! MISSING — short video needs npm and npx**`, keep the outline, print the resume lines below, end at (b) **Stop here** — no question asked; the user installs prerequisites.
-  - ffmpeg missing → warn only (`⚠ ffmpeg missing — needed later for the user-run render`); authoring proceeds.
+  - `node: MISSING` or major < 22 → print `**! MISSING — short video needs Node ≥22**`, keep the outline, print the resume lines below, end at (b) **Stop here** — no question asked.
+  - `npm: MISSING` or `npx: MISSING` → print `**! MISSING — short video needs npm and npx**`, keep the outline, print the resume lines below, end at (b) **Stop here** — no question asked; the user installs prerequisites.
+  - `ffmpeg: MISSING` → warn only (`⚠ ffmpeg missing — needed later for the user-run render`); authoring proceeds.
   - **Resume lines** (a prerequisite missing, or user picks (b)): print a standalone fenced Bash block containing the scaffold commands below, wrapped in a subshell `( ... )`, including the `npx hyperframes@latest init` line, telemetry opt-out and vendor-instruction renames, with `<video-dir>` and resolution substituted with their resolved values. Tell the user the subshell keeps a failed command from exiting their interactive shell; run that block after installing prerequisites, then print `@foundry:creator <outline-path>` with the actual outline path substituted — creator defaults to `<video-dir>` when it holds a scaffolded `index.html`. Do not execute the resume commands.
 
 - **Short video scaffold** — runs only after the user picks (a) at the generation gate (never before consent), as its own response; on success, spawn creator in the next response; non-zero exit → stop, report, keep outline, no spawn. Substitute `<video-dir>` and the outline's preset word. Telemetry off via env opt-out; `--skip-skills` (never install skills, never sign in). Vendor `CLAUDE.md`/`AGENTS.md` that `init` copies into the project are renamed to non-instruction `.txt` files so no agent loads them as instructions:

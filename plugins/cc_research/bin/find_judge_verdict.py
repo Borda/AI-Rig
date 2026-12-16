@@ -55,8 +55,10 @@ _PROGRAM_HASH_LINE_RE = re.compile(r"^\**program[ _-]sha-?256\**:", re.IGNORECAS
 #: Case-sensitive on purpose — faithful to the ``sed -E 's/.*[Vv]erdict[: ]+//'`` it replaces,
 #: which leaves an all-caps ``VERDICT:`` label in place.
 _VERDICT_STRIP_RE = re.compile(r".*[Vv]erdict[: ]+")
-#: Strips everything through the first colon and following whitespace, leaving the program file value.
-_PROGRAM_STRIP_RE = re.compile(r".*:[ \t\r\f\v]*")
+#: The first colon ends the label, including when Markdown bold encloses the colon.
+_PROGRAM_STRIP_RE = re.compile(r"^(?:\*\*[^:]*:\*\*|[^:]*:)[ \t\r\f\v]*")
+#: A bold label that closes before or at its colon, so a trailing ``**`` in the value belongs to the value.
+_BOLD_LABEL_RE = re.compile(r"^\*\*[^:]*(?:\*\*:|:\*\*)")
 #: Matches trailing horizontal whitespace so it can be removed from an extracted value.
 _TRAILING_WS_RE = re.compile(r"[ \t\r\f\v]*$")
 
@@ -97,14 +99,13 @@ def newest_verdict_file(reports_dir: Path, program_file: str | None = None) -> P
 def extract_field(lines: list[str], line_re: re.Pattern[str], strip_re: re.Pattern[str]) -> str:
     """Pull one labelled field out of a judge report.
 
-    Reproduces the original pipeline order: match the first labelled line, drop every ``**``,
-    strip greedily through the label, then trim trailing whitespace only — internal spaces are
-    kept so a verdict like ``NEEDS REVISION`` survives.
+    Program metadata starts after the label's first colon. Unwrap bold values in older
+    reports without removing literal colons or asterisks inside the path.
 
     Args:
         lines: Report lines.
         line_re: Pattern selecting the labelled line.
-        strip_re: Greedy pattern removing the label prefix.
+        strip_re: Pattern removing the label prefix.
 
     Returns:
         The field value, or an empty string when the label is absent.
@@ -119,8 +120,14 @@ def extract_field(lines: list[str], line_re: re.Pattern[str], strip_re: re.Patte
     """
     for line in lines:
         if line_re.search(line):
-            value = strip_re.sub("", line.replace("**", ""), count=1)
-            return _TRAILING_WS_RE.sub("", value)
+            if line_re is _VERDICT_LINE_RE:
+                line = line.replace("**", "")
+            value = _TRAILING_WS_RE.sub("", strip_re.sub("", line, count=1))
+            if value.startswith("**") and value.endswith("**"):
+                return value[2:-2]
+            if line.startswith("**") and value.endswith("**") and not _BOLD_LABEL_RE.match(line):
+                return value[:-2]  # the whole line is bold: ``**Program: prog.md**``
+            return value
     return ""
 
 

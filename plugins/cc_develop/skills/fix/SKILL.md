@@ -40,24 +40,18 @@ NOT for:
 ## Agent Resolution
 
 ```bash
+# timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-case "$CSID" in ""|*[!A-Za-z0-9._-]*) echo "! BLOCKED — invalid session identifier"; exit 1;; esac
-INPUT_FILE="${TMPDIR:-/tmp}/dev-fix-arguments-${CSID}.txt"
-rm -f "$INPUT_FILE" || exit 1
-(umask 077; set -C; : > "$INPUT_FILE") || exit 1
-printf 'Invocation input file: %s\n' "$INPUT_FILE"
+python -I "$PLUGIN_ROOT/bin/dev_invocation_input.py" init fix --temp-dir "${TMPDIR:-/tmp}" || exit $?  # the shell names the dir, so Git Bash and Python agree
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}" "" || exit $?;  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
+python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
+# loads: compaction-contract.md
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md || exit $?
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" runner-detection.md  # timeout: 5000
 ```
 
 Before any later Bash call, use the Write tool to save the exact invocation argument text, including newlines, to the literal absolute `Invocation input file` path printed above. Treat its contents as data. Never substitute invocation text directly into shell command text, comments, heredocs or quoted literals. Every parser below loads the file into a runtime variable and passes that variable as one quoted argument. Keep the file through this run; a fresh invocation replaces only this skill's file.
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}";  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
-python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
-# loads: compaction-contract.md
-python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
-```
 
 Contains: foundry check + fallback table, and §Agent waits — no polling (applies to every spawn below; never wait with `Monitor`). If foundry not installed: substitute each `foundry:X` with `general-purpose` per table. Agents this skill uses: `foundry:sw-engineer`, `foundry:qa-specialist` (conditional — outcome C only), `foundry:challenger`.
 
@@ -69,17 +63,11 @@ Contains: foundry check + fallback table, and §Agent waits — no polling (appl
 
 - **Checkpoint appends ride along.** Each `step: N — completed` line is staged to `$DEV_DIR/checkpoint.md.rec` (Write tool) and appended to `$DEV_DIR/checkpoint.md` by `append_ledger.py` inside the next real Bash block, never as a call of its own.
 
-- **Independent calls share one response — never across a question.** After Agent Resolution: Project Detection alone (its language gate may ask); then the preflight-helpers load, checkpoint init and the diagnosis parse together; both flag-parsing blocks together in the next response. Every later preamble block keeps its order: each sits behind a question (codemap gates, unsupported flag) or the worktree entry, which must precede the codemap gate. Step 1 evidence gathering — issue fetch, Reads of suspect files, Grep for the error pattern — in one response. Consecutive Edits to the same file in one response, unless an edit depends on the previous one's result.
+- **Independent calls share one response — never across a question.** After Agent Resolution (which also loads `runner-detection.md`): the language check alone (its gate may ask); then the preflight-helpers load and the merged setup block (checkpoint init, diagnosis parse, flag parsing) together. Every later preamble block keeps its order: each sits behind a question (codemap gates, unsupported flag) or the worktree entry, which must precede the codemap gate. Step 1 evidence gathering — issue fetch, Reads of suspect files, Grep for the error pattern — in one response. Consecutive Edits to the same file in one response, unless an edit depends on the previous one's result.
 
 ## Project Detection
 
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" runner-detection.md  # timeout: 5000
-```
-
-Sets `$TEST_CMD` (full suite) and `$PYTEST_CMD` (pytest flags). Run at skill start.
+`runner-detection.md` loaded by the Agent Resolution block above. Sets `$TEST_CMD` (full suite) and `$PYTEST_CMD` (pytest flags). Run at skill start.
 
 **Language preflight gate**: apply §Language preflight gate from `runner-detection.md` (loaded above) — sets `NON_PY` and runs the abort/continue question.
 
@@ -91,7 +79,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" env-provision.md
 ```
 
-**Optional `--plan <path>`**: `$ARGUMENTS` contains `--plan <path>` (any position) → read plan file first. Extract `Affected files`, `Risks`, `Suggested approach` — populate Step 1 analysis instead of cold codebase exploration. Store plan path as `PLAN_FILE`. Reuse its independent challenge and feasibility coverage only when `python -I "${CLAUDE_PLUGIN_ROOT}/bin/plan_hash.py" challenge-check "$PLAN_FILE"` exits 0 and that review covers the current acceptance criteria; missing, skipped, blocked or mismatching provenance requires the normal challenger gate. The extraction block also records the plan's build-time hash (`.plans/` is gitignored, so edits leave no diff); Final Report re-checks it.
+**Optional `--plan <path>`**: `$ARGUMENTS` contains `--plan <path>` (any position) → read plan file first. Extract `Affected files`, `Risks`, `Suggested approach` — populate Step 1 analysis instead of cold codebase exploration. Store plan path as `PLAN_FILE`. Reuse its independent challenge and feasibility coverage only when `python -I "${CLAUDE_PLUGIN_ROOT}/bin/plan_hash.py" challenge-check -- "$PLAN_FILE"` exits 0 and that review covers the current acceptance criteria; missing, skipped, blocked or mismatching provenance requires the normal challenger gate. The extraction block also records the plan's build-time hash (`.plans/` is gitignored, so edits leave no diff); Final Report re-checks it.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
@@ -101,16 +89,7 @@ python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" preflight-helpers.md  # timeout:
 
 Execute --plan path extraction; sets `$PLAN_FILE`.
 
-**Checkpoint init**: creates `.developments/<TS>/`, captures path. Write `checkpoint.md` inside `$DEV_DIR`. After each major step (1, 2, 3, 4), stage `step: N — completed` as a record in `$DEV_DIR/checkpoint.md.rec` (Write tool) and append it with `append_ledger.py` (Growing Ledgers `.rec` staging).
-
-```bash
-# timeout: 5000
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo missing > "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}"
-echo missing > "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}"
-DEV_DIR=$(python -I "$PLUGIN_ROOT/bin/dev_run_dir.py" --persist fix)  # also writes the dev-fix-dev-dir sentinel
-```
+**Checkpoint init**: creates `.developments/<TS>/`, captures path. Write `checkpoint.md` inside `$DEV_DIR`. After each major step (1, 2, 3, 4), stage `step: N — completed` as a record in `$DEV_DIR/checkpoint.md.rec` (Write tool) and append it with `append_ledger.py` (Growing Ledgers `.rec` staging). That block is merged into §Flag parsing.
 
 ## Fix Mode
 
@@ -120,19 +99,7 @@ DEV_DIR=$(python -I "$PLUGIN_ROOT/bin/dev_run_dir.py" --persist fix)  # also wri
 - Skip only Step 1's **codebase analysis** (the sw-engineer spawn and its codemap queries) — apply every gate nested in Step 1 to the pre-populated root cause under its own conditions: premise grounding, scope gate, inline plan generation, and the `## Challenger gate`.
 - The cannot-reproduce gate is satisfied by the diagnosis file's Root Cause and Evidence sections; empty or absent → the gate fires as normal.
 
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-INPUT_FILE="${TMPDIR:-/tmp}/dev-fix-arguments-${CSID}.txt"
-[ -f "$INPUT_FILE" ] && [ ! -L "$INPUT_FILE" ] && [ -O "$INPUT_FILE" ] || { echo "! BLOCKED — invocation input missing or untrusted; Write the arguments to the printed Invocation input file first"; exit 1; }
-ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
-ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
-printf '%s\n' "" > "${TMPDIR:-/tmp}/dev-fix-diag-file-${CSID}"
-printf '%s\n' "" > "${TMPDIR:-/tmp}/dev-fix-test-path-${CSID}"
-DIAG_FILE=$(python -I "$PLUGIN_ROOT/bin/diagnosis_parse.py" "$ARGUMENT_BLOB" 2>&1) || { echo "$DIAG_FILE"; exit 1; }  # timeout: 5000
-DIAG_FILE=$(python -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_posix() if sys.argv[1] else "")' "$DIAG_FILE") || exit 1
-printf '%s\n' "$DIAG_FILE" > "${TMPDIR:-/tmp}/dev-fix-diag-file-${CSID}"
-```
+The diagnosis parse runs in the merged block under §Flag parsing.
 
 Diagnosis file format: see `/develop:debug` Step 4 (Hand off to fix) for canonical field definitions (Root Cause, Suspect Files, Evidence, Reproduction).
 
@@ -141,22 +108,24 @@ Diagnosis file format: see `/develop:debug` Step 4 (Hand off to fix) for canonic
 Parse flags into shell variables (not prose) so downstream blocks see correct values. Persist to temp files for cross-block access (bash resets between calls):
 
 ```bash
+# timeout: 10000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 INPUT_FILE="${TMPDIR:-/tmp}/dev-fix-arguments-${CSID}.txt"
 [ -f "$INPUT_FILE" ] && [ ! -L "$INPUT_FILE" ] && [ -O "$INPUT_FILE" ] || { echo "! BLOCKED — invocation input missing or untrusted; Write the arguments to the printed Invocation input file first"; exit 1; }
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
-python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-fix "$ARGUMENT_BLOB"  # timeout: 5000 — parses --keep, clears stale contract
-```
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-INPUT_FILE="${TMPDIR:-/tmp}/dev-fix-arguments-${CSID}.txt"
-[ -f "$INPUT_FILE" ] && [ ! -L "$INPUT_FILE" ] && [ -O "$INPUT_FILE" ] || { echo "! BLOCKED — invocation input missing or untrusted; Write the arguments to the printed Invocation input file first"; exit 1; }
-ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
-ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
+# timeout: 5000
+# each write ends the block on failure: a sentinel left from an earlier run would be read back as this run's
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}" missing || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}" missing || exit $?
+python -I "$PLUGIN_ROOT/bin/dev_run_dir.py" --persist fix || exit $?  # also writes the dev-fix-dev-dir sentinel
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-diag-file-${CSID}" "" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-test-path-${CSID}" "" || exit $?
+DIAG_FILE=$(python -I "$PLUGIN_ROOT/bin/diagnosis_parse.py" "$ARGUMENT_BLOB" 2>&1) || { echo "$DIAG_FILE"; exit 1; }  # timeout: 5000
+DIAG_FILE=$(python -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_posix() if sys.argv[1] else "")' "$DIAG_FILE") || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-diag-file-${CSID}" "$DIAG_FILE" || exit $?
+python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-fix "$ARGUMENT_BLOB" || exit $?  # timeout: 5000 — parses --keep, clears stale contract
 # timeout: 10000
 python -I "$PLUGIN_ROOT/bin/dev_parse_args.py" \
     --skill fix --write-files "$ARGUMENT_BLOB"
@@ -179,7 +148,7 @@ The flag parser writes the goal slug to `dev-fix-worktree-slug-${CSID}` for §En
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-fix-worktree-${CSID}" 2>/dev/null; [ "$WORKTREE_ENABLED" = "true" ] || WORKTREE_ENABLED=false
-printf '%s\n' fix > "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}" fix || exit $?
 if [ "$WORKTREE_ENABLED" = "true" ]; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" worktree-isolation.md; fi
 ```
 
@@ -204,7 +173,7 @@ Guard fires: stop, report branch name, ask user create feature branch.
 # timeout: 5000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-CODEMAP_ENABLED=$(python -I "$PLUGIN_ROOT/bin/dev_codemap_gate.py" fix) || exit 1
+python -I "$PLUGIN_ROOT/bin/dev_codemap_gate.py" fix || exit 1
 # codemap: integrated-via-shared
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" codemap-gates.md
 ```
@@ -261,7 +230,7 @@ fi
 
 If error message or pattern provided: use Grep tool (pattern `<error_pattern>`, path `.`) to search codebase for failing code path.
 
-`<test_path>` is a **substitution token** — resolve failing test file/node (from `$ARGUMENTS` or fetched issue) into `TEST_PATH` before running; bash reads a literal `<...>` as stdin redirect. Redirect order is `>file 2>&1` (stdout to file, then stderr onto stdout) — reversed (`2>&1 >file`) loses stderr to terminal.
+`<test_path>` is a **substitution token** — resolve failing test file/node (from `$ARGUMENTS` or fetched issue) into `TEST_PATH` before running; bash reads a literal `<...>` as stdin redirect. The writer first resets the output file; redirect order is `>>file 2>&1` (stdout to file, then stderr onto stdout) — reversed (`2>&1 >>file`) loses stderr to terminal.
 
 ```bash
 # timeout: 600000
@@ -270,7 +239,8 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r TEST_PATH < "${TMPDIR:-/tmp}/dev-fix-test-path-${CSID}" 2>/dev/null || TEST_PATH=""
 [ -n "$TEST_PATH" ] || TEST_PATH="<test_path>"   # REPLACE with the resolved failing test file/node before running this block — do not leave empty
 case "$TEST_PATH" in ""|*'<'*|*'>'*) echo "! Cannot run reproduction: TEST_PATH unresolved — resolve TEST_PATH from the invocation or issue before running"; exit 1;; esac
-python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --tb=long "$TEST_PATH" -v >"${TMPDIR:-/tmp}/pytest-out.txt-${CSID}" 2>&1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/pytest-out.txt-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --tb=long "$TEST_PATH" -v >>"${TMPDIR:-/tmp}/pytest-out.txt-${CSID}" 2>&1
 PYTEST_EXIT=$?
 tail -40 "${TMPDIR:-/tmp}/pytest-out.txt-${CSID}"; if [ $PYTEST_EXIT -eq 64 ]; then echo "! runner refused to start — no test ran; re-run Project Detection"; elif [ $PYTEST_EXIT -ne 0 ]; then echo "PYTEST FAILED (exit $PYTEST_EXIT)"; fi
 ```
@@ -289,7 +259,6 @@ INPUT_FILE="${TMPDIR:-/tmp}/dev-fix-arguments-${CSID}.txt"
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
 # timeout: 5000
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/parse_target_qname.py" --query-kind skip -- "$ARGUMENT_BLOB"
 ```
 
@@ -303,7 +272,6 @@ INPUT_FILE="${TMPDIR:-/tmp}/dev-fix-arguments-${CSID}.txt"
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
 # timeout: 5000
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/parse_target_qname.py" --query-kind callers -- "$ARGUMENT_BLOB"
 ```
 
@@ -317,7 +285,6 @@ INPUT_FILE="${TMPDIR:-/tmp}/dev-fix-arguments-${CSID}.txt"
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
 # timeout: 5000
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/parse_target_qname.py" --query-kind blast -- "$ARGUMENT_BLOB"
 ```
 
@@ -331,7 +298,6 @@ INPUT_FILE="${TMPDIR:-/tmp}/dev-fix-arguments-${CSID}.txt"
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
 # timeout: 5000
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/parse_target_qname.py" --query-kind dependencies -- "$ARGUMENT_BLOB"
 ```
 
@@ -345,7 +311,6 @@ INPUT_FILE="${TMPDIR:-/tmp}/dev-fix-arguments-${CSID}.txt"
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
 # timeout: 5000
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/parse_target_qname.py" --query-kind test-impact -- "$ARGUMENT_BLOB"
 ```
 
@@ -359,7 +324,6 @@ INPUT_FILE="${TMPDIR:-/tmp}/dev-fix-arguments-${CSID}.txt"
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
 # timeout: 5000
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/parse_target_qname.py" --query-kind coupling -- "$ARGUMENT_BLOB"
 ```
 
@@ -373,7 +337,6 @@ INPUT_FILE="${TMPDIR:-/tmp}/dev-fix-arguments-${CSID}.txt"
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
 # timeout: 5000
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/parse_target_qname.py" --query-kind central -- "$ARGUMENT_BLOB"
 ```
 
@@ -387,7 +350,6 @@ INPUT_FILE="${TMPDIR:-/tmp}/dev-fix-arguments-${CSID}.txt"
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
 # timeout: 5000
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/parse_target_qname.py" --query-kind standard -- "$ARGUMENT_BLOB"
 ```
 
@@ -397,7 +359,6 @@ python -I "$PLUGIN_ROOT/bin/parse_target_qname.py" --query-kind standard -- "$AR
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CODEMAP_ENABLED  2>/dev/null < "${TMPDIR:-/tmp}/dev-fix-codemap-enabled-${CSID}" || CODEMAP_ENABLED="false"
-IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/dev-codemap-currency-${CSID}" || CODEMAP_CURRENCY="no_index"
 if [ "$CODEMAP_ENABLED" = "true" ]; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" codemap-context.md; fi  # timeout: 5000
 ```
 
@@ -505,7 +466,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLAN_FILE < "${TMPDIR:-/tmp}/dev-plan-file-${CSID}" 2>/dev/null || PLAN_FILE=""
 [ -f "$PLAN_FILE" ] || { echo "! BLOCKED — revised plan missing"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/plan_hash.py" record "$PLAN_FILE"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/plan_hash.py" record -- "$PLAN_FILE"  # timeout: 5000
 ```
 
 ## Step 2: Reproduce the bug
@@ -586,7 +547,7 @@ Both tests must **fail** against current code before proceeding, except for the 
 # timeout: 600000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo missing > "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}"; echo missing > "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}";  # reset — a stale or never-written value must block the stop gate
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}" missing || exit $?; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}" missing || exit $?;  # reset — a stale or never-written value must block the stop gate
 GATE_P1=missing
 FLOW_TEST="tests/integration/<test_file>::test_<bug>_user_flow"
 case "$FLOW_TEST" in ""|*'<'*|*'>'*) echo "! Path 1 test unresolved — resolve the user-flow target before running"; exit 1;; esac
@@ -600,13 +561,14 @@ VERDICT=""; [ -f "$VERDICT_FILE" ] && [ ! -L "$VERDICT_FILE" ] && [ -O "$VERDICT
 # wrapper writes failed NONCE only for a pytest failure with a summary: exit 1 without it = interpreter died first, 70 = never a reproduction
 [ "$GATE_P1" -eq 1 ] && [ "$VERDICT" != "failed $DEV_TESTS_VERDICT_NONCE" ] && { echo "! exit 1 but no failed verdict from the wrapper — no test ran"; GATE_P1=70; }
 case $GATE_P1 in 0) echo "GATE FAIL (Path 1): test passed — bug not captured";; 1) echo "GATE OK (Path 1): failed as expected (exit 1)";; *) echo "! GATE ERROR (Path 1): pytest could not run (exit $GATE_P1) — not a reproduction";; esac
-printf '%s\n' "$GATE_P1" > "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}";  # 1 = failed as expected; a skipped Path 1 must not read as a pass
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}" "$GATE_P1" || exit $?;  # 1 = failed as expected; a skipped Path 1 must not read as a pass
 ```
 
 Path 1 skip alternative — only after documenting why no user-facing flow exists:
 
 ```bash
 # timeout: 3000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r GATE_P1 < "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}" 2>/dev/null || GATE_P1=missing
 case "$GATE_P1" in 0|1|70) echo "! Path 1 already ran — cannot replace its result with a skip"; exit 1;; esac
@@ -614,9 +576,9 @@ PATH1_SKIP_REASON="<why no user-facing flow exists>"
 case "$PATH1_SKIP_REASON" in ""|*'<'*|*'>'*) echo "! Path 1 skip reason unresolved — document why no user-facing flow exists"; exit 1;; esac
 IFS= read -r _DEV_DIR < "${TMPDIR:-/tmp}/dev-fix-dev-dir-${CSID}" 2>/dev/null || _DEV_DIR=""
 [ -n "$_DEV_DIR" ] && [ -d "$_DEV_DIR" ] || { echo "! BLOCKED — dev-dir missing; re-run Checkpoint init"; exit 1; }
-printf '%s\n' "$PATH1_SKIP_REASON" > "$_DEV_DIR/path-1-skip-reason.txt" || exit 1
-echo skipped > "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}"
-echo missing > "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_DEV_DIR/path-1-skip-reason.txt" "$PATH1_SKIP_REASON" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-gate-p1-${CSID}" skipped || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}" missing || exit $?
 ```
 
 Path 2 — required for both Path 1 routes:
@@ -625,7 +587,7 @@ Path 2 — required for both Path 1 routes:
 # timeout: 600000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo missing > "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}" missing || exit $?
 GATE_P2=missing
 UNIT_TEST="<unit_test_file>::test_<bug>_unit"
 case "$UNIT_TEST" in ""|*'<'*|*'>'*) echo "! Path 2 test unresolved — resolve the targeted test before running"; exit 1;; esac
@@ -640,7 +602,7 @@ VERDICT=""; [ -f "$VERDICT_FILE" ] && [ ! -L "$VERDICT_FILE" ] && [ -O "$VERDICT
 [ "$GATE_P2" -eq 1 ] && [ "$VERDICT" != "failed $DEV_TESTS_VERDICT_NONCE" ] && { echo "! exit 1 but no failed verdict from the wrapper — no test ran"; GATE_P2=70; }
 case $GATE_P2 in 0) echo "GATE FAIL (Path 2): test passed — bug not captured";; 1) echo "GATE OK (Path 2): failed as expected (exit 1)";; *) echo "! GATE ERROR (Path 2): pytest could not run (exit $GATE_P2) — not a reproduction";; esac
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-printf '%s\n' "$GATE_P2" > "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-gate-p2-${CSID}" "$GATE_P2" || exit $?
 ```
 
 Either gate exit is 0 → stop. Bug not reproduced on that path. Do not apply fix. Only exit 1 with the wrapper's `failed` verdict counts as reproduced — any other exit (pytest usage error, no tests collected, runner not found, or exit 1 from an interpreter that never reached the wrapper, recorded as 70) is a gate error, not a reproduction. DMI skill — stop enforced via bash gate check:
@@ -753,6 +715,7 @@ Make minimal change to fix root cause:
 
    ````bash
    # timeout: 6000
+   PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
    export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
    IFS= read -r DIAG_FILE < "${TMPDIR:-/tmp}/dev-fix-diag-file-${CSID}" 2>/dev/null || DIAG_FILE="";  # reload — bash resets between calls
    REUSED_PYTEST_CMD=""
@@ -786,7 +749,7 @@ Make minimal change to fix root cause:
            echo "→ diagnosis test-impact freshness or scope check failed — re-querying live"
        fi
    fi
-   echo "$REUSED_PYTEST_CMD" > "${TMPDIR:-/tmp}/dev-fix-reused-pytest-cmd-${CSID}";  # always written — an empty value clears a stale one; the next block re-reads it
+   python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-fix-reused-pytest-cmd-${CSID}" "$REUSED_PYTEST_CMD" || exit $?;  # always written — an empty value clears a stale one; the next block re-reads it
    ````
 
    **Selection and run** — one block: a fresh reused handoff set runs as-is; otherwise one call selects and runs live: `codemap-py query test-impact` per changed module when available, path heuristics otherwise (name-matched tests plus tests importing the module); the regression test from Step 2 is selected as a changed file:

@@ -28,6 +28,7 @@ IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-${WT_SKILL}-worktree-${CSID
 
 ```bash
 # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r WT_SKILL < "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}" 2>/dev/null || WT_SKILL=""
 case "$WT_SKILL" in feature|fix|refactor|debug|review) ;; *) echo "! BLOCKED — calling skill missing; re-run Worktree isolation"; exit 1;; esac
@@ -35,7 +36,7 @@ _GIT_DIR=$(git rev-parse --path-format=absolute --git-dir) && _COMMON_DIR=$(git 
 if [ "$_GIT_DIR" = "$_COMMON_DIR" ]; then
     echo "primary checkout — create the worktree"
 else
-    printf '%s\n' false > "${TMPDIR:-/tmp}/dev-${WT_SKILL}-worktree-${CSID}" || exit 1   # later steps read gate: no worktree entered
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-${WT_SKILL}-worktree-${CSID}" false || exit 1   # later steps read gate: no worktree entered
     echo "⚠ already in worktree — --worktree no-op"
 fi
 ```
@@ -78,15 +79,17 @@ while git show-ref --verify --quiet "refs/heads/$WT_NAME" || [ -e "$WT_ROOT/$WT_
     _SUFFIX=$((_SUFFIX + 1))
 done
 git check-ref-format "refs/heads/$WT_NAME" || { echo "! BLOCKED — invalid worktree branch: $WT_NAME"; exit 1; }
-git rev-parse --show-toplevel > "${TMPDIR:-/tmp}/dev-${WT_SKILL}-orig-root-${CSID}" || exit 1
-git rev-parse HEAD > "${TMPDIR:-/tmp}/dev-${WT_SKILL}-wt-base-${CSID}" || exit 1
+_ORIG_TOP=$(git rev-parse --show-toplevel) || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-${WT_SKILL}-orig-root-${CSID}" "$_ORIG_TOP" || exit 1
+_BASE_SHA=$(git rev-parse HEAD) || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-${WT_SKILL}-wt-base-${CSID}" "$_BASE_SHA" || exit 1
 git status --porcelain 2>/dev/null | head -1 | grep -q . && echo "⚠ uncommitted changes will NOT appear in the worktree — commit/stash first if needed"
 mkdir -p "$WT_ROOT" && { [ -f "$WT_ROOT/.gitignore" ] || printf '*\n' > "$WT_ROOT/.gitignore"; } || exit 1   # self-ignoring: no project .gitignore entry needed
 WT="$WT_ROOT/$WT_NAME"
 git -C "$_PRIMARY_ROOT" check-ignore -q "$WT" || echo "⚠ $WT_ROOT/.gitignore does not ignore new trees — add a '*' line, else git add -A stages them"
 git worktree add -b "$WT_NAME" "$WT" HEAD || exit $?   # branch off current HEAD, not origin/default
 WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written — worktree kept"
-printf '%s\n' "$WT" > "${TMPDIR:-/tmp}/dev-${WT_SKILL}-wt-${CSID}" || exit 1   # final path, read by EnterWorktree below
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-${WT_SKILL}-wt-${CSID}" "$WT" || exit 1   # final path, read by EnterWorktree below
 python -I "$PLUGIN_ROOT/bin/worktree_alias.py" "$WT" || echo "⚠ .worktrees link not made — tree still usable"   # other agents look in .worktrees
 ```
 
@@ -96,7 +99,7 @@ python -I "$PLUGIN_ROOT/bin/worktree_alias.py" "$WT" || echo "⚠ .worktrees lin
 # timeout: 30000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-: > "${TMPDIR:-/tmp}/dev-worktree-approved-${CSID}" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-worktree-approved-${CSID}" || exit 1
 python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --include-orphans
 ```
 
@@ -117,7 +120,7 @@ while IFS= read -r _NAME || [ -n "$_NAME" ]; do
     _ONLY[n]="--only=$_NAME"; n=$((n+1))
 done < "$_APPROVED" || exit 1
 [ "${#_ONLY[@]}" -gt 0 ] || exit 0
-: > "$_APPROVED" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_APPROVED" || exit 1
 python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --include-orphans --apply "${_ONLY[@]}"
 ```
 

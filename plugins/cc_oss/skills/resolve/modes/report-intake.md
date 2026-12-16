@@ -26,31 +26,34 @@ IFS= read -r INTAKE_ACCEPTED < "${TMPDIR:-/tmp}/resolve-intake-degraded-${CSID}"
 case "$PR_NUMBER" in
     ""|n/a)
         REPORT_FILE=$(ls -t .reports/review/*/review-report.md .reports/review/*/*/review-report.md .reports/codex/review/*/review-notes.md 2>/dev/null | head -1)
-        echo "$REPORT_FILE" > "$_SENTINEL"
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_SENTINEL" -- "$REPORT_FILE" || exit $?
         set -- --report "$REPORT_FILE" ;;
     *) REPORT_FILE=""; set -- --pr "$PR_NUMBER" ;;
 esac
-: > "$_GATE_OUT"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_GATE_OUT" || exit $?
 GATE_RC=0
 # missing or codex-lineage: nothing to gate
 # timeout: 6000
 case "$1:$REPORT_FILE" in
     --report: | --report:.reports/codex/review/*) ;;
-    *) python -I "$PLUGIN_ROOT/bin/find_review_report.py" "$@" --path-out "$_SENTINEL" > "$_GATE_OUT"; GATE_RC=$?; cat "$_GATE_OUT" ;;
+    *) _GATE_TEXT=$(python -I "$PLUGIN_ROOT/bin/find_review_report.py" "$@" --path-out "$_SENTINEL"); GATE_RC=$?; _NL=$'\n'; _GATE_TEXT=${_GATE_TEXT:+$_GATE_TEXT$_NL}
+       printf '%s' "$_GATE_TEXT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_GATE_OUT" - || exit $?; printf '%s' "$_GATE_TEXT" ;;
 esac
 # exit 1 without the incomplete marker = still-rejected PR, bad --pr or lost path; never swallowed, never triaged
 if [ "$GATE_RC" -ne 0 ]; then
     grep -q 'incomplete-review-report' "$_GATE_OUT" || { echo "REPORT_STATUS=blocked"; rm -f "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}"; exit 1; }
-    python -I "$PLUGIN_ROOT/bin/find_review_report.py" "$@" --assess --path-out "$_SENTINEL" > "$_GAPS"; ASSESS_RC=$?; cat "$_GAPS";  # timeout: 15000 — may call gh for head_moved
+    _GAPS_TEXT=$(python -I "$PLUGIN_ROOT/bin/find_review_report.py" "$@" --assess --path-out "$_SENTINEL"); ASSESS_RC=$?; _NL=$'\n'; _GAPS_TEXT=${_GAPS_TEXT:+$_GAPS_TEXT$_NL}  # timeout: 15000 — may call gh for head_moved
+    printf '%s' "$_GAPS_TEXT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_GAPS" - || exit $?; printf '%s' "$_GAPS_TEXT"
     # degraded-only gaps can still carry REJECT_: premise problem, never consumable
-    grep -q '"gate": "Gate: REJECT_' "$_GAPS" && { : > "$_SENTINEL"; echo "! BLOCKED — incomplete review report still records a rejection — address the ground, then rerun /oss:review"; ASSESS_RC=1; }
+    grep -q '"gate": "Gate: REJECT_' "$_GAPS" && { python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_SENTINEL" || exit $?; echo "! BLOCKED — incomplete review report still records a rejection — address the ground, then rerun /oss:review"; ASSESS_RC=1; }
     [ "$ASSESS_RC" -eq 1 ] && { echo "REPORT_STATUS=blocked"; rm -f "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}"; exit 1; }
     IFS= read -r REPORT_FILE < "$_SENTINEL" 2>/dev/null || REPORT_FILE=""
     # -ef, not string equality: report mode accepts a relative path, a later PR-scoped lookup publishes it absolute
     if [ "$ASSESS_RC" -ne 0 ] || [ -z "$REPORT_FILE" ] || [ -z "$INTAKE_ACCEPTED" ] || ! [ "$REPORT_FILE" -ef "$INTAKE_ACCEPTED" ]; then
-        : > "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}";  # paused on the triage question; Intake proceed re-arms it
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" || exit $?;  # paused on the triage question; Intake proceed re-arms it
         # targeted-rerun admissibility comes from fill-gaps' own planner, never re-derived in prose
-        python -I "$PLUGIN_ROOT/bin/fill_gaps_scope.py" triage --assessment="$_GAPS" --pr="$PR_NUMBER" > "$_RERUN" || : > "$_RERUN"; cat "$_RERUN";  # timeout: 15000
+        _RERUN_TEXT=$(python -I "$PLUGIN_ROOT/bin/fill_gaps_scope.py" triage --assessment="$_GAPS" --pr="$PR_NUMBER") || _RERUN_TEXT=""; _NL=$'\n'; _RERUN_TEXT=${_RERUN_TEXT:+$_RERUN_TEXT$_NL}  # timeout: 15000
+        printf '%s' "$_RERUN_TEXT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_RERUN" - || exit $?; printf '%s' "$_RERUN_TEXT"
         [ "$ASSESS_RC" -eq 0 ] && echo "REPORT_STATUS=gaps" || echo "REPORT_STATUS=gaps-critical"
         echo "GAPS_FILE=$_GAPS"
         echo "RERUN_FILE=$_RERUN"
@@ -60,7 +63,7 @@ if [ "$GATE_RC" -ne 0 ]; then
 fi
 IFS= read -r REPORT_FILE < "$_SENTINEL" 2>/dev/null || REPORT_FILE=""
 [ -f "$REPORT_FILE" ] || REPORT_FILE=""  # sentinel may outlive its report (TTL sweep, failed --path-out write)
-echo "$REPORT_FILE" > "$_SENTINEL"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_SENTINEL" -- "$REPORT_FILE" || exit $?
 case "$REPORT_FILE" in
     "")                      echo "REPORT_STATUS=missing" ;;
     .reports/codex/review/*) echo "REPORT_STATUS=codex-lineage" ;;
@@ -118,10 +121,13 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REPORT_FILE < "${TMPDIR:-/tmp}/resolve-report-file-${CSID}" 2>/dev/null || REPORT_FILE=""
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER=""
 [ -f "$REPORT_FILE" ] || { echo "! BLOCKED — no consumable report published; Proceed needs zero critical gaps"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$REPORT_FILE" --assess > "${TMPDIR:-/tmp}/resolve-intake-gaps-${CSID}" || { echo "! BLOCKED — report has critical gaps; Proceed is not available"; exit 1; }  # timeout: 15000 — may call gh for head_moved
+_GAPS_JSON=$(python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$REPORT_FILE" --assess); _GAPS_RC=$?  # timeout: 15000 — may call gh for head_moved
+printf '%s\n' "$_GAPS_JSON" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-intake-gaps-${CSID}" - || exit $?
+[ "$_GAPS_RC" -eq 0 ] || { echo "! BLOCKED — report has critical gaps; Proceed is not available"; exit 1; }
 grep -q '"gate": "Gate: REJECT_' "${TMPDIR:-/tmp}/resolve-intake-gaps-${CSID}" && { echo "! BLOCKED — report records a rejection; Proceed is not available"; exit 1; }
-printf '%s\n' "$REPORT_FILE" > "${TMPDIR:-/tmp}/resolve-intake-degraded-${CSID}"
-case "$PR_NUMBER" in ''|n/a|*[!0-9]*) echo "report" > "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" ;; *) echo "$PR_NUMBER" > "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" ;; esac
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-intake-degraded-${CSID}" -- "$REPORT_FILE" || exit $?
+case "$PR_NUMBER" in ''|n/a|*[!0-9]*) _ACTIVE_TAG=report ;; *) _ACTIVE_TAG=$PR_NUMBER ;; esac
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" -- "$_ACTIVE_TAG" || exit $?
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""  # empty until Step 3 creates the run dir; the later mirror below covers that case
 IFS= read -r _ACTIVE < "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" 2>/dev/null || _ACTIVE=""
 [ -z "$IMPL_DIR" ] || jq -bcn --arg report "$REPORT_FILE" --arg active "$_ACTIVE" '{report: $report, active: $active}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision intake-degraded --step report-intake --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); the resolve-intake-degraded sentinel stays the live state"; exit 1; }  # timeout: 5000
@@ -139,13 +145,6 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
-_PIN_SHA=""
-if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record refused (reason above); start a fresh /oss:resolve run, never guess state"; exit 1; }
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]'  # timeout: 5000
 ```

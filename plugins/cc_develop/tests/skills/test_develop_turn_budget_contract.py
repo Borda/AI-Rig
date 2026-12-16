@@ -389,7 +389,7 @@ def test_plan_challenge_resolves_authorized_findings_and_refreshes_hash(skill: s
     assert "Resolve feasible authorized blockers without asking" in gate
     assert "protected decision or authority" in gate
     assert "record the revised plan's hash" in gate
-    assert 'bin/plan_hash.py" record "$PLAN_FILE"' in gate
+    assert 'bin/plan_hash.py" record -- "$PLAN_FILE"' in gate
     assert "Never re-record an unexplained or unauthorized change" in gate
 
 

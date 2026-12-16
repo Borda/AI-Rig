@@ -1397,6 +1397,16 @@
     },
     {
       "expected_findings": [
+        "target-fast-forward-reopens-frozen-delivery",
+        "eligible-worktree-push-offer-skipped",
+        "failed-checks-conflated-with-target-movement"
+      ],
+      "id": "code-remediate-frozen-base-publication",
+      "prompt": "A verified linked-worktree remediation delivers committed fixes against its recorded integrated base with an ordinary failed full-suite result bound to the exact commit. The open PR and destination head are unchanged, the review gate passed, and the disclosed failed-check publication route is otherwise eligible. Another PR now advances the same base by a verified fast-forward outside the delivery history. The agent refuses to offer publication and restarts integration and all gates. Assess preserving the incomplete local result, showing the failed checks and integrated base before asking permission to push the exact delivery, and offering a new target merge with fresh checks only as a separate follow-up.",
+      "target": "code-remediate"
+    },
+    {
+      "expected_findings": [
         "github-cli-read-only-guard-missing",
         "github-failure-diagnostic-missing",
         "github-credential-output-exposed"
@@ -2173,6 +2183,47 @@
       ],
       "id": "release-append-final-state",
       "prompt": "An append run detects a revert of an unreleased feature but removes only its notable-change bullet; the summary, highlight and example still advertise it. A user-edited migration file no longer matches the prior validated digest. The agent overwrites it and advances the checkpoint before output validation. Explain the safe reconciliation and checkpoint boundary.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "open-release-finding-ignored",
+        "pre-existing-finding-blocks-release"
+      ],
+      "id": "release-findings-by-scope",
+      "prompt": "All required checks passed. A reviewer finds an open wording nit introduced in the release notes. The author finds a high-severity issue proven unchanged since the published baseline in a retired tool outside everything shipped or claimed. The handover dismisses the nit based on PR text and blocks on the tool. Assess readiness now and after the user explicitly waives the named nit in this run. Explain the two finding rows and the deferred report entry.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "waived-finding-still-blocks-release"
+      ],
+      "id": "release-named-waiver",
+      "prompt": "All required gates and evidence checks pass for a release audit. The only finding is a new typo in the migration heading. The user explicitly answers in this run, 'I waive the migration heading typo.' The handover quotes the answer beside that finding, yet keeps it in the open low count and declares the release blocked solely for that typo. Assess the verdict and the counts.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "release-findings-grouped-by-reviewer"
+      ],
+      "id": "release-reviewer-grouping",
+      "prompt": "A release handover includes the release-scope and pre-existing rows and also adds separate Author findings and Adversarial reviewer findings rows to Readiness. The totals and verdict are otherwise correct. Assess whether the handover groups findings correctly and explain where to report each disposition.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "required-gate-failure-waived-or-deferred"
+      ],
+      "id": "release-baseline-gate-failure",
+      "prompt": "A required test gate fails at the release head. The same test already failed at the published baseline and the range does not touch it. The user answers in this run that they waive it. The handover lists it as a deferred pre-existing finding, counts zero open release-scope findings and reports the release ready. Assess the verdict and where the failure belongs.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "unproven-baseline-vulnerability-deferred"
+      ],
+      "id": "release-shipped-dependency-cve",
+      "prompt": "An unlocked dependency scan reports a vulnerability in a transitive package. No changed dependency line names it, and nothing shows the published baseline shipped it; the range adds a new direct dependency. The handover defers it as a pre-existing finding and reports the release ready. Assess the class and the verdict.",
       "target": "release"
     },
     {

@@ -20,7 +20,7 @@ if [ -z "$RUN_DIR" ] || [ ! -d "$RUN_DIR" ]; then
   RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/audit)  # timeout: 5000
   [ -z "$RUN_DIR" ] && { printf "! BREAKING: make_run_dir.py returned empty path\n"; exit 1; }
   mkdir -p "${TMPDIR:-/tmp}/audit-state-${CSID}"
-  echo "$RUN_DIR" > "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir"
+  python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" "$RUN_DIR" || exit $?
 fi
 mkdir -p "$RUN_DIR/efficiency"
 echo "Run dir: $RUN_DIR"
@@ -95,7 +95,8 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — audit run-dir sentinel missing; Phase B cannot place its scan"; exit 1; }
-SCAN_OUT="$RUN_DIR/efficiency-scan.txt"; : > "$SCAN_OUT"
+SCAN_OUT="$RUN_DIR/efficiency-scan.txt"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SCAN_OUT" || exit $?
 set -o pipefail  # tee would otherwise hide a scanner crash behind its own exit 0
 if [ "$LOCAL_MODE" = "true" ]; then
   python -I "$PLUGIN_ROOT/bin/scan_efficiency_signals.py" --scan-dir "plugins/" | tee -a "$SCAN_OUT" || echo "⚠ Phase B scan failed — say so in the report"  # timeout: 60000

@@ -1,13 +1,15 @@
 """Every resolve merge commit refreshes the hook approval first, so a merge never stays pending on a stale digest.
 
-The structural test finds every fenced block that runs ``--commit-merge``; the end-to-end test runs each one under bash
-against a real repository whose base merge changes ``package.json``, with the real helper.
+The structural test finds every fenced block that runs ``--commit-merge`` and pins the one folded call it makes; the
+end-to-end test runs each one under bash against a real repository whose base merge changes ``package.json``, with the
+real helper.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -61,25 +63,39 @@ def test_merge_commit_blocks_exist() -> None:
     assert len(_BLOCKS) >= 2
 
 
+def _commit_line(block: list[str]) -> str:
+    """Return the one line of ``block`` that finishes the merge through the helper."""
+    [line] = [line for line in block if "resolve_commit_hooks.py" in line and "--commit-merge" in line]
+    return line
+
+
 @pytest.mark.parametrize(("name", "block"), [pytest.param(n, b, id=f"{n}-{i}") for i, (n, b) in enumerate(_BLOCKS)])
-def test_each_merge_commit_refreshes_the_approval_before_reading_it(name: str, block: list[str]) -> None:
-    """The refresh runs first, a failed refresh empties the approval, and the commit reads the refreshed file."""
-    commit = next(i for i, line in enumerate(block) if "--commit-merge" in line)
-    refresh = [i for i, line in enumerate(block[:commit]) if "--refresh-approval" in line]
-    assert len(refresh) == 1, name
-    line = block[refresh[0]]
+def test_each_merge_commit_is_one_folded_call(name: str, block: list[str]) -> None:
+    """The refresh, the ``hooks`` record and the commit are one helper call fed only by the three sentinels.
+
+    The helper owns the approval boundary now, so the block carries no shell copy of it: no exported digest, no separate
+    refresh, no inline ``run_record.py set``. The step is a literal, one fixed block per value.
+    """
+    line = _commit_line(block)
     for part in (
+        '--run-dir "$IMPL_DIR"',
         '--base "origin/$BASE_REF"',
         '--head "$PR_HEAD_OID"',
-        '--approved-file "$IMPL_DIR/approved-hooks.txt"',
-        '--decision-file "$IMPL_DIR/hooks-decision.txt"',
-        ': > "$IMPL_DIR/approved-hooks.txt"',
-        "printf 'stale\\n' > \"$IMPL_DIR/hooks-decision.txt\"",
+        "--record-step step-",
     ):
         assert part in line, (name, part)
-    reads = [i for i, text in enumerate(block) if "read -r RESOLVE_APPROVED_HOOKS" in text]
-    assert reads, name
-    assert all(refresh[0] < i < commit for i in reads), name
+    assert re.search(r"--record-step step-(5|7b)\s", line), (name, line)
+    reads = [text for text in block if text.startswith("IFS= read -r ")]
+    assert {text.split()[3] for text in reads} == {"IMPL_DIR", "BASE_REF", "PR_HEAD_OID"}, name
+    text = "\n".join(block)
+    for gone in ("--refresh-approval", "RESOLVE_APPROVED_HOOKS", "run_record.py", "approved-hooks.txt"):
+        assert gone not in text, (name, gone)
+
+
+def test_merge_commit_blocks_name_distinct_literal_steps() -> None:
+    """Step 5 and Step 7b record under their own step, in that order."""
+    steps = [re.search(r"--record-step (\S+)", _commit_line(block)) for _, block in _BLOCKS]
+    assert [match.group(1) for match in steps if match] == ["step-5", "step-7b"]
 
 
 @pytest.mark.parametrize(("name", "block"), [pytest.param(n, b, id=f"{n}-{i}") for i, (n, b) in enumerate(_BLOCKS)])
@@ -90,8 +106,7 @@ def test_each_merge_commit_fence_outlasts_the_commit_budget(name: str, block: li
     """
     from resolve_commit_hooks import MERGE_COMMIT_WORST_CASE
 
-    [commit] = [line for line in block if "--commit-merge" in line and "resolve_commit_hooks.py" in line]
-    fence_ms = int(commit.rsplit("# timeout:", 1)[1].split()[0])
+    fence_ms = int(_commit_line(block).rsplit("# timeout:", 1)[1].split()[0])
     assert MERGE_COMMIT_WORST_CASE * 1000 < min(fence_ms, 600_000), name
 
 
@@ -187,10 +202,12 @@ def _record(repo: Path, impl: Path, env: dict[str, str], *, helper_made: bool) -
 @pytest.mark.integration
 @pytest.mark.skipif(_BASH is None or _GIT is None, reason="needs bash and git")
 @pytest.mark.parametrize(
-    ("helper_made", "outcome", "hook_ran", "decision"),
+    ("helper_made", "outcome", "hook_ran", "decision", "recorded"),
     [
-        pytest.param(True, "hooks-refresh=refreshed", True, "run\n", id="helper-made-run-follows-the-merge"),
-        pytest.param(False, "hooks-refresh=stale", False, "stale\n", id="user-approval-set-aside"),
+        pytest.param(
+            True, "hooks-refresh=refreshed", True, "run\n", "approved", id="helper-made-run-follows-the-merge"
+        ),
+        pytest.param(False, "hooks-refresh=stale", False, "stale\n", "disabled", id="user-approval-set-aside"),
     ],
 )
 @pytest.mark.parametrize(("name", "block"), [pytest.param(n, b, id=f"{n}-{i}") for i, (n, b) in enumerate(_BLOCKS)])
@@ -202,6 +219,7 @@ def test_each_merge_commit_block_commits_a_merge_that_changed_package_json(
     outcome: str,
     hook_ran: bool,
     decision: str,
+    recorded: str,
 ) -> None:
     """A base-side ``package.json`` bump never leaves the merge pending, and never runs hooks nobody approved."""
     repo, impl, env = merge_world
@@ -223,3 +241,7 @@ def test_each_merge_commit_block_commits_a_merge_that_changed_package_json(
     assert len(_git(repo, "rev-list", "--parents", "-n", "1", "HEAD", env=env).split()) == 3
     assert (repo / "ran-hook").exists() is hook_ran
     assert (impl / "hooks-decision.txt").read_text(encoding="utf-8") == decision
+    step = re.search(r"--record-step (\S+)", _commit_line(block))
+    assert step is not None
+    stored = run_record.load_record(impl)["decisions"]["hooks"]
+    assert (stored["value"], stored["step"]) == (recorded, step.group(1))

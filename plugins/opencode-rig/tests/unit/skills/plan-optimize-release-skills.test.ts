@@ -161,6 +161,49 @@ describe("planning evidence", () => {
 })
 
 describe("release evidence", () => {
+  it("reports exactly two finding rows by scope, including zero counts and nits", () => {
+    const output = section("rig-release", "Output")
+    expect(output.some((line) => line.includes("exactly two rows, even when counts are zero"))).toBe(true)
+    const rows = output.filter((line) => /^- \*\*.*findings\*\*/i.test(line))
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toMatch(/\*\*Release-scope findings\*\*.*resolved, waived and open.*next action/i)
+    expect(rows[1]).toMatch(/\*\*Pre-existing findings\*\*.*deferred.*next action/i)
+    for (const row of rows) {
+      expect(row).toContain("critical, high, medium and low")
+      expect(row).toContain("nits count as low")
+    }
+  })
+
+  it("defers proven baseline findings, including vulnerabilities in unchanged shipped dependencies", () => {
+    const rules = section("rig-release", "Rules")
+    const scope = rules.find((line) => line.startsWith("- **Release scope**"))
+    expect(scope).toContain("Treat unproven origin as release scope")
+    const baseline = rules.find((line) => line.startsWith("- **Pre-existing**"))
+    expect(baseline).toContain("present at the published baseline")
+    expect(baseline).toContain("never block or change the verdict")
+    const exception = rules.find((line) => line.startsWith("- **Shipped dependency exception**"))
+    expect(exception).toContain("vulnerability in a shipped dependency")
+    expect(exception).toContain("the published baseline is a stable release tag (no pre-release)")
+    expect(exception).toContain("the release changes no dependency")
+    expect(exception).toContain("and the range changes no `poetry.lock`, `requirements*.txt` or `setup.cfg`")
+    expect(exception).toContain("pre-existing and never blocks")
+    expect(exception).toContain("In every other case keep the finding in release scope")
+  })
+
+  it("keeps unavailable checks and failed required gates outside finding waivers and deferrals", () => {
+    const rules = section("rig-release", "Rules")
+    const gates = rules.find((line) => line.startsWith("- **Required checks**"))
+    expect(gates).toContain("An unavailable check or a failed required gate blocks readiness")
+    expect(gates).toContain("even if the failure predates the release")
+    expect(gates).toContain("A failed required gate is an open release-scope finding")
+    expect(gates).toContain("An unavailable check is not a finding")
+    expect(gates).toContain("Never waive or defer either one")
+    expect(gates).toContain("keep both out of the waived list")
+    const waiver = rules.find((line) => line.startsWith("- Every open release-scope finding"))
+    expect(waiver).toContain("explicit answer in this run naming the findings")
+    expect(waiver).toContain("Quote the answer beside each waived finding")
+  })
+
   /** The release range must be immutable before parallel collection and every release write. */
   it("pins release endpoints before collecting evidence or writing verdicts", () => {
     const workflow = section("rig-release", "Workflow")

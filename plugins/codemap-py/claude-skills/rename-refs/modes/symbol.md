@@ -1,57 +1,66 @@
 > Loaded by `rename-refs` Step 4 when `SUBCOMMAND=symbol`. Step references (Step 2, 3, 5, 6, 7) point at `SKILL.md`.
 
-**4a — Rename definition site**: Read find-symbol `path`; edit definition at `start_line`:
+**4a — Rename definition site**: Read find-symbol `path`; collect property hits below before changing a getter, then edit the definition at `start_line`:
 
 - `def old_name(` → `def new_name(`
 - `class OldName(` / `class OldName:` → `class NewName(` / `class NewName:`
 - Method: match `def old_method(self` within class body
-- **Class-body bound** (methods only — `OLD_REF` dotted): resolve the enclosing class's line range before the descriptor/overload greps below, so they scope to this class, not the whole file:
+- **Class-body bound** (methods only — Step 2 selected a dotted `sym-qname`): resolve the enclosing class's line range before the descriptor/overload searches below, so they scope to this class, not the whole file:
   ```bash
   # timeout: 25000
   PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
   export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
   _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
-  IFS= read -r OLD_REF < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-OLD_REF-${CSID}" 2>/dev/null || OLD_REF=""
-  CLS="${OLD_REF%.*}"
+  IFS= read -r SYM_QNAME < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-sym-qname-${CSID}" 2>/dev/null || SYM_QNAME=""
+  [ -n "$SYM_QNAME" ] || { echo "! BLOCKED — sym-qname sentinel missing or empty"; exit 1; }
+  CLS="${SYM_QNAME%.*}"; [ "$CLS" != "$SYM_QNAME" ] || CLS=""
+  IFS= read -r SYM_PATH < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-sym-path-${CSID}" || exit 1
+  [ -n "$SYM_PATH" ] || { echo "! BLOCKED — sym-path sentinel empty"; exit 1; }
   _CLS_FILE="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-cls-json-${CSID}"
-  printf '{}\n' > "$_CLS_FILE"
+  _CLS_JSON='{}'
   # find-symbol is unanchored re.IGNORECASE (query.py) — matches[0] may be a method or sibling class; cm_json keeps the exact class
-  [ "$CLS" != "$OLD_REF" ] && codemap-py query --timeout 20 find-symbol "$CLS" --limit 0 > "$_CLS_FILE"
-  python -I "$PLUGIN_ROOT/bin/cm_json.py" class-range --input "$_CLS_FILE" --qualified-name "$CLS" --output-prefix "codemap-${_CM_PROJ}" --name cls-range
-  IFS= read -r CLS_RANGE < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-cls-range-${CSID}" 2>/dev/null || CLS_RANGE=""
+  # failed query → {} → no range → warning below, as before
+  [ -n "$CLS" ] && { _CLS_JSON=$(codemap-py query --timeout 20 find-symbol "$CLS" --limit 0) || _CLS_JSON='{}'; }
+  printf '%s\n' "$_CLS_JSON" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_CLS_FILE" - || exit $?
+  # Limit the class query to the selected file before taking an exact name match.
+  python -I -c 'import json, sys; matches = json.load(sys.stdin.buffer).get("matches", []); print(json.dumps({"matches": [m for m in matches if m.get("path") == sys.argv[1]]}))' "$SYM_PATH" < "$_CLS_FILE" |
+    python -I "$PLUGIN_ROOT/bin/cm_json.py" class-range --input - --qualified-name "$CLS" --output-prefix "codemap-${_CM_PROJ}" --name cls-range || exit $?
+  CLS_RANGE=""
+  [ -z "$CLS" ] || IFS= read -r CLS_RANGE < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-cls-range-${CSID}" 2>/dev/null || CLS_RANGE=""
   [ -n "$CLS_RANGE" ] || printf "⚠ could not bound to class body — verify each hit\n"
   ```
-- **`@property` descriptors**: a getter/setter/deleter triple shares one `qualified_name` — `find-symbol` (Step 2) and its multi-match narrowing return only the one match picked there (the getter, by convention). After getter rename, grep the class body (bound above; whole-file if unresolved) for `@old_name.setter` / `@old_name.deleter`; rename to `@new_name.setter` / `@new_name.deleter`. Otherwise descriptor breaks: renamed getter + `@old_name.setter` raises `AttributeError` during class definition.
+- **`@property` descriptors**: a getter/setter/deleter triple shares one `qualified_name` — `find-symbol` (Step 2) and its multi-match narrowing return only the one match picked there (the getter, by convention). Before getter rename, list the class's own functions and callable classes (bound above by line range; by class name if unresolved) decorated `@old_name.setter` / `@old_name.deleter`; after editing the getter, rename the saved hits to `@new_name.setter` / `@new_name.deleter`. Nested classes and other classes are never searched: their same-name descriptors are not this symbol. The helper reads the parsed source, so it also reports `@old_name.getter` and never a look-alike in a string or comment; each hit is the line holding `old_name`; a file it cannot parse, or a bound naming no class, exits 1. Otherwise descriptor breaks: renamed getter + `@old_name.setter` raises `NameError` during class definition.
   ```bash
+  # timeout: 5000
+  PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
   export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
   _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
   IFS= read -r OLD_NAME < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-OLD_NAME-${CSID}" 2>/dev/null || OLD_NAME=""
   # definition file from Step 2's find-symbol match
   IFS= read -r SYM_PATH < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-sym-path-${CSID}" 2>/dev/null || SYM_PATH=""
   [ -n "$SYM_PATH" ] || { echo "! BLOCKED — sym-path sentinel missing; no source written yet → stop and re-invoke rename-refs; after a write → finish remaining Step 6 checks, then Step 7: ⚠ Rename incomplete"; exit 1; }
-  IFS= read -r CLS_RANGE < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-cls-range-${CSID}" 2>/dev/null || CLS_RANGE=""
-  set -- $CLS_RANGE; CLS_START="${1:-}"; CLS_END="${2:-}"
-  if [ -n "$CLS_START" ]; then
-      grep -n "@${OLD_NAME}\.setter\|@${OLD_NAME}\.deleter" "$SYM_PATH" | awk -F: -v s="$CLS_START" -v e="$CLS_END" '$1>=s && $1<=e'  # timeout: 3000
-  else
-      grep -n "@${OLD_NAME}\.setter\|@${OLD_NAME}\.deleter" "$SYM_PATH"  # timeout: 3000
-  fi
+  IFS= read -r SYM_QNAME < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-sym-qname-${CSID}" 2>/dev/null || SYM_QNAME=""
+  [ -n "$SYM_QNAME" ] || { echo "! BLOCKED — sym-qname sentinel missing or empty"; exit 1; }
+  CLS="${SYM_QNAME%.*}"; [ "$CLS" != "$SYM_QNAME" ] || CLS=""
+  CLS_RANGE=""
+  [ -z "$CLS" ] || IFS= read -r CLS_RANGE < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-cls-range-${CSID}" 2>/dev/null || CLS_RANGE=""
+  python -I "$PLUGIN_ROOT/bin/find_decorated_refs.py" --kind property --file "$SYM_PATH" --name "$OLD_NAME" --class-range "$CLS_RANGE" --class-name "$CLS"
   ```
-- **`@typing.overload` stubs**: after implementation rename, grep same file (bound to class body above, when resolved) + sibling `.pyi` (whole-file — independent line numbering, class bound doesn't apply) for `@overload`-decorated `def old_name(`. `find-symbol` returns only the implementation, not stubs/files. Rename all overload stubs to `new_name`:
+- **`@typing.overload` stubs**: after implementation rename, list `@overload`-decorated `def old_name(` among the definitions that share the symbol's scope: a method's own class (same file: bound above by line range, by class name if unresolved; sibling `.pyi`: the class of that name, since a stub has its own line numbering), a function's module level. Other classes' and nested same-name overloads are not this symbol. `find-symbol` returns only the implementation, not stubs/files. Rename all overload stubs to `new_name`:
   ```bash
+  # timeout: 5000
+  PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
   export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
   _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
   IFS= read -r OLD_NAME < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-OLD_NAME-${CSID}" 2>/dev/null || OLD_NAME=""
   IFS= read -r SYM_PATH < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-sym-path-${CSID}" 2>/dev/null || SYM_PATH=""
   [ -n "$SYM_PATH" ] || { echo "! BLOCKED — sym-path sentinel missing; no source written yet → stop and re-invoke rename-refs; after a write → finish remaining Step 6 checks, then Step 7: ⚠ Rename incomplete"; exit 1; }
-  IFS= read -r CLS_RANGE < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-cls-range-${CSID}" 2>/dev/null || CLS_RANGE=""
-  set -- $CLS_RANGE; CLS_START="${1:-}"; CLS_END="${2:-}"
-  if [ -n "$CLS_START" ]; then
-      grep -n -A1 -E '@(typing\.)?overload\b' "$SYM_PATH" | grep "def $OLD_NAME(" | awk -F'[:-]' -v s="$CLS_START" -v e="$CLS_END" '$1>=s && $1<=e'  # timeout: 3000
-  else
-      grep -n -A1 -E '@(typing\.)?overload\b' "$SYM_PATH" | grep "def $OLD_NAME("  # timeout: 3000
-  fi
-  grep -n -A1 -E '@(typing\.)?overload\b' "${SYM_PATH%.py}.pyi" 2>/dev/null | grep "def $OLD_NAME("  # timeout: 3000
+  IFS= read -r SYM_QNAME < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-sym-qname-${CSID}" 2>/dev/null || SYM_QNAME=""
+  [ -n "$SYM_QNAME" ] || { echo "! BLOCKED — sym-qname sentinel missing or empty"; exit 1; }
+  CLS="${SYM_QNAME%.*}"; [ "$CLS" != "$SYM_QNAME" ] || CLS=""
+  CLS_RANGE=""
+  [ -z "$CLS" ] || IFS= read -r CLS_RANGE < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-cls-range-${CSID}" 2>/dev/null || CLS_RANGE=""
+  python -I "$PLUGIN_ROOT/bin/find_decorated_refs.py" --kind overload --file "$SYM_PATH" --name "$OLD_NAME" --class-range "$CLS_RANGE" --class-name "$CLS"
   ```
 
 **4b — `__all__` re-exports**:
@@ -66,9 +75,9 @@ IFS= read -r OLD_NAME < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-rename-OLD_NAME-${C
 IFS= read -r OLD_FILE_PATH < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-sym-path-${CSID}" 2>/dev/null || OLD_FILE_PATH=""
 _CM_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 PKG_DIR=$(dirname "${OLD_FILE_PATH:-.}")
-printf '%s\n' "$PKG_DIR" > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-pkg-dir-${CSID}"
+printf '%s\n' "$PKG_DIR" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-pkg-dir-${CSID}" - || exit $?
 # init 4c import-dedup tracker before the caller loop
-printf '' > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-processed-import-files-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-processed-import-files-${CSID}" || exit $?
 python -I "$PLUGIN_ROOT/bin/find_module_refs.py" --kind all-exports --name "$OLD_NAME" --scope "$_CM_ROOT/${PKG_DIR:-.}"
 ```
 

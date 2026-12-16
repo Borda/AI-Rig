@@ -74,9 +74,11 @@ PR_FILES_CAP=25
 _OPEN_PR_NUMS=$(gh pr list -R "$GH_OWNER/$GH_REPO" --state open --json number --jq '.[].number' --limit 201 2>/dev/null)  # timeout: 15000
 _OPEN_PR_COUNT=$(printf '%s\n' "$_OPEN_PR_NUMS" | grep -c . 2>/dev/null) || _OPEN_PR_COUNT=0  # `|| echo 0` appends a second 0: grep -c prints 0 *and* exits 1 on zero matches
 _PRSET="${TMPDIR:-/tmp}/analyse-prset-files-${CSID}.jsonl"
-: > "$_PRSET"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_PRSET" || exit $?
 if [ "$_OPEN_PR_COUNT" -gt 0 ] && [ "$_OPEN_PR_COUNT" -le "$PR_FILES_CAP" ]; then
-    python -I "$PLUGIN_ROOT/bin/gh_batch_query.py" pr-files --repo "$GH_OWNER/$GH_REPO" $_OPEN_PR_NUMS > "$_PRSET" || { echo "⚠ PR-set overlap skipped — batched changed-file fetch failed"; : > "$_PRSET"; }  # timeout: 30000
+    _PRSET_OUT=$(python -I "$PLUGIN_ROOT/bin/gh_batch_query.py" pr-files --repo "$GH_OWNER/$GH_REPO" $_OPEN_PR_NUMS); _PRSET_RC=$?  # timeout: 30000
+    printf '%s\n' "$_PRSET_OUT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_PRSET" - || exit $?
+    [ "$_PRSET_RC" -eq 0 ] || { echo "⚠ PR-set overlap skipped — batched changed-file fetch failed"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_PRSET" || exit $?; }
 fi
 ```
 
@@ -89,10 +91,15 @@ One batched GraphQL request replaces one `gh pr view` per PR. A record with `cov
 **High-coupling touch** (only when `CM_ENABLED=true`) — match each PR's `.py` file paths against every module the whole `coupled` ranking puts at `internal_dep_count` ≥ 20 (filtered before any cut, so a lower-ranked one is never lost):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CM_ENABLED < "${TMPDIR:-/tmp}/analyse-codemap-enabled-${CSID}" 2>/dev/null || CM_ENABLED="false"
 [ "$CM_ENABLED" = "true" ] || exit 0
-codemap-py query --format tsv coupled --top 1000000 --exclude-tests 2>"${TMPDIR:-/tmp}/analyse-cm-coupled-meta-${CSID}.json" | awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; print; next } { split($0, f, "\t") } f[col["internal_dep_count"]] >= 20' > "${TMPDIR:-/tmp}/analyse-cm-coupled-${CSID}.tsv";  # timeout: 10000
+_CM_META=$(mktemp "${TMPDIR:-/tmp}/analyse-cm-meta-XXXXXX") || exit $?  # private scratch for the query metadata (stderr); published below through the writer
+trap 'python -I -c "import os, sys; os.unlink(sys.argv[1])" "$_CM_META"' EXIT
+_CM_TSV=$(codemap-py query --format tsv coupled --top 1000000 --exclude-tests 2>"$_CM_META" | awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; print; next } { split($0, f, "\t") } f[col["internal_dep_count"]] >= 20') || exit $?;  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-cm-coupled-meta-${CSID}.json" - < "$_CM_META" || exit $?
+printf '%s\n' "$_CM_TSV" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-cm-coupled-${CSID}.tsv" - || exit $?
 ```
 
 Read the TSV (header `name`, `dep_count`, `internal_dep_count`, `path`; only modules with `internal_dep_count` ≥ 20, the ranking field). Match a PR's files against `path`. Each touched module listed → one row for that PR: "PR #A touches high-coupling module `m1` (N internal imports) — review for wider impact." Several such modules → list them in that PR's row. Never pair PRs or modules from this ranking. `query_complete: false` in the `-meta-` JSON envelope beside it → append "(coupling scan partial)".
@@ -104,11 +111,17 @@ Set `PRSET_CANDIDATES` = count of direct-overlap pairs only; high-coupling rows 
 Populate the report template's `### Structural Constraints` block from index-wide signals — not per-thread. Run once during vitality assembly:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CM_ENABLED < "${TMPDIR:-/tmp}/analyse-codemap-enabled-${CSID}" 2>/dev/null || CM_ENABLED="false"
+_CENTRAL_FILE="${TMPDIR:-/tmp}/analyse-cm-central-${CSID}.json"
+if [ -e "$_CENTRAL_FILE" ] || [ -L "$_CENTRAL_FILE" ]; then
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_CENTRAL_FILE" || exit $?
+fi
 [ "$CM_ENABLED" = "true" ] || { echo "cm_central=[] cm_collision=0 cm_degraded=0"; }
 if [ "$CM_ENABLED" = "true" ]; then
-    codemap-py query central --top 5 2>/dev/null > "${TMPDIR:-/tmp}/analyse-cm-central-${CSID}.json";  # timeout: 10000
+    _CM_CENTRAL=$(codemap-py query central --top 5 2>/dev/null) || exit $?;  # timeout: 10000
+    printf '%s\n' "$_CM_CENTRAL" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_CENTRAL_FILE" - || exit $?
 fi
 ```
 

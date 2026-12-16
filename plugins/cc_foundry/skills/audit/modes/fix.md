@@ -195,14 +195,13 @@ After Step 8 fix agents complete, before foundry:curator re-audit:
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" 2>/dev/null || echo "absent" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status";  # timeout: 5000
-IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null && [ -n "$RUN_DIR" ] && [ -s "$RUN_DIR/codex-blocked.txt" ] && echo "codex-blocked:quota" > "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status";  # quota stop holds for the whole run
+# unsaved status = exit 1; stop before the stale file is read back
+python -I "$PLUGIN_ROOT/bin/codex_run_status.py" --state-dir "${TMPDIR:-/tmp}/audit-state-${CSID}" || exit $?  # timeout: 5000
 IFS= read -r CODEX_STATUS < "${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status" || CODEX_STATUS="absent"
-[ "$CODEX_STATUS" = "available" ] && printf 'CODEX_AVAILABLE=%s\n' true || printf 'CODEX_AVAILABLE=%s\n' false  # timeout: 5000
 [ "$CODEX_STATUS" = "available" ] && python -I "$PLUGIN_ROOT/bin/load_shared_doc.py" --optional foundry skills/_shared codex-prepass.md  # timeout: 5000
 ```
 
-Printed `CODEX_AVAILABLE=true` and the codex-prepass.md text printed above (a `⚠ WARNING` line instead = doc missing → skip, as Otherwise): follow codex-prepass.md instructions above, applied to combined diff of Step 8 fixes. Otherwise: `echo "⚠ codex plugin not available — skipping codex pass"`
+Printed `CODEX_AVAILABLE=true` and the codex-prepass.md text printed above (a `⚠ WARNING` line instead = doc missing → skip, as Otherwise): follow codex-prepass.md instructions above, applied to combined diff of Step 8 fixes. Otherwise: `echo "⚠ codex plugin not available — skipping codex pass"`, naming the printed `CODEX_STATUS=` value as the reason.
 
 Quota stop for this pass (SKILL.md §Bridge quota stop):
 
@@ -219,15 +218,17 @@ Confirm a broken-name fix with the Grep tool: pattern = the broken name from the
 
 **Confidence re-run**: parse confidence scores from Step 3 and Step 10 summaries. **Score < 0.80**: Step 5b already ran a three-pass remediation (double-reasoning, docs consultation, Codex adversarial) — if Step 10 re-audit still scores < 0.80 after Step 5b, flag with ⚠, include gap in final report. Recurring low-confidence gaps (same gap, same file, multiple runs) → candidate for foundry:curator `<antipatterns-to-flag>` or agent instructions.
 
-**Convergence loop**: first run the cross-file re-validation below and combine its findings with per-file and Codex results; then apply the selection contract. Re-audit surfaces new eligible fixable findings within gate-selected severity threshold → loop back to Step 8. Repeat until:
+**Convergence loop**: first run the cross-file re-validation below and combine its findings with per-file and Codex results; then apply the selection contract. Loop back to Step 8 for eligible findings within the selected severity threshold only when `_full/adversarial-loop.md` permits. With the review oracle fixed before baseline and a mandatory revert at generation 2, report OLD/INDUCED/MISSED shares every round and stop patching for the user's structural decision if the last fix caused a regression or two consecutive rounds show `whack-a-mole`. A weighted ratio `0 < r_n <= 0.5` is converging, `0.5 < r_n < 1` is `slow` (apply the triggered share's tactic before fixing), and a second consecutive `slow` stops like a plateau. Repeat until:
+
+<!-- policy-sibling: plugins/cc_foundry/rules/quality-gates.md, plugins/cc_foundry/skills/audit/templates/audit-fix-prompt.md (loop decisions) -->
 
 - Zero fixable findings remain → mark fix pass complete, or
-- Plateau: weighted score W_n per quality-gates.md §Adversarial Convergence Loop does not strictly decrease versus the prior pass — stop, surface remaining findings with `⚠ NOT CONVERGING`; do not re-enter Step 8 (same follow-up-gate rule as the limit below), or
+- Shared stop (including plateau, increase or consecutive `slow` readings of weighted score W_n per quality-gates.md §Adversarial Convergence Loop) — stop, surface remaining findings with `⚠ NOT CONVERGING`; do not re-enter Step 8 (same follow-up-gate rule as the limit below), or
 - Hard limit: **5 total fix passes** (including initial Step 8) — still not converged → surface all remaining fixable findings with `⚠ CONVERGENCE LIMIT` warning; **do not re-enter Step 8; omit fix options from follow-up gate when convergence limit reached**.
 
 Track pass count via `$RUN_DIR/fix-passes.txt` (persists across bash calls — shell state doesn't). At each Step 10 entry: `IFS= read -r PASS_COUNT < "$RUN_DIR/fix-passes.txt" 2>/dev/null || PASS_COUNT=0; PASS_COUNT=$((PASS_COUNT + 1)); echo "$PASS_COUNT" > "$RUN_DIR/fix-passes.txt"`. If `$PASS_COUNT >= 5`, stop loop immediately — do not re-enter Step 8 regardless of remaining findings. Never suppress findings to clean counter.
 
-Audit-fix sub-agent (when used) must apply this loop internally — instruct it to keep spawning fix agents and re-audit agents until clean or 5-pass limit (a loop of its own: the adversarial loop's early stop never applies here).
+Audit-fix sub-agent (when used) must apply this loop internally — instruct it to keep spawning fix agents and re-audit agents until clean, a shared stop or the 5-pass limit (a loop of its own: the adversarial loop's early stop never applies here).
 
 **Cross-file re-validation**: after per-file re-audit, re-run Step 4 checks sensitive to modified files:
 
@@ -241,4 +242,4 @@ Audit-fix sub-agent (when used) must apply this loop internally — instruct it 
 
 Write findings to `<RUN_DIR>/crossfile-revalidation-pass<N>.md`, N = current pass count. Include new findings in convergence loop input for next Step 8 iteration.
 
-After the convergence loop completes (clean or 5-pass limit), return to `audit/SKILL.md` Step 11 (Final report).
+After the convergence loop completes (clean, shared stop or 5-pass limit), return to `audit/SKILL.md` Step 11 (Final report).

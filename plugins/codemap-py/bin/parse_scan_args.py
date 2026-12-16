@@ -16,9 +16,13 @@ Output (--nul-output <file>):
 Output (--print-root):
     Prints just the resolved ``--root`` value (or '.' when absent) on stdout.
 
+Root normalization: every output carries the root the scanner will use, so the scanner, the report and ``scan-stats.py``
+name the same index. ``--root .`` (or ``./``) means the default root, exactly like an absent ``--root``: it is dropped.
+A root whose last component is ``..`` is made absolute, because the scanner names the index after that component.
+
 Exit codes:
-    0  always (never fails on parsed input).
-    1  --nul-output path validation failed.
+    0  scan arguments emitted.
+    1  root traversal or --nul-output failed.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 from pathlib import Path
 
 #: Match the first root shell word, including adjacent quoted fragments emitted by ``shlex.quote`` for apostrophes.
@@ -55,6 +60,43 @@ def _extract_root(arguments: str) -> str | None:
     if match is None:
         return None
     return shlex.split(match.group(1))[0]
+
+
+def scan_root(arguments: str) -> str | None:
+    """Return the ``--root`` the scanner should receive, or ``None`` for the default root.
+
+    The scanner names the index ``<root name>.json``. ``--root .`` has no name, so it is treated as the default root
+    (the git root), the documented meaning; a root ending in ``..`` is resolved to the directory it names.
+
+    Args:
+        arguments: Raw $ARGUMENTS string from the caller.
+
+    Returns:
+        The root to forward, or ``None`` when the scanner should use its default.
+
+    Examples:
+        >>> scan_root("--root src/pkg")
+        'src/pkg'
+        >>> scan_root("--root ."), scan_root("--root ./"), scan_root("--incremental")
+        (None, None, None)
+        >>> Path(scan_root("--root ..")).is_absolute()
+        True
+    """
+    root = _extract_root(arguments)
+    if root is None or Path(root) == Path("."):
+        return None
+    path = Path(root)
+    if path.name in ("", ".."):
+        # Windows can collapse '..' before checking the preceding component, even in strict mode.
+        for index, part in enumerate(path.parts):
+            if part == "..":
+                prefix = Path(*path.parts[:index])
+                if not prefix.is_dir():
+                    raise NotADirectoryError(root)
+                # Ask the OS to traverse the original component before realpath can collapse it.
+                (prefix / "..").stat()
+        return str(path.resolve(strict=True))
+    return root
 
 
 #: Second line of every rejection message; ``scan-codebase`` prints the message verbatim.
@@ -106,18 +148,26 @@ def validate_scan_args(arguments: str) -> str | None:
         >>> print(validate_scan_args("--root --incremental"))
         ! --root requires a value
         Supported: --root <path>, --incremental
+        >>> print(validate_scan_args('--root ""'))
+        ! --root requires a value
+        Supported: --root <path>, --incremental
         >>> print(validate_scan_args("--full --root=/x"))
         ! Unknown flag(s): --full --root=/x
         Supported: --root <path>, --incremental
     """
     root = _extract_root(arguments)
     tokens = _flag_tokens(arguments)
-    if (root is not None and root.startswith("--")) or "--root" in tokens:
-        # a bare --root would otherwise fall back to a silent default-root scan
+    # a root is accepted only as a non-empty path that is not a flag: a bare --root, a flag in its place or an empty
+    # value (--root "" from an unset shell variable; Path("") == Path(".")) would fall back to a silent git-root scan
+    if (root is not None and (not root or root.startswith("--"))) or "--root" in tokens:
         return f"! --root requires a value\n{_SUPPORTED_LINE}"
     unknown = [token for token in tokens if token.startswith("--") and token != "--incremental"]  # noqa: S105 - CLI flag name, not a credential
     if unknown:
         return f"! Unknown flag(s): {' '.join(unknown)}\n{_SUPPORTED_LINE}"
+    try:
+        scan_root(arguments)
+    except (OSError, RuntimeError) as exc:
+        return f"! cannot traverse --root {root}: {exc}"
     return None
 
 
@@ -145,10 +195,12 @@ def parse_scan_args(arguments: str) -> list[str]:
         []
         >>> parse_scan_args("--incremental --root /opt/x")
         ['--root', '/opt/x', '--incremental']
+        >>> parse_scan_args("--root . --incremental")
+        ['--incremental']
     """
     tokens: list[str] = []
 
-    root_val = _extract_root(arguments)
+    root_val = scan_root(arguments)
     if root_val is not None:
         tokens.extend(["--root", root_val])
 
@@ -191,7 +243,7 @@ def format_scan_args(tokens: list[str]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point: read $ARGUMENTS, emit arg tokens, return 0.
+    """Emit the requested scan argument representation after validating root traversal.
 
     Flags (after the positional $ARGUMENTS):
         --nul-output <file>  Write tokens NUL-delimited to <file>; no stdout.
@@ -201,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
         argv: Optional argv override for testing. Defaults to ``sys.argv[1:]``.
 
     Returns:
-        Exit code (0 on success, 1 when ``--nul-output`` path validation fails).
+        Exit code (0 on success, 1 when root traversal or NUL output fails).
 
     Examples:
         >>> import os, tempfile
@@ -240,55 +292,48 @@ def main(argv: list[str] | None = None) -> int:
     nul_output: str | None = parsed.nul_output
     print_root: bool = parsed.print_root
 
-    tokens = parse_scan_args(arguments)
+    try:
+        tokens = parse_scan_args(arguments)
+    except (OSError, RuntimeError) as exc:
+        print(f"! cannot traverse --root {_extract_root(arguments)}: {exc}", file=sys.stderr)
+        return 1
 
     if print_root:
-        root_val = _extract_root(arguments)
-        print(root_val if root_val is not None else ".")
+        print(tokens[1] if tokens[:1] == ["--root"] else ".")
         return 0
 
-    if nul_output is not None:
-        # Validate write target is within TMPDIR to prevent arbitrary write via ``--nul-output``. The base comes from
-        # the shared resolver, so an untrusted TMPDIR (foreign owner, writable by others, re-pointable link) cannot
-        # widen the allowed area.
-        bin_dir = str(Path(__file__).resolve().parent)
-        if bin_dir not in sys.path:
-            sys.path.insert(0, bin_dir)
-        from resolve_index_env import _resolve_tmpdir
-
-        _nul_resolved = Path(nul_output).resolve()
-        _tmpdir = Path(_resolve_tmpdir()).resolve()
-        try:
-            _nul_resolved.relative_to(_tmpdir)
-        except ValueError:
-            print(f"! --nul-output path outside TMPDIR ({_tmpdir}): {nul_output}", file=sys.stderr)
-            return 1
-        # Open the path that was just checked, not the caller's spelling: a symlink swapped in after the
-        # check is refused (O_NOFOLLOW) instead of followed.
-        try:
-            fd = os.open(_nul_resolved, os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        except OSError as exc:
-            print(f"! cannot open --nul-output {nul_output}: {exc}", file=sys.stderr)
-            return 1
-        with os.fdopen(fd, "wb") as fh:
-            if hasattr(os, "getuid") and os.fstat(fh.fileno()).st_uid != os.getuid():
-                print(f"! refusing --nul-output owned by another user: {nul_output}", file=sys.stderr)
-                return 1
-            fh.truncate(0)
-            for token in tokens:
-                fh.write(token.encode() + b"\x00")
+    if nul_output is None:
+        print(format_scan_args(tokens))
         return 0
 
-    # Default: print shell-quoted tokens on stdout (legacy eval-safe form).
-    quoted_tokens: list[str] = []
-    it = iter(tokens)
-    for token in it:
-        if token == "--root":  # noqa: S105 - CLI flag name, not a credential
-            root_val = next(it, "")
-            quoted_tokens.append(f"--root {shlex.quote(root_val)}")
-        else:
-            quoted_tokens.append(shlex.quote(token))
-    print(" ".join(quoted_tokens))
+    # Isolated Python omits the sibling private writer and temp directory validator.
+    bin_dir = str(Path(__file__).resolve().parent)
+    if bin_dir not in sys.path:
+        sys.path.insert(0, bin_dir)
+    from _sentinel_io import write_private_text
+    from resolve_index_env import _resolve_tmpdir
+    from setup_scan_env import _resolve_tmpdir as scan_directory
+
+    try:
+        # Setup hands back the state path directly. Without TMPDIR it uses the platform base, including TEMP/TMP.
+        try:
+            base = Path(_resolve_tmpdir() if os.environ.get("TMPDIR") else tempfile.gettempdir()).resolve()
+        except OSError:
+            # Only setup's validated private directory is eligible after rejecting a supplied base.
+            base = scan_directory().resolve()
+        target = Path(nul_output)
+        target = target.parent.resolve() / target.name
+        if not target.is_relative_to(base):
+            print(f"! --nul-output path outside TMPDIR ({base}): {nul_output}", file=sys.stderr)
+            return 1
+        if target.is_symlink():
+            raise OSError("refusing symbolic link")
+        if target.exists() and hasattr(os, "getuid") and target.lstat().st_uid != os.getuid():
+            raise OSError("refusing output owned by another user")
+        write_private_text(target, "".join(token + "\0" for token in tokens))
+    except (OSError, RuntimeError) as exc:
+        print(f"! cannot open --nul-output {nul_output}: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

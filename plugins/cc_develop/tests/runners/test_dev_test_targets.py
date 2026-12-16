@@ -16,6 +16,7 @@ from unittest import mock
 
 import dev_test_targets as dtt
 import pytest
+from _develop_symlinks import requires_symlinks
 from dev_run_dir import write_sentinel
 
 _skip_no_git = pytest.mark.skipif(shutil.which("git") is None, reason="selector reads git output")
@@ -289,6 +290,20 @@ class TestRunFlag:
         assert dtt.main([*args, "--env", "env.json"]) == 2
         assert "original ordered targets" in json.loads(capsys.readouterr().out)["error"]
         launch.assert_not_called()
+
+
+@_skip_no_git
+@requires_symlinks
+def test_standalone_selection_records_inside_linked_developments(
+    repo: Path, no_codemap: None, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """A standalone run follows the developments directory link and records the plan inside its target."""
+    destination = tmp_path_factory.mktemp("records")
+    monkeypatch.setenv("TMPDIR", str(destination))
+    monkeypatch.setenv("CSID", "standalone")
+    (repo / ".developments").symlink_to(destination, target_is_directory=True)
+    assert dtt.main(["--pytest-cmd", "pytest", "--record-dir", ".developments"]) == 0
+    assert _record(destination, ".")["exit"] is None
 
 
 @_skip_no_git

@@ -26,6 +26,7 @@ from _process import git_stdout
 
 pytestmark = needs_shell_tools
 _CHECK = 'run_record.py" check --run-dir'
+_RESUME = 'run_record.py" resume --run-dir'
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -38,7 +39,7 @@ def _repo(tmp_path: Path) -> Path:
 
 
 def _check_fences() -> list[pytest.param]:
-    """Return one case per resolve fence that runs ``run_record.py check``."""
+    """Return one case per resolve fence that runs ``run_record.py check`` or ``run_record.py resume``."""
     cases = []
     for path in sorted(RESOLVE_MODES.glob("*.md")):
         fences, body = [], None
@@ -54,7 +55,7 @@ def _check_fences() -> list[pytest.param]:
         cases += [
             pytest.param(fence, id=f"{path.stem}-{n}")
             for n, fence in enumerate(fences)
-            if _CHECK in fence and path.stem != "checkout" and "_RR_CHECK=$(" not in fence
+            if (_CHECK in fence or _RESUME in fence) and path.stem != "checkout" and "_RR_CHECK=$(" not in fence
         ]
     return cases
 
@@ -77,17 +78,19 @@ def test_checkout_pins_its_head_and_binds_the_record() -> None:
     fence = fence_containing(RESOLVE_MODES / "checkout.md", "pr-head-pin.txt")
     check = fence.index('--skill resolve --head "$PR_HEAD_OID"')
     current = fence.index('[ "$CURRENT_SHA" = "$PR_HEAD_OID" ]')
-    pin = fence.index('> "$_RR_DIR/pr-head-pin.txt"')
+    pin = fence.index('write_sentinel.py" "$_RR_DIR/pr-head-pin.txt"')
     checked_out = fence.index('--skill resolve --head "$CURRENT_SHA"')
     assert check < current < checked_out < pin < fence.index("--decision checkout-head")
 
 
 def test_every_resolve_check_supplies_an_expected_head() -> None:
-    """Make the expected pin explicit in every resolve invocation of the check command."""
+    """Make the expected pin explicit in every resolve invocation of the check and resume commands."""
     for path in sorted(RESOLVE_MODES.glob("*.md")):
         for line in path.read_text(encoding="utf-8").splitlines():
             if _CHECK in line:
                 assert " --head " in line, (path.name, line)
+            if _RESUME in line:
+                assert ' --skill resolve --pin-file "$' in line, (path.name, line)
 
 
 def test_hook_decision_reads_only_the_digest_file(tmp_path: Path) -> None:

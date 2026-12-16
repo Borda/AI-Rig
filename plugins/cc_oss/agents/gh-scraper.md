@@ -34,6 +34,7 @@ Prompt asks for anything but a GitHub fetch (code review, bug hunt, Q&A) → run
 Load `GH_OWNER`, `GH_REPO`, `DATA_FILE` from the caller's session sentinels, then compute time anchors:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 set -e
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 export GH_HOST=github.com
@@ -93,15 +94,15 @@ mkdir -p "$(dirname "$DATA_FILE")"  # timeout: 5000
 # fresh snapshot per run: Group 2 appends, Step 4 merges Group 1 in — no stale same-day record survives
 printf '' > "$DATA_FILE"
 # persist across Bash calls — Check 41: fresh shell per call; trailing \n required, `read` fails without it
-printf '%s\n' "$GH_OWNER" > "${TMPDIR:-/tmp}/gh-scraper-owner-${CSID}"
-printf '%s\n' "$GH_REPO" > "${TMPDIR:-/tmp}/gh-scraper-repo-${CSID}"
-printf '%s\n' "$DATA_FILE" > "${TMPDIR:-/tmp}/gh-scraper-data-file-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/gh-scraper-owner-${CSID}" -- "$GH_OWNER" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/gh-scraper-repo-${CSID}" -- "$GH_REPO" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/gh-scraper-data-file-${CSID}" -- "$DATA_FILE" || exit $?
 # keyed to DATA_FILE stem — runs for different repos share the directory
-printf '%s\n' "${DATA_FILE%.jsonl}.group1" > "${TMPDIR:-/tmp}/gh-scraper-group1-dir-${CSID}"
-printf '%s\n' "$CUTOFF_3Y"   > "${TMPDIR:-/tmp}/gh-scraper-cutoff-3y-${CSID}"
-printf '%s\n' "$CUTOFF_30D"  > "${TMPDIR:-/tmp}/gh-scraper-cutoff-30d-${CSID}"
-printf '%s\n' "$CUTOFF_90D"  > "${TMPDIR:-/tmp}/gh-scraper-cutoff-90d-${CSID}"
-printf '%s\n' "$CUTOFF_180D" > "${TMPDIR:-/tmp}/gh-scraper-cutoff-180d-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/gh-scraper-group1-dir-${CSID}" -- "${DATA_FILE%.jsonl}.group1" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/gh-scraper-cutoff-3y-${CSID}" -- "$CUTOFF_3Y" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/gh-scraper-cutoff-30d-${CSID}" -- "$CUTOFF_30D" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/gh-scraper-cutoff-90d-${CSID}" -- "$CUTOFF_90D" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/gh-scraper-cutoff-180d-${CSID}" -- "$CUTOFF_180D" || exit $?
 ```
 
 Steps 2–5 run verbatim — every value reloads from these sentinels. Never edit a block, never improvise a substitute command.

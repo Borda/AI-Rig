@@ -88,12 +88,12 @@ fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$_RR_DIR" --skill resolve --head "$CURRENT_SHA" || exit $?  # timeout: 5000
 # Publish the pin before the decision. A resume can verify the pin against the frozen head even if interrupted here.
 if ! IFS= read -r _PIN_SHA < "$_RR_DIR/pr-head-pin.txt" 2>/dev/null || [ "$_PIN_SHA" != "$PR_HEAD_OID" ]; then
-    printf '%s\n' "$PR_HEAD_OID" > "$_RR_DIR/pr-head-pin.txt" || { echo "! BLOCKED — Step 4 head pin not written"; exit 1; }
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_RR_DIR/pr-head-pin.txt" -- "$PR_HEAD_OID" || { echo "! BLOCKED — Step 4 head pin not written"; exit 1; }
 fi
 jq -bcn --arg head "$PR_HEAD_OID" '$head' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$_RR_DIR" --decision checkout-head --step step-4 --value-stdin || { echo "! BLOCKED — Step 4 head could not be recorded"; exit 1; }
 # FORK_REMOTE for the Step 10 push; truncate first so a failed derivation leaves no stale value
-: > "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}"
-: > "${TMPDIR:-/tmp}/resolve-fork-remote-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-fork-remote-${CSID}" || exit $?
 if [ "$IS_CROSS_REPO" = "true" ]; then
     IFS= read -r FORK_REMOTE < "${TMPDIR:-/tmp}/resolve-head-repo-owner-${CSID}" 2>/dev/null || FORK_REMOTE=""
     [ -n "$FORK_REMOTE" ] || FORK_REMOTE=$(gh pr view "$PR_NUMBER" --json headRepositoryOwner --jq .headRepositoryOwner.login) # sentinel-miss fallback only # timeout: 6000
@@ -104,8 +104,8 @@ else
     FORK_REMOTE="origin"
     PR_REF="#$PR_NUMBER"
 fi
-echo "$PR_REF" > "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}";  # timeout: 3000
-echo "$FORK_REMOTE" > "${TMPDIR:-/tmp}/resolve-fork-remote-${CSID}";  # read by Step 3d push question + Step 10 push
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}" -- "$PR_REF" || exit $?;  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-fork-remote-${CSID}" -- "$FORK_REMOTE" || exit $?;  # read by Step 3d push question + Step 10 push
 # soft-verify — layouts vary across gh versions
 git remote get-url "$FORK_REMOTE" >/dev/null 2>&1 \
     || echo "⚠ Remote $FORK_REMOTE not registered — Step 10 will add it before push" # timeout: 3000
@@ -120,4 +120,4 @@ jq -bcn --arg v "$FORK_REMOTE" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py"
 
 The block stores `PR_REF` and `FORK_REMOTE` as the `pr-ref` and `fork-remote` decisions (step `step-4`), beside the sentinels. On resume after a compaction, spawn failure or restart, run the resume block of `run-coordination.md` §Run record. A valid pin with a missing checkout decision or missing ref decisions means Step 4 was interrupted. Finish Step 4 before continuing. If the check refuses, stop with the named reason and offer a fresh start.
 
-**Before any merge or action-item commit:** run the Decide block of `modes/exec-approval.md` (SKILL.md Step 4 loads it right after this file), using this run's `IMPL_DIR` sentinel. It asks nothing here. The hook decision follows the local Git setup: no installed hook or unchanged hook inputs ask nothing and record `approved-hooks.txt` for the merge commits, and the PR-code decision for a fork PR is settled the same way: when the review and this run both scanned the same head clean and this host has a usable sandbox, resolve skips the question and still runs the tests in the sandbox. Only a PR that changes hook inputs, or fork code that either scan did not find clean (or the review did not scan, or no sandbox is usable here), leaves a question; it waits for Step 3d, last, where the user sees the exact hook commands/configuration or the scan evidence before the first execution (`exec-approval.md`). Commit permission alone never approves repository hooks. A new run uses its new intelligence directory, never an earlier approval. Both merge commits use `resolve_commit_hooks.py --commit-merge` after `--refresh-approval`; an absent approval (a hook question still pending) keeps hooks disabled for them, and an approval whose hooks the merge changed is refreshed when the helper made it, otherwise set aside with hooks disabled for the rest of the run (`conflict-resolution.md`). Report-only mode reaches the same approval contract in Step 8.
+**Before any merge or action-item commit:** run the Decide block of `modes/exec-approval.md` (SKILL.md Step 4 loads it right after this file), using this run's `IMPL_DIR` sentinel. It asks nothing here. The hook decision follows the local Git setup: no installed hook or unchanged hook inputs ask nothing and record `approved-hooks.txt` for the merge commits, and the PR-code decision for a fork PR is settled the same way: when the review and this run both scanned the same head clean and this host has a usable sandbox, resolve skips the question and still runs the tests in the sandbox. Only a PR that changes hook inputs, or fork code that either scan did not find clean (or the review did not scan, or no sandbox is usable here), leaves a question; it waits for Step 3d, last, where the user sees the exact hook commands/configuration or the scan evidence before the first execution (`exec-approval.md`). Commit permission alone never approves repository hooks. A new run uses its new intelligence directory, never an earlier approval. Both merge commits use one `resolve_commit_hooks.py --commit-merge --run-dir` call, which refreshes the approval, records the hooks decision and then commits; an absent approval (a hook question still pending) keeps hooks disabled for them, and an approval whose hooks the merge changed is refreshed when the helper made it, otherwise set aside with hooks disabled for the rest of the run (`conflict-resolution.md`). Report-only mode reaches the same approval contract in Step 8.

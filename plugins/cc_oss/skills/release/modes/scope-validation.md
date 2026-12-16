@@ -52,13 +52,14 @@ Follow `modes/classify-truth-check.md` (Truth check section, loaded above). Use 
 Inline runs must derive and persist waiver counts from this invocation's ledger immediately after Truth check:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r WAIVED_FILE < "${TMPDIR:-/tmp}/release-waived-${CSID}" 2>/dev/null || WAIVED_FILE=""
 [ -n "$WAIVED_FILE" ] && [ -f "$WAIVED_FILE" ] || { echo "Error: waiver ledger missing after Truth check" >&2; exit 1; }
 UNCONFIRMED=$(grep -Ec '^(REMOVED|NET-STATE-ADD):' "$WAIVED_FILE" || true)
 UNCONFIRMED_BREAKING=$(grep -Ec '^(REMOVED|NET-STATE-ADD): ⚠️ Breaking Changes:' "$WAIVED_FILE" || true)
-printf '%s\n' "$UNCONFIRMED" > "${TMPDIR:-/tmp}/release-unconfirmed-${CSID}"
-printf '%s\n' "$UNCONFIRMED_BREAKING" > "${TMPDIR:-/tmp}/release-unconfirmed-breaking-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-unconfirmed-${CSID}" -- "$UNCONFIRMED" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-unconfirmed-breaking-${CSID}" -- "$UNCONFIRMED_BREAKING" || exit $?
 printf 'unconfirmed=%s unconfirmed_breaking=%s\n' "$UNCONFIRMED" "$UNCONFIRMED_BREAKING"
 ```
 
@@ -77,6 +78,7 @@ Gate — runs after Truth check. Only when project has migration docs page.
 **Detect** — migration doc OR any alternative describing API changes between versions:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload REPO_ROOT (Check 41)
 IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT=""
@@ -86,14 +88,14 @@ MIGRATION_DOC=$(find "$REPO_ROOT" -maxdepth 3 \( \
   -iname "CHANGELOG*" -o -iname "BREAKING*" -o \
   -iname "api-changes*" -o -iname "release-notes*" \
 \) -not -path "*/node_modules/*" -not -path "*/.venv/*" -not -path "*/.git/*" \
-| head -1)  # timeout: 5000
+-exec test -f {} \; -print | head -1)  # timeout: 5000
 [ -z "$MIGRATION_DOC" ] && MIGRATION_DOC=$(find "$REPO_ROOT/docs" -maxdepth 2 \( \
   -iname "migration*" -o -iname "upgrade*" -o -iname "breaking*" -o -iname "api-changes*" \
-\) 2>/dev/null | head -1)  # timeout: 5000
-printf '%s\n' "$MIGRATION_DOC" > "${TMPDIR:-/tmp}/release-migration-doc-${CSID}"
+\) -exec test -f {} \; -print 2>/dev/null | head -1)  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-migration-doc-${CSID}" -- "$MIGRATION_DOC" || exit $?
 ```
 
-Skip entirely when `$MIGRATION_DOC` empty — no migration/upgrade docs exist in project.
+Skip entirely when `$MIGRATION_DOC` empty — no migration/upgrade docs exist in project. Both lookups keep files only (symlinks followed), so a directory such as `changelog/` is never picked.
 
 **When found**: for every classified item in ⚠️ Breaking Changes, 🗑️ Deprecated, and ❌ Removed — verify present and described in `$MIGRATION_DOC`. "Present" = migration doc contains symbol name or semantically equivalent reference with upgrade instructions; a row in a grouped `old → new` table (Snippet shape, SKILL.md Draft migration guide) counts as present with an upgrade path.
 
@@ -102,15 +104,15 @@ Check each item:
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r MIGRATION_DOC < "${TMPDIR:-/tmp}/release-migration-doc-${CSID}" 2>/dev/null || MIGRATION_DOC=""
-grep -i "<symbol_or_key>" "$MIGRATION_DOC" 2>/dev/null;  # timeout: 3000
+grep -i "<symbol_or_key>" "$MIGRATION_DOC";  # timeout: 3000
 ```
 
-**Outcomes**:
+**Outcomes** — `grep` exit 1 is no match; exit 2 or any other non-zero code is a read error: that item's check is incomplete (coverage gap), never `[MISSING-MIGRATION]`:
 
 - Found with upgrade path → `✓ <symbol> covered`
 - Found but no upgrade path → `[SHALLOW] <symbol> in <doc> — present but missing upgrade instructions`
 - Not found → `[MISSING-MIGRATION] <symbol> — ⚠️ Breaking/🗑️ Deprecated but absent from <doc>`
 
-Collect all findings as `migration_gaps` list. Zero findings → migration doc complete. Report them in the run's final reply, not before the next tool call (text written before a tool call can arrive as an empty progress update).
+Collect all findings as `migration_gaps` list. Zero findings and no incomplete item → migration doc complete. Report them in the run's final reply, not before the next tool call (text written before a tool call can arrive as an empty progress update).
 
-**Do not block** on `[SHALLOW]` findings — flag and continue. `[MISSING-MIGRATION]` findings surface as warnings; Draft migration guide phase must fill the gaps.
+**Do not block** on `[SHALLOW]` findings — flag and continue. `[MISSING-MIGRATION]` findings surface as warnings; Draft migration guide phase must fill the gaps. Both are release-scope findings (`SKILL.md` §Release finding scope), each with its `R<n>` ID: a gap still open after the draft is written goes to the closing release-scope gate and, unless waived there, counts as open in the `Release scope` row.

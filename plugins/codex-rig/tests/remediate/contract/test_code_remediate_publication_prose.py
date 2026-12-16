@@ -86,30 +86,31 @@ def test_publication_gate_uses_a_fixed_preflight_and_a_single_retry() -> None:
     assert "publication_preflight.py" in second
 
 
-def test_base_only_advance_continues_local_catch_up_without_reusing_publication_approval() -> None:
-    """Continue safe base integration under the active request while closing any stale publication offer."""
+def test_base_advance_preserves_delivery_and_keeps_refresh_optional() -> None:
+    """Keep local checks and publication bound to the integrated target, with an opt-in refresh."""
     lines = CONTRACT.read_text(encoding="utf-8").splitlines()
-    recovery = lines[
-        lines.index("#### Continue after a PR base advances") : lines.index("#### Approved worktree cleanup")
-    ]
-    assert any("strict fast-forward" in line and "unchanged PR head" in line for line in recovery)
-    assert any("no execution marker" in line and "retain" in line for line in recovery)
-    assert any(
-        "Continue in the same invocation" in line and "Resolve task-owned conflicts" in line for line in recovery
+    verify, refresh, cleanup = (
+        lines.index("#### Verify the base before sending"),
+        lines.index("#### Refresh the PR base in a follow-up"),
+        lines.index("#### Approved worktree cleanup"),
     )
-    isolated = next(line for line in recovery if "fresh run" in line)
-    assert "preserve" in isolated
-    assert "no checkout-location question" in isolated
-    assert "separate repository" in isolated
-    assert "Git common directory differs" in isolated
-    assert any("a new native **Approve**" in line and "runtime approval" in line for line in recovery)
-    follow_up = next(line for line in lines if line.startswith("- If a pending push request follows"))
-    assert follow_up.index("#continue-after-a-pr-base-advances") < follow_up.index("consumed attempt")
-    disposition = _gate_step(5)
-    assert "Finish and retain the old skipped disposition" in disposition
-    assert "#continue-after-a-pr-base-advances" in disposition
+    assert any("ancestor of the approved source and of the advertised base" in line for line in lines[verify:refresh])
+    assert any("A newer base outside the approved source can pass" in line for line in lines[verify:refresh])
+    follow_up = lines[refresh:cleanup]
+    assert any("separately from the publication decision. On request" in line for line in follow_up)
+    assert any("source-bound checks for the new delivery" in line for line in follow_up)
+    assert any(
+        "different Git common directory" in line and "obtain new publication consent" in line for line in follow_up
+    )
+    offer = _sentence(_gate_step(1), "verified fast-forward")
+    assert "keeps the exact authorized delivery eligible" in offer
+    assert "even when the newer tip is outside the source history" in offer
+    assert "disclose which base the checks used" in _gate_step(2)
+    assert "disclose the failed local quality checks" in _gate_step(2)
     implementation = (REFERENCES / "implementation.md").read_text(encoding="utf-8").splitlines()
-    assert any("Continue after a PR base advances" in line and "publication" in line for line in implementation)
+    assert any("Finish the current batch against the recorded target" in line for line in implementation)
+    completion = COMPLETION.read_text(encoding="utf-8").splitlines()
+    assert any("Preserve the exact integrated target and gate result" in line for line in completion)
 
 
 def test_push_permission_is_read_before_the_offer() -> None:

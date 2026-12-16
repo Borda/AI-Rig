@@ -49,10 +49,10 @@ if ! "${R[@]}" mypy --version >/dev/null 2>&1; then
 fi
 
 # each later block is its own Bash() call — bare $RUNNER/$SKIP_RUFF/$SKIP_MYPY would read empty there
-echo "$RUNNER" > "${TMPDIR:-/tmp}/quality-stack-runner-${CSID}"
-echo "$SKIP_RUFF" > "${TMPDIR:-/tmp}/quality-stack-skip-ruff-${CSID}"
-echo "$SKIP_MYPY" > "${TMPDIR:-/tmp}/quality-stack-skip-mypy-${CSID}"
-echo "$USE_PRECOMMIT" > "${TMPDIR:-/tmp}/quality-stack-precommit-${CSID}"
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-runner-${CSID}" "$RUNNER" || exit $?
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-skip-ruff-${CSID}" "$SKIP_RUFF" || exit $?
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-skip-mypy-${CSID}" "$SKIP_MYPY" || exit $?
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-precommit-${CSID}" "$USE_PRECOMMIT" || exit $?
 ```
 
 - `$RUNNER` (`"uv run"`, `"poetry run"`, `"python -m"`) is a two-token string — a bare `$RUNNER <cmd>` does not word-split under zsh (Claude Code's Bash tool login shell on macOS: no word-splitting on a bare `"$VAR"`, only on unquoted command substitution). Every fence therefore maps the saved string to the array `R` through a closed `case` and calls `"${R[@]}" <tool> …`; `"${R[@]}"` expands to separate words in bash and zsh alike.
@@ -92,8 +92,14 @@ fi
 MYPY_EXIT=skipped
 _QS_MYPY_LOG="${TMPDIR:-/tmp}/quality-stack-mypy-${CSID}.log"
 if [ "${SKIP_MYPY:-0}" -ne 1 ]; then
-    "${R[@]}" mypy "${CHANGED_FILES[@]}" --no-error-summary > "$_QS_MYPY_LOG" 2>&1;  # timeout: 30000
+    _QS_RAW=$(mktemp "${TMPDIR:-/tmp}/quality-stack-${CSID}.XXXXXXXX") || exit $?
+    "${R[@]}" mypy "${CHANGED_FILES[@]}" --no-error-summary > "$_QS_RAW" 2>&1;  # timeout: 30000
     MYPY_EXIT=$?
+    python -I -c 'import os,sys; os.replace(sys.argv[1],sys.argv[2])' "$_QS_RAW" "$_QS_MYPY_LOG" || {
+        _QS_RC=$?
+        echo "! log retained at $_QS_RAW"
+        exit "$_QS_RC"
+    }
     head -30 "$_QS_MYPY_LOG"
 fi
 echo "MYPY_EXIT=$MYPY_EXIT"
@@ -110,7 +116,7 @@ IFS= read -r RUNNER < "${TMPDIR:-/tmp}/quality-stack-runner-${CSID}" 2>/dev/null
 case "$RUNNER" in "uv run") R=(uv run);; "poetry run") R=(poetry run);; "python -m") R=(python -m);; *) echo "! BLOCKED — runner state missing or not one of: uv run, poetry run, python -m (re-run Tool detection)"; exit 1;; esac
 XDIST_ARGS=""
 "${R[@]}" pytest --help 2>/dev/null | grep -qi numprocesses && XDIST_ARGS="-n auto"
-echo "$XDIST_ARGS" > "${TMPDIR:-/tmp}/quality-stack-xdist-args-${CSID}"
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-xdist-args-${CSID}" "$XDIST_ARGS" || exit $?
 ```
 
 **Doctest-fold collection check** — run before merging, not after; a clean collection here is what makes the merge safe. `<target_module>` is the module(s) `--doctest-modules` would otherwise scan separately:
@@ -131,15 +137,19 @@ while IFS= read -r _path || [ -n "$_path" ]; do
 done < "${TMPDIR:-/tmp}/quality-stack-target-modules-${CSID}"
 [ "${#TARGET_MODULES[@]}" -gt 0 ] || { echo "! BLOCKED — doctest modules missing; resolve targets first"; exit 1; }
 _QS_COLLECT_LOG="${TMPDIR:-/tmp}/quality-stack-doctest-collect-${CSID}.log"
-if "${R[@]}" pytest "$TEST_DIR" --doctest-modules "${TARGET_MODULES[@]}" --collect-only -q >"$_QS_COLLECT_LOG" 2>&1; then
-    DOCTEST_MERGED=true
-fi
-echo "$DOCTEST_MERGED" > "${TMPDIR:-/tmp}/quality-stack-doctest-merged-${CSID}"
+_QS_RAW=$(mktemp "${TMPDIR:-/tmp}/quality-stack-${CSID}.XXXXXXXX") || exit $?
+"${R[@]}" pytest "$TEST_DIR" --doctest-modules "${TARGET_MODULES[@]}" --collect-only -q > "$_QS_RAW" 2>&1 && DOCTEST_MERGED=true
+python -I -c 'import os,sys; os.replace(sys.argv[1],sys.argv[2])' "$_QS_RAW" "$_QS_COLLECT_LOG" || {
+    _QS_RC=$?
+    echo "! log retained at $_QS_RAW"
+    exit "$_QS_RC"
+}
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-doctest-merged-${CSID}" "$DOCTEST_MERGED" || exit $?
 ```
 
 Notes on the doctest collection fence above:
 
-- No `rm -f` in this fence — a fence containing `rm -f` is flagged `is_dangerous` by `blueprint-allow.js`, which declines the *whole* submitted block before any manifest lookup regardless of what else shares it (same defect class R2 fixed on the wide-run fence below). Cleanup for this log lives in the isolated one-line fence below, alongside the wide-run log — same cost, already paid.
+- No `rm -f` in this fence — a fence containing `rm -f` is flagged `is_dangerous` by `blueprint-allow.js`, which declines the *whole* submitted block before any manifest lookup regardless of what else shares it (same defect class R2 fixed on the wide-run fence below). Cleanup for this log lives in the isolated cleanup fence below, alongside the wide-run log — same cost, already paid.
 - Collection fails (exit non-zero — malformed `>>>` prompt, import error, etc.) → `DOCTEST_MERGED` stays `false`; the cause is on disk at `$_QS_COLLECT_LOG` either way now (previously kept only on the failure branch); doctests run as the separate pass below. This is a graceful degrade, not a halt — report status becomes `not-merged`, nothing more.
 - `$RUNNER` here is a sentinel read-back from the detection fence (mapped to `R` by the closed `case`), not shell state — a `tox`/`make test` runner never reaches this block at all; those degrade via `runner-detection.md`'s own unwrapped-`PYTEST_CMD` fallback instead.
 
@@ -167,15 +177,21 @@ if [ "$DOCTEST_MERGED" = "true" ]; then
 fi
 XDIST=()
 [ "$XDIST_ARGS" = "-n auto" ] && XDIST=(-n auto)
-echo pending > "${TMPDIR:-/tmp}/quality-stack-suite-exit-${CSID}"
-echo pending > "${TMPDIR:-/tmp}/quality-stack-retry-a-exit-${CSID}"
-echo false > "${TMPDIR:-/tmp}/quality-stack-flaky-detected-${CSID}"
-: > "${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}"
-# Redirect to log, not pipe: pytest exit stays in $? (tee failure on unwritable $TMPDIR can't mask real exit-5 config error);
-# log complete on disk before next line greps it (`> >(tee ...)` runs async in bash and zsh — grep would race a flushing tee).
-"${R[@]}" pytest "$TEST_DIR" "${_QS_DOCTEST_ARGS[@]}" -v --tb=short -rfE "${XDIST[@]}" > "$_QS_LOG" 2>&1;  # timeout: 600000
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-suite-exit-${CSID}" pending || exit $?
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-retry-a-exit-${CSID}" pending || exit $?
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-flaky-detected-${CSID}" false || exit $?
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}" || exit $?
+# Capture to a private regular file so inherited output descriptors cannot delay completion: pytest exit stays in $? (a failing writer can't mask a real exit-5 config error);
+# log complete on disk before grep. Publish the private log by rename so parsing and display see the same raw bytes without buffering a copy.
+_QS_RAW=$(mktemp "${TMPDIR:-/tmp}/quality-stack-${CSID}.XXXXXXXX") || exit $?
+"${R[@]}" pytest "$TEST_DIR" "${_QS_DOCTEST_ARGS[@]}" -v --tb=short -rfE "${XDIST[@]}" > "$_QS_RAW" 2>&1;  # timeout: 600000
 SUITE_EXIT=$?
 echo "SUITE_EXIT=$SUITE_EXIT"
+python -I -c 'import os,sys; os.replace(sys.argv[1],sys.argv[2])' "$_QS_RAW" "$_QS_LOG" || {
+    _QS_RC=$?
+    echo "! log retained at $_QS_RAW"
+    exit "$_QS_RC"
+}
 tail -20 "$_QS_LOG"
 
 if [ $SUITE_EXIT -eq 5 ]; then
@@ -188,7 +204,7 @@ if [ $SUITE_EXIT -ne 0 ]; then
     # Full untruncated log, not tail-capped — safe to grep every FAILED/ERROR line. -rfE reports fixture/collection ERRORs too: ERROR-only exit must still retry, never hit empty-set halt below.
     # sed captures id by pytest node-id grammar (whitespace-free prefix + at most one [bracket] group holding at most one nested [..] level; params only part with spaces/dashes), never a " - " split — reason text may contain " - " and over-capture.
     # [^[:space:]] not \S — BSD sed (macOS) has no \S. No awk '{print $2}' — truncates at first whitespace, breaks on space inside bracket params.
-    FAILED_IDS=$(grep -E '^(FAILED|ERROR) ' "$_QS_LOG" | sed -E 's/^(FAILED|ERROR) ([^[:space:][]+(\[([^][]|\[[^]]*\])*\])?).*$/\2/' | sort -u)
+    FAILED_IDS=$(export LC_ALL=C; grep -aE '^(FAILED|ERROR) ' "$_QS_LOG" | sed -E 's/^(FAILED|ERROR) ([^[:space:][]+(\[([^][]|\[[^]]*\])*\])?).*$/\2/' | sort -u)
 
     if [ -z "$FAILED_IDS" ]; then
         # Degenerate empty set — never invoke pytest with zero node-id args (widens scope to rootdir).
@@ -218,9 +234,11 @@ if [ $SUITE_EXIT -ne 0 ]; then
         exit 1
     fi
 
-    printf '%s\n' "$FAILED_IDS" > "${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}"
+    # Map bytes one-to-one through Latin-1 so a non-UTF-8 node ID survives the text sentinel.
+    set -o pipefail
+    printf '%s\n' "$FAILED_IDS" | iconv -f ISO-8859-1 -t UTF-8 | python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}" - || exit $?
 fi
-echo "$SUITE_EXIT" > "${TMPDIR:-/tmp}/quality-stack-suite-exit-${CSID}"
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-suite-exit-${CSID}" "$SUITE_EXIT" || exit $?
 ```
 
 Run the wide suite, Retry A and Retry B as separate `Bash()` calls, each with its own 600000 ms timeout. Continue only after the preceding call completes without a halt; the suite-exit sentinel stays `pending` on interruption, so an incomplete wide run cannot authorize retries. Failure IDs and exit states are session-scoped files, never inherited shell variables.
@@ -236,7 +254,7 @@ if [ -z "$FAILED_IDS" ]; then
     echo "! BLOCKED — failing node-id state missing; inspect the wide run"
     exit 1
 fi
-echo pending > "${TMPDIR:-/tmp}/quality-stack-retry-a-exit-${CSID}"
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-retry-a-exit-${CSID}" pending || exit $?
 # Retry A: exactly the failing node-ids, serial (never -n while reading a failure).
 # Each id is one array element → one argument, never re-split or glob-eligible (zsh NOMATCH aborts on bare "[...]",
 # which every parametrized id contains). File redirection, not a pipe: a piped loop runs in a subshell and loses the array;
@@ -244,6 +262,7 @@ echo pending > "${TMPDIR:-/tmp}/quality-stack-retry-a-exit-${CSID}"
 RETRY=()
 n=1
 while IFS= read -r _id; do
+    _id=$(printf '%s' "$_id" | iconv -f UTF-8 -t ISO-8859-1) || exit $?
     [ -n "$_id" ] && RETRY[n]=$_id && n=$((n+1))
 done < "${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}"
 "${R[@]}" pytest --tb=short -v "${RETRY[@]}"  # timeout: 600000
@@ -253,7 +272,7 @@ if [ $RETRY_A_EXIT -ne 0 ]; then
     echo "Quality stack halted — do not proceed further"
     exit 1
 fi
-echo "$RETRY_A_EXIT" > "${TMPDIR:-/tmp}/quality-stack-retry-a-exit-${CSID}"
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-retry-a-exit-${CSID}" "$RETRY_A_EXIT" || exit $?
 ```
 
 ```bash
@@ -282,21 +301,22 @@ if [ -n "$XDIST_ARGS" ]; then
     exit 1
 fi
 FLAKY_DETECTED=true
-echo "$FLAKY_DETECTED" > "${TMPDIR:-/tmp}/quality-stack-flaky-detected-${CSID}"
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-flaky-detected-${CSID}" "$FLAKY_DETECTED" || exit $?
 ```
 
-Log cleanup lives in its own fence, not inline above — `rm -f` flags a fence `is_dangerous`, and `blueprint-allow.js` re-runs that check on the whole submitted block before any manifest lookup, so a `rm -f` inside the 47-command wide-run fence cost the *entire* fence its manifest coverage (prompts every call, R2). Isolated here, only this one-line fence pays that cost. Runs only when the fence above did not halt — every failure path `exit 1`s first, which leaves the log on disk for debugging; intentional, not a regression:
+Log cleanup lives in its own fence, not inline above — `rm -f` flags a fence `is_dangerous`, and `blueprint-allow.js` re-runs that check on the whole submitted block before any manifest lookup, so a `rm -f` inside the 47-command wide-run fence cost the *entire* fence its manifest coverage (prompts every call, R2). Isolated here, the two display logs are unlinked after success. Runs only when the fence above did not halt — every failure path `exit 1`s first, which leaves the log on disk for debugging; intentional, not a regression:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-rm -f "${TMPDIR:-/tmp}/quality-stack-run1-${CSID}.log" "${TMPDIR:-/tmp}/quality-stack-doctest-collect-${CSID}.log"
+unlink "${TMPDIR:-/tmp}/quality-stack-run1-${CSID}.log" || exit $?
+unlink "${TMPDIR:-/tmp}/quality-stack-doctest-collect-${CSID}.log" || exit $?
 ```
 
 Deviation from the plan's stated `--junitxml` mechanism, noted explicitly: `--junitxml` was proposed to fix `run_pytest_short.py`'s lossy `tail -20` wrapper capture — that lossiness doesn't apply here, since this block calls `"${R[@]}" pytest ...` directly and captures full untruncated output to a session-scoped log file. `-rfE`'s `FAILED <node-id>`/`ERROR <node-id>` lines are already valid pytest node-id syntax, needing no `classname`/`name` → node-id reconstruction that XML parsing would require. Simpler, same non-lossy guarantee.
 
 `FLAKY_DETECTED` is reachable only when run 1 was serial — a genuinely flaky test under `-n auto` takes the `PARALLEL_FAIL_SERIAL_PASS` branch above and halts as a suspected isolation bug instead, per the plan's stated design; no serial-re-run offer before that halt in this revision.
 
-Read `${TMPDIR:-/tmp}/quality-stack-flaky-detected-${CSID}` after Retry B; only `true` authorizes the flaky prompt below. Missing or `false` never means flaky. Use `${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}` to name the failing tests. A failed or interrupted call halts the sequence; never proceed to cleanup or reporting from an incomplete call.
+Read `${TMPDIR:-/tmp}/quality-stack-flaky-detected-${CSID}` after Retry B; only `true` authorizes the flaky prompt below. Missing or `false` never means flaky. Decode `${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}` with `iconv -f UTF-8 -t ISO-8859-1` as in Retry A to name the failing tests. A failed or interrupted call halts the sequence; never proceed to cleanup or reporting from an incomplete call.
 
 `FLAKY_DETECTED=true` (failed run 1, passed isolated re-run, passed full-dir serial re-run, run 1 was already serial — not `-n` — and no doctest id was among the failures):
 
@@ -408,91 +428,13 @@ Include `### Codex Pre-pass` section in final report:
 
 ## Progressive Review Loop
 
-Run this section only when the user explicitly requests iterative review-and-fix convergence. A normal implementation uses one bounded independent implementation challenge and does not enter this loop. Max 3 cycles. Applied after quality stack. **`oss:*` skills are NEVER auto-invoked from develop flows** — run only on explicit user request. Escalation below spawns review agents directly — `/develop:review` (requires `develop` plugin) is `disable-model-invocation`, offered only as a user-run follow-up.
-
-**Cycle 1: Confidence-gated review escalation**
-
-- Compute concern signal after quality stack: any unresolved critical/high finding, OR `CODEX_FINDINGS` non-empty and not yet verified. Envelope confidence alone is NOT a trigger — template envelopes print 0.88, so a `< 0.9` arm fired on nearly every run, nesting a full multi-agent `/develop:review` (~5-6 spawns) without a concrete finding to chase; low confidence without findings goes to the report as a stated gap instead
-- No concern → skip directly to report; in the final report list optional follow-ups the user may explicitly request (`/develop:review` for a deeper local pass; `/oss:review` once a PR exists)
-- Concern present → spawn review dimension agents directly, scoped to the modified files — `/develop:review` is `disable-model-invocation`, so a `Skill()` call never runs it.
-  - Pick agents by changed-file concern: `foundry:sw-engineer` (correctness, always), `foundry:qa-specialist` (test gaps), `foundry:linting-expert` (lint/type residue), `foundry:perf-optimizer` / `foundry:solution-architect` / `foundry:doc-scribe` only when the diff touches their domain.
-  - `CODEX_FINDINGS` non-empty → prepend to every brief: "Codex pre-pass found the following — verify these, do not rediscover: $CODEX_FINDINGS".
-  - Also seed quality-stack's own findings as "already checked — verify, do not rediscover".
-  - Run dir, prompt ending and health monitoring: same as Cycle 2 below — set up the run dir here, Cycle 2 reuses it
-- Capture review state from the envelopes: `{agents_with_findings, unresolved_findings, files_reviewed}`
-- Clean (no critical/high findings): skip to report
-
-**Cycle 2: Targeted re-check**
-
-- Fix critical/high findings from Cycle 1
-- Re-run quality stack on modified files only — scoped via `codemap-py query test-impact "<changed_module>"` (per file, then union):
-  - Non-empty `pytest_cmd` **and** the result's `index.stale` is false and `index.query_complete` is true → re-run that scoped test set instead of the quality stack's directory-wide pytest line. Both freshness fields live under the nested `index` object, never at the top level — a top-level read finds nothing and trusts a stale index.
-  - Codemap absent, empty result, `index.stale` true, or `index.query_complete` not true → honest fallback to the full quality-stack re-run — never silently claim file-scoping the instruction can't actually perform
-- Scoped re-runs only shorten the fix loop: whenever Cycle 2 ends clean after any fix, run the full quality stack (its directory-wide pytest line, the repository's own settings) once before the report — the last code change is never verified by a scoped set alone
-- Run dir for file-based handoff — Cycle 1 creates a fresh one before its spawns (first block; fresh every run, so a prior run's `<agent-name>.md` never masks a timeout), Cycle 2 re-reads it (second block); spawn prompts carry the printed literal path, never `$RUN_DIR`:
+Run only when the user explicitly requests iterative review-and-fix convergence; otherwise skip it and do not load it. Load `progressive-review-loop.md` through `render_plugin_root.py`, not `cat` (its fences call this plugin's `session_store.py`, and only the renderer resolves that bootstrap token), then follow it.
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-RUN_DIR=".developments/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
-mkdir -p "$RUN_DIR"; echo "$RUN_DIR" > "${TMPDIR:-/tmp}/qs-review-run-dir-${CSID}"; echo "RUN_DIR=$RUN_DIR"
-```
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/qs-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
-[ -n "$RUN_DIR" ] || { echo "! BLOCKED — review run-dir sentinel missing; Cycle 1 run-dir block never ran"; exit 1; }
-echo "RUN_DIR=$RUN_DIR"
-```
-
-- For each agent type in `agents_with_findings`: spawn directly (not `/oss:review`) with focused prompt scoped to modified files + prior findings. Each agent prompt must end with (`$RUN_DIR` substituted with the printed path): "Write your full findings to `$RUN_DIR/<agent-name>.md` using the Write tool. Return ONLY a compact JSON envelope: `{\"status\":\"done\",\"findings\":N,\"severity\":{\"critical\":N,\"high\":N,\"medium\":N,\"low\":N},\"file\":\"$RUN_DIR/<agent-name>.md\",\"confidence\":0.N,\"summary\":\"<agent-name>: N critical, N high\"}`"
-
-Replace bare agent names in spawn prompts with `foundry:` prefixed equivalents: `foundry:sw-engineer`, `foundry:qa-specialist`, `foundry:linting-expert`, `foundry:doc-scribe`, `foundry:perf-optimizer`, `foundry:solution-architect`.
-
-**Health monitoring**: Agent calls run in background. Spawn, end turn, resume on completion notification — never `ScheduleWakeup`, `ListAgents`, `Monitor`, a filler tool call, a "waiting" turn, or a sleep. A notification whose `$RUN_DIR/<agent-name>.md` is empty or missing → that agent is ⏱ `timed_out` at once: Read whatever partial file exists, mark it ⏱ in final report, never wait for it further. A ⏱ never answers or skips a user decision.
-
-- Skip agents clean in Cycle 1
-- Collect envelopes to update review state (don't read full finding files into context — check envelopes to determine if critical/high remain)
-
-**Cycle 3: Minimal verification**
-
-- Fix remaining critical/high findings
-- Re-run quality stack only (no agents)
-- Clean: proceed to report
-- Still failing: stop, present findings to user — no further looping
-
-**Context optimization between cycles**:
-
-When context usage is high, check that this plugin's session store helper answers. If it fails, keep the current cycle in conversation and continue the review without a saved checkpoint.
-
-```bash
-python -I "${CLAUDE_PLUGIN_ROOT}/bin/session_store.py" path  # timeout: 5000
-```
-
-Before compaction, use the Write tool to stage the checkpoint at `.temp/state/session-stage-develop-review-state.md`, then save it to the checkout's store under the user's Claude config home.
-
-```markdown
-# Develop Review State
-cycle: <N>
-resolved: [list]
-unresolved: [list]
-files_modified: [list]
-agents_with_issues: [list]
-```
-
-```bash
-python -I "${CLAUDE_PLUGIN_ROOT}/bin/session_store.py" put develop-review-state.md --from .temp/state/session-stage-develop-review-state.md  # timeout: 5000
-```
-
-After compaction, read the saved checkpoint to resume at the correct cycle.
-
-```bash
-python -I "${CLAUDE_PLUGIN_ROOT}/bin/session_store.py" get develop-review-state.md  # timeout: 5000
-```
-
-When the review loop completes, remove its saved checkpoint.
-
-```bash
-python -I "${CLAUDE_PLUGIN_ROOT}/bin/session_store.py" remove develop-review-state.md  # timeout: 5000
+IFS= read -r _SHARED < "${TMPDIR:-/tmp}/qs-shared-dir-${CSID}" 2>/dev/null || _SHARED=""
+[ -n "$_SHARED" ] || { echo "! BLOCKED — qs-shared-dir sentinel missing; consumer must persist its own _shared dir before loading this file"; exit 1; }
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/render_plugin_root.py" "$_SHARED/progressive-review-loop.md"  # timeout: 5000
 ```
 
 ## Codex Mechanical Delegation

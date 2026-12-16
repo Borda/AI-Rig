@@ -42,7 +42,7 @@
       "validation_path": ".reports/codex/release/<timestamp>/final-handoff.validation.json"
     },
     "mode": "notes|prepare|audit|demo",
-    "release_contract_version": 1,
+    "release_contract_version": 2,
     "release_evidence": {
       "artifacts": [],
       "baseline": "optional-full-sha-or-null",

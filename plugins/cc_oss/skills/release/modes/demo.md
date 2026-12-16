@@ -7,6 +7,7 @@
 **Purpose**: Story-telling release notebook — self-contained Python script in jupytext percent (`# %%`) format. Highlights 2–3 most significant contributions with narrative prose, runnable code cells. Suitable for Colab, local Jupyter, or blog embeds.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # Reload vars from Shared setup — fresh shell (Check 41)
 IFS= read -r REST < "${TMPDIR:-/tmp}/release-rest-${CSID}" 2>/dev/null || REST=""
@@ -17,7 +18,7 @@ for _T in "$@"; do
     case "$_T" in --*|-[a-zA-Z]*) ;; *'->'*) RANGE="${_T/->/..}"; break ;; *..*) RANGE="$_T"; break ;; esac
 done
 RANGE="${RANGE:-$LAST_TAG..HEAD}"
-echo "$RANGE" > "${TMPDIR:-/tmp}/release-demo-range-${CSID}";  # persist for later blocks (Check 41)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-demo-range-${CSID}" -- "$RANGE" || exit $?;  # persist for later blocks (Check 41)
 ```
 
 ### Phase 1: Gather and pick headline features
@@ -54,6 +55,7 @@ For each headline feature, read actual diff or changed source file to understand
        echo "⚠ Codex provider stopped earlier in this run — skipping bridge:advise"
    else
        CODEX_STATUS=$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo "absent")  # timeout: 5000
+       _CR=$'\r'; CODEX_STATUS=${CODEX_STATUS%$_CR}  # native Windows Python ends the line with CR, which command substitution keeps
        [ "$CODEX_STATUS" = "available" ] && CODEX_OK=available
    fi
    echo "CODEX_OK=$CODEX_OK"
@@ -133,6 +135,7 @@ Demo-only content rules (on top of `notebook-style.md` above — its compact-doc
 ### Phase 3: Write output
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # Reload vars from Shared setup — fresh shell (Check 41)
 IFS= read -r BRANCH < "${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH" 2>/dev/null || BRANCH=""
@@ -141,7 +144,7 @@ IFS= read -r DATE < "${TMPDIR:-/tmp}/release-setup-${CSID}/DATE" 2>/dev/null || 
 # always .temp/; prepare mode uses releases/$VERSION/
 DEMO_OUT=".temp/release-demo-$BRANCH-$DATE.py"
 mkdir -p .temp  # timeout: 5000
-echo "$DEMO_OUT" > "${TMPDIR:-/tmp}/release-demo-out-${CSID}";  # same sentinel SKILL.md's demo gate reloads
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-demo-out-${CSID}" -- "$DEMO_OUT" || exit $?;  # same sentinel SKILL.md's demo gate reloads
 echo "DEMO_OUT=$DEMO_OUT"
 ```
 

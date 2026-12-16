@@ -8,18 +8,25 @@ the evidence file, the route (``initial`` or ``late``) and the report directory,
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
-from _fence_harness import REVIEW_MODES, FenceHarness, fence_containing, init_record, needs_shell_tools, record
+from _fence_harness import PLUGIN, REVIEW_MODES, FenceHarness, fence_containing, init_record, needs_shell_tools, record
 
 _GATE = REVIEW_MODES / "acceptance-gate.md"
+
+
+def _route_fence(route: str) -> str:
+    """Return the one shipped fence that records the gate for ``route``."""
+    return fence_containing(_GATE, f'review_reject_gate.py" value --route {route} ')
 
 
 @pytest.fixture
 def reject_run(tmp_path: Path) -> tuple[FenceHarness, Path, Path]:
     """Return a harness with a review run record, an allocated report dir and both sentinels set."""
     harness = FenceHarness(tmp_path)
+    shutil.copy2(PLUGIN / "bin" / "review_reject_gate.py", harness.root / "bin")
     run_dir = tmp_path / "run"
     init_record(run_dir, "review")
     report_dir = tmp_path / "reports" / "pr-7" / "run-001"
@@ -38,7 +45,7 @@ def test_route_block_records_ground_evidence_and_report_dir(
     harness, run_dir, report_dir = reject_run
     (report_dir / "reject-ground.txt").write_text("REJECT_SCOPE\n", encoding="utf-8")
     (report_dir / "reject-evidence.md").write_text("Label `wontfix` on the linked issue.\n", encoding="utf-8")
-    done = harness.run(fence_containing(_GATE, f'route: "{route}"'))
+    done = harness.run(_route_fence(route))
     assert done.returncode == 0, done.stdout + done.stderr
     value = record(run_dir)["decisions"]["acceptance-gate"]["value"]
     assert value == {
@@ -66,9 +73,38 @@ def test_block_refuses_unusable_ground_or_evidence(
     harness, run_dir, report_dir = reject_run
     (report_dir / "reject-ground.txt").write_text(ground, encoding="utf-8")
     (report_dir / "reject-evidence.md").write_text(evidence, encoding="utf-8")
-    done = harness.run(fence_containing(_GATE, 'route: "initial"'))
+    done = harness.run(_route_fence("initial"))
     assert (done.returncode, "acceptance-gate" in record(run_dir)["decisions"]) == (1, False)
     assert not (harness.tmpdir / "ran").exists()
+
+
+@needs_shell_tools
+@pytest.mark.parametrize("route", ["initial", "late"])
+def test_block_stops_when_run_record_refuses_the_decision(
+    reject_run: tuple[FenceHarness, Path, Path], route: str
+) -> None:
+    """Valid files do not hide a refused write: a missing run record ends the block with exit 1 and its own reason."""
+    harness, run_dir, report_dir = reject_run
+    (report_dir / "reject-ground.txt").write_text("REJECT_SCOPE\n", encoding="utf-8")
+    (report_dir / "reject-evidence.md").write_text("Label `wontfix` on the linked issue.\n", encoding="utf-8")
+    (run_dir / "run-record.json").unlink()
+    done = harness.run(_route_fence(route))
+    assert done.returncode == 1
+    assert "! BLOCKED — run record refused the gate decision" in done.stdout
+    assert not (run_dir / "run-record.json").exists()
+
+
+@needs_shell_tools
+@pytest.mark.parametrize("route", ["initial", "late"])
+def test_helper_refusal_reason_reaches_the_orchestrator(
+    reject_run: tuple[FenceHarness, Path, Path], route: str
+) -> None:
+    """The block relays the helper's one-line reason on stdout, so the orchestrator can name what to fix."""
+    harness, _, report_dir = reject_run
+    (report_dir / "reject-ground.txt").write_text("REJECT_SCOPE\n", encoding="utf-8")
+    done = harness.run(_route_fence(route))
+    assert done.returncode == 1
+    assert done.stdout == "! BLOCKED — reject-evidence.md missing, empty or a symlink\n"
 
 
 def test_resume_reuses_the_recorded_route_and_report_dir() -> None:

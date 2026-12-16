@@ -21,7 +21,7 @@ from pathlib import Path
 import find_review_report as frr
 import pytest
 import review_claim_repro as rcr
-from _oss_shell_plugin import render_shell
+from _oss_shell_plugin import install_sentinel_writer, render_shell
 from _skill_source import read_skill_source
 from _verdict_publication import Publication, judged, missing
 
@@ -70,6 +70,7 @@ def _run_gate(tmp_path: Path, flags: str | None) -> list[str]:
     """
     root = tmp_path / "plugin"
     (root / "bin").mkdir(parents=True)
+    install_sentinel_writer(root / "bin")
     out = tmp_path / "argv.json"
     stub = "import json, os, sys\nwith open(os.environ['ARGV_OUT'], 'w', encoding='utf-8') as handle:\n"
     stub += "    json.dump(sys.argv[1:], handle)\n"

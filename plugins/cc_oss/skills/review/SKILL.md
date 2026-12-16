@@ -2,7 +2,7 @@
 name: review
 description: "Multi-agent code review of GitHub Pull Requests (Python source, documentation (Markdown/RST), and CI/CD config PRs) covering architecture, tests, performance, docs, lint, security, and API design. TRIGGER when: user provides a GitHub PR number (e.g. 42, #42) and asks to review/audit/check it, or provides a saved review-report path with --reply to draft a contributor-facing comment; phrases: 'review PR 123', 'audit this pull request', 'look at PR #42', 'draft a reply for this review report'. SKIP: local file or current git diff review (use /develop:review (requires 'develop' plugin)); non-Python source PRs without Python files (TypeScript-only, Go-only, Rust-only); standalone issue/discussion thread analysis (use /oss:analyse)."
 argument-hint: '[PR number|path/to/report.md] [--reply] [--no-challenge] [--codemap] [--no-codemap] [--worktree] [--full] [--sandbox] [--fill-gaps <review-report.md> --roles "<role,…>" --candidates "<id,…>"] [--keep "<items>"]'
-allowed-tools: Read, Write, Edit, Bash, Agent, Skill, TaskList, TaskCreate, TaskUpdate, AskUserQuestion, EnterWorktree, ExitWorktree
+allowed-tools: Read, Write, Bash, Agent, Skill, TaskList, TaskCreate, TaskUpdate, AskUserQuestion, EnterWorktree, ExitWorktree
 effort: high
 ---
 
@@ -131,7 +131,7 @@ Create these tasks **before** starting Step 1 (in order, all at once), in the sa
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-: > "${TMPDIR:-/tmp}/oss-review-reply-out-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-reply-out-${CSID}" || exit $?
 _OSS_REVIEW="$PLUGIN_ROOT/skills/review"
 python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_REVIEW/modes/preflight.md"  # timeout: 5000
 ```

@@ -127,13 +127,13 @@ def test_foundry_spawn_sites_use_the_shared_deadline_protocol(relative: str) -> 
 
 
 def test_scoped_rerun_reads_freshness_from_nested_index() -> None:
-    """The quality stack trusts a test-impact scope only via the nested ``index`` freshness fields, then reruns in full.
+    """The review loop trusts a test-impact scope only via the nested ``index`` freshness fields, then reruns in full.
 
     ``codemap-py query test-impact`` puts ``stale`` and ``query_complete`` under ``payload["index"]``; reading them at
     the top level finds nothing and trusts a stale index. A clean scoped cycle must still end with one full run. The
     prose is compared with whitespace collapsed, so reflowing a paragraph never breaks the assertion.
     """
-    path = FOUNDRY / "skills" / "_shared" / "quality-stack.md"
+    path = FOUNDRY / "skills" / "_shared" / "progressive-review-loop.md"
     text = " ".join(path.read_text(encoding="utf-8").split())
     assert "`index.stale` is false and `index.query_complete` is true" in text
     assert "never at the top level" in text

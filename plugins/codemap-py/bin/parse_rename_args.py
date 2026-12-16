@@ -159,8 +159,9 @@ def _parse_flags(subcommand: str, tokens: list[str]) -> dict[str, object]:
         elif name in _VALUE_FLAGS:
             if not has_value:
                 value = next(it, "")
-                if not value or value.startswith("--"):
-                    raise RenameArgsError(f"! {name} requires a value")
+            # ``--since=`` is as empty as a bare ``--since``; accepting it silently kept the default version
+            if not value or (not has_value and value.startswith("--")):
+                raise RenameArgsError(f"! {name} requires a value")
             found[name] = value
         elif token.startswith("--"):
             unknown.append(token)
@@ -200,6 +201,11 @@ def parse_rename_args(arguments: str) -> RenameArgs:
         ... except RenameArgsError as exc:
         ...     print(exc)
         ! --since requires a value
+        >>> try:
+        ...     parse_rename_args("symbol a b --removed-in=")
+        ... except RenameArgsError as exc:
+        ...     print(exc)
+        ! --removed-in requires a value
         >>> parse_rename_args("symbol a b --no-deprecate --remove-if-no-callers").remove_if_zero
         True
     """
@@ -252,8 +258,8 @@ def main(argv: list[str] | None = None) -> int:
     except RenameArgsError as exc:
         sys.stderr.write(f"{exc}\n")
         return 1
-    tmpdir, csid = _resolve_tmpdir(), _resolve_csid()
     try:
+        tmpdir, csid = _resolve_tmpdir(), _resolve_csid()
         for name, value in parsed.sentinels().items():
             _write_sentinel_file(Path(tmpdir, f"{prefix}-{name}-{csid}"), f"{value}\n")
     except OSError as exc:

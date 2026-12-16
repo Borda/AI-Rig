@@ -123,11 +123,15 @@ def _push(
 @pytest.mark.parametrize(
     ("base_change", "expected"),
     [
-        pytest.param("unseen", "publication-target-not-integrated", id="advanced-outside-source-history"),
-        pytest.param("diverged", "publication-target-not-integrated", id="known-but-unmerged-target"),
+        pytest.param("unseen", "pushed", id="advanced-to-unseen-commit"),
+        pytest.param("known", "pushed", id="advanced-to-known-unmerged-commit"),
         pytest.param("included", "pushed", id="advanced-to-included-commit"),
+        pytest.param("rewritten", "publication-target-diverged", id="rewritten-to-unrelated-commit"),
         pytest.param("rewound", "publication-target-diverged", id="rewound-to-included-ancestor"),
         pytest.param("deleted", "publication-target-unverifiable", id="target-disappeared"),
+        pytest.param("deleted-during-fetch", "publication-target-unverifiable", id="target-disappeared-during-fetch"),
+        pytest.param("rewritten-during-fetch", "publication-target-diverged", id="target-rewritten-during-fetch"),
+        pytest.param("advanced-during-fetch", "pushed", id="target-advanced-again-during-fetch"),
     ],
 )
 def test_push_checks_live_base_after_rehearsal(
@@ -172,13 +176,12 @@ def test_push_checks_live_base_after_rehearsal(
         "user.email=fixture@example.invalid",
         "commit-tree",
         tree,
-        "-p",
-        first,
+        *(("-p", first) if base_change != "rewritten" else ()),
         "-m",
         "Concurrent target update",
     )
-    if base_change == "diverged":
-        # A known local object still has to be an ancestor of the approved commit.
+    if base_change == "known":
+        # Provide the advanced commit locally without merging it into the approved source.
         commit = _git(upstream, "cat-file", "commit", unseen) + "\n"
         assert _git(source, "hash-object", "-w", "-t", "commit", "--stdin", input_text=commit) == unseen
     if base_change == "deleted":
@@ -186,14 +189,19 @@ def test_push_checks_live_base_after_rehearsal(
         _git(upstream, "update-ref", f"refs/heads/shadow/{TARGET}", first)
     refs = {head_url: destination.as_uri(), base_url: upstream.as_uri()}
     git = PUBLICATION._git
+    source_refs = _git(source, "show-ref")
+    source_objects = _git(source, "count-objects", "--verbose")
+    fetches = []
 
     def local_transport(executable: str, cwd: Path, env: dict[str, str], *args: str) -> str:
         """Route only the hosted transports to isolated bare repositories while running their actual Git commands."""
-        if "ls-remote" not in args and "push" not in args:
+        if not {"ls-remote", "push", "fetch"}.intersection(args):
             return git(executable, cwd, env, *args)
         endpoint = args[args.index("--") + 1]
         env = {**env, "GIT_ALLOW_PROTOCOL": "file", "RIG_PUBLICATION_URL": destination.as_uri()}
         translated = tuple(refs[value] if value == endpoint else value for value in args)
+        if "push" in args and "--dry-run" not in args and base_change == "advanced-during-fetch":
+            assert fetches == [unseen, _git(upstream, "rev-parse", TARGET)]
         output = git(executable, cwd, env, *translated)
         if "--dry-run" in args:
             if base_change == "deleted":
@@ -202,6 +210,26 @@ def test_push_checks_live_base_after_rehearsal(
                 _git(upstream, "update-ref", TARGET, first, old)
             else:
                 _git(upstream, "update-ref", TARGET, old if base_change == "included" else unseen, first)
+        if "fetch" in args:
+            fetches.append(args[-1])
+            if args[-1] == unseen and base_change.endswith("-during-fetch"):
+                if base_change == "deleted-during-fetch":
+                    _git(upstream, "update-ref", "-d", TARGET, unseen)
+                else:
+                    parents = ("-p", unseen) if base_change == "advanced-during-fetch" else ()
+                    replacement = _git(
+                        upstream,
+                        "-c",
+                        "user.name=Fixture",
+                        "-c",
+                        "user.email=fixture@example.invalid",
+                        "commit-tree",
+                        tree,
+                        *parents,
+                        "-m",
+                        "Target changed again during fetch",
+                    )
+                    _git(upstream, "update-ref", TARGET, replacement, unseen)
         return output
 
     monkeypatch.setattr(PUBLICATION, "_git", local_transport)
@@ -212,6 +240,9 @@ def test_push_checks_live_base_after_rehearsal(
     )
     assert (run / PUBLICATION.EXECUTED_FILE).exists() is (expected == "pushed")
     assert _git(destination, "rev-parse", BRANCH) == (new if expected == "pushed" else old)
+    assert _git(source, "show-ref") == source_refs
+    assert _git(source, "count-objects", "--verbose") == source_objects
+    assert _git(source, "status", "--porcelain") == ""
 
 
 @pytest.mark.parametrize(

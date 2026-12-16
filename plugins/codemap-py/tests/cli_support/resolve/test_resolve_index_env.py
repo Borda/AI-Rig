@@ -229,20 +229,27 @@ class TestTmpdirSafety:
 
     @_posix_modes
     @mock.patch.object(tempfile, "tempdir", None)
-    def test_world_writable_tmpdir_is_rejected_and_not_reread(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    def test_world_writable_tmpdir_stops_instead_of_writing_elsewhere(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A rejected TMPDIR leaves the environment, so the fallback never re-reads the value just refused."""
+        """A refused TMPDIR is an error: another directory would hold values the shell never reads back."""
         base = tmp_path / "shared"
         base.mkdir()
         base.chmod(0o777)
         monkeypatch.setenv("TMPDIR", str(base))
 
-        resolved = _mod._resolve_tmpdir()
+        with pytest.raises(OSError, match="without the sticky bit"):
+            _mod._resolve_tmpdir()
 
-        assert resolved != str(base)
-        assert "TMPDIR" not in os.environ
-        assert "without the sticky bit" in capsys.readouterr().err
+    @pytest.mark.skipif(os.name == "nt", reason="native Windows has no /tmp; the platform temp dir stands in")
+    @mock.patch.object(tempfile, "tempdir", None)
+    def test_unset_tmpdir_names_shell_default_not_temp(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """With TMPDIR unset, Python writes under /tmp like ``${TMPDIR:-/tmp}``, never under TEMP or TMP."""
+        monkeypatch.delenv("TMPDIR", raising=False)
+        monkeypatch.setenv("TEMP", str(tmp_path))
+        monkeypatch.setenv("TMP", str(tmp_path))
+
+        assert _mod._resolve_tmpdir() == "/tmp"
 
 
 @pytest.fixture(name="private_tmpdir")
@@ -467,6 +474,58 @@ class TestUnsetPluginRootUsesOwnRoot:
         _mod._run_resolver(_mod._resolve_plugin_root())
 
         assert not marker.exists()
+
+
+def test_long_project_name_preserves_index_sentinel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Private staging must fit even when the final name nearly fills a directory entry."""
+    project = "p" * 190
+    session = "12345678-1234-1234-1234-123456789abc"
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("CSID", session)
+    _mod._write_temp_vars(project, "index.json", f"codemap-{project}")
+    assert (tmp_path / f"codemap-{project}-resolve-index-{session}").read_bytes() == b"index.json\n"
+
+
+def test_sentinel_replacement_preserves_linked_file(tmp_path: Path) -> None:
+    """Publishing replaces the directory entry without modifying a linked file."""
+    victim = tmp_path / "existing"
+    victim.write_bytes(b"keep")
+    target = tmp_path / "sentinel"
+    target.hardlink_to(victim)
+    _write_sentinel_file(target, "new\n")
+    assert victim.read_bytes() == b"keep"
+    assert target.read_bytes() == b"new\n"
+
+
+def test_failed_staging_leaves_no_previous_project_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A resolver write that cannot stage must not leave the earlier project's value readable."""
+    session = "12345678-1234-1234-1234-123456789abc"
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("CSID", session)
+    target = tmp_path / f"codemap-resolve-proj-{session}"
+    target.write_text("old-project\n", encoding="utf-8")
+
+    def full_disk(*_args: object, **_kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(_mod.tempfile, "TemporaryDirectory", full_disk)
+    with pytest.raises(OSError, match="No space"):
+        _mod._write_temp_vars("new-project", "index.json")
+    assert not target.exists()
+
+
+def test_failed_staging_keeps_existing_file_of_generic_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The generic sentinel writer leaves a user's existing file in place when staging fails."""
+    target = tmp_path / "answer.json"
+    target.write_text("saved\n", encoding="utf-8")
+
+    def full_disk(*_args: object, **_kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(_mod.tempfile, "TemporaryDirectory", full_disk)
+    with pytest.raises(OSError, match="No space"):
+        _write_sentinel_file(target, "new\n")
+    assert target.read_text(encoding="utf-8") == "saved\n"
 
 
 @pytest.mark.skipif(not hasattr(os, "getuid"), reason="file ownership is a POSIX concept")

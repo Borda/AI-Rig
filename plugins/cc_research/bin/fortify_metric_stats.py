@@ -121,8 +121,13 @@ def summarise(values: list[float]) -> RunStats:
 
 
 def _read_jsonl(path: Path) -> list[dict]:
-    """Read a bounded JSONL ledger, skipping unreadable files and malformed lines; reject oversized files."""
+    """Read a bounded JSONL ledger, skipping unreadable files and malformed lines; reject oversized files.
+
+    Anything but a regular file counts as unreadable: opening a named pipe would never return.
+    """
     try:
+        if not path.is_file():
+            return []
         with path.open("rb") as handle:
             raw = handle.read(MAX_JSONL_BYTES + 1)
     except OSError:
@@ -168,8 +173,10 @@ def failed_run(records: list[dict]) -> int | None:
 
 
 def best_metric(state_json: Path) -> float | None:
-    """Read ``best_metric`` from a source-run ``state.json``; ``None`` when absent or non-numeric."""
+    """Read ``best_metric`` from a regular source-run ``state.json``; ``None`` when absent or non-numeric."""
     try:
+        if not state_json.is_file():
+            return None
         state = json.loads(state_json.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
@@ -247,9 +254,9 @@ def metric_direction(program_file: Path | None) -> str:
         >>> metric_direction(None)
         'higher'
     """
-    if program_file is None:
-        return "higher"
     try:
+        if program_file is None or not program_file.is_file():
+            return "higher"
         text = program_file.read_text(encoding="utf-8")
     except OSError:
         return "higher"

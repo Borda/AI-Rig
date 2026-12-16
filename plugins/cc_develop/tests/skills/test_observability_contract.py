@@ -55,20 +55,16 @@ _REVIEW_VISIBLE_EQUIVALENTS = {
         'REVIEW_ARGS=$(printf \'%s\\n\' "$REVIEW_ARGS" | sed -E \'s/ *--keep +"[^"]+"//\' | xargs 2>/dev/null || '
         "printf '%s\\n' \"$REVIEW_ARGS\")",
     ),
-    'echo "$codemap_available" > "${TMPDIR:-/tmp}/dev-review-codemap-available-${CSID}"': (
-        'codemap_available: ($available == "true")',
-        "--section scope --value-stdin || exit $?",
-    ),
     'echo "$RUN_DIR" > "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}"': (
         'printf \'%s\\n\' "${RUN_DIR%$_CR}" > "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}"',
         "printf 'Review record: %s/run-record.json\\n' \"$RUN_DIR\"",
     ),
     '[ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; refusing to copy codemap context': (
         "run-record-missing: no exact run directory",
-        'cp -- "$CODEMAP_CONTEXT_STAGE" "$RUN_DIR/codemap-context.md" || exit $?',
+        'python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/codemap-context.md" - < "$CODEMAP_CONTEXT_STAGE" || exit $?',
     ),
     'cp "${TMPDIR:-/tmp}/dev-review-codemap-context.md-${CSID}" "$RUN_DIR/codemap-context.md"': (
-        'cp -- "$CODEMAP_CONTEXT_STAGE" "$RUN_DIR/codemap-context.md" || exit $?',
+        'python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/codemap-context.md" - < "$CODEMAP_CONTEXT_STAGE" || exit $?',
     ),
     '[ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; refusing to write a root-relative': (
         'check --run-dir "$RUN_DIR" --skill review || exit $?',
@@ -138,6 +134,10 @@ _REVIEW_VISIBLE_EQUIVALENTS = {
 
 # The team-mode liveness probe and its 15-minute cutoff were removed as forbidden polling; the ⏱ marking survives.
 _DEBUG_VISIBLE_EQUIVALENTS = {
+    # The merged Mode selection block quotes the path and stops on a failed write.
+    'echo "$DEBUG_MODE" > ${TMPDIR:-/tmp}/dev-debug-mode-${CSID}': (
+        'echo "$DEBUG_MODE" > "${TMPDIR:-/tmp}/dev-debug-mode-${CSID}" || exit $?',
+    ),
     "# FAILING_TEST_NODE=$(echo \"$ARGUMENTS\" | grep -oE 'tests?/[^[:space:]]+::test_[^[:space:]]+' |": (
         "Resolve the failing test node ID from `$ARGUMENTS`",
         "# resolve FAILING_TEST_NODE first:",
@@ -211,7 +211,7 @@ def _run_dir_persist_equivalents(skill: str) -> dict[str, tuple[str, ...]]:
     """Map the retired per-skill sentinel echo to the ``--persist`` call that now writes the same sentinel."""
     return {
         f'echo "$DEV_DIR" > "${{TMPDIR:-/tmp}}/dev-{skill}-dev-dir-${{CSID}}"': (
-            f'bin/dev_run_dir.py" --persist {skill})',
+            f'bin/dev_run_dir.py" --persist {skill}',
         ),
     }
 
@@ -320,6 +320,13 @@ _VISIBLE_EQUIVALENTS = {
         **_SHARED_INIT_EQUIVALENTS,
         **_keep_sentinel_equivalents("review"),
     },
+    # The Codemap pre-flight moved out of the skill into a doc the intake block loads when Codemap is on.
+    "skills/_shared/review-codemap-preflight.md": {
+        'echo "$codemap_available" > "${TMPDIR:-/tmp}/dev-review-codemap-available-${CSID}"': (
+            'codemap_available: ($available == "true")',
+            "--section scope --value-stdin || exit $?",
+        ),
+    },
     "skills/debug/SKILL.md": {
         'echo "<!-- reused by /develop:fix Step 3 when index_scanned_at still matches the live index and': (
             "reused by /develop:fix Step 3 only for a bare module qname",
@@ -410,7 +417,8 @@ _VISIBLE_EQUIVALENTS = {
             'echo "! Cannot run reproduction: TEST_PATH unresolved — resolve TEST_PATH from',
         ),
         'eval "$PYTEST_CMD --tb=long \\"\\$TEST_PATH\\" -v" >"${TMPDIR:-/tmp}/pytest-out.txt-${CSID}" 2>&1;': (
-            'python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --tb=long "$TEST_PATH" -v >"${TMPDIR:-/tmp}/pytest-out.txt-${CSID}" 2>&1 PYTEST_EXIT=$?',
+            'python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/pytest-out.txt-${CSID}" || exit $?',
+            'python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest -- --tb=long "$TEST_PATH" -v >>"${TMPDIR:-/tmp}/pytest-out.txt-${CSID}" 2>&1 PYTEST_EXIT=$?',
         ),
         **_run_dir_persist_equivalents("fix"),
         **_FIX_GATE_EQUIVALENTS,
@@ -462,20 +470,60 @@ def _printf_form(line: str) -> str:
     return _ECHO_OF_VARIABLE.sub(lambda match: "printf '%s\\n' " + match.group(1), line)
 
 
+#: A shell write of a state file: ``echo``/``printf '%s\n'`` of a value, or ``:`` that empties it, redirected to a path.
+_DOUBLE_QUOTED = r'"[^"]*"'
+_SINGLE_QUOTED = r"'[^']*'"
+_STATE_WRITE = re.compile(
+    r"(?:echo|printf '%s\\n')\s+(?P<value>" + _DOUBLE_QUOTED + "|" + _SINGLE_QUOTED + r"|[^\s>;|&]+)\s*>\s*"
+    r"(?P<target>" + _DOUBLE_QUOTED + r"|[^\s;&|]+)"
+    r"|:\s*>\s*(?P<reset>" + _DOUBLE_QUOTED + r"|[^\s;&|]+)"
+)
+_WRITER = 'python -I "$PLUGIN_ROOT/bin/write_sentinel.py"'
+
+
+def _writer_pieces(line: str, *, stdin: bool) -> tuple[str, str] | None:
+    """Return what must still appear when the state write in ``line`` goes through the sentinel writer, else ``None``.
+
+    The first piece is the text before the write plus the writer call that stores the same value at the same path (a
+    state file is never written by a redirect any more, so the write persists as the call); the second is the text after
+    it, such as the trailing comment, which keeps its place after the call's failure handling.
+    """
+    match = _STATE_WRITE.search(line)
+    if match is None or (stdin and not match["value"]):
+        return None
+    target = match["target"] or match["reset"]
+    target = target if target.startswith('"') else f'"{target}"'
+    value = f" {match['value']}" if match["value"] else ""
+    if stdin:
+        value = f" - <<<{value}"
+    return f"{line[: match.start()]}{_WRITER} {target}{value}", line[match.end() :]
+
+
+def _is_present(equivalent: str, text: str) -> bool:
+    """Tell whether ``equivalent`` appears in ``text`` verbatim, as its ``printf`` form, or written via the writer."""
+    flattened = flat(equivalent)
+    for candidate in (flattened, _printf_form(flattened)):
+        if _without_separator(candidate) in text:
+            return True
+        for stdin in (False, True):
+            pieces = _writer_pieces(candidate, stdin=stdin)
+            if pieces is not None and all(_without_separator(piece) in text for piece in pieces if piece.strip()):
+                return True
+    return False
+
+
 @pytest.mark.parametrize(("relative", "marker"), _ROWS)
 def test_head_visible_output_still_present(relative: str, marker: str) -> None:
     """Preserve each historical output verbatim or its explicitly authorized current equivalent.
 
     Every marker is one line of visible output the files produced at HEAD (progress, report headers, timeout marks);
-    losing one silently removes a signal the user relied on, unless an equivalent line was recorded for it.
+    losing one silently removes a signal the user relied on, unless an equivalent line was recorded for it. A state
+    write that HEAD made by redirect is kept as the same write through ``bin/write_sentinel.py``.
     """
     expected = marker.replace('python "$PLUGIN_ROOT/bin/', 'python -I "$PLUGIN_ROOT/bin/')
     equivalents = _VISIBLE_EQUIVALENTS.get(relative, {}).get(marker, (expected,))
     text = _without_separator(_read(relative))
-    assert all(
-        _without_separator(flat(equivalent)) in text or _without_separator(_printf_form(flat(equivalent))) in text
-        for equivalent in equivalents
-    )
+    assert all(_is_present(equivalent, text) for equivalent in equivalents)
 
 
 @pytest.mark.parametrize(

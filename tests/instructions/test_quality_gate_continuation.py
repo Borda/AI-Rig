@@ -33,21 +33,25 @@ def _present(text: str, phrases: tuple[str, ...]) -> list[str]:
 
 
 @pytest.mark.parametrize("plugin", PLUGINS)
-def test_review_loop_keeps_feasible_remediation_and_any_score_decrease(plugin: str) -> None:
-    """The review-loop summary never stops authorized fixes for labels or slow improvement.
+def test_review_loop_keeps_feasible_remediation_and_halving_score_decrease(plugin: str) -> None:
+    """The review-loop summary never stops authorized fixes for labels, yet stops on slow shrinkage.
 
     Each plugin restates the Adversarial Convergence Loop in its own quality-gates rule. A summary that halts on a
-    structural flag, or treats a shrinking score as a plateau, would block remediation the user already authorized.
+    structural flag would block remediation the user already authorized, and one that accepts any decrease as converging
+    would let a loop that barely shrinks run on.
     """
     section = _section(_read(f"plugins/{plugin}/rules/quality-gates.md"), "## Adversarial Convergence Loop")
     required = (
         "Resolve every feasible authorized finding",
         "a structural flag alone is not a stop",
         # recurrence is per invariant: a new route under a new signature but the same invariant evidence still repeats
-        "a repeated invariant (same signature or same invariant evidence) requires shared-root-cause investigation "
-        "before another fix",
-        "Any score decrease converges (`0 < r_n < 1`)",
-        "equal scores plateau",
+        "a repeated invariant (same signature, invariant evidence or `class@component`) requires shared-root-cause "
+        "investigation before another fix",
+        # a score decrease converges only when it at least halves the previous score; a smaller decrease reads slow
+        "A ratio `0 < r_n <= 0.5` converges",
+        "`0.5 < r_n < 1` is `slow`",
+        "a second consecutive `slow` stops like a plateau",
+        "Equal scores plateau",
         "Open `security` or `critical` findings forbid completion and commit",
         "unresolved `high` findings require escalation rather than deferral",
         "only for the concrete missing decision or authorization",
@@ -80,15 +84,16 @@ def test_output_routing_continues_authorized_steps_without_redundant_question(pl
     assert (missing_phrases(section, required), _present(section, retired)) == ([], [])
 
 
-def test_distill_trend_matches_any_decrease_contract() -> None:
-    """The distill executables mode calls a decreasing review score converging, never a plateau.
+def test_distill_trend_matches_halving_contract() -> None:
+    """The distill executables mode calls a halving review score converging and a smaller decrease slow.
 
-    Executable extraction restates the trend rule from the canonical loop; a stale `0.5 < r_n < 1.0` band would let a
-    shrinking score stall remediation.
+    Executable extraction restates the trend rule from the canonical loop; a stale `0.5 < r_n < 1.0` band or an any-
+    decrease rule would let a barely shrinking score run on.
     """
     text = _read("plugins/cc_foundry/skills/distill/modes/executables.md")
     required = (
-        "Any decrease (`0 < r_n < 1`) converges",
+        "A weighted ratio `0 < r_n <= 0.5` is converging",
+        "`0.5 < r_n < 1` is `slow`",
         "a structural flag alone does not stop remediation",
         "A clean loop does not authorize a commit",
     )

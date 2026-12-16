@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _research_shell_plugin import render_shell
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _BASH = shutil.which("bash")
@@ -78,8 +79,12 @@ def test_timeout_initialization_accepts_native_jq_values(
     (tmp_path / "research-run-id-jq-output").write_bytes(b"native-output\n")
     prefix, env = native_jq
     env.pop("VERIFY_TIMEOUT_SEC", None)
+    env["TEST_PYTHON"] = sys.executable
     lines = _recipe("run/SKILL.md", "_METRIC_TIMEOUT=$(jq")
-    script = prefix + "\n".join(lines) + '\nprintf "%s|%s|%s" "$compute" "$VERIFY_TIMEOUT_SEC" "$GUARD_TIMEOUT_MS"'
+    script = (
+        render_shell(prefix + 'python() { "$TEST_PYTHON" "$@"; }\n' + "\n".join(lines), _PLUGIN, "research")
+        + '\nprintf "%s|%s|%s" "$compute" "$VERIFY_TIMEOUT_SEC" "$GUARD_TIMEOUT_MS"'
+    )
     result = subprocess.run([_BASH, "-c", script], cwd=tmp_path, env=env, capture_output=True, check=False)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert result.stdout.splitlines()[-1] == expected
@@ -90,8 +95,8 @@ def test_timeout_initialization_accepts_native_jq_values(
 @pytest.mark.parametrize(
     ("relative", "variable", "key"),
     [
-        pytest.param("run/SKILL.md", "GUARD_CMD", "guard_cmd", id="precondition-guard"),
-        pytest.param("run/modes/phase5-metric.md", "METRIC_CMD", "metric_cmd", id="docker-metric"),
+        pytest.param("run/modes/colab-setup.md", "GUARD_CMD", "guard_cmd", id="colab-guard"),
+        pytest.param("run/modes/colab-setup.md", "METRIC_CMD", "metric_cmd", id="colab-metric"),
         pytest.param("fortify/SKILL.md", "METRIC_CMD", "metric_cmd", id="fortify-metric"),
         pytest.param("fortify/SKILL.md", "GUARD_CMD", "guard_cmd", id="fortify-guard"),
     ],
@@ -110,7 +115,7 @@ def test_captured_commands_preserve_native_jq_output(
     line = next(item for item in _recipe(relative, f".config.{key} // empty") if item.startswith(capture_starts))
     prefix, env = native_jq
     env.pop(variable, None)
-    script = prefix + f"RUN_ID=native-output\nSTATE_JSON={shlex.quote(state.as_posix())}\n" + line
+    script = prefix + f'RUN_ID=native-output\nSTATE_JSON={shlex.quote(state.as_posix())}\nSTATE="$STATE_JSON"\n' + line
     script += f'\nprintf "%s" "${variable}"'
     result = subprocess.run([_BASH, "-c", script], cwd=tmp_path, env=env, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
@@ -121,15 +126,18 @@ def test_captured_commands_preserve_native_jq_output(
 @_shell_available
 def test_unreadable_state_still_stops_command_capture(tmp_path: Path, native_jq: tuple[str, dict[str, str]]) -> None:
     """The binary-output option preserves jq failure propagation before a command can run."""
-    line = next(item for item in _recipe("run/SKILL.md", ".config.guard_cmd // empty") if item.startswith("GUARD_CMD="))
+    line = next(
+        item
+        for item in _recipe("run/modes/colab-setup.md", "job --kind guard --command")
+        if item.startswith("GUARD_CMD=")
+    )
     prefix, env = native_jq
     result = subprocess.run(
-        [_BASH, "-c", prefix + "RUN_ID=absent\n" + line + "\nprintf reached"],
+        [_BASH, "-c", prefix + "STATE=absent.json\n" + line + "\nprintf reached"],
         cwd=tmp_path,
         env=env,
         capture_output=True,
         check=False,
     )
     assert result.returncode == 1
-    assert b"state.json unreadable" in result.stdout
     assert b"reached" not in result.stdout

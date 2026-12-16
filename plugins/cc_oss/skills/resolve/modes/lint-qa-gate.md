@@ -28,7 +28,7 @@ Branch on the printed `BASE_FRESH`:
 - `yes` or `n/a` → continue to the QA block below.
 - `no` → the target advanced since the Step 5 merge; print `⚠ origin/<BASE_REF> advanced <BASE_BEHIND> commits since the last merge — re-merging before QA` with the listed subjects. Then re-sync, unattended, no question:
   - a. Load `conflict-resolution.md` (`python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RESOLVE/modes/conflict-resolution.md"`, run the guarded resolver prologue and reload `_OSS_RESOLVE` from its sentinel first) and run Step 5's Case B merge block unedited — it reloads its refs from the Step 4 sentinels, fetches again and merges `origin/$BASE_REF` with `--no-commit`.
-  - b. No conflicts → commit the merge there (Step 5 "No conflicts"); that block and Step 7b's refresh the hook approval first (`--refresh-approval`), so a base-side hook-input change never refuses the merge commit, and an approval it cannot refresh is set aside with hooks disabled for the rest of the run, no question asked. Conflicts → Step 5a tasks, Step 6 context, Step 7a agents, Step 7b verify-and-commit — the contribution motivation from Step 3b still applies; the more-than-20-conflicted-files abort gate still applies.
+  - b. No conflicts → commit the merge there (Step 5 "No conflicts"); that block and Step 7b's refresh the hook approval first (`--commit-merge --run-dir`), so a base-side hook-input change never refuses the merge commit, and an approval it cannot refresh is set aside with hooks disabled for the rest of the run, no question asked. Conflicts → Step 5a tasks, Step 6 context, Step 7a agents, Step 7b verify-and-commit — the contribution motivation from Step 3b still applies; the more-than-20-conflicted-files abort gate still applies.
   - c. Restart Step 9 from 9.0, so QA covers the re-merged tree.
   - Cap: 2 re-syncs per run. A third `no` → print `⚠ origin/<BASE_REF> still moving — continuing; the push confirmation shows the drift` and continue to the QA block.
 - `unknown` (exit 1 — no `origin/<BASE_REF>` ref) → print `⚠ cannot verify origin/<BASE_REF> is merged — Step 10 re-checks before push` and continue.
@@ -49,14 +49,15 @@ IFS= read -r _SANDBOX < "${TMPDIR:-/tmp}/resolve-sandbox-${CSID}" 2>/dev/null ||
 [ "$_XREPO" != false ] || { echo "final-gate=same-repo"; exit 0; }
 [ -n "$IMPL_DIR" ] && [ -n "$BASE_REF" ] || { echo "! BLOCKED — IMPL_DIR or base ref sentinel missing"; exit 1; }
 [ ! -e "$IMPL_DIR/pr-code-declined.txt" ] || { echo "final-gate=declined"; exit 0; }
-git rev-parse HEAD > "$IMPL_DIR/pr-code-rebind-head.txt" || { echo "! BLOCKED — could not read HEAD"; exit 1; }  # an answer block binds this commit
+_HEAD_NOW=$(git rev-parse HEAD) || { echo "! BLOCKED — could not read HEAD"; exit 1; }  # an answer block binds this commit
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-rebind-head.txt" -- "$_HEAD_NOW" || exit $?
 _NOW=""; IFS= read -r _NOW < "$IMPL_DIR/pr-code-rebind-head.txt" || [ -n "$_NOW" ] || _NOW=""
 printf 'PR code: run every command that loads or executes checkout code only as python -I "%s" run --approval-file "%s" -- <command>, adding -p no:xdist to a pytest command; a refusal (exit 3 or 4) means the command did not run: report a gap, never run it bare.\n' "$PLUGIN_ROOT/bin/untrusted_code_guard.py" "$IMPL_DIR/code-approval.txt" > "$IMPL_DIR/pr-code-clause.txt" || exit 1
 [ "$_SANDBOX" != true ] || { echo "final-gate=ask head=$_NOW"; exit 0; }
 _STALE=$(grep -c -x -F -e "$_NOW" "$IMPL_DIR/final-gate-stale-heads.txt" 2>/dev/null)
 [ "${_STALE:-0}" -lt 2 ] || { echo "final-gate=stale-final head=$_NOW"; exit 0; }  # refused twice at this commit: re-approving cannot help
 python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --head "$_NOW" --base "origin/$BASE_REF" --scope run --tier env-only --decision unsandboxed --out "$IMPL_DIR/code-approval.txt" > /dev/null || { echo "! BLOCKED — guard record failed; PR code stays unapproved"; exit 1; }  # timeout: 60000
-echo unsandboxed > "$IMPL_DIR/pr-code-decision.txt"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-decision.txt" unsandboxed || exit $?
 jq -bcn '"unsandboxed"' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision pr-code --step exec-approval --value-stdin || { echo "! BLOCKED — run record not updated (reason above)"; exit 1; }  # timeout: 5000
 echo "final-gate=unsandboxed head=$_NOW"
 ```
@@ -89,15 +90,15 @@ case "$CHANGE_SCOPE" in lint-only|targeted|full) ;; *) CHANGE_SCOPE=targeted ;; 
 [ -n "$RUN_DIR" ] || IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || RUN_DIR=".reports/resolve/$(date -u +%Y-%m-%dT%H-%M-%SZ)"  # expand $RUN_DIR to literal value in prompts below — agents receive text, not shell context
 mkdir -p "$RUN_DIR" # timeout: 5000
-[ -z "$IMPL_DIR" ] || printf '%s\n' "$RUN_DIR" > "$IMPL_DIR/step9-run-dir"
-printf '%s\n' "$RUN_DIR" > "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}";  # Steps 10–11 update the report here; Step 1 empties it per run
+[ -z "$IMPL_DIR" ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/step9-run-dir" -- "$RUN_DIR" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" -- "$RUN_DIR" || exit $?;  # Steps 10–11 update the report here; Step 1 empties it per run
 [ -z "$IMPL_DIR" ] || jq -bcn --arg run_dir "$RUN_DIR" '{run_dir: $run_dir}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section scope --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); the step9-run-dir and resolve-run-dir sentinels stay the live state"; exit 1; }  # timeout: 5000
 # durable record from the moment the run dir exists: an incomplete stub, replaced by the Step 11 report
 IFS= read -r _PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || _PR_NUMBER="n/a"
 python -I "$PLUGIN_ROOT/bin/resolve_report_stub.py" mark --run-dir "$RUN_DIR" --pr "$_PR_NUMBER" --impl-dir "$IMPL_DIR" --step "Step 9 — lint and QA gate started"  # timeout: 5000
 IFS= read -r _XREPO < "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" 2>/dev/null || _XREPO=true
-[ -z "$IMPL_DIR" ] || [ "$_XREPO" != false ] || [ -s "$IMPL_DIR/pr-code-clause.txt" ] || echo "PR code: run tests directly in the checkout; no guard." > "$IMPL_DIR/pr-code-clause.txt";  # sentinel false = own code, so write the direct clause when none exists
-[ -z "$IMPL_DIR" ] || [ "$_XREPO" = false ] || [ ! -s "$IMPL_DIR/pr-code-clause.txt" ] || ! grep -v -q -x -E 'PR code: run every command that loads or executes checkout code only as python -I "[^"]+" run --approval-file "[^"]+" -- <command>, adding -p no:xdist to a pytest command; a refusal \(exit 3 or 4\) means the command did not run: report a gap, never run it bare\.|PR code: run no tests and no PR code; report tests not run — PR-code execution not approved as a gap\.' "$IMPL_DIR/pr-code-clause.txt" 2>/dev/null || echo "PR code: run no tests and no PR code; report tests not run — PR-code execution not approved as a gap." > "$IMPL_DIR/pr-code-clause.txt";  # any other answer never keeps a direct clause (forged or mistaken)
+[ -z "$IMPL_DIR" ] || [ "$_XREPO" != false ] || [ -s "$IMPL_DIR/pr-code-clause.txt" ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-clause.txt" "PR code: run tests directly in the checkout; no guard." || exit $?;  # sentinel false = own code, so write the direct clause when none exists
+[ -z "$IMPL_DIR" ] || [ "$_XREPO" = false ] || [ ! -s "$IMPL_DIR/pr-code-clause.txt" ] || ! grep -v -q -x -E 'PR code: run every command that loads or executes checkout code only as python -I "[^"]+" run --approval-file "[^"]+" -- <command>, adding -p no:xdist to a pytest command; a refusal \(exit 3 or 4\) means the command did not run: report a gap, never run it bare\.|PR code: run no tests and no PR code; report tests not run — PR-code execution not approved as a gap\.' "$IMPL_DIR/pr-code-clause.txt" 2>/dev/null || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-clause.txt" "PR code: run no tests and no PR code; report tests not run — PR-code execution not approved as a gap." || exit $?;  # any other answer never keeps a direct clause (forged or mistaken)
 # merge-base for accurate diff range in agent prompts
 BASE_REF_MERGE=$(git merge-base HEAD "origin/$BASE_REF" 2>/dev/null)
 [ -n "$BASE_REF_MERGE" ] || { echo "! BLOCKED — Cannot establish a merge base with origin/$BASE_REF; refusing vacuous QA range"; exit 1; }
@@ -141,7 +142,8 @@ case "$_POLICY" in
     *) echo "! BLOCKED — unexpected QA commit policy"; exit 1 ;;
 esac
 export RESOLVE_APPROVED_HOOKS=""
-[ -z "$IMPL_DIR" ] || IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
+_CR=$'\r'; RESOLVE_APPROVED_HOOKS=""; _HOOKS_DECISION=""; [ -z "$IMPL_DIR" ] || [ ! -f "$IMPL_DIR/hooks-decision.txt" ] || { IFS= read -r _HOOKS_DECISION < "$IMPL_DIR/hooks-decision.txt" || [ -n "$_HOOKS_DECISION" ] || _HOOKS_DECISION=""; _HOOKS_DECISION=${_HOOKS_DECISION%$_CR}; }
+[ -z "$IMPL_DIR" ] || [ "$_HOOKS_DECISION" = stale ] || [ ! -f "$IMPL_DIR/approved-hooks.txt" ] || [ -L "$IMPL_DIR/approved-hooks.txt" ] || IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""  # stale = set aside this run: never read the old digest
 python -I "$PLUGIN_ROOT/bin/commit_lint_fixes.py" --observed-paths-stdin <<< "$_LINT_PATHS"  # timeout: 600000
 ```
 
@@ -172,10 +174,10 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot run the full suite"; exit 1; }
 # Invalidate the previous pass before any new attempt, including a refused launch.
-: > "$IMPL_DIR/full-suite.rc" && : > "$IMPL_DIR/full-suite.seconds" && : > "$IMPL_DIR/full-suite.tree" || { echo "! BLOCKED — cannot reset suite result files"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.rc" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.seconds" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.tree" || { echo "! BLOCKED — cannot reset suite result files"; exit 1; }
 _ATTEMPT=$(python -I -c 'from uuid import uuid4; print(uuid4().hex)') || exit $?
 jq -bcn --arg attempt "$_ATTEMPT" '{status: "pending", attempt: $attempt}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision full-suite-result --step lint-qa-gate --value-stdin || { echo "! BLOCKED — cannot record a pending suite attempt"; exit 1; }
-_TREE=$(python -I "$PLUGIN_ROOT/bin/run_record.py" suite-tree --run-dir "$IMPL_DIR" --phase capture --attempt "$_ATTEMPT") && printf '%s\n' "$_TREE" > "$IMPL_DIR/full-suite.tree" || { echo "! BLOCKED — cannot save the suite candidate identity"; exit 1; }
+_TREE=$(python -I "$PLUGIN_ROOT/bin/run_record.py" suite-tree --run-dir "$IMPL_DIR" --phase capture --attempt "$_ATTEMPT") && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.tree" -- "$_TREE" || { echo "! BLOCKED — cannot save the suite candidate identity"; exit 1; }
 _T0=$(date +%s)
 IFS= read -r IS_CROSS_REPO < "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" 2>/dev/null || IS_CROSS_REPO=true  # missing sentinel = fork = guard
 if [ "$IS_CROSS_REPO" = "false" ]; then
@@ -197,7 +199,7 @@ elif [ "$IS_CROSS_REPO" != false ]; then
     esac
 fi
 _SECS=$(( $(date +%s) - _T0 ))
-printf '%s\n' "$_SECS" > "$IMPL_DIR/full-suite.seconds" && printf '%s\n' "$_RC" > "$IMPL_DIR/full-suite.rc" || { echo "! BLOCKED — cannot publish the suite result"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.seconds" -- "$_SECS" && printf '%s\n' "$_RC" > "$IMPL_DIR/full-suite.rc" || { echo "! BLOCKED — cannot publish the suite result"; exit 1; }
 jq -bcn --arg attempt "$_ATTEMPT" --arg tree "$_TREE" --arg outcome "$_OUTCOME" --argjson rc "$_RC" --argjson seconds "$_SECS" '{attempt: $attempt, tree: $tree, outcome: $outcome, rc: $rc, seconds: $seconds}' > "$IMPL_DIR/full-suite-result.json" || exit $?
 tail -40 "$IMPL_DIR/full-suite.log"  # timeout: 600000
 ```
@@ -236,14 +238,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CR=$'\r'
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
-_PIN_SHA=""
-if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record refused (reason above); start a fresh /oss:resolve run, never guess state"; exit 1; }
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s scope '.[$s]'  # timeout: 5000
 _CURRENT_TREE=$(python -I "$PLUGIN_ROOT/bin/run_record.py" suite-tree --run-dir "$IMPL_DIR" --phase resume) || _CURRENT_TREE=""  # timeout: 120000
 IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
@@ -321,7 +316,7 @@ case "$_POLICY" in
     *) echo "! BLOCKED — unexpected QA commit policy"; exit 1 ;;
 esac
 export RESOLVE_APPROVED_HOOKS=""
-RESOLVE_APPROVED_HOOKS=""; IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""
+_CR=$'\r'; _HOOKS_DECISION=""; [ -f "$IMPL_DIR/hooks-decision.txt" ] && { IFS= read -r _HOOKS_DECISION < "$IMPL_DIR/hooks-decision.txt" || [ -n "$_HOOKS_DECISION" ] || _HOOKS_DECISION=""; _HOOKS_DECISION=${_HOOKS_DECISION%$_CR}; }; RESOLVE_APPROVED_HOOKS=""; [ "$_HOOKS_DECISION" = stale ] || [ ! -f "$IMPL_DIR/approved-hooks.txt" ] || [ -L "$IMPL_DIR/approved-hooks.txt" ] || IFS= read -r RESOLVE_APPROVED_HOOKS < "$IMPL_DIR/approved-hooks.txt" 2>/dev/null || [ -n "$RESOLVE_APPROVED_HOOKS" ] || RESOLVE_APPROVED_HOOKS=""  # stale = set aside this run: never read the old digest
 _RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || exit $?
 _ATTEMPT=$(jq -ber '[.roles_spawned[] | select(.role == "linting-expert") | .attempt] | first // 1' <<< "$_RECORD") || exit $?
 _QA_FILES="$IMPL_DIR/qa-commit-files-$_ATTEMPT.txt"
@@ -367,6 +362,6 @@ _ANSWER_RC=0
 python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision step-3d-answers --step lint-qa-gate --value-stdin <<< "$_ANSWERS" || _ANSWER_RC=$?  # timeout: 5000
 _DECISIONS=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR" --section decisions) || exit $?
 _SAVED_MODE=$(jq -ber '.["step-3d-answers"].value.commit_mode' <<< "$_DECISIONS") || exit $?
-printf '%s\n' "$_SAVED_MODE" > "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-commit-mode-${CSID}" -- "$_SAVED_MODE" || exit $?
 exit "$_ANSWER_RC"
 ```

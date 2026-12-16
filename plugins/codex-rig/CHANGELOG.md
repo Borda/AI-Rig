@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.60.0
+
+- Cross-OS coding and test rules name four ways code that passes on macOS and Linux fails on Windows: a per-OS branch with a different contract, a long script passed as an argument, asserted OS error text and path spelling; a failure on one OS is now fixed for every use of the same construct.
+- Release handovers separate release-scope findings from pre-existing findings. Even nits in scope block readiness until fixed or explicitly waived by name in this run. A vulnerability in a shipped dependency is deferred without blocking only if the published baseline is a stable release tag, the release changes no declared requirement or locked package, no requirement moved between extras, and the range changes no `poetry.lock`, `requirements*.txt` or `setup.cfg`. Failed required gates always block, even at the baseline, count as open release-scope findings and cannot be waived or deferred. Release contract v2 checks both rows, requires the open counts to match the result totals rejects passing results with open findings at any severity and rejects a handover that shows fewer open findings than required gate commands that ran and failed. Historical v1 reports remain readable.
+- Review-and-fix loops stop on slow shrinkage and on regressions the previous fix introduced, instead of accepting any score decrease.
+  - A round converges only when its weighted score is at most half the previous one; a decrease between half and all of it reads `slow`, and a second consecutive slow round stops like a plateau.
+  - Every round reports OLD (repeated), INDUCED (introduced by the previous fix) and MISSED (coverage gap) shares of the previous open count against limits of 15%, 20% and 15%, plus the plateau kind. A resolver regression or two consecutive all-new rounds stops patching even while the score falls.
+  - A fix on a finding already two fix generations deep is refused: the chain is reverted and escalated, which bounds fix, regress, fix cycles. The reviewer scope (threat model and defect classes) is fixed before the baseline round.
+- Code Remediate finishes and offers eligible worktree pushes against the verified target snapshot when the same base branch advances. A newer target can be merged and revalidated separately, without discarding the local gate result or reusing push consent.
+
 ## 0.59.2
 
 - PR remediation no longer stalls on a PR branch another worktree holds. It asks before detaching a clean linked worktree when tracking prevents reuse at the exact PR head, and approval frees the branch and resumes native checkout without a separate resume request. With `--worktree` it retries native checkout on a fresh local branch instead; pending merges and staged changes stay in place.

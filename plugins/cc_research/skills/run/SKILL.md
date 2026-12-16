@@ -89,7 +89,7 @@ Bare tokens `eval`, `train`, `val` (without compound suffix) do NOT trigger `ml`
    Return ONLY: {"strategy":"<your-strategy>","description":"...","files_modified":[],"proposed_changes":"<one-line description>","confidence":0.N,"file":".experiments/state/<run-id>/stuck-escalation-<i>-<your-strategy>.md"}
    ```
 
-   Consolidation: lead applies proposals one at a time, higher `confidence` first — each is its own iteration: Phase 0, then the Phase 2b apply prompt (`modes/compute-docker.md` §Phase 2b, escalation file in place of `ideation-<i>.md`), then Phases 3–8. Phase 7 keeps or reverts each on measured delta + guard. Escalation iterations count toward `max_iterations`.
+   Consolidation: lead applies proposals one at a time, higher `confidence` first — each is its own iteration: Phase 0 (its context lines build a `context-<i>.md` this path never reads), then the Phase 2b apply prompt (`modes/compute-docker.md` §Phase 2b, escalation file in place of `ideation-<i>.md`), then Phases 3–8. Phase 7 keeps or reverts each on measured delta + guard. Escalation iterations count toward `max_iterations`.
 
 3. Single stuck outcome, every mode (solo, `--codex`, `--team`): any escalation iteration kept → reset discard count, continue loop on switched strategy. Both discarded → end R5, set `state.json` `stop_reason = "stuck"`, and proceed to R6 for the results report, `status = completed`, and contract clear; report progress and surface the stop reason to user — no blind looping. Keep the existing terminal status so completed-run readers discover this run. `--codex` effort boost (`modes/codex-copilot.md`) applies inside escalation iterations only, never replaces this stop.
 
@@ -122,7 +122,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared --emit agent-resolution.md || exit 1  # timeout: 5000 — cold resolve; every later site reads the research-shared sentinel instead of re-running python
 # installed plugin root; source-tree path only when CLAUDE_PLUGIN_ROOT unset
 CLAUDE_SKILL_DIR="$PLUGIN_ROOT/skills/run"
-echo "$CLAUDE_SKILL_DIR" > "${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}"
+printf '%s\n' "$CLAUDE_SKILL_DIR" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}" - || exit $?
 ```
 
 ## Default Mode (Steps R1–R7)
@@ -253,28 +253,34 @@ Follow Gate A and Gate B.
 
 `colab_hw` in `## Config` → `config.colab_hw`, a hardware preference for Colab runs; `--colab=HW` and an `accelerator` naming a type win over it.
 
-**`sandbox_network` persistence** — `## Config` `sandbox_network` (closed set `none` | `bridge`) is read by R2 and Phase 5 through a sentinel, since shell variables die between Bash calls. Run exactly one block matching the parsed value; key absent → `none`; any other value → print `⚠ sandbox_network '<value>' unknown — using none` and run the `none` block. The `SANDBOX_NETWORK` environment variable still overrides the sentinel.
+**`sandbox_network` persistence and run-id** — `## Config` `sandbox_network` (closed set `none` | `bridge`) is read by R2 and Phase 5 through a sentinel, since shell variables die between Bash calls. Run exactly one block matching the parsed value; key absent → `none`; any other value → print `⚠ sandbox_network '<value>' unknown — using none` and run the `none` block. The `SANDBOX_NETWORK` environment variable still overrides the sentinel. The same block generates `run-id` = `$(date -u +%Y-%m-%dT%H-%M-%SZ)` and assigns it immediately, creates the run and state directories and persists the id. `! BLOCKED` or a non-zero exit → stop the run: the network setting may already be stored if later setup failed. New runs only: a resume keeps its run-id and uses the network blocks in `modes/resume.md` step 2:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo none > "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}"
-```
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo bridge > "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}"
-```
-
-Generate `run-id` = `$(date -u +%Y-%m-%dT%H-%M-%SZ)`. Assign immediately:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+# fail closed: R2 and the Docker wrapper read this file, and a kept `bridge` would reopen outbound access
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" none || { echo "! BLOCKED — cannot store sandbox_network=none"; exit 1; }
+for _P in .experiments/state; do [ ! -L "$_P" ] || { echo "! BLOCKED — $_P is a link; an earlier sandboxed command may have left it"; exit 1; }; done
 RUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 RUN_DIR=".experiments/${RUN_ID}"  # hypothesis pipeline + journal outputs (per <constants> note)
 STATE_DIR=".experiments/state/${RUN_ID}"  # per-iteration artifacts (state.json, experiments.jsonl, diary.md)
-mkdir -p "$RUN_DIR" "$STATE_DIR"  # timeout: 5000 — both dirs created before any Write to either
-[ -f .experiments/.gitignore ] || echo '*' > .experiments/.gitignore;  # self-ignore: run artifacts never dirty R2 check 1 or Phase 3 porcelain where project doesn't ignore .experiments/
-echo "$RUN_ID" > "${TMPDIR:-/tmp}/research-run-id-${CSID}";  # persist for Phase 8 contract write (Check 41: fresh shell)
+mkdir -p "$RUN_DIR" "$STATE_DIR" || exit 1  # timeout: 5000 — both dirs created before any Write to either
+[ -f .experiments/.gitignore ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" .experiments/.gitignore '*' || exit $?;  # self-ignore: run artifacts never dirty R2 check 1 or Phase 3 porcelain where project doesn't ignore .experiments/
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-id-${CSID}" "$RUN_ID" || exit $?;  # persist for Phase 8 contract write (Check 41: fresh shell)
+```
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+# fail closed: R2 and the Docker wrapper read this file, and a kept `bridge` would reopen outbound access
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" bridge || { echo "! BLOCKED — cannot store sandbox_network=bridge"; exit 1; }
+for _P in .experiments/state; do [ ! -L "$_P" ] || { echo "! BLOCKED — $_P is a link; an earlier sandboxed command may have left it"; exit 1; }; done
+RUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ)
+RUN_DIR=".experiments/${RUN_ID}"  # hypothesis pipeline + journal outputs (per <constants> note)
+STATE_DIR=".experiments/state/${RUN_ID}"  # per-iteration artifacts (state.json, experiments.jsonl, diary.md)
+mkdir -p "$RUN_DIR" "$STATE_DIR" || exit 1  # timeout: 5000 — both dirs created before any Write to either
+[ -f .experiments/.gitignore ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" .experiments/.gitignore '*' || exit $?;  # self-ignore: run artifacts never dirty R2 check 1 or Phase 3 porcelain where project doesn't ignore .experiments/
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-id-${CSID}" "$RUN_ID" || exit $?;  # persist for Phase 8 contract write (Check 41: fresh shell)
 ```
 
 Note: `STATE_DIR` (`.experiments/state/${RUN_ID}/`) is per-iteration artifact dir — distinct from `RUN_DIR`. Both coexist; see `<constants>` block.
@@ -351,7 +357,7 @@ Note: status is `"initializing"` until all R2 precondition checks pass — resum
 Run all checks before touching code. Fail fast with clear message. After Colab allocation, every stop or user question follows `modes/colab-setup.md` Batch step 6, including a failed metric or guard during R2. First validate `program_file` from the active state: it must name an existing file, including on resume; otherwise print `! BLOCKED — an existing program file is required; use /research:sweep to build one` and stop. **Order**: checks 1–2, 8 and 11, then check 5's route block, then checks 6–7 and 9–10 (7 and 9 read the resolved route), then check 5's Colab approval, then the sandbox/timeout init and `sandbox_mode` blocks below, then checks 3–4 (they need the compute route), then R0 when active, then R3.
 
 01. **Clean git**: `git status --porcelain` → must be empty except run artifacts and the unchanged program input. If dirty: print dirty files and stop. Use `git status --porcelain -- . ':(exclude).experiments' ':(exclude).temp' ':(exclude).reports' ':(top,exclude,literal)<repo-relative program_file>'`, substituting the exact resolved program path. Before excluding the program, compare its current `find_judge_verdict.py --hash-program` result with `state.program_sha256`; mismatch → stop. Phase 3 applies the same snapshot exemption, so campaign inputs are never staged as experiment changes.
-02. **Not detached HEAD**: `git rev-parse --abbrev-ref HEAD` → must not be `HEAD`.
+02. **Not detached HEAD**: `git rev-parse --abbrev-ref HEAD` → must not be `HEAD`. The preflight block below runs this check.
 03. **Metric command numeric**: run `metric_cmd` once through the Phase 5 compute route (`modes/phase5-metric.md`: docker sandbox, Colab helper, or local) — same environment as iterations. Colab: checks 3–4 are one batch (`modes/colab-setup.md` §Batch) whose metric job runs all `metric_repeats` runs, each needing exit 0 and a finite float; on a fresh run that batch is R4's baseline. Docker image is `python:3.11-slim` without project deps (`modes/compute-docker.md`) — a metric needing them fails here, not at iteration 1. Handle the result in this order:
     - Docker wrapper exit 2 accompanied by its own `docker_sandbox_run.py: verify-mode command ...` rejection diagnostic → print `! UNSUPPORTED — Docker verify rejected the command; use a script entry point for shell pipelines`, show wrapper output and stop before parsing.
     - Other wrapper preparation errors → show the diagnostic and stop as `! BLOCKED`.
@@ -369,17 +375,22 @@ Run all checks before touching code. Fail fast with clear message. After Colab a
 08. **Flag conflict**: if `--colab` and `--compute=docker` both active: print `⚠ --colab and --compute=docker are mutually exclusive. Use one or the other.` and **stop**.
 09. **`--colab` + `--codex` compatibility note** (non-blocking): if the resolved route is `colab` and `--codex` is active, print `ℹ --colab + --codex active: Codex Phase 2c will receive colab_hw context so generated code can target the right GPU (H100/T4 bf16 vs fp16). Phase 5 metric verification runs through the Colab helper as usual.` and continue. Pass `colab_hw` to Codex spawn prompt (Phase 2c — see `modes/codex-copilot.md`).
 10. **`--journal` prerequisite**: verify `--researcher`/`--architect` also set. If neither: print `⚠ --journal requires --researcher or --architect — omit --journal or add a hypothesis pipeline flag.` and **stop**.
-11. **`jq` on PATH**: run `command -v jq` via Bash (`timeout: 5000`). Empty → print `! MISSING — jq not on PATH; run reads state.json with jq (Phase 0 iteration counter, Phase 8 contract). Install jq and retry.` and **stop** — without it Phase 0 misreports the missing tool as `state.json unreadable`.
+11. **`jq` on PATH**: run `command -v jq` via Bash (`timeout: 5000`). Empty → print `! MISSING — jq not on PATH; run reads state.json with jq (Phase 0 iteration counter, Phase 8 contract). Install jq and retry.` and **stop** — without it Phase 0 misreports the missing tool as `state.json unreadable`. The preflight block below runs this check.
 
-**`--codex-delegation` warning** (non-blocking): `codex-delegation.md` ships inside this plugin's own `skills/_shared/`, so R7 needs no other plugin installed. Verify it resolves:
+**Preflight block** — checks 2 and 11 and the `--codex-delegation` warning in one call, run in the `1–2, 8 and 11` slot of the order above. A detached HEAD or a missing `jq` prints its stop line and exits 1; stop. The warning is non-blocking: `codex-delegation.md` ships inside this plugin's own `skills/_shared/`, so R7 needs no other plugin installed, and the block prints `CODEX_DELEGATION_AVAILABLE=true` or `false` and keeps the value in a sentinel for R7. Continue regardless of that value:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+_BRANCH=$(git rev-parse --abbrev-ref HEAD) && [ -n "$_BRANCH" ] || { echo "! BLOCKED — branch lookup failed"; exit 1; }
+[ "$_BRANCH" != HEAD ] || { echo "! BLOCKED — detached HEAD; check out a branch and retry"; exit 1; }  # timeout: 5000
+command -v jq >/dev/null 2>&1 || { echo "! MISSING — jq not on PATH; run reads state.json with jq (Phase 0 iteration counter, Phase 8 contract). Install jq and retry."; exit 1; }  # timeout: 5000
 IFS= read -r _RESEARCH_SHARED < "${TMPDIR:-/tmp}/research-shared-${CSID}" 2>/dev/null || _RESEARCH_SHARED=""  # warm read (Check 41)
 [ -f "$_RESEARCH_SHARED/codex-delegation.md" ] || echo "⚠ codex-delegation.md not found under $_RESEARCH_SHARED — R7 Codex delegation will be skipped; reinstall the research plugin."
+[ -f "$_RESEARCH_SHARED/codex-delegation.md" ] && _CODEX_DELEGATION=true || _CODEX_DELEGATION=false
+echo "CODEX_DELEGATION_AVAILABLE=$_CODEX_DELEGATION"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-codex-delegation-${CSID}" "$_CODEX_DELEGATION" || exit $?;  # R7 runs after compactions: the value must not live only in context
 ```
-
-Set `CODEX_DELEGATION_AVAILABLE=true` if found, `false` otherwise. Continue regardless.
 
 **Route block** (check 5; Bash `timeout: 600000`) — run the same `colab_call.py check-config` admission check as judge before resolving compute. Print `CONFIG_ERROR=` lines and stop on exit 1. `CONFIG_WARNING=` lines explain which Colab settings need correction and disable automatic Colab. Pass the accelerator and preferred hardware separately. With a baseline, compare the route before allocating. <!-- policy-sibling: plugins/cc_research/skills/judge/SKILL.md — both pass the four program settings as data to the resolver; tests/skills/test_colab_compute_contract.py compares the arguments. -->
 
@@ -389,6 +400,9 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
 [ -n "$RUN_ID" ] || { echo "! BLOCKED — R2 route: research run-id sentinel missing"; exit 1; }
 STATE=".experiments/state/$RUN_ID/state.json"
+# sandboxed metric and guard commands can write this directory: never write through a link or pipe left there
+for _P in .experiments/state ".experiments/state/$RUN_ID"; do [ ! -L "$_P" ] || { echo "! BLOCKED — R2 route: $_P is a link"; exit 1; }; done
+for _P in "$STATE"; do [ ! -L "$_P" ] && { [ ! -e "$_P" ] || [ -f "$_P" ]; } || { echo "! BLOCKED — R2 route: $_P is a link or not a regular file"; exit 1; }; done
 CHECK=$(python -I "$PLUGIN_ROOT/bin/colab_call.py" check-config "$STATE"); CHECK_RC=$?  # timeout: 5000
 if [ "$CHECK" != 'CONFIG=ok' ]; then printf '%s\n' "$CHECK"; fi
 [ "$CHECK_RC" -eq 0 ] || exit "$CHECK_RC"
@@ -413,7 +427,8 @@ COMPUTE=$(printf '%s\n' "$ROUTE" | sed -n 's/^COMPUTE=//p')
 HW=$(printf '%s\n' "$ROUTE" | sed -n 's/^HW=//p')
 AUTO=$(printf '%s\n' "$ROUTE" | sed -n 's/^AUTO=//p')
 # staged beside state.json and renamed over it: a kill never leaves a truncated state holding the helper's records
-jq -b --arg compute "$COMPUTE" --arg hw "$HW" --arg auto "$AUTO" '.flags.compute = $compute | .config.compute = $compute | .flags.colab_auto = ($auto == "1") | .colab_hw = (if $compute == "colab" then $hw else null end)' "$STATE" > "$STATE.route" || exit 1
+_ROUTED=$(jq -b -e --arg compute "$COMPUTE" --arg hw "$HW" --arg auto "$AUTO" '.flags.compute = $compute | .config.compute = $compute | .flags.colab_auto = ($auto == "1") | .colab_hw = (if $compute == "colab" then $hw else null end)' "$STATE") || exit 1
+printf '%s\n' "$_ROUTED" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$STATE.route" - || exit $?
 python -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$STATE.route" "$STATE" || exit 1
 [ -n "$(jq -b -r '.baseline_commit // .best_commit // empty' "$STATE")" ] || exit 0
 STORED=$(python -I "$PLUGIN_ROOT/bin/colab_call.py" --state-file "$STATE" state fingerprint get) || exit 1
@@ -424,12 +439,16 @@ python -I "$PLUGIN_ROOT/bin/colab_call.py" --state-file "$STATE" state fingerpri
 **Initialize sandbox + timeout variables** (after check 5, before checks 3–4 — constants YAML block not auto-exported to bash; assign explicitly with `${VAR:-default}` to honour environment overrides):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _CFG_NET < "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" 2>/dev/null || _CFG_NET=""
 _CFG_NET="${_CFG_NET:-none}"
 SANDBOX_NETWORK="${SANDBOX_NETWORK:-$_CFG_NET}"  # env override > program.md Config sentinel (R1) > none
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
 [ -n "$RUN_ID" ] || { echo "! BLOCKED — R2: research run-id sentinel missing"; exit 1; }
+# sandboxed metric and guard commands can write this directory: never write through a link or pipe left there
+for _P in .experiments/state ".experiments/state/$RUN_ID"; do [ ! -L "$_P" ] || { echo "! BLOCKED — R2: $_P is a link"; exit 1; }; done
+for _P in ".experiments/state/$RUN_ID/state.json"; do [ ! -L "$_P" ] && { [ ! -e "$_P" ] || [ -f "$_P" ]; } || { echo "! BLOCKED — R2: $_P is a link or not a regular file"; exit 1; }; done
 compute=$(jq -b -er '.flags.compute // .config.compute' ".experiments/state/${RUN_ID}/state.json") || { echo "! BLOCKED — R2: resolved compute route missing"; exit 1; }  # timeout: 5000
 # Verify timeout — persisted program value, then 120s local/300s Colab; environment overrides
 _METRIC_TIMEOUT=$(jq -b -r '.config.metric_timeout_sec // empty' ".experiments/state/${RUN_ID}/state.json") || exit 1  # timeout: 5000
@@ -452,9 +471,11 @@ case "$VERIFY_TIMEOUT_SEC" in ''|*[!0-9]*|0) echo "! BLOCKED — metric timeout 
 VERIFY_TIMEOUT_SEC=$((10#$VERIFY_TIMEOUT_SEC))
 [ "$VERIFY_TIMEOUT_SEC" -gt 0 ] || { echo "! BLOCKED — metric timeout must be positive"; exit 1; }
 VERIFY_TIMEOUT_MS=$((VERIFY_TIMEOUT_SEC * 1000))
-jq -b --argjson seconds "$VERIFY_TIMEOUT_SEC" '.config.metric_timeout_sec=$seconds' ".experiments/state/${RUN_ID}/state.json" > ".experiments/state/${RUN_ID}/state-timeout.json" && mv ".experiments/state/${RUN_ID}/state-timeout.json" ".experiments/state/${RUN_ID}/state.json" || exit 1;  # timeout: 5000
-echo "$VERIFY_TIMEOUT_MS" > "${TMPDIR:-/tmp}/research-run-verify-timeout-ms-${CSID}";  # shell vars die per Bash call; modes/ blocks reload this
-echo "$GUARD_TIMEOUT_MS" > "${TMPDIR:-/tmp}/research-run-guard-timeout-ms-${CSID}"
+_TIMED=$(jq -b -e --argjson seconds "$VERIFY_TIMEOUT_SEC" '.config.metric_timeout_sec=$seconds' ".experiments/state/${RUN_ID}/state.json") || exit 1  # timeout: 5000
+printf '%s\n' "$_TIMED" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" ".experiments/state/${RUN_ID}/state-timeout.json" - || exit $?
+mv ".experiments/state/${RUN_ID}/state-timeout.json" ".experiments/state/${RUN_ID}/state.json" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-verify-timeout-ms-${CSID}" "$VERIFY_TIMEOUT_MS" || exit $?;  # shell vars die per Bash call; modes/ blocks reload this
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-guard-timeout-ms-${CSID}" "$GUARD_TIMEOUT_MS" || exit $?
 echo "SANDBOX_NETWORK=$SANDBOX_NETWORK VERIFY_TIMEOUT_MS=$VERIFY_TIMEOUT_MS GUARD_TIMEOUT_MS=$GUARD_TIMEOUT_MS"
 # Ideation agents follow agent-resolution.md §Agent waits: arm, record batch deadline, then check once per wake-up.
 ```
@@ -469,17 +490,14 @@ echo "SANDBOX_NETWORK=$SANDBOX_NETWORK VERIFY_TIMEOUT_MS=$VERIFY_TIMEOUT_MS GUAR
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-command -v jq >/dev/null 2>&1 || { echo "! MISSING — jq not on PATH; install jq and retry"; exit 1; }  # timeout: 5000
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
 [ -n "$RUN_ID" ] || { echo "! BLOCKED — R2 guard: run-id sentinel missing"; exit 1; }
-GUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' ".experiments/state/$RUN_ID/state.json") || { echo "! BLOCKED — R2 guard: state.json unreadable"; exit 1; }  # timeout: 5000
-[ -n "$GUARD_CMD" ] || { echo "! BLOCKED — R2 guard: config.guard_cmd missing from state.json"; exit 1; }
 IFS= read -r _CFG_NET < "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" 2>/dev/null || _CFG_NET=""
 _CFG_NET="${_CFG_NET:-none}"
-SANDBOX_NETWORK="${SANDBOX_NETWORK:-$_CFG_NET}" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify "$GUARD_CMD"
+SANDBOX_NETWORK="${SANDBOX_NETWORK:-$_CFG_NET}" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify --state-json ".experiments/state/$RUN_ID/state.json" --kind guard
 ```
 
-Use Bash tool `timeout: $GUARD_TIMEOUT_MS` from R2's initialization output. Non-zero exit → show output and stop.
+Use Bash tool `timeout: $GUARD_TIMEOUT_MS` from R2's initialization output. The wrapper reads `config.guard_cmd` itself: an unreadable `state.json` or a missing or unusable command exits 2 with a `docker_sandbox_run.py: state command …` diagnostic.
 
 **Update state.json status to `"running"`** — write only after ALL checks above pass. Resume treats `"initializing"` as failed-init and skips such runs.
 
@@ -553,9 +571,7 @@ Then proceed to R5.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CLAUDE_SKILL_DIR < "${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}" 2>/dev/null || CLAUDE_SKILL_DIR=""
-python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$CLAUDE_SKILL_DIR/modes/team.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/run/modes/team.md"  # timeout: 5000
 ```
 
 **`--team` + `--hypothesis` combination**: combinable. `--hypothesis` changes only R0's queue source — `modes/hypothesis-pipeline.md` steps 1–4 build `RESEARCH_QUEUE` from the file, no oracle spawn, file stays read-only. Team Phase A still runs its axis agents; Phase B merges every `RESEARCH_QUEUE` entry alongside the axis hypotheses with the same backfill as R0 oracle entries (team.md Phase B step 1).
@@ -600,32 +616,31 @@ Print iteration header, update R5 task:
 
 TaskUpdate R5 subject: `R5: Iteration N/max_iterations — running`
 
-Derive the iteration number and start SHA once per iteration — every later block reloads them from these sentinels:
+Derive the iteration number and start SHA once per iteration — every later block reloads them from these sentinels. The same block saves `state.json.previous_best_metric = best_metric` for this iteration and writes the Phase 1 context file, so Phase 1 needs no block of its own:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
 [ -n "$RUN_ID" ] || { echo "! BLOCKED — Phase 0: research run-id sentinel missing; run R1 or --resume first"; exit 1; }
 # state.json.iteration = last finished iteration until Phase 8 writes i → +1 holds through Phase 7
-DONE_ITER=$(jq -b -r '.iteration // 0' ".experiments/state/${RUN_ID}/state.json") || { echo "! BLOCKED — Phase 0: state.json unreadable"; exit 1; }  # timeout: 5000
+# sandboxed metric and guard commands can write this directory: never write through a link or pipe left there
+for _P in .experiments/state ".experiments/state/$RUN_ID"; do [ ! -L "$_P" ] || { echo "! BLOCKED — Phase 0: $_P is a link"; exit 1; }; done
+for _P in ".experiments/state/$RUN_ID/state.json" ".experiments/state/$RUN_ID/experiments.jsonl"; do [ ! -L "$_P" ] && { [ ! -e "$_P" ] || [ -f "$_P" ]; } || { echo "! BLOCKED — Phase 0: $_P is a link or not a regular file"; exit 1; }; done
+# -e: an empty state.json makes plain jq print nothing and exit 0, which would restart the run at iteration 1
+DONE_ITER=$(jq -b -e -r 'select(type == "object") | .iteration // 0' ".experiments/state/${RUN_ID}/state.json") || { echo "! BLOCKED — Phase 0: state.json unreadable or empty"; exit 1; }  # timeout: 5000
+case "$DONE_ITER" in ''|*[!0-9]*) echo "! BLOCKED — Phase 0: state.json iteration is not a non-negative integer"; exit 1;; esac
 I=$((DONE_ITER + 1))
-echo "$I" > "${TMPDIR:-/tmp}/research-run-iter-${CSID}"
-git rev-parse HEAD > "${TMPDIR:-/tmp}/research-run-iter-sha-${CSID}";  # Phase 3 asserts the agent left HEAD here
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-iter-${CSID}" "$I" || exit $?
+_ITER_SHA=$(git rev-parse HEAD) || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-iter-sha-${CSID}" "$_ITER_SHA" || exit $?;  # Phase 3 asserts the agent left HEAD here
 echo "iteration=$I"
-```
-
-Before Phase 1, save `state.json.previous_best_metric = best_metric` for this iteration. Reuse that saved reference across rework and mid-iteration compaction; do not replace it with a post-keep metric. Phase 8 reads it even after Phase 7 updates `best_metric`.
-
-#### Phase 1 — Build context
-
-Build context for ideation agent, write to file — do NOT accumulate inline in main context:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID="";  # reload (Check 41)
-IFS= read -r I < "${TMPDIR:-/tmp}/research-run-iter-${CSID}" 2>/dev/null || I=""
-[ -n "$RUN_ID" ] && [ -n "$I" ] || { echo "! BLOCKED — Phase 1: run-id or iteration sentinel missing (run the Phase 0 block first)"; exit 1; }
-git log --oneline -10 >.experiments/state/${RUN_ID}/context-${I}.md;  # timeout: 3000
+# staged beside state.json and renamed over it: a kill never leaves a truncated state holding the helper's records
+_STAGED=$(jq -b -e '.previous_best_metric = .best_metric' ".experiments/state/${RUN_ID}/state.json") || exit 1  # timeout: 5000
+printf '%s\n' "$_STAGED" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" ".experiments/state/${RUN_ID}/state.json.p0" - || exit $?
+python -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' ".experiments/state/${RUN_ID}/state.json.p0" ".experiments/state/${RUN_ID}/state.json" || exit 1
+_RECENT=$(git log --oneline -10)  # timeout: 3000
+printf '%s\n' "$_RECENT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" ".experiments/state/${RUN_ID}/context-${I}.md" - || exit $?
 tail -10 .experiments/state/${RUN_ID}/experiments.jsonl >>.experiments/state/${RUN_ID}/context-${I}.md;  # timeout: 5000
 # Fresh repos have <5 commits — fall back to full HEAD diff when shallow
 if [ "$(git rev-list HEAD --count 2>/dev/null)" -gt 5 ]; then
@@ -634,6 +649,12 @@ else
     git diff --stat HEAD >>.experiments/state/${RUN_ID}/context-${I}.md;  # timeout: 3000
 fi
 ```
+
+The block above saves `state.json.previous_best_metric = best_metric` for this iteration, before Phase 1. Reuse that saved reference across rework and mid-iteration compaction; do not replace it with a post-keep metric. Phase 8 reads it even after Phase 7 updates `best_metric`. Run the block once per iteration, at its start — never again after Phase 7.
+
+#### Phase 1 — Build context
+
+The Phase 0 block already wrote `context-<i>.md` (recent commits, experiment-log tail, diff stat) to a file — do NOT accumulate context inline in main context. Phase 1 only adds the sections below.
 
 **Codemap structural context** (only if `CODEMAP_ENABLED=true` — re-read from `${TMPDIR:-/tmp}/research-run-codemap-enabled-${CSID}`). Cat once, first iteration only — the file is static and stays in context; re-cat only if it is no longer in context (e.g. after a compaction). Re-catting every iteration re-bills ~800 tok × N iterations for identical text:
 
@@ -716,9 +737,7 @@ If Agent tool unavailable (nested subagent context), implement change inline, co
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CLAUDE_SKILL_DIR < "${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}" 2>/dev/null || CLAUDE_SKILL_DIR=""
-python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$CLAUDE_SKILL_DIR/modes/compute-docker.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/run/modes/compute-docker.md"  # timeout: 5000
 ```
 
 #### Phase 2b — Apply change (`sandbox_mode = "docker"` only)
@@ -731,9 +750,7 @@ Follow `modes/codex-copilot.md` — contains full Phase 2c logic, cost-bounded g
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CLAUDE_SKILL_DIR < "${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}" 2>/dev/null || CLAUDE_SKILL_DIR=""
-python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$CLAUDE_SKILL_DIR/modes/codex-copilot.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/run/modes/codex-copilot.md"  # timeout: 5000
 ```
 
 #### Phase 3 — Verify files changed
@@ -785,26 +802,21 @@ Commit fails for any other reason (no hook output — signing, identity, empty i
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CLAUDE_SKILL_DIR < "${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}" 2>/dev/null || CLAUDE_SKILL_DIR=""
-python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$CLAUDE_SKILL_DIR/modes/phase5-metric.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/run/modes/phase5-metric.md"  # timeout: 5000
 ```
 
 #### Phase 6 — Run guard
 
-**If `sandbox_mode = "docker"`**: run `guard_cmd` through the same wrapper call as Phase 5 (`docker_sandbox_run.py --mode verify "$GUARD_CMD"`: same image, mounts, caps, network and quotas `--cpus 2 --memory 2g --pids-limit 512`; a fresh container, not Phase 5's). Check exit code only.
+**If `sandbox_mode = "docker"`**: run `guard_cmd` through the same wrapper call as Phase 5 (`docker_sandbox_run.py --mode verify --state-json … --kind guard`, which reads `config.guard_cmd` itself: same image, mounts, caps, network and quotas `--cpus 2 --memory 2g --pids-limit 512`; a fresh container, not Phase 5's). Check exit code only — except a wrapper exit 2 whose diagnostic starts `docker_sandbox_run.py: state command`: that is an unreadable `state.json` or a missing or unusable command, not a guard failure — print `! BLOCKED — Phase 6: <diagnostic>`, skip rework and stop.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-command -v jq >/dev/null 2>&1 || { echo "! MISSING — jq not on PATH; install jq and retry"; exit 1; }  # timeout: 5000
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
 [ -n "$RUN_ID" ] || { echo "! BLOCKED — Phase 6: run-id sentinel missing"; exit 1; }
-GUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' ".experiments/state/$RUN_ID/state.json") || { echo "! BLOCKED — Phase 6: state.json unreadable"; exit 1; }  # timeout: 5000
-[ -n "$GUARD_CMD" ] || { echo "! BLOCKED — Phase 6: config.guard_cmd missing from state.json"; exit 1; }
 IFS= read -r _CFG_NET < "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" 2>/dev/null || _CFG_NET=""
 _CFG_NET="${_CFG_NET:-none}"
-SANDBOX_NETWORK="${SANDBOX_NETWORK:-$_CFG_NET}" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify "$GUARD_CMD"
+SANDBOX_NETWORK="${SANDBOX_NETWORK:-$_CFG_NET}" python -I "$PLUGIN_ROOT/bin/docker_sandbox_run.py" --mode verify --state-json ".experiments/state/$RUN_ID/state.json" --kind guard
 ```
 
 Reload `research-run-guard-timeout-ms-${CSID}` from TMPDIR and use that printed value as Bash tool `timeout: $GUARD_TIMEOUT_MS`; stop if missing. The program's metric timeout does not change the guard budget.
@@ -829,8 +841,10 @@ Top-to-bottom; **first match wins**.
 **Rework scope gate** — before spawning each rework, save the current experiment HEAD SHA; never use Phase 0's pre-experiment SHA here:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-git rev-parse HEAD > "${TMPDIR:-/tmp}/research-run-rework-sha-${CSID}";  # timeout: 3000
+_REWORK_SHA=$(git rev-parse HEAD) || exit 1  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-rework-sha-${CSID}" "$_REWORK_SHA" || exit $?
 ```
 
 After each rework returns, fold only its commits back to the saved experiment SHA and re-run the Phase 3 porcelain scope check before any amend:
@@ -951,6 +965,8 @@ Stage one JSONL record for `experiments.jsonl` (same schema as baseline record i
 - Retro's raw step analysis reads `delta`; percentage displays use the explicitly named percentage field.
 - For the R6 report, use `baseline_delta_pct` for each history row; best improvement is the best metric's baseline percentage with its sign reversed for `direction: lower`.
 
+Route: Colab compute runs the next four steps in this order — flush block, pending-clear block, `state.json` update, contract block (the pending marker must clear after the flush and before the state advance). Off Colab (`compute` ≠ `colab`) skip all four: the single off-Colab block at the end of this phase flushes, advances `state.json` and writes the contract in one call.
+
 Flush every staged record — this iteration's `experiments.jsonl`, `diary.md`, and, when their flags are active, `checkpoint.jsonl` and `journal.md` — in one fixed block. `append_ledger.py` appends each staged `.rec`, supplies a trailing newline the Write tool may have omitted, and deletes the `.rec`; a ledger with nothing staged is a no-op:
 
 ```bash
@@ -963,17 +979,9 @@ for _LEDGER in ".experiments/state/$_RUN_ID/experiments.jsonl" ".experiments/sta
 done
 ```
 
-Colab compute: after this flush succeeds, run the pending-clear block (`modes/colab-setup.md` §Pending iteration).
+Colab compute: after this flush succeeds, run the pending-clear block (`modes/colab-setup.md` §Pending iteration). Success needs the record itself: when the flush printed `nothing staged` for `experiments.jsonl` and that ledger has no row for `i`, Write the record to `experiments.jsonl.rec` again and re-run the flush before clearing or advancing anything.
 
-Update `state.json`: `iteration = i`, `status = running`.
-
-Print iteration summary:
-
-```text
-[✓ Iter N/max — <kept|reverted|no-op|...> · metric=<value> (Δ<baseline_delta_pct>% vs baseline) · agent=<agent_type>]
-```
-
-TaskUpdate R5 subject: `R5: Iter N/max — last: <status>, best: <best_metric>`
+Update `state.json`: `iteration = i`, `status = running` (Colab route only, and only once the `experiments.jsonl` row for `i` exists; off Colab the off-Colab block below does it).
 
 ```bash
 # compaction contract — overwritten each iteration, always latest state (compaction-contract.md §Lifecycle)
@@ -984,7 +992,93 @@ _STATE_JSON=".experiments/state/${_RUN_ID}/state.json"
 _ITER=$(jq -b -r '.iteration // 0' "$_STATE_JSON" 2>/dev/null || echo "?")
 _BEST=$(jq -b -r '.best_metric // "?"' "$_STATE_JSON" 2>/dev/null || echo "?")
 _PROG=$(jq -b -r '.program_file // ""' "$_STATE_JSON" 2>/dev/null || echo "")
-python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel research-run-keep-items "research:run" "iteration-loop (after iter ${_ITER})" ".experiments/${_RUN_ID}" "state-json=${_STATE_JSON}, program=${_PROG}, iter=${_ITER}, best-metric=${_BEST}, cat-once-files=_shared/codemap-context.md + modes/compute-docker.md + modes/codex-copilot.md + modes/phase5-metric.md + modes/colab-setup.md (re-cat after compaction only)" "continue R5 from iter $(( _ITER + 1 )) or proceed to R6 when loop done; Colab compute: first \`state pending get\` (modes/resume.md Colab state block) — PENDING or STOP set → finish recovery in resume.md step 5 order on the standing approval, then down block before ideation" -- calls_ahead=30 "drop=iteration diff, metric and guard output, ideation prompts"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel research-run-keep-items "research:run" "iteration-loop (after iter ${_ITER})" ".experiments/${_RUN_ID}" "state-json=${_STATE_JSON}, program=${_PROG}, iter=${_ITER}, best-metric=${_BEST}, cat-once-files=_shared/codemap-context.md + modes/compute-docker.md + modes/codex-copilot.md + modes/phase5-metric.md + modes/colab-setup.md (re-cat after compaction only)" "continue R5 from iter $(( _ITER + 1 )) or proceed to R6 when loop done; Colab compute: first \`state pending get\` (modes/resume.md Colab state block) — PENDING or STOP set → finish recovery in resume.md step 5 order on the standing approval, then down block before ideation" -- calls_ahead=30 "drop=iteration diff, metric and guard output, ideation prompts" || exit $?  # timeout: 5000
+```
+
+Off Colab (`compute` ≠ `colab`) — run this block instead of the flush block, the `state.json` update and the contract block above, before the summary and `TaskUpdate`. It flushes with the same loop, then advances `iteration` and `status` through a staged rename (a kill never leaves a truncated `state.json`; `state.json.colab` stays untouched), then writes the same contract. Before the first append it requires a `state.json` whose `iteration` is the number `i - 1`. Ledger iterations must increase strictly and never exceed `i`. Unless `experiments.jsonl` already ends with the record for `i` (a retry after a finished append: only an identical surviving staged copy is emptied, never logged twice), it requires exactly one staged line that parses as the record for `i`, after a ledger line that ends in a newline. A stale sentinel, an emptied state, or a lost, malformed or duplicate record never moves the cursor:
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || _RUN_ID=""
+[ -n "$_RUN_ID" ] || { echo "! BLOCKED — research run-id sentinel missing; staged iteration records left in place"; exit 1; }
+IFS= read -r I < "${TMPDIR:-/tmp}/research-run-iter-${CSID}" 2>/dev/null || I=""
+case "$I" in ''|0*|*[!0-9]*) echo "! BLOCKED — Phase 8: iteration sentinel missing or malformed; staged iteration records left in place"; exit 1;; esac
+_STATE_JSON=".experiments/state/${_RUN_ID}/state.json"
+# sandboxed metric and guard commands can write this directory: never write through a link or pipe left there
+for _P in .experiments/state ".experiments/state/$_RUN_ID"; do [ ! -L "$_P" ] || { echo "! BLOCKED — Phase 8: $_P is a link"; exit 1; }; done
+for _P in "$_STATE_JSON" ".experiments/state/$_RUN_ID/experiments.jsonl"; do [ ! -L "$_P" ] && { [ ! -e "$_P" ] || [ -f "$_P" ]; } || { echo "! BLOCKED — Phase 8: $_P is a link or not a regular file"; exit 1; }; done
+# a number, never a default: a missing, null or false iteration proves nothing about the iteration before $I
+jq -b -e -s --argjson i "$I" 'length == 1 and (.[0] | type == "object" and (.iteration | type == "number") and .iteration + 1 == $i)' "$_STATE_JSON" >/dev/null || { echo "! BLOCKED — Phase 8: state.json is unreadable, empty or not at the iteration before $I; staged iteration records left in place"; exit 1; }  # timeout: 5000
+_LEDGER=".experiments/state/$_RUN_ID/experiments.jsonl"; _REC="$_LEDGER.rec"
+# append_ledger.py exits 0 with nothing staged and appends every staged line: exactly one valid record, after a complete last line
+[ ! -s "$_LEDGER" ] || [ "$(tail -c 1 "$_LEDGER" | wc -l)" -eq 1 ] || { echo "! BLOCKED — Phase 8: experiments.jsonl does not end with a newline; repair its last line, then re-run this block"; exit 1; }
+_OUTCOME=$(python -I -c '
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[4])
+from append_ledger import MAX_INPUT_BYTES, _read_source
+ledger, record = map(Path, sys.argv[1:3])
+iteration = int(sys.argv[3])
+if any(ledger.parent.glob(ledger.name + ".*.rec")) or record.is_symlink():
+    sys.exit("unexpected experiment writer")
+last = {}
+if ledger.exists() and ledger.stat().st_size:
+    with ledger.open("rb") as stream:
+        for line in stream:
+            row = json.loads(line.decode("utf-8"))
+            number = row.get("iteration")
+            if type(number) is not int or not last.get("iteration", -1) < number <= iteration:
+                sys.exit("invalid iteration history")
+            last = row
+retry = type(last.get("iteration")) is int and last["iteration"] == iteration
+if record.is_file() and record.stat().st_size:
+    data = _read_source(record, MAX_INPUT_BYTES)
+    rows = data.splitlines()
+    staged = json.loads(rows[0].decode("utf-8")) if len(rows) == 1 else {}
+    if type(staged.get("iteration")) is not int or staged["iteration"] != iteration:
+        sys.exit("invalid iteration number")
+    if retry and json.dumps(staged, sort_keys=True) != json.dumps(last, sort_keys=True):
+        sys.exit("missing or contradictory iteration result")
+elif (record.exists() and not record.is_file()) or not retry:
+    sys.exit("missing staged result")
+sys.stdout.write("retry" if retry else "append")
+' "$_LEDGER" "$_REC" "$I" "$PLUGIN_ROOT/bin") || { echo "! BLOCKED — Phase 8: no one-line experiments.jsonl record for iteration $I or conflicting ledger data; inspect staging before retry"; exit 1; }  # timeout: 5000
+if [ "$_OUTCOME" = retry ]; then
+    # one outcome per iteration: a retry after a finished append empties the surviving staged copy, never logs $I twice
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_REC" || exit $?
+fi
+for _LEDGER in ".experiments/state/$_RUN_ID/experiments.jsonl" ".experiments/state/$_RUN_ID/diary.md" ".experiments/$_RUN_ID/checkpoint.jsonl" ".experiments/$_RUN_ID/journal.md"; do
+    python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$_LEDGER" || exit 1  # timeout: 5000
+    if [ "$_LEDGER" = ".experiments/state/$_RUN_ID/experiments.jsonl" ]; then
+        tail -n 1 "$_LEDGER" | jq -b -e -s --argjson i "$I" 'length == 1 and .[0].iteration == $i' >/dev/null || { echo "! BLOCKED — Phase 8: iteration $I missing after flush"; exit 1; }  # timeout: 5000
+    fi
+done
+_STAGED=$(jq -b -e --argjson i "$I" '.iteration = $i | .status = "running"' "$_STATE_JSON") || exit 1  # timeout: 5000
+printf '%s\n' "$_STAGED" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_STATE_JSON.p8" - || exit $?
+python -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$_STATE_JSON.p8" "$_STATE_JSON" || exit 1
+_ITER=$(jq -b -r '.iteration // 0' "$_STATE_JSON" 2>/dev/null || echo "?")
+_BEST=$(jq -b -r '.best_metric // "?"' "$_STATE_JSON" 2>/dev/null || echo "?")
+_PROG=$(jq -b -r '.program_file // ""' "$_STATE_JSON" 2>/dev/null || echo "")
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel research-run-keep-items "research:run" "iteration-loop (after iter ${_ITER})" ".experiments/${_RUN_ID}" "state-json=${_STATE_JSON}, program=${_PROG}, iter=${_ITER}, best-metric=${_BEST}, cat-once-files=_shared/codemap-context.md + modes/compute-docker.md + modes/codex-copilot.md + modes/phase5-metric.md + modes/colab-setup.md (re-cat after compaction only)" "continue R5 from iter $(( _ITER + 1 )) or proceed to R6 when loop done" -- calls_ahead=30 "drop=iteration diff, metric and guard output, ideation prompts" || exit $?  # timeout: 5000
+```
+
+A failed contract write (either route) exits non-zero before the compaction gate, with the iteration already logged and `state.json` already advanced: do not compact, fix the path the helper names, then run only the contract block above. Never re-run the off-Colab block for that; it refuses an iteration `state.json` already counts.
+
+On either route, emit success and update R5 only after the flush and state advance succeed.
+
+Print iteration summary:
+
+```text
+[✓ Iter N/max — <kept|reverted|no-op|...> · metric=<value> (Δ<baseline_delta_pct>% vs baseline) · agent=<agent_type>]
+```
+
+TaskUpdate R5 subject: `R5: Iter N/max — last: <status>, best: <best_metric>`
+
+After the summary and R5 update on either route, run the compaction gate:
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 python -I "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints the Boundary step, then the foundry gate decision; follow it
 ```
 
@@ -1004,10 +1098,7 @@ Pre-compute the report path before writing — branch is for report paths only; 
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-mkdir -p .reports/research  # timeout: 3000
-BRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')  # timeout: 3000
-OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "run-$BRANCH-$(date +%Y-%m-%d)")  # timeout: 5000
-echo "OUT=$OUT"
+printf 'OUT='; python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research run --branch-date --mkdir  # timeout: 5000
 ```
 
 Colab compute (`flags.compute`) → apply `modes/colab-setup.md` Batch step 6 before writing. Report the final `RELEASE=`, unproven candidates with their stop commands and how to check, per §Report.
@@ -1040,7 +1131,7 @@ rm -f .temp/state/skill-contract.md  # clear contract — campaign complete (com
 
 ### Step R7: Codex delegation (optional)
 
-Skip R7 if `CODEX_DELEGATION_AVAILABLE=false` (warning already printed at R2 — no further action needed).
+Skip R7 if `CODEX_DELEGATION_AVAILABLE=false` (warning already printed at R2 — no further action needed). After a compaction that value may be gone from context: the block below prints it again from the R2 sentinel.
 
 Skip R7 also when Phase 2c stored a Codex quota stop this run (`modes/codex-copilot.md` outcomes): run the block below and skip on `CODEX_BLOCKED=true`, printing `ℹ R7 skipped — Codex quota exhausted earlier in this run (codex-blocked:quota)`. No co-pilot state file (run without `--codex`) reads not blocked.
 
@@ -1048,6 +1139,8 @@ Skip R7 also when Phase 2c stored a Codex quota stop this run (`modes/codex-copi
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
+IFS= read -r _CODEX_DELEGATION < "${TMPDIR:-/tmp}/research-run-codex-delegation-${CSID}" 2>/dev/null || _CODEX_DELEGATION="unknown"
+echo "CODEX_DELEGATION_AVAILABLE=$_CODEX_DELEGATION"
 python -I "$PLUGIN_ROOT/bin/codex_state.py" read --state ".experiments/state/${RUN_ID}/codex-state"  # timeout: 5000 — CODEX_BLOCKED=true → skip R7; missing file reads not blocked
 ```
 
@@ -1080,24 +1173,18 @@ python -I "$PLUGIN_ROOT/bin/codex_state.py" bump --state ".experiments/state/${R
 >
 > Follow and execute `modes/resume.md`.
 
-**Read this request's flags** first, on every resume: the host substitutes this request's own arguments here, never inside `modes/resume.md`, so this block records whether the user typed `--codex` (the lift block there reads that record), persists `--keep` items for Phase 8 and resolves `--codemap` / `--no-codemap`. It prints the codemap mode. If strict `--codemap` fails, the block lists Colab orphans before exiting 1. Show every orphan and candidate with its `stop=` command, and every pending intent with its check command. If the check fails or prints `REGISTRY_SKIPPED=`, show its output and report that release could not be verified. Then stop before loading `modes/resume.md`:
+**Read this request's flags** first, on every resume: the host substitutes this request's own arguments here, never inside `modes/resume.md`, so this block records whether the user typed `--codex` (the lift block there reads that record), persists `--keep` items for Phase 8 and resolves `--codemap` / `--no-codemap`. It prints the codemap mode. If strict `--codemap` fails, the block lists Colab orphans before exiting 1. Show every orphan and candidate with its `stop=` command, and every pending intent with its check command. If the check fails or prints `REGISTRY_SKIPPED=`, show its output and report that release could not be verified. On success the block ends by printing `modes/resume.md`, so follow it from that output; a strict-`--codemap` failure exits before the print and nothing is loaded:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/codex_state.py" arm -- "$ARGUMENTS"  # timeout: 5000 — typed --codex arms this session's lift record (create-only); none clears it
+python -I "$PLUGIN_ROOT/bin/codex_state.py" arm -- "$ARGUMENTS" || exit $?  # timeout: 5000 — typed --codex arms this session's lift record (create-only); none clears it
 python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" research-run "$ARGUMENTS"  # timeout: 5000 — keep-items sentinel for Phase 8
 python -I "$PLUGIN_ROOT/bin/codemap-flag.py" research-run "$ARGUMENTS" || {
     python -I "$PLUGIN_ROOT/bin/colab_call.py" orphans || echo "! Colab orphan check failed; release not verified"  # timeout: 600000
     exit 1
 }
-```
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CLAUDE_SKILL_DIR < "${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}" 2>/dev/null || CLAUDE_SKILL_DIR=""
-python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$CLAUDE_SKILL_DIR/modes/resume.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/run/modes/resume.md"  # timeout: 5000
 ```
 
 ## Mode: colab
@@ -1108,9 +1195,7 @@ python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$CLAUDE_SKILL_DIR/modes/resu
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CLAUDE_SKILL_DIR < "${TMPDIR:-/tmp}/research-run-skill-dir-${CSID}" 2>/dev/null || CLAUDE_SKILL_DIR=""
-python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$CLAUDE_SKILL_DIR/modes/colab-setup.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/run/modes/colab-setup.md"  # timeout: 5000
 ```
 
 </workflow>

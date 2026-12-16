@@ -76,6 +76,42 @@ describe("progress", () => {
     expect(table.split("\n")[2]).toBe("| 1 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 1 | 1 |")
   })
 
+  it("counts paraphrases and closed invariants once against previous open count", () => {
+    const pair = "class: race\r\ncomponent: queue"
+    const rows = progress([
+      record(1, [
+        { ...open("original", "high"), evidence: pair },
+        { ...fixed("closed", "low"), evidence: "invariant: preserve order" },
+        open("b", "high"),
+        open("c", "high"),
+        open("d", "high"),
+      ]),
+      record(2, [
+        { ...open("paraphrase", "nit"), evidence: pair },
+        { ...open("reopened", "nit"), evidence: "invariant: preserve order" },
+        { ...open("new", "nit"), evidence: "origin: resolver-edit" },
+        { ...open("gap", "nit"), evidence: "origin: earlier-snapshot" },
+      ]),
+    ])
+    expect(rows[1]?.bySeverity.nit).toEqual({ old: 2, new: 2 })
+    expect(rows[1]?.shares).toEqual({ old: 0.5, induced: 0.25, missed: 0.25 })
+    const table = renderProgressTable(rows)
+    expect(table).toContain("| Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score |")
+    expect(table).not.toContain("| OLD |")
+    expect(table).toContain("Shares round 2: OLD 50%, INDUCED 25%, MISSED 25%; plateau-kind: mixed")
+    expect(table).toContain("previous open count")
+    expect(table).toContain("sibling")
+  })
+
+  it("keeps legacy missing origins visible and excludes original changes", () => {
+    const rows = progress([
+      record(1, [open("a", "high"), open("b", "high")]),
+      record(2, [open("gap", "low"), { ...open("original", "nit"), evidence: "origin: original-change" }]),
+    ])
+    expect(rows[1]?.shares).toEqual({ old: 0, induced: 0, missed: 0.5 })
+    expect(renderProgressTable(rows)).toContain("origin-unknown")
+  })
+
   it("returns an empty table for no rounds", () => {
     expect(renderProgressTable([])).toBe("")
   })
@@ -96,6 +132,83 @@ describe("latestPerRound / latestRecord", () => {
 })
 
 describe("convergence", () => {
+  it("preserves resolver stop across later closure during replay", () => {
+    const regression = { ...open("regression", "low"), evidence: "origin: resolver-edit" }
+    const rows = progress([
+      record(1, [open("initial", "high")]),
+      record(2, [fixed("initial", "high"), regression]),
+      record(3, [fixed("initial", "high"), fixed("regression", "low")]),
+    ])
+    expect(convergence(rows)).toMatchObject({ converged: false, stop: "authority-required" })
+    expect(convergence(rows).reason).toContain("6 -> 2")
+  })
+
+  it("preserves consecutive fresh round stop across later closure", () => {
+    const rows = progress([
+      record(1, [open("first", "critical")]),
+      record(2, [open("second", "medium")]),
+      record(3, [open("third", "nit")]),
+      record(4, [fixed("third", "nit")]),
+    ])
+    expect(convergence(rows).reason).toContain("whack-a-mole")
+  })
+
+  it.each([
+    "origin: resolver-edit\nprobe: output\n  origin: original-change",
+    "origin: resolver-edit\r\nprobe: output\r\norigin: original-change",
+    "origin: Resolver-Edit (diff)\n  origin: original-change",
+  ])("retains assessed origin before quoted output in %s", (evidence) => {
+    const rows = progress([
+      record(1, [open("initial", "high")]),
+      record(2, [{ ...open("regression", "low"), evidence }]),
+    ])
+    expect(convergence(rows)).toMatchObject({ converged: false, stop: "authority-required" })
+    expect(rows[1]?.shares?.induced).toBe(1)
+  })
+
+  it("keeps embedded decision keys inside command output opaque", () => {
+    const evidence = "probe: output\norigin: resolver-edit\ninvariant: order\nclass: race\ncomponent: queue"
+    const rows = progress([
+      record(1, [{ ...open("initial", "high"), evidence: "invariant: order\nclass: race\ncomponent: queue" }]),
+      record(2, [{ ...open("next", "low"), evidence }]),
+    ])
+    expect(rows[1]).toMatchObject({ regression: false, unknownOrigins: 1, plateauKind: "whack-a-mole" })
+    expect(convergence(rows).converged).toBe(true)
+  })
+
+  it("reads decision fields that follow a citation line", () => {
+    const evidence = "src/app.ts:42\norigin: resolver-edit\ngeneration: 2"
+    const rows = progress([
+      record(1, [open("initial", "high")]),
+      record(2, [{ ...open("regression", "low"), evidence }]),
+    ])
+    expect(rows[1]?.regression).toBe(true)
+    expect(convergence(rows)).toMatchObject({ converged: false, stop: "authority-required" })
+  })
+
+  it("treats an indented probe marker as the start of quoted output", () => {
+    const evidence = "generation: 0\n  probe: output\ngeneration: 2"
+    const rows = progress([record(1, [open("initial", "high")]), record(2, [{ ...open("next", "low"), evidence }])])
+    expect(rows[1]?.bySeverity.low).toEqual({ old: 0, new: 1 })
+  })
+
+  it("keeps invariants that differ only in case distinct", () => {
+    const rows = progress([
+      record(1, [{ ...open("first", "high"), evidence: "invariant: preserve ID" }]),
+      record(2, [{ ...open("second", "low"), evidence: "invariant: preserve id" }]),
+    ])
+    expect(rows[1]?.bySeverity.low).toEqual({ old: 0, new: 1 })
+  })
+
+  it("preserves assessed class and component across duplicate labels", () => {
+    const pair = "class: race\ncomponent: queue"
+    const rows = progress([
+      record(1, [{ ...open("initial", "high"), evidence: pair }]),
+      record(2, [{ ...open("next", "low"), evidence: pair + "\ncomponent: cache\nclass: leak" }]),
+    ])
+    expect(rows[1]?.bySeverity.low).toEqual({ old: 1, new: 0 })
+  })
+
   it("requires a validated round", () => {
     const decision = convergence([])
     expect(decision.converged).toBe(false)
@@ -113,12 +226,57 @@ describe("convergence", () => {
     expect(decision).toMatchObject({ converged: true, stop: "converged" })
   })
 
-  it("converges on a strict decrease", () => {
-    const decision = convergence(
-      progress([record(1, [open("a", "critical"), open("b", "high")]), record(2, [open("a", "critical")])]),
-    )
-    expect(decision.converged).toBe(true)
-    expect(decision.reason).toBe("16 -> 10")
+  it.each([
+    [50, true],
+    [51, false],
+  ] as const)("checks halving at %i percent", (count, converged) => {
+    const findings = Array.from({ length: 100 }, (_, i) => open(String(i), "nit"))
+    const rows = progress([record(1, findings), record(2, findings.slice(0, count))])
+    const decision = convergence(rows)
+    expect(decision.converged).toBe(converged)
+    expect(decision.stop).toBe(converged ? "converged" : undefined)
+    expect(decision.reason).toContain(converged ? "100 -> 50" : "slow")
+    expect(renderProgressTable(rows)).toContain("plateau-kind: stuck")
+  })
+
+  it("stops consecutive slow decreases", () => {
+    const rows = progress([
+      record(1, [open("a", "critical")]),
+      record(2, [open("a", "high")]),
+      record(3, [open("a", "medium")]),
+    ])
+    expect(convergence(rows)).toMatchObject({ converged: false, stop: "slow" })
+  })
+
+  it("requires structural decision after consecutive fresh rounds even when halving", () => {
+    const rows = progress([
+      record(1, [open("a", "critical")]),
+      record(2, [open("b", "medium")]),
+      record(3, [open("c", "nit")]),
+    ])
+    expect(convergence(rows.slice(0, 2)).converged).toBe(true)
+    expect(convergence(rows)).toMatchObject({ converged: false, stop: "authority-required" })
+    expect(convergence(rows).reason).toContain("whack-a-mole")
+  })
+
+  it("stops on resolver regression even for old identity below induced limit", () => {
+    const rows = progress([
+      record(1, [open("a", "high")]),
+      record(2, [{ ...open("a", "nit"), evidence: "origin: resolver-edit" }]),
+    ])
+    expect(convergence(rows)).toMatchObject({ converged: false, stop: "authority-required" })
+    expect(convergence(rows).reason).toContain("structural")
+  })
+
+  it("reports all structural triggers together", () => {
+    const rows = progress([
+      record(1, [open("a", "critical")]),
+      record(2, [open("b", "medium")]),
+      record(3, [{ ...open("c", "nit"), evidence: "origin: resolver-edit" }]),
+    ])
+    const decision = convergence(rows)
+    expect(decision.reason).toContain("resolver-edit")
+    expect(decision.reason).toContain("whack-a-mole")
   })
 
   it("stops on a plateau", () => {

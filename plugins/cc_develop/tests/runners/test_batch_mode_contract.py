@@ -308,7 +308,7 @@ class TestBatchModeDesign:
             # (N9) found the placeholder can never match the permission manifest and the caller's own reader side
             # already expects a real skill name (``dev-feature-batch-size-...``, ``dev-refactor-batch-size-...``).
             pytest.param(
-                'echo "$((N - 1))" > "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}"',
+                'python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}" "$((N - 1))"',
                 "dev-<skill>-batch-size",
                 id="batch-size-persisted-for-cap-accounting",
             ),
@@ -349,7 +349,7 @@ class TestBatchModeDesign:
         # must not contain the size-write, and must not itself contain an `if` gate (it relies on
         # the calling procedure to invoke it conditionally, documented in prose between the two)
         blocks = nested_bash_fences(text)
-        write_fence = next(b for b in blocks if 'echo "$((N - 1))"' in b)
+        write_fence = next(b for b in blocks if '"${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}" "$((N - 1))"' in b)
         clear_fence = next(
             b
             for b in blocks
@@ -394,7 +394,10 @@ class TestBatchModeDesign:
         shares it) and replaced the literal ``<skill>`` placeholder with a real ``_SKILL`` variable.
         """
         text = _batch_text()
-        assert 'echo "$_BATCH_EDITS" > "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}"' in text
+        assert (
+            'python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}" "$_BATCH_EDITS"'
+            in text
+        )
         assert (
             'rm -f "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" "${TMPDIR:-/tmp}/dev-batch-n-${CSID}" '
             '"${TMPDIR:-/tmp}/dev-batch-edits-${BATCH_ID}-${CSID}"'
@@ -402,10 +405,14 @@ class TestBatchModeDesign:
         # the write and the clear must come after the bisect loop, not before — bisect still needs
         # BATCH_ID/N in place — and must be two separate fences, not one
         loop_idx = text.index('for N in $(seq 1 "$_BATCH_EDITS"); do')
-        write_idx = text.index('echo "$_BATCH_EDITS" > "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}"')
+        write_idx = text.index(
+            'python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}" "$_BATCH_EDITS"'
+        )
         assert loop_idx < write_idx
         blocks = nested_bash_fences(text)
-        post_bisect_write = next(b for b in blocks if "$_BATCH_EDITS" in b and 'echo "$_BATCH_EDITS"' in b)
+        post_bisect_write = next(
+            b for b in blocks if "$_BATCH_EDITS" in b and 'dev-${_SKILL}-batch-size-${CSID}" "$_BATCH_EDITS"' in b
+        )
         post_bisect_clear = next(b for b in blocks if "dev-batch-edits-${BATCH_ID}-${CSID}" in b and "rm -f" in b)
         assert post_bisect_write is not post_bisect_clear
 

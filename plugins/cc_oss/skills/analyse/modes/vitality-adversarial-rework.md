@@ -138,11 +138,12 @@ After all rework agents complete: patch `$REPORT_FILE` in-place — replace each
 Increment `REWORK_ITER`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REWORK_ITER < "${TMPDIR:-/tmp}/vitality-rework-iter-${CSID}" 2>/dev/null || REWORK_ITER="0"
 IFS= read -r REWORK_MAX < "${TMPDIR:-/tmp}/vitality-rework-max-${CSID}" 2>/dev/null || REWORK_MAX="2"
 REWORK_ITER=$((REWORK_ITER + 1))
-echo "$REWORK_ITER" > "${TMPDIR:-/tmp}/vitality-rework-iter-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/vitality-rework-iter-${CSID}" -- "$REWORK_ITER" || exit $?
 ```
 
 If `$REWORK_ITER >= $REWORK_MAX` OR `$REWORK_VERDICT` is `pass` or `timed_out`: exit loop.

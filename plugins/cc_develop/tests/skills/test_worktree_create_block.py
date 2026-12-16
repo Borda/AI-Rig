@@ -321,8 +321,11 @@ def test_cleanup_forwards_only_approved_candidate_ids(tmp_path: Path, approved: 
     state = tmp_path / "state"
     state.mkdir()
     (state / "dev-worktree-approved-create").write_text(approved, encoding="utf-8", newline="\n")
+    writer = (Path(__file__).resolve().parents[2] / "bin" / "write_sentinel.py").as_posix()
+    # the resolver names the checkout, the writer consumes the approval for real, any other helper reports its arguments
     stub = (
         'python() { case "$2" in */resolve_plugin_root.py) printf "%s\\n" "$PWD";; '
+        f'*/write_sentinel.py) command python -I "{writer}" "${{@:3}}";; '
         '*) printf "%s\\n" "${@:5}";; esac; }\n'
     )
 

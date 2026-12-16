@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
+from _develop_shell_plugin import render_shell
 from _develop_text import nested_bash_fences
 
 _SKILLS = Path(__file__).resolve().parents[2] / "skills"
@@ -25,7 +26,7 @@ def test_worktree_gate_reads_the_persisted_calling_skill(tmp_path: Path, skill: 
     (tmp_path / "dev-worktree-skill-boundary").write_text(skill + "\n", encoding="utf-8", newline="\n")
     (tmp_path / f"dev-{skill}-worktree-boundary").write_text("true", encoding="utf-8")
     result = subprocess.run(
-        [_BASH, "-c", gate + '\nprintf "enabled=%s\\n" "$WORKTREE_ENABLED"'],
+        [_BASH, "-c", render_shell(gate + '\nprintf "enabled=%s\\n" "$WORKTREE_ENABLED"', _SKILLS.parent, "develop")],
         env={**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "boundary"},
         cwd=tmp_path,
         capture_output=True,
@@ -61,7 +62,7 @@ def test_refactor_safety_caps_stop_the_shell(tmp_path: Path, cycles: int, elapse
         str(int(time.time()) - elapsed) + "\n", encoding="utf-8", newline="\n"
     )
     result = subprocess.run(
-        [_BASH, "-c", block + '\necho "UNREACHABLE"'],
+        [_BASH, "-c", render_shell(block + '\necho "UNREACHABLE"', _SKILLS.parent, "develop")],
         env={**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "boundary"},
         cwd=tmp_path,
         capture_output=True,
@@ -105,7 +106,7 @@ def test_feature_team_refuses_a_self_reported_red_exit_without_proof(tmp_path: P
     (run / "feature-sw-engineer-round.md").write_text('{"demo_red_exit":1}\n', encoding="utf-8")
     (tmp_path / "dev-feature-team-ts-boundary").write_text("round\n", encoding="utf-8", newline="\n")
     result = subprocess.run(
-        [_BASH, "-c", block],
+        [_BASH, "-c", render_shell(block, _SKILLS.parent, "develop")],
         env={**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "boundary"},
         cwd=tmp_path,
         capture_output=True,

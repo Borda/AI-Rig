@@ -9,9 +9,9 @@ rather than trusting a supplied total.
 
 ## Scope
 
-Validate one scoped ledger whose weighted score strictly decreases after the baseline review. Scores are nonnegative
-integers, so continued improvement reaches a terminal result within a finite number of rounds without a fixed round
-cap. It checks record shape and consistency, but does not establish that a named reviewer, revision, digest, or report
+Validate one scoped ledger. Convergence halves the weighted score or better. Consecutive slow decreases, consecutive
+all-new batches after baseline, or an open resolver regression stop the loop even when the score falls.
+It checks record shape and consistency, but does not establish that a named reviewer, revision, digest, or report
 really exists; those fields are traceability evidence for an external owner to inspect.
 
 The current schema 3 splits the ledger in two files so completed rounds are only ever appended. ``loop-ledger.json`` is
@@ -64,9 +64,9 @@ only prints ``warning: metrics-rejected:<codes>`` and keeps its staged file, so 
 exit status are unaffected. A second record for the same round supersedes the first (last record per round wins). Its
 ``route`` is ``parent`` or ``agent:``, ``bridge:``, ``codex:``, ``other:`` plus a label; any other shape only draws a
 warning. ``--append`` likewise warns, never refuses, when an open finding first reported after round 1 has no
-``origin:`` evidence entry naming ``earlier-snapshot``, ``resolver-edit``, ``scope-added`` or ``undated``.
-``--plateau-kind`` prints ``stuck``, ``whack-a-mole``, ``mixed`` or ``none`` on stderr for a plateau or non-converging
-latest round without touching stdout or the exit status. ``--brief-arm`` prints ``full`` or ``lean`` (stable per run
+``origin:`` entry naming ``original-change``, ``earlier-snapshot``, ``resolver-edit``, ``scope-added`` or ``undated``.
+``--plateau-kind`` and ``--progress`` print ``stuck``, ``whack-a-mole``, ``mixed`` or ``none`` on stderr for the
+latest review without changing stdout or exit status. ``--brief-arm`` prints ``full`` or ``lean`` (stable per run
 directory name, ``full`` while a ``brief-arm-pause`` file sits beside the run directory) for the reviewer-brief pilot
 and exits; it cannot be combined with another action. ``--early-stop`` prints ``eligible`` or ``not-eligible`` with
 its reason on stderr: eligible means a current-schema ledger whose latest completed round, reviewed against the
@@ -76,8 +76,9 @@ never changes stdout, the summary reason or the exit status, and it is not a cle
 Use ``--require-clean`` when an acceptance gate must reject every valid non-clean outcome. Add ``--progress`` after each
 completed round to print its cumulative severity table on stderr, leaving machine-readable stdout unchanged. Add
 ``--actions path/to/loop-actions.json`` after parent triage to bind every open finding to a resolution action. The
-current actions schema 3 names an ``invariant:`` on every action, so recurrence is counted per signature or invariant;
-schema-1 and schema-2 action records stay readable under their own evidence rules.
+current schema 3 names an ``invariant:`` on every action. Recurrence uses signature, invariant or class@component.
+Generation two or higher rules out another fix. Missing generation remains readable for older ledgers.
+Schema-1 and schema-2 action records stay readable under their own evidence rules.
 
 ## Outputs
 
@@ -210,7 +211,7 @@ _INVARIANT_PREFIX = "invariant:"
 #: Evidence prefix naming a first-reported finding's source origin (earlier snapshot, resolver edit, scope, undated).
 _ORIGIN_PREFIX = "origin:"
 #: The origin classes a later-round finding names after ``origin:``; anything else counts as missing.
-_ORIGIN_CLASSES = ("earlier-snapshot", "resolver-edit", "scope-added", "undated")
+_ORIGIN_CLASSES = ("original-change", "earlier-snapshot", "resolver-edit", "scope-added", "undated")
 #: Shape of a cost-log route: ``parent``, or ``agent:``/``bridge:``/``codex:``/``other:`` plus a label.
 _ROUTE_SHAPE = re.compile(r"parent|(?:agent|bridge|codex|other):\S+")
 #: Evidence prefixes a fix action must cover, each naming one kind of proof such as an invariant or a sibling.
@@ -766,7 +767,13 @@ def _round_append_errors(loaded: LoadedLedger, record: dict[str, Any]) -> list[s
     rounds = ledger["rounds"]
     if ledger["schema_version"] == _LAST_ENTRY_FREE_LEDGER and (not rounds or _has_finding_entries(rounds)):
         return ["schema-v3-required"]
-    return validate_ledger({**ledger, "rounds": [*rounds, record]}, loaded.prior)
+    extended = {**ledger, "rounds": [*rounds, record]}
+    errors = validate_ledger(extended, loaded.prior)
+    # Historical replay may read past a newly introduced stop. A fresh append never may.
+    if not errors and ledger["schema_version"] == _LAST_ENTRY_FREE_LEDGER:
+        if _summary_from_valid(ledger)["status"] == "stopped":
+            return ["round-after-stop"]
+    return errors
 
 
 def append_round(ledger_path: Path) -> list[str]:
@@ -830,23 +837,24 @@ def _missing_origin_warnings(earlier_rounds: list[dict[str, Any]], record: dict[
         for finding in record["findings"]
         if finding["disposition"] in _OPEN_DISPOSITIONS
         and not _identity_keys(finding["signature"], finding["evidence"]) & seen
-        and not any(_names_origin_class(item) for item in finding["evidence"])
+        and not _origins(finding["evidence"])
     ]
 
 
-def _names_origin_class(item: object) -> bool:
-    """Return whether one evidence entry reads ``origin: <class>`` with a class the loop rule defines.
+def _origins(evidence: list[str]) -> set[str]:
+    """Read recognized origin labels, allowing trailing evidence without masking a resolver edit.
 
     Examples:
-        >>> _names_origin_class("origin: resolver-edit (round 2 diff)")
-        True
-        >>> [_names_origin_class(item) for item in ("origin:", "origin: banana", "invariant: x", 3)]
-        [False, False, False, False]
+        >>> _origins(["origin: Resolver-Edit (diff)", "origin:", "origin: banana"])
+        {'resolver-edit'}
     """
-    if not isinstance(item, str) or not item.startswith(_ORIGIN_PREFIX):
-        return False
-    words = item[len(_ORIGIN_PREFIX) :].split()
-    return bool(words) and words[0].rstrip(".,;:").casefold() in _ORIGIN_CLASSES
+    labels = set()
+    for item in evidence:
+        if item.startswith(_ORIGIN_PREFIX):
+            words = item[len(_ORIGIN_PREFIX) :].split()
+            if words:
+                labels.add(words[0].rstrip(".,;:").casefold())
+    return labels.intersection(_ORIGIN_CLASSES)
 
 
 def metrics_path(ledger_path: Path) -> Path:
@@ -1214,7 +1222,9 @@ def validate_ledger(payload: object, prior: Mapping[str, dict[str, Any]] | None 
         errors.extend(_link_errors(root))
     rounds = _validate_rounds(root, errors, _carried_for_link(root, prior, errors))
     if not errors:
-        summary = _summary_from_valid(root)
+        # Older archives can contain further strictly decreasing reviews. Preserve the historical shape check
+        # while summary, acceptance and append always enforce today's stops.
+        summary = _summary_from_valid(root, historical=version < SCHEMA_VERSION)
         reviewed_rounds = summary["rounds"]
         if not isinstance(reviewed_rounds, list):
             raise TypeError(f"reviewed_rounds must be list, got {type(reviewed_rounds).__name__}")
@@ -1253,7 +1263,27 @@ def _score(round_record: dict[str, Any]) -> int:
     return sum(_TIERS[finding["tier"]] for finding in findings if finding["disposition"] in _OPEN_DISPOSITIONS)
 
 
-def _summary_from_valid(payload: dict[str, Any]) -> dict[str, object]:
+def _reading(scores: list[int], current: bool) -> str:
+    """Compare integer scores exactly, including the halving boundary.
+
+    Examples:
+        >>> [_reading([100, score], True) for score in (50, 51)]
+        ['converging', 'slow']
+    """
+    score = scores[-1]
+    if not score:
+        return "clean" if current else "stale-review"
+    if len(scores) == 1:
+        return "baseline"
+    previous_score = scores[-2]
+    if score > previous_score:
+        return "nonconverging"
+    elif score == previous_score:
+        return "plateau"
+    return "slow" if 2 * score > previous_score else "converging"
+
+
+def _summary_from_valid(payload: dict[str, Any], *, historical: bool = False) -> dict[str, object]:
     """Infer a status from a structurally valid ledger without rerunning validation.
 
     A clean decision trusts the declared reviewer identity, independence, report path and recorded findings. It does not
@@ -1270,6 +1300,8 @@ def _summary_from_valid(payload: dict[str, Any]) -> dict[str, object]:
         raise TypeError(f"author must be str, got {type(author).__name__}")
     scores: list[int] = []
     round_summaries: list[dict[str, object]] = []
+    seen: set[str] = set()
+    previous_kind = previous_reading = None
     for position, round_record in enumerate(rounds, start=1):
         if not isinstance(round_record, dict):
             raise TypeError(f"round_record must be dict, got {type(round_record).__name__}")
@@ -1289,22 +1321,17 @@ def _summary_from_valid(payload: dict[str, Any]) -> dict[str, object]:
                 counts[finding["tier"]] += 1
         score = _score(round_record)
         scores.append(score)
-        decision = "baseline" if position == 1 else "converging"
-        if score == 0:
-            snapshot = round_record["snapshot"]
-            if snapshot != payload["current_snapshot"]:
-                decision = "stale-review"
-            else:
-                decision = "clean"
-        elif position > 1:
-            previous_score = scores[-2]
-            if score > previous_score:
-                decision = "nonconverging"
-            elif score == previous_score:
-                decision = "plateau"
+        decision = _reading(scores, round_record["snapshot"] == payload["current_snapshot"])
         round_summaries.append({"index": position, "score": score, "counts": counts, "decision": decision})
-        if decision not in {"baseline", "converging"}:
-            return {"status": "stopped", "reason": decision, "scores": scores, "rounds": round_summaries}
+        if historical and decision in {"baseline", "converging", "slow"}:
+            continue
+        mix = _open_mix(round_record, seen)
+        stop = mix.stop_reason(decision, previous_reading, previous_kind)
+        if stop:
+            return {"status": "stopped", "reason": stop, "scores": scores, "rounds": round_summaries}
+        previous_kind, previous_reading = mix.kind, decision
+        for keys in _history_keys(round_record):
+            seen |= keys
     return {"status": "active", "reason": round_summaries[-1]["decision"], "scores": scores, "rounds": round_summaries}
 
 
@@ -1472,7 +1499,15 @@ def _validate_action_record(
     """Check one action's decision, evidence, ownership and root cause against the open finding it answers."""
     signature = action["signature"]
     decision = action.get("decision")
-    if not isinstance(decision, str) or decision not in _ACTION_DECISIONS:
+    # Read the leading number without converting unbounded evidence text to an integer.
+    limited = any(
+        match[1].lstrip("0") not in {"", "1"}
+        for line in finding["evidence"]
+        if (match := re.match(r"generation:\s*([0-9]+)\b", line, re.IGNORECASE))
+    )
+    if limited and decision not in ("escalate", "reject"):
+        errors.append(f"round-{index}-generation-limit:{signature}")
+    elif not limited and (not isinstance(decision, str) or decision not in _ACTION_DECISIONS):
         errors.append(f"round-{index}-action-decision-invalid:{signature}")
     if finding["tier"] in {"security", "critical", "high"} and decision == "defer":
         errors.append(f"round-{index}-severe-finding-must-fix-or-escalate:{signature}")
@@ -1567,7 +1602,7 @@ def _recurrence_errors(
 
 
 def _identity_keys(signature: str, evidence: object) -> set[str]:
-    """Return the keys a finding's recurrence is counted under: its signature and every invariant its evidence names.
+    """Identify a finding by signature, each invariant and the optional class and component pair.
 
     The invariant text is compared with blanks collapsed and case folded, so the parent reusing the same invariant
     wording for a sibling route makes the two one recurring invariant, while the signature key still catches a reworded
@@ -1580,11 +1615,19 @@ def _identity_keys(signature: str, evidence: object) -> set[str]:
         ['signature:route-a']
     """
     keys = {f"signature:{signature}"}
+    labels = {}
     for item in evidence if isinstance(evidence, list) else []:
-        if isinstance(item, str) and item[: len(_INVARIANT_PREFIX)].casefold() == _INVARIANT_PREFIX:
-            text = " ".join(item[len(_INVARIANT_PREFIX) :].split()).casefold()
-            if text:
-                keys.add(f"{_INVARIANT_PREFIX}{text}")
+        if not isinstance(item, str):
+            continue
+        name, _, value = item.partition(":")
+        name = name.casefold()
+        text = " ".join(value.split()).casefold()
+        if text and name == "invariant":
+            keys.add(f"{_INVARIANT_PREFIX}{text}")
+        elif text and name in {"class", "component"}:
+            labels[name] = text
+    if "class" in labels and "component" in labels:
+        keys.add(f"pair:{labels['class']}@{labels['component']}")
     return keys
 
 
@@ -1593,13 +1636,98 @@ def _history_keys(round_record: dict[str, Any]) -> list[set[str]]:
     return [_identity_keys(finding["signature"], finding["evidence"]) for finding in round_record["findings"]]
 
 
+@dataclass(frozen=True)
+class _OpenMix:
+    """Keep the regression trigger independent of the mutually exclusive share counts."""
+
+    kind: str | None
+    regression: bool
+    old: int
+    induced: int
+    missed: int
+    unknown: int
+    excluded: int
+
+    def stop_reason(self, reading: str, previous: str | None, previous_kind: str | None) -> str | None:
+        """Preserve score stops and catch structural failures even while the score falls.
+
+        Examples:
+            >>> _OpenMix("mixed", False, 1, 0, 1, 0, 0).stop_reason("slow", "slow", "mixed")
+            'plateau'
+        """
+        if reading not in {"baseline", "converging", "slow"}:
+            return reading
+        if reading == previous == "slow":
+            return "plateau"
+        if self.regression:
+            return "resolver-edit"
+        if self.kind == previous_kind == "whack-a-mole":
+            return "whack-a-mole"
+        return None
+
+    def render(self, previous: int) -> str:
+        """Report exact fractions alongside rounded percentages and flag incomplete attribution.
+
+        Examples:
+            >>> _OpenMix("mixed", False, 1, 0, 1, 0, 0).render(4)
+            'OLD 1/4 (25.0%), INDUCED 0/4 (0.0%), MISSED 1/4 (25.0%), above limit: OLD, MISSED'
+        """
+        shares = {"OLD": self.old, "INDUCED": self.induced, "MISSED": self.missed}
+        parts = [f"{name} {count}/{previous} ({count / previous:.1%})" for name, count in shares.items()]
+        limits = {"OLD": 15, "INDUCED": 20, "MISSED": 15}
+        tripped = [name for name, count in shares.items() if count * 100 > limits[name] * previous]
+        if tripped:
+            parts.append("above limit: " + ", ".join(tripped))
+        if self.regression:
+            parts.append("resolver-edit regression")
+        if self.unknown:
+            parts.append(f"origin-unknown {self.unknown} included in MISSED")
+        if self.excluded:
+            parts.append(f"original-change {self.excluded} excluded")
+        return ", ".join(parts)
+
+
+def _open_mix(record: dict[str, Any], seen: set[str]) -> _OpenMix:
+    """Classify open findings against earlier identities regardless of score direction.
+
+    Examples:
+        >>> _open_mix({"index": 1, "findings": []}, set()).kind is None
+        True
+    """
+    repeated = set()
+    regression = False
+    old = induced = missed = unknown = excluded = 0
+    for finding in record["findings"]:
+        if finding["disposition"] not in _OPEN_DISPOSITIONS:
+            continue
+        evidence = finding["evidence"]
+        known = not seen.isdisjoint(_identity_keys(finding["signature"], evidence))
+        repeated.add(known)
+        origins = _origins(evidence)
+        regression |= "resolver-edit" in origins
+        if "original-change" in origins:
+            excluded += 1
+        elif known:
+            old += 1
+        elif "resolver-edit" in origins:
+            induced += 1
+        else:
+            missed += 1
+            unknown += origins != {"earlier-snapshot"}
+    kind = None
+    if record["index"] > 1 and repeated:
+        kind = "stuck" if True in repeated else "whack-a-mole"
+        if len(repeated) == 2:
+            kind = "mixed"
+    return _OpenMix(kind, regression, old, induced, missed, unknown, excluded)
+
+
 def plateau_kind(payload: dict[str, Any]) -> str | None:
-    """Name why the latest round did not lower the score, or ``None`` when it did (or none ran).
+    """Classify the latest comparison even if the score fell.
 
     ``stuck`` means every open finding repeats an invariant seen in any earlier round, including closed findings and
     new routes to known invariants. ``whack-a-mole`` means every open finding is new, so the fix closed its target
-    but the touched area still hides siblings. ``mixed`` is both. The result is informational and never changes the
-    ledger's decision.
+    but the touched area still hides siblings. ``mixed`` is both. Baseline and clean rounds have no kind.
 
     Examples:
         >>> plateau_kind({"rounds": []}) is None
@@ -1608,19 +1736,11 @@ def plateau_kind(payload: dict[str, Any]) -> str | None:
     rounds = payload["rounds"]
     if len(rounds) < 2:
         return None
-    scores = [_score(round_record) for round_record in rounds]
-    if scores[-1] == 0 or scores[-1] < scores[-2]:
-        return None
     seen: set[str] = set()
     for round_record in rounds[:-1]:
         for keys in _history_keys(round_record):
             seen |= keys
-    open_findings = [finding for finding in rounds[-1]["findings"] if finding["disposition"] in _OPEN_DISPOSITIONS]
-    repeated = sum(1 for finding in open_findings if _identity_keys(finding["signature"], finding["evidence"]) & seen)
-    fresh = len(open_findings) - repeated
-    if repeated and not fresh:
-        return "stuck"
-    return "whack-a-mole" if fresh and not repeated else "mixed"
+    return _open_mix(rounds[-1], seen).kind
 
 
 @dataclass(frozen=True)
@@ -1714,7 +1834,10 @@ def _render_progress(payload: dict[str, Any], completed_rounds: int) -> str:
         lines.append("| " + " | ".join(cells) + " |")
         if position:
             total = [sum(split[bucket] for split in counts.values()) for bucket in (0, 1)]
-            all_tiers = _reconciliation_counts(rounds[position - 1], round_record, seen).render(*total)
+            counts_all = _reconciliation_counts(rounds[position - 1], round_record, seen)
+            all_tiers = counts_all.render(*total)
+            mix = _open_mix(round_record, seen)
+            reconciliation.append(f"Shares round {round_record['index']}: {mix.render(counts_all.previous_open)}")
             security = _reconciliation_counts(rounds[position - 1], round_record, seen, "security").render(
                 *counts["security"]
             )
@@ -1728,10 +1851,14 @@ def _render_progress(payload: dict[str, Any], completed_rounds: int) -> str:
     lines.append("")
     lines.append(
         "Cells: old + new open findings (including pending verification); old = repeat of a known invariant "
-        "(signature or `invariant:` evidence seen in any prior completed round, including closed findings), "
+        "(signature, `invariant:` or class@component seen in any prior completed round, including closed findings), "
         "not necessarily carried from the previous row. Security and Critical count their own tiers; "
         "weights: security 20, critical 10, "
         "high 6, medium 4, low 2, nit 1. Weighted score: old weighted + new weighted."
+    )
+    lines.append(
+        "Shares use previous open count. OLD repeats (15%), INDUCED resolver edits (20%), MISSED coverage gaps (15%). "
+        "Limits trip only when exceeded. Baseline has no ratio."
     )
     lines.extend(reconciliation)
     return "\n".join(lines)
@@ -1835,9 +1962,9 @@ def main(argv: list[str] | None = None) -> int:
             print(str(error), file=sys.stderr)
             return 1
         print(progress, file=sys.stderr)
-    if args.plateau_kind:
-        stopped_on_score = summary["reason"] in ("plateau", "nonconverging")
-        print(f"plateau-kind: {(stopped_on_score and plateau_kind(payload)) or 'none'}", file=sys.stderr)
+    if args.plateau_kind or (args.progress and summary["rounds"]):
+        completed = payload["rounds"][: len(summary["rounds"])]
+        print(f"plateau-kind: {plateau_kind({'rounds': completed}) or 'none'}", file=sys.stderr)
     if args.early_stop:
         eligible, early_reason = early_stop_eligibility(payload)
         print(f"early-stop: {'eligible' if eligible else 'not-eligible'} ({early_reason})", file=sys.stderr)

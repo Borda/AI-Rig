@@ -26,9 +26,9 @@ Design notes that are easy to get wrong:
 * **Liveness comes from the parent PID, not ``$$``.** Every Bash tool call runs
   in a fresh shell, so ``$$`` names a process that is dead moments after the
   lock is written; ``kill -0`` on it would report *every* lock stale, including
-  a healthy run's. The session-stable value is ``$PPID`` (the ``claude``
-  process itself), which is also what the repository already uses as its
-  ``CSID`` fallback. Lock writers must therefore store ``$PPID``.
+  a healthy run's. Lock writers store ``$PPID``, normally the Claude process.
+  Git Bash can report 1 for a native Windows parent. Only the age limit
+  can expire a lock with that placeholder on Windows.
 * **There is no release-on-exit.** A shell ``trap`` is per-process and cannot
   outlive the Bash call that registers it, so a trap in the acquiring block
   would delete the lock seconds after acquisition and destroy mutual exclusion.
@@ -397,9 +397,7 @@ def _pid_alive_windows(pid: int) -> bool:
     so it can disturb a live process instead of merely observing it. Opening a
     handle with the least-privilege query right is the correct probe.
 
-    A missing ``ctypes.windll`` (i.e. running on a non-Windows host) makes this
-    return ``False`` rather than raising, so the caller can fall back to
-    age-based reclamation.
+    The caller checks probe availability before using this result for reclamation.
 
     Args:
         pid: Process id to probe.
@@ -423,15 +421,15 @@ def _pid_alive_windows(pid: int) -> bool:
     return bool(kernel32.GetLastError() == _WIN_ERROR_ACCESS_DENIED)
 
 
-def pid_alive(pid: int | None) -> bool:
+def pid_alive(pid: int | None) -> bool | None:
     """Report whether *pid* names a live process on the current host.
 
     Args:
         pid: Process id to probe, or ``None``.
 
     Returns:
-        ``False`` for ``None`` and for non-positive ids — neither can be
-        verified, so the caller falls through to the age guard.
+        ``None`` when a Windows holder cannot be probed. Missing and non-positive
+        ids return ``False`` and are parsed as missing by the lock reader.
 
     Examples:
         >>> pid_alive(None)
@@ -444,11 +442,14 @@ def pid_alive(pid: int | None) -> bool:
     if pid is None or pid <= 0:
         return False
     if os.name == "nt":
+        # Git Bash uses 1 for a native parent outside its process table.
+        if pid == 1 or getattr(ctypes, "windll", None) is None:
+            return None
         return _pid_alive_windows(pid)
     return _pid_alive_posix(pid)
 
 
-def classify_lock(pid: int | None, *, alive: bool, age_minutes: float, max_age_minutes: float) -> LockVerdict:
+def classify_lock(pid: int | None, *, alive: bool | None, age_minutes: float, max_age_minutes: float) -> LockVerdict:
     """Decide whether one lock is held or reclaimable.
 
     A parsed PID that is provably dead reclaims the lock immediately — that is
@@ -459,7 +460,7 @@ def classify_lock(pid: int | None, *, alive: bool, age_minutes: float, max_age_m
 
     Args:
         pid: Holder PID parsed from the lock file, or ``None``.
-        alive: Result of probing *pid* (ignored when *pid* is ``None``).
+        alive: Probe result, or ``None`` to rely on age alone.
         age_minutes: Age of the lock file.
         max_age_minutes: Age at or beyond which the lock is reclaimable.
 
@@ -478,7 +479,7 @@ def classify_lock(pid: int | None, *, alive: bool, age_minutes: float, max_age_m
         >>> classify_lock(None, alive=False, age_minutes=99.0, max_age_minutes=30).value
         'stale-aged'
     """
-    if pid is not None and not alive:
+    if pid is not None and alive is False:
         return LockVerdict.STALE_DEAD
     if age_minutes >= max_age_minutes:
         return LockVerdict.STALE_AGED
@@ -1641,7 +1642,7 @@ def run_locks(args: argparse.Namespace, git_dir: Path, now: float) -> int:
     lines: list[str] = []
     for state in states:
         if state.verdict is LockVerdict.HELD:
-            lines.append(f"⛔ held — {state.path.name} (pid {state.pid} alive, {state.age_minutes:.0f} min)")
+            lines.append(f"⛔ held — {state.path.name} (pid {state.pid}, {state.age_minutes:.0f} min)")
         elif state.verdict is LockVerdict.MALFORMED:
             lines.append(f"⚠ unparsable but fresh — {state.path.name} ({state.age_minutes:.0f} min); left alone")
     for state in reclaimable:

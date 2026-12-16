@@ -58,6 +58,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from shutil import which
 from time import monotonic
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -75,6 +76,10 @@ _DOCS_RE: re.Pattern[str] = re.compile(r"readme|\.md$|docs/", re.IGNORECASE)
 #: release skill pins its range to full ids).  Replaces the original deny-list
 #: (``startswith('-')``) which let arbitrary git ref expressions through (A03:2021).
 _TAG_OR_SHA_RE: re.Pattern[str] = re.compile(r"^(?:v?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[a-zA-Z0-9.]+)?|[0-9a-f]{7,64})$")
+#: Tag names that mark a published stable release; pre-release and moving tags prove nothing about what shipped.
+_RELEASE_TAG_RE: re.Pattern[str] = re.compile(r"v?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:\.post[0-9]+)?")
+#: Head-run events that are required gates; a failing run of any other event is a finding the user may waive.
+_GATE_EVENTS = frozenset({"push", "pull_request", "pull_request_target", "merge_group"})
 #: ``git describe`` flags that skip pre-release tags (rc, dev, alpha, beta) when finding the last release tag.
 _EXCLUDE_TAG_FLAGS: tuple[str, ...] = (
     "--exclude=*rc*",
@@ -86,6 +91,8 @@ _EXCLUDE_TAG_FLAGS: tuple[str, ...] = (
 _MAX_VERSION_LINES = 15
 #: Maximum number of release-blocking marker lines reported by the signal scan.
 _MAX_SIGNAL_LINES = 10
+#: Upper bound on CI runs listed for the release head.
+_MAX_HEAD_RUNS = 100
 _MAX_SCAN_FILE_SIZE = 10 * 1024 * 1024  # 10 MB guard against runaway reads — matches sibling scripts
 _MAX_SCAN_FILES = 20_000  # bound candidate reads per file pattern
 #: Machine-readable line the caller greps for to detect the missing-tool gap and
@@ -378,19 +385,59 @@ def _check_repo_state(git: str, range_arg: str) -> None:
         print(log_out)
 
 
-def _check_ci_health(git: str, gh: str, repo: str) -> None:
-    """Print the CI run list for the current branch."""
+def _check_ci_health(git: str, gh: str, repo: str, range_arg: str) -> None:
+    """Print the CI runs of the release head, then the latest runs of the current branch.
+
+    The release head is listed by commit, so a failing run there cannot drop out of a short branch listing. A failure on
+    it blocks readiness; a failure on an older commit is an ordinary finding.
+    """
     print("--- check: ci-health ---")
+    repo_flag = [f"--repo={repo}"] if repo else []
+    listing = [gh, "run", "list", *repo_flag]
+    fields = ["--json", "status,conclusion,name,headSha,event,databaseId"]
+    head = _run([git, "rev-parse", "--verify", f"{range_arg.rsplit('..', 1)[-1]}^{{commit}}"], require_output=True)
+    if head is not None:
+        print(f"## release head {head}:")
+        _print_head_runs([*listing, "--commit", head, "--limit", str(_MAX_HEAD_RUNS), *fields])
     branch = _run([git, "rev-parse", "--abbrev-ref", "HEAD"], require_output=True)
     if branch is None:
         return
-    repo_flag = [f"--repo={repo}"] if repo else []
-    ci_out = _run(
-        [gh, "run", "list", *repo_flag, "--branch", branch, "--limit", "5", "--json", "status,conclusion,name"],
-        require_output=True,
-    )
+    print("## latest branch runs:")
+    ci_out = _run([*listing, "--branch", branch, "--limit", "5", *fields], require_output=True)
     if ci_out is not None:
         print(ci_out)
+
+
+def _print_head_runs(command: list[str]) -> None:
+    """Print the release-head runs, each marked required or optional, and say when no required run exists.
+
+    Every required event is listed on its own, so optional runs cannot push a required failure off a capped listing; a
+    capped required listing is incomplete. A run whose event cannot be read stays required.
+    """
+    runs: dict[str, dict[str, Any]] = {}
+    for event in ("", *sorted(_GATE_EVENTS)):
+        listing = _run([*command, "--event", event] if event else command, require_output=True)
+        if listing is None:
+            return
+        try:
+            found = json.loads(listing)
+        except ValueError:
+            found = None
+        if not isinstance(found, list) or not all(isinstance(run, dict) for run in found):
+            print(listing)
+            _incomplete("release-head run list was not a JSON array")
+            return
+        if len(found) >= _MAX_HEAD_RUNS:
+            report = _incomplete if event else _partial
+            report(f"release-head run list reached {_MAX_HEAD_RUNS} runs {event}".rstrip())
+        for run in found:
+            # The later required-event listing can observe a run finishing between calls.
+            runs[str(run.get("databaseId") or run)] = run
+    for run in runs.values():
+        run["gate"] = "required" if not run.get("event") or run["event"] in _GATE_EVENTS else "optional"
+    print(json.dumps(list(runs.values()), separators=(",", ":")))
+    if not any(run["gate"] == "required" for run in runs.values()):
+        print("ci-head: no-runs")
 
 
 def _print_open_issues(cmd: list[str]) -> None:
@@ -819,6 +866,60 @@ def _pip_audit_command() -> list[str]:
     return []
 
 
+def _quiet_read(cmd: list[str], deadline: float) -> str | None:
+    """Return the output of an optional proof read, or ``None``, without marking the audit incomplete.
+
+    A proof that cannot be read only leaves vulnerabilities unclassified, so it never blocks on its own.
+    """
+    result, _ = _spawn(cmd, 30, deadline=deadline, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
+    return result.stdout.strip() if result is not None and result.returncode == 0 else None
+
+
+def _manifests_at(git: str, ref: str, deadline: float) -> dict[str, str | None] | None:
+    """Read the lock and project file of one commit, or ``None`` when Git cannot read them.
+
+    A file the commit does not hold is ``None`` inside the result.
+    """
+    names = {"lock": "uv.lock", "pyproject": "pyproject.toml"}
+    tree = _quiet_read([git, "ls-tree", "--name-only", ref, "--", *names.values()], deadline)
+    if tree is None:
+        return None
+    held = tree.splitlines()
+    manifests: dict[str, str | None] = {}
+    for key, name in names.items():
+        manifests[key] = None
+        if name in held:
+            manifests[key] = _quiet_read([git, "show", f"{ref}:./{name}"], deadline)
+            if manifests[key] is None:
+                return None
+    return manifests
+
+
+def _baseline_manifests(git: str, range_arg: str, deadline: float) -> dict[str, str | None] | None:
+    """Read the dependency files of the published baseline, or ``None`` when the range does not start at one.
+
+    A stable release tag on the range start is what counts as published; the remote is not asked.
+    """
+    base = range_arg.split("..", 1)[0]
+    tags = _quiet_read([git, "tag", "--points-at", f"{base}^{{commit}}"], deadline)
+    if tags is None or not any(_RELEASE_TAG_RE.fullmatch(tag) for tag in tags.splitlines()):
+        return None
+    return _manifests_at(git, base, deadline)
+
+
+def _other_manifests_changed(git: str, range_arg: str, deadline: float) -> bool:
+    """Report whether a dependency file outside the structured comparison differs across the release.
+
+    Git compares the range start with the release head, then the head with the tracked files of the scanned checkout, so
+    renames, links, empty files and display settings need no special case. Untracked files are not part of a release. A
+    comparison Git cannot make counts as changed.
+    """
+    base, head = range_arg.split("..", 1)[0], range_arg.rsplit("..", 1)[-1]
+    paths = [name for name in _DEP_MANIFESTS if name not in ("pyproject.toml", "uv.lock")]
+    compare = [git, "diff", "--quiet", "--no-ext-diff", "--no-textconv"]
+    return any(_quiet_read([*compare, *revs, "--", *paths], deadline) is None for revs in ((base, head), (head,)))
+
+
 def _check_dependency_cves(git: str, range_arg: str, deadline: float) -> None:
     """Audit and classify shipped dependencies within one shared deadline."""
     pip_audit = _pip_audit_command()
@@ -845,8 +946,9 @@ def _check_dependency_cves(git: str, range_arg: str, deadline: float) -> None:
         return
 
     # A failed diff leaves vulnerabilities unclassified rather than counting them as pre-existing.
+    # The diff only attributes package names; whether another dependency file changed is decided by git itself.
     diff_text = _run(
-        [git, "diff", "-U2", "--no-ext-diff", "--no-textconv", range_arg, "--", *_DEP_MANIFESTS],
+        [git, "diff", "-U2", "--no-color", "--no-ext-diff", "--no-textconv", range_arg, "--", *_DEP_MANIFESTS],
         deadline=deadline,
         env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
     )
@@ -855,6 +957,9 @@ def _check_dependency_cves(git: str, range_arg: str, deadline: float) -> None:
     introduced = _dependency_changes(diff_text, diagnostics=diagnostics)[0] if diff_text is not None else None
     context = json.dumps(
         {
+            "baseline": _baseline_manifests(git, range_arg, deadline),
+            "release_head": _manifests_at(git, range_arg.rsplit("..", 1)[-1], deadline),
+            "other_manifests_changed": diff_text is None or _other_manifests_changed(git, range_arg, deadline),
             "introduced": sorted(introduced) if introduced is not None else None,
             "resolver_options_changed": bool(diagnostics),
             "locked": locked_packages,
@@ -896,7 +1001,7 @@ def _gather(git: str, repo: str, tag: str, range_arg: str, audit_deadline: float
         _github_check_not_applicable("ci-health")
         _github_check_not_applicable("open-issues-prs")
     elif gh is not None:
-        _check_ci_health(git, gh, repo)
+        _check_ci_health(git, gh, repo, range_arg)
         _check_open_issues_prs(gh, repo)
     _check_docs_alignment(git, range_arg)
     _check_version_consistency(tag)

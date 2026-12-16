@@ -35,15 +35,10 @@ The caller supplies session sentinels under `${TMPDIR:-/tmp}`:
 
 ## Step 1 — Setup
 
-Read the literal `AXIS_GROUP` from the prompt. It only selects which fixed block runs in Steps 1–3 — never a shell variable (unset in a fresh Bash call). Run the shared setup below, then only the matching group block to load and print its `PARTIAL_FILE` path.
+Read the literal `AXIS_GROUP` from the prompt. It only selects which fixed block runs in Steps 1–3 — never a shell variable (unset in a fresh Bash call). Run the shared setup below. Then run only the matching group block below, in one response with the Step 3 rubric block of the same group: the group block prints its `PARTIAL_FILE` path, then the Step 2 extractor JSON and an `extract-rc:` line.
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-# loads: oss-shared-resolver.md
-# intentional dup — also in shepherd.md
-_OSS_SHARED=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null)  # timeout: 5000
-[ -z "$_OSS_SHARED" ] && _OSS_SHARED="plugins/cc_oss/skills/_shared"
-echo "$_OSS_SHARED" > "${TMPDIR:-/tmp}/warden-oss-shared-${CSID}";  # persist (Check 41)
 # written by /oss:analyse vitality Step 1; shared read-only by the 3 parallel wardens
 IFS= read -r GH_OWNER < "${TMPDIR:-/tmp}/vitality-gh-owner-${CSID}" 2>/dev/null || GH_OWNER=""
 IFS= read -r GH_REPO < "${TMPDIR:-/tmp}/vitality-gh-repo-${CSID}" 2>/dev/null || GH_REPO=""
@@ -67,6 +62,9 @@ case "$PARTIAL_FILE" in
     *'$'*|*'<'*|*'>'*) echo "[repo-warden] ERROR: unsubstituted vitality-partial-a sentinel — rerun /oss:analyse vitality"; exit 1 ;;
 esac
 printf 'PARTIAL_FILE=%s\n' "$PARTIAL_FILE"
+IFS= read -r DATA_FILE < "${TMPDIR:-/tmp}/vitality-data-file-${CSID}" 2>/dev/null || DATA_FILE=""
+# rc printed, never exited: a failed extractor scores its axes ⚪ (Step 2), it does not abort
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/vitality_extract.py" --data-file "$DATA_FILE" --group A; echo "extract-rc: $?"  # timeout: 30000
 ```
 
 Group B:
@@ -79,6 +77,9 @@ case "$PARTIAL_FILE" in
     *'$'*|*'<'*|*'>'*) echo "[repo-warden] ERROR: unsubstituted vitality-partial-b sentinel — rerun /oss:analyse vitality"; exit 1 ;;
 esac
 printf 'PARTIAL_FILE=%s\n' "$PARTIAL_FILE"
+IFS= read -r DATA_FILE < "${TMPDIR:-/tmp}/vitality-data-file-${CSID}" 2>/dev/null || DATA_FILE=""
+# rc printed, never exited: a failed extractor scores its axes ⚪ (Step 2), it does not abort
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/vitality_extract.py" --data-file "$DATA_FILE" --group B; echo "extract-rc: $?"  # timeout: 30000
 ```
 
 Group C:
@@ -91,52 +92,34 @@ case "$PARTIAL_FILE" in
     *'$'*|*'<'*|*'>'*) echo "[repo-warden] ERROR: unsubstituted vitality-partial-c sentinel — rerun /oss:analyse vitality"; exit 1 ;;
 esac
 printf 'PARTIAL_FILE=%s\n' "$PARTIAL_FILE"
+IFS= read -r DATA_FILE < "${TMPDIR:-/tmp}/vitality-data-file-${CSID}" 2>/dev/null || DATA_FILE=""
+# rc printed, never exited: a failed extractor scores its axes ⚪ (Step 2), it does not abort
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/vitality_extract.py" --data-file "$DATA_FILE" --group C; echo "extract-rc: $?"  # timeout: 30000
 ```
 
 ## Step 2 — Extract Metrics
 
-**Never open `$DATA_FILE` with the Read tool** (nor `cat`/`head`/`jq` it): one dataset per line, lines reach hundreds of KB, Read truncates long lines → whole datasets vanish and get scored "no commits / no CI / no README" although present. `bin/vitality_extract.py` parses the file and prints compact JSON holding exactly the counts, dates, presence flags and ratios the group's rubric needs. Run only the block for your `AXIS_GROUP`, verbatim.
-
-Group A:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r DATA_FILE < "${TMPDIR:-/tmp}/vitality-data-file-${CSID}" 2>/dev/null || DATA_FILE=""
-python -I "${CLAUDE_PLUGIN_ROOT}/bin/vitality_extract.py" --data-file "$DATA_FILE" --group A  # timeout: 30000
-```
-
-Group B:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r DATA_FILE < "${TMPDIR:-/tmp}/vitality-data-file-${CSID}" 2>/dev/null || DATA_FILE=""
-python -I "${CLAUDE_PLUGIN_ROOT}/bin/vitality_extract.py" --data-file "$DATA_FILE" --group B  # timeout: 30000
-```
-
-Group C:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r DATA_FILE < "${TMPDIR:-/tmp}/vitality-data-file-${CSID}" 2>/dev/null || DATA_FILE=""
-python -I "${CLAUDE_PLUGIN_ROOT}/bin/vitality_extract.py" --data-file "$DATA_FILE" --group C  # timeout: 30000
-```
+**Never open `$DATA_FILE` with the Read tool** (nor `cat`/`head`/`jq` it): one dataset per line, lines reach hundreds of KB, Read truncates long lines → whole datasets vanish and get scored "no commits / no CI / no README" although present. `bin/vitality_extract.py` parses the file and prints compact JSON holding exactly the counts, dates, presence flags and ratios the group's rubric needs. Your Step 1 group block already ran it for your `AXIS_GROUP`: its printed JSON, after the `PARTIAL_FILE=` line and before the `extract-rc:` line, is the extractor output. Do not run the extractor separately.
 
 Output: `{"group","analysis_now","datasets":{"used","missing","not_present","optional_absent","partial"},"axes":{"<N>":{...}}}`. Score only from it.
 
 - Each `axes.<N>` opens with `band`, `score`, `conf`, `conf_degraders` (band-only axes also `clauses_held`, `red_held`; ⚪ → `unavailable_reason`) = rubric already applied. Copy them (Step 3).
 - `datasets.*` informational — every listed degrader already in `conf`. `missing` / `available: false` / `null` metric = data unavailable, never read as 0. `not_present` = listing proves file absent (complete data). `optional_absent` = admin-only data (`branch_protection`) a non-admin token never sees — expected.
 - Time windows already measured from `analysis_now` (scrape timestamp); bots already filtered (bot rule in group C rubric: `is_bot` flag or GraphQL `__typename` `Bot`, `[bot]`/`-bot` suffix, `app/` prefix, nine known names). Thresholds already compared on unrounded metrics — a printed metric on a boundary (close_rate `0.8` from 0.795) may sit in the worse band; never re-band from the printed value.
-- Extractor exits non-zero → every assigned axis ⚪, `unavailable_reason: "extraction failed: <stderr line>"`.
+- After a printed `PARTIAL_FILE=` line: `extract-rc:` non-zero or missing → every assigned axis ⚪, `unavailable_reason: "extraction failed: <stderr line>"`.
 
 ## Step 3 — Score Axes
 
-Run only the block for your `AXIS_GROUP`, verbatim — fixed block per group, never a shell `$AXIS_GROUP` (unset in a fresh Bash call; no sentinel, parallel wardens share CSID).
+Run only the block for your `AXIS_GROUP`, verbatim, in the same response as your Step 1 group block (each rubric resolves its own directory, independent of parallel scorers) — fixed block per group, never a shell `$AXIS_GROUP` (unset in a fresh Bash call; no sentinel, parallel wardens share CSID).
 
 Group A:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/warden-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED="plugins/cc_oss/skills/_shared"  # reload (Check 41)
+# loads: oss-shared-resolver.md
+# intentional dup — also in shepherd.md
+_OSS_SHARED=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null) || _OSS_SHARED=""  # timeout: 5000
+[ -n "$_OSS_SHARED" ] || { echo "! BLOCKED — cannot resolve shared sidecars"; exit 1; }
 [ -f "$_OSS_SHARED/vitality-scoring-group-a.md" ] || { echo "[repo-warden] ERROR: vitality-scoring-group-a.md not found at $_OSS_SHARED — verify oss plugin installation"; exit 1; }  # timeout: 5000
 cat "$_OSS_SHARED/vitality-scoring-group-a.md"  # timeout: 5000
 ```
@@ -145,7 +128,8 @@ Group B:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/warden-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED="plugins/cc_oss/skills/_shared"  # reload (Check 41)
+_OSS_SHARED=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null) || _OSS_SHARED=""  # timeout: 5000
+[ -n "$_OSS_SHARED" ] || { echo "! BLOCKED — cannot resolve shared sidecars"; exit 1; }
 [ -f "$_OSS_SHARED/vitality-scoring-group-b.md" ] || { echo "[repo-warden] ERROR: vitality-scoring-group-b.md not found at $_OSS_SHARED — verify oss plugin installation"; exit 1; }  # timeout: 5000
 cat "$_OSS_SHARED/vitality-scoring-group-b.md"  # timeout: 5000
 ```
@@ -154,7 +138,8 @@ Group C:
 
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/warden-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED="plugins/cc_oss/skills/_shared"  # reload (Check 41)
+_OSS_SHARED=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_shared_path.py" oss skills/_shared 2>/dev/null) || _OSS_SHARED=""  # timeout: 5000
+[ -n "$_OSS_SHARED" ] || { echo "! BLOCKED — cannot resolve shared sidecars"; exit 1; }
 [ -f "$_OSS_SHARED/vitality-scoring-group-c.md" ] || { echo "[repo-warden] ERROR: vitality-scoring-group-c.md not found at $_OSS_SHARED — verify oss plugin installation"; exit 1; }  # timeout: 5000
 cat "$_OSS_SHARED/vitality-scoring-group-c.md"  # timeout: 5000
 ```
@@ -238,7 +223,7 @@ Signal string formats (must match scorecard Key Signal column):
 
 ## Step 4 — Write Partial Scores
 
-Write to the literal `PARTIAL_FILE` path printed by your group's Step 1 block via Write tool — never Bash `echo`/`cat` redirection. Use the `GH_OWNER` and `GH_REPO` values printed by the shared setup for `gh_repo`. Shell variables set in Step 1 do not survive into later Bash calls; rerun the matching Step 1 block to reload a sentinel if needed, never substitute a prompt override.
+Write to the literal `PARTIAL_FILE` path printed by your group's Step 1 block via Write tool — never Bash `echo`/`cat` redirection. Use the `GH_OWNER` and `GH_REPO` values printed by the shared setup for `gh_repo`. Shell variables set in Step 1 do not survive into later Bash calls; after context loss rerun the shared setup block for `GH_OWNER`/`GH_REPO` or the matching Step 1 group block for `PARTIAL_FILE` (it reprints the extractor JSON as well), never substitute a prompt override.
 
 **Single parameterized template** — substitute `{{GROUP}}` and `{{AXES}}` per assigned group, emit one `axes` entry per axis in `{{AXES}}`:
 

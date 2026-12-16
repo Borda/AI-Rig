@@ -28,10 +28,12 @@ BRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')  # t
 DATE=$(date +%Y-%m-%d)  # timeout: 3000
 mkdir -p .temp .reports/research  # timeout: 3000
 # Anti-overwrite counter-suffix (quality-gates.md §Output Routing) — same rule as SKILL.md Step 3
-CODEBASE_OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .temp "output-research-codebase-$BRANCH-$DATE")  # timeout: 5000
-PLAN_OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "topic-plan-$BRANCH-$DATE")  # timeout: 5000
+CODEBASE_OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .temp "output-research-codebase-$BRANCH-$DATE") || exit $?  # timeout: 5000
+[ -n "$CODEBASE_OUT" ] || { echo "! BLOCKED — topic: empty CODEBASE_OUT"; exit 1; }
+PLAN_OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "topic-plan-$BRANCH-$DATE") || exit $?  # timeout: 5000
+[ -n "$PLAN_OUT" ] || { echo "! BLOCKED — topic: empty PLAN_OUT"; exit 1; }
 # Absolute path — hooks/enforce-topic-header.js reads this to gate the follow-up question
-echo "$PWD/$PLAN_OUT" > "${TMPDIR:-/tmp}/research-topic-report-file-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-topic-report-file-${CSID}" "$PWD/$PLAN_OUT" || exit $?
 echo "CODEBASE_OUT=$CODEBASE_OUT PLAN_OUT=$PLAN_OUT"
 ```
 

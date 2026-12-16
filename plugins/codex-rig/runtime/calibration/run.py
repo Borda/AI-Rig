@@ -1161,7 +1161,7 @@ def check_workflow_outcomes(run: CalibrationRun) -> None:
     review = {"schema_version": 1, "implementation_author": "parent", "current_snapshot": snapshot, "rounds": rounds}
     try:
         result = modules["adversarial_loop"].summarize_ledger(review)
-        if (result["status"], result["reason"], result["scores"]) != ("active", "converging", [6, 5]):
+        if (result["status"], result["reason"], result["scores"]) != ("active", "slow", [6, 5]):
             raise ValueError(f"incremental-review-rejected:{result}")
     except ValueError as error:
         run.fail_and_leak("workflow-prevention", f"workflow-outcome:incremental-review:{error}")
@@ -1245,7 +1245,7 @@ def check_review_progress_outcomes(run: CalibrationRun, loop: Any) -> None:
     # Retain structural and repeated signatures while one nit is independently verified fixed; strict score descent,
     # rather than elapsed round count, bounds the same-scope continuation.
     stages = (
-        ("incremental-review", 2, ("active", "converging", [6, 5]), "6->5"),
+        ("incremental-review", 2, ("active", "slow", [6, 5]), "6->5"),
         ("review-progress-bound", 4, ("stopped", "clean", [6, 5, 1, 0]), "6->5->1->0"),
     )
     for label, count, expected, progression in stages:

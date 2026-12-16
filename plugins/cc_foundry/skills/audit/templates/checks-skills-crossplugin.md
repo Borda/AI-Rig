@@ -102,43 +102,30 @@ Skills dispatching agents via `Agent(subagent_type="<plugin>:<name>", ...)` depe
 **Step 1 — Map skills to owning plugin:**
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 # needs plugin source tree — .claude/skills/ has no plugin-prefixed structure
 if [ "$LOCAL_MODE" != "true" ]; then
     echo "[Check 28 Step 1] Skipped in non-local mode (no plugin source tree)"
 else
-    while IFS= read -r manifest; do
-        [ -f "$manifest" ] || continue
-        plugin_root=$(dirname "$(dirname "$manifest")")
-        plugin=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['name'])" "$manifest")
-        while IFS= read -r owner; do
-            skill=$(basename "$(dirname "$owner")")
-            while IFS= read -r f; do
-                printf '%s %s %s owner=%s\n' "$plugin" "$skill" "$f" "$owner"
-            done < <(find "$(dirname "$owner")" -type f -name '*.md' 2>/dev/null | sort)
-        done < <(find "$plugin_root/skills" "$plugin_root/claude-skills" -mindepth 2 -maxdepth 2 -name SKILL.md -type f 2>/dev/null | sort)
-    done < <(find plugins -mindepth 3 -maxdepth 3 -type f -path '*/.claude-plugin/plugin.json' 2>/dev/null | sort)
+    set -o pipefail  # a failing plugin_layout.py must fail the block, not vanish behind awk
+    python -I "$PLUGIN_ROOT/bin/plugin_layout.py" plugins --files | awk -F'\t' '{ print $1, $2, $3, "owner=" $4 }'
 fi
 ```
 
 **Step 2 — Collect cross-plugin dispatches per skill:**
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 if [ "$LOCAL_MODE" != "true" ]; then
     echo "[Check 28 Step 2] Skipped in non-local mode (no plugin source tree)"
 else
-    while IFS= read -r manifest; do
-        [ -f "$manifest" ] || continue
-        plugin_root=$(dirname "$(dirname "$manifest")")
-        while IFS= read -r owner; do
-            while IFS= read -r f; do
-                grep -nH 'subagent_type' "$f" 2>/dev/null || true
-            done < <(find "$(dirname "$owner")" -type f -name '*.md' 2>/dev/null | sort)
-        done < <(find "$plugin_root/skills" "$plugin_root/claude-skills" -mindepth 2 -maxdepth 2 -name SKILL.md -type f 2>/dev/null | sort)
-    done < <(find plugins -mindepth 3 -maxdepth 3 -type f -path '*/.claude-plugin/plugin.json' 2>/dev/null | sort)  # timeout: 5000
+    set -o pipefail  # a failing plugin_layout.py must fail the block, not vanish behind cut and the loop
+    python -I "$PLUGIN_ROOT/bin/plugin_layout.py" plugins --files | cut -f3 |
+        while IFS= read -r f; do grep -nH 'subagent_type' "$f" 2>/dev/null || true; done  # timeout: 5000
 fi
 ```
 
@@ -178,6 +165,7 @@ Skills may reference other plugins' skills in `<notes>`, follow-up chains, and p
 **Step — Scan for unguarded prose cross-plugin references**:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 printf "=== Check 28c: Cross-plugin prose refs ===\n"
@@ -185,28 +173,23 @@ printf "=== Check 28c: Cross-plugin prose refs ===\n"
 if [ "$LOCAL_MODE" != "true" ]; then
     printf "✓: Check 28c skipped in non-local mode (no plugin source tree)\n"
 else
-    while IFS= read -r plugin_json; do
-      [ -f "$plugin_json" ] || continue
-      plugin_root=$(dirname "$(dirname "$plugin_json")")
-      # routing prefix is plugin.json `name` (cc_foundry -> foundry); author.name precedes it, so parse JSON, never grep
-      routing_prefix=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['name'])" "$plugin_json" 2>/dev/null)
-      # unreadable manifest must not silently drop the file from scan — fall back to no self-filter
-      [ -n "$routing_prefix" ] || routing_prefix="__no_self_filter__"
-      while IFS= read -r owner; do
-        while IFS= read -r f; do
-      # match backtick-wrapped or plain /plugin:skill refs
-      matches=$(grep -nE '`/[a-z]+:[a-z]|/oss:|/develop:|/research:|/codemap:|/codemap-py:|/foundry:' "$f" 2>/dev/null |
-        grep -v "subagent_type\|#.*requires\|requires.*plugin\|plugin.*installed\|if.*plugin" |
-        grep -v "/${routing_prefix}:" || true)
-      if [ -n "$matches" ]; then
-        echo "$matches" | while IFS= read -r line; do
-          printf "⚠ 28c: %s (owner=%s) — cross-plugin ref without availability guard: %s\n" "$f" "$owner" "$line"
-          printf "  fix: add '(requires <plugin> plugin)' inline, or wrap in availability check\n"
-        done
-      fi
-        done < <(find "$(dirname "$owner")" -type f -name '*.md' 2>/dev/null | sort)
-      done < <(find "$plugin_root/skills" "$plugin_root/claude-skills" -mindepth 2 -maxdepth 2 -name SKILL.md -type f 2>/dev/null | sort)
-    done < <(find plugins -mindepth 3 -maxdepth 3 -type f -path '*/.claude-plugin/plugin.json' 2>/dev/null | sort)
+    set -o pipefail  # helper failure must not print "scan complete"
+    # routing prefix = plugin.json `name` (cc_foundry -> foundry), helper column 1; author.name precedes it, so never grep the JSON
+    # unreadable manifest = empty name; it must not silently drop the file from scan: awk fills "no self-filter" (a leading empty tab field would shift the read)
+    python -I "$PLUGIN_ROOT/bin/plugin_layout.py" plugins --files |
+      awk -F'\t' -v OFS='\t' '$1 == "" { $1 = "__no_self_filter__" } 1' |
+      while IFS=$'\t' read -r routing_prefix _skill f owner; do
+        # match backtick-wrapped or plain /plugin:skill refs
+        matches=$(grep -nE '`/[a-z]+:[a-z]|/oss:|/develop:|/research:|/codemap:|/codemap-py:|/foundry:' "$f" 2>/dev/null |
+          grep -v "subagent_type\|#.*requires\|requires.*plugin\|plugin.*installed\|if.*plugin" |
+          grep -v "/${routing_prefix}:" || true)
+        if [ -n "$matches" ]; then
+          echo "$matches" | while IFS= read -r line; do
+            printf "⚠ 28c: %s (owner=%s) — cross-plugin ref without availability guard: %s\n" "$f" "$owner" "$line"
+            printf "  fix: add '(requires <plugin> plugin)' inline, or wrap in availability check\n"
+          done
+        fi
+      done || { printf "! Check 28c: plugin_layout.py inventory failed — scan incomplete\n"; exit 1; }
     printf "✓: Check 28c scan complete\n"
 fi  # timeout: 5000
 ```

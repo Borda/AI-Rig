@@ -3,24 +3,30 @@
 
 Purpose: Select the variant at the persistent loop cursor and skip completed variants on resume.
 Scope: Read the run's variants and results and check whether the selected checkout path is occupied.
-Used by: ``skills/fortify/SKILL.md`` step 4a-init.
+Used by: ``skills/fortify/SKILL.md`` steps 4a-init and 4g.
 
 Usage:
     python "${CLAUDE_PLUGIN_ROOT}/bin/fortify_next_variant.py" -- "$FORTIFY_DIR"
+    python "${CLAUDE_PLUGIN_ROOT}/bin/fortify_next_variant.py" --cursor check|advance -- "$FORTIFY_DIR"
 
 Outputs: Writes fortify-variant-name-${CSID} and advances fortify-variant-idx-${CSID} on a resume skip.
          The cursor defaults to 1 when no sentinel exists.
+         ``--cursor check`` (step 4g, before the append) verifies that the cursor still points at the variant named
+         by fortify-variant-name-${CSID}; ``--cursor advance`` (after the append) repeats that check and moves the
+         cursor one step. A cursor that moved while the variant ran is refused, never stepped past an unrun variant.
 
 Stdout markers the skill branches on:
     ``FORTIFY_LOOP_DONE=1``     — cursor past the last variant; halt the loop
     ``FORTIFY_SKIP_VARIANT=1``  — cursor already advanced; go straight back to 4a-init
-    ``FORTIFY_STALE_WORKTREE=1`` — the variant's worktree path is occupied; run the guarded teardown (4f) before 4a
+    ``FORTIFY_STALE_WORKTREE=1`` — the variant's worktree path is occupied; run the guarded teardown (4f) before 4a,
+                                  or, printed after a skip, before going back to 4a-init
     ``! BLOCKED``               — unreadable variant name, line 1 not ``full``, or (past line 1) the ``full``
-                                  record is not ``completed`` (full-first gate); halt F4
+                                  record is not ``completed`` (full-first gate), or resume advancement failed; halt F4
 
 Failure:
     0 — a variant is ready, the loop is done, or the variant was skipped
-    1 — variant name unreadable, full-first gate failed, or a sentinel write failed
+    1 — run outside allowed roots, unreadable ledger or name, failed full-first gate, cursor mismatch or sentinel
+        write failure
     2 — argument error (argparse default)
 """
 
@@ -31,6 +37,7 @@ import itertools
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -42,7 +49,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _sentinel_io import write_private_text  # noqa: E402
+from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
 
 #: Terminal non-timeout statuses — a timed-out variant is deliberately retried.
 _TERMINAL_STATUS_RE = re.compile(r'"status":"(completed|revert-conflict|revert-missing|metric-failed|diverged)"')
@@ -51,13 +58,15 @@ FULL_VARIANT = "variant-full"
 
 
 def _iter_lines(path: Path) -> Iterator[str]:
-    """Yield the lines of ``path`` without line endings, streamed; yield nothing when the file cannot be opened.
+    """Yield the lines of ``path`` without line endings, streamed; yield nothing unless it is a readable regular file.
 
     ``results.jsonl`` and ``variants.jsonl`` grow with every variant and are scanned on every loop step, so they are
     read line by line instead of loaded whole.
     """
     try:
-        handle = path.open(encoding="utf-8")
+        if not path.is_file():  # opening a named pipe would never return
+            return
+        handle = path.open(encoding="utf-8", newline=None)
     except OSError:
         return
     with handle:
@@ -220,18 +229,12 @@ def _full_first_gate(fortify_dir: str, index: int, variant_name: str) -> int | N
     return 1
 
 
-def _sentinel_dir() -> Path:
-    """Return the session temp directory (never a hardcoded ``/tmp`` — absent on native Windows)."""
-    tmp_fallback = tempfile.gettempdir() if os.name == "nt" else "/tmp"  # noqa: S108 - shell default of ${TMPDIR:-/tmp}
-    return Path(os.environ.get("TMPDIR") or tmp_fallback)
-
-
 def _session_token() -> str:
     """Return the sentinel session suffix; ``os.getppid()`` would name the calling shell, not the session."""
     return os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
 
 
-def _validate_fortify_dir(raw: str) -> Path | None:
+def _validate_fortify_dir(raw: str, *, cursor_session: str | None = None) -> Path | None:
     """Resolve ``raw`` and confirm it stays within an allowed root.
 
     Mirrors the containment check in read_state_field.py / retro_analyze.py /
@@ -240,6 +243,7 @@ def _validate_fortify_dir(raw: str) -> Path | None:
 
     Args:
         raw: Raw ``fortify_dir`` positional argument.
+        cursor_session: Session whose variant checkout may still be current during result recording.
 
     Returns:
         The resolved path when ``raw`` is nonempty and inside an allowed root; ``None``
@@ -249,6 +253,16 @@ def _validate_fortify_dir(raw: str) -> Path | None:
         return Path(raw)
     resolved = Path(raw).expanduser().resolve()
     project_root = Path.cwd().resolve()
+    # Recovery starts inside .experiments/<run>/worktrees/<variant>. Its run owns the cursor
+    # even when a broader allowed root (such as the system temp directory) contains several runs.
+    worktrees = project_root.parent
+    if cursor_session and worktrees.name == "worktrees" and worktrees.parent.parent.name == ".experiments":
+        tmp = sentinel_dir()
+        origin = _read_sentinel(tmp / f"fortify-orig-dir-{cursor_session}")
+        variant = _read_sentinel(tmp / f"fortify-variant-name-{cursor_session}")
+        if resolved == worktrees.parent and Path(origin) == resolved.parent.parent and variant == project_root.name:
+            return resolved
+        return None
     allowed_roots = [
         project_root,
         (project_root / ".experiments").resolve(),
@@ -271,8 +285,18 @@ def _read_sentinel(path: Path) -> str:
 
 
 def _count_lines(path: Path) -> int:
-    """Count lines holding at least one character, as ``grep -c .`` did."""
-    return sum(1 for line in _iter_lines(path) if line)
+    """Count nonempty variant lines, treating only an absent ledger as zero without reading it."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return 0
+    # Optional sentinels can degrade to empty. Here that would signal successful loop completion.
+    if stat.S_ISLNK(info.st_mode):
+        info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError("expected a regular file")
+    with path.open(encoding="utf-8", newline=None) as handle:
+        return sum(1 for line in handle if line.rstrip("\n"))
 
 
 def _worktree_path(fortify_dir: str, variant_name: str) -> str:
@@ -284,21 +308,25 @@ def _worktree_path(fortify_dir: str, variant_name: str) -> str:
     return f"{Path(fortify_dir).as_posix()}/worktrees/{variant_name}"
 
 
+def _report_occupied_worktree(fortify_dir: str, variant_name: str, next_step: str) -> None:
+    """Print the stale-worktree marker when the variant's checkout path is occupied, naming the step that follows 4f."""
+    worktree = Path(_worktree_path(fortify_dir, variant_name))
+    if worktree.exists() or worktree.is_symlink():
+        print(f"FORTIFY_STALE_WORKTREE=1 — occupied variant path: {worktree}; run 4f before {next_step}")
+
+
 def _resolve_pending_variant(fortify_dir: str, index: int) -> tuple[str, int] | int:
     """Name the variant at ``index``, or return the exit code that ends this step.
 
     Returns ``(variant_name, total)`` when a variant is ready to run. Returns ``0`` once the cursor has passed the last
-    variant (the loop is done), or ``1`` for an out-of-bounds ``fortify_dir`` or an unreadable variant name.
+    variant (the loop is done), or ``1`` for an invalid ledger or an unreadable variant name.
     """
-    if _validate_fortify_dir(fortify_dir) is None:
-        print(
-            f"! BLOCKED — fortify_dir outside allowed roots (project root, .experiments/, "
-            f"~/.claude/projects, tempdir): {fortify_dir}"
-        )
-        return 1
-
     variants = Path(fortify_dir) / "variants.jsonl"
-    total = _count_lines(variants)
+    try:
+        total = _count_lines(variants)
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"! BLOCKED — cannot read variants.jsonl: {exc}")
+        return 1
     if index > total:
         print(f"FORTIFY_LOOP_DONE=1 — all {total} variants processed; proceed to post-loop delta computation")
         return 0
@@ -319,6 +347,21 @@ def _resolve_pending_variant(fortify_dir: str, index: int) -> tuple[str, int] | 
     return variant_name, total
 
 
+def _advance_cursor(idx_sentinel: Path, index: int) -> bool:
+    """Publish the next private cursor only after its complete contents are ready."""
+    try:
+        # The private writer unlinks its destination first. Stage beside the live index so a failed
+        # allocation or write preserves the previous position and the final rename stays on one volume.
+        with tempfile.TemporaryDirectory(dir=idx_sentinel.parent, ignore_cleanup_errors=True) as staging:
+            pending = Path(staging) / idx_sentinel.name
+            write_private_text(pending, f"{index + 1}\n")
+            pending.replace(idx_sentinel)
+    except OSError as exc:
+        print(f"fortify_next_variant: cannot advance cursor: {exc}", file=sys.stderr)
+        return False
+    return True
+
+
 def _advance_if_terminal(fortify_dir: str, bare_name: str, idx_sentinel: Path, index: int) -> int | None:
     """Skip a variant already recorded terminal, advancing the cursor past it.
 
@@ -327,13 +370,56 @@ def _advance_if_terminal(fortify_dir: str, bare_name: str, idx_sentinel: Path, i
     """
     if not is_already_terminal(Path(fortify_dir) / "results.jsonl", bare_name):
         return None
-    try:
-        write_private_text(idx_sentinel, f"{index + 1}\n")
-    except OSError as exc:
-        print(f"fortify_next_variant: cannot advance cursor: {exc}", file=sys.stderr)
+    if not _advance_cursor(idx_sentinel, index):
+        print("! BLOCKED — terminal variant cursor not advanced; halting F4")
         return 1
     print(f"→ {bare_name} already terminal (non-timeout) in results.jsonl — skipping (resume)")
     print("FORTIFY_SKIP_VARIANT=1")
+    return 0
+
+
+def bind_cursor(fortify_dir: str, index: int, name_sentinel: Path, idx_sentinel: Path, *, advance: bool) -> int:
+    """Require the cursor to point at the variant being recorded; on ``advance``, move it one step.
+
+    Step 4a-init writes the variant name it selected at the cursor. Step 4g records that variant, so the cursor it
+    advances must still select the same variant: a cursor moved meanwhile would otherwise step past a variant that
+    never ran.
+
+    Args:
+        fortify_dir: Run directory holding ``variants.jsonl``.
+        index: 1-based cursor value read from ``idx_sentinel``.
+        name_sentinel: The ``fortify-variant-name`` sentinel 4a-init wrote.
+        idx_sentinel: The ``fortify-variant-idx`` cursor sentinel.
+        advance: Write ``index + 1`` after the check passes.
+
+    Returns:
+        ``0`` when the cursor names the recorded variant (and, on ``advance``, moved), else ``1``.
+
+    Examples:
+        >>> import tempfile, pathlib
+        >>> run = pathlib.Path(tempfile.mkdtemp())
+        >>> _ = (run / "variants.jsonl").write_text('{"variant_name": "full"}\\n', encoding="utf-8")
+        >>> _ = (run / "name").write_text("variant-full\\n", encoding="utf-8")
+        >>> bind_cursor(str(run), 1, run / "name", run / "idx", advance=True), (run / "idx").read_text(encoding="utf-8")
+        FORTIFY_CURSOR=2
+        (0, '2\\n')
+        >>> bind_cursor(str(run), 2, run / "name", run / "idx", advance=True)
+        ! BLOCKED — variant cursor 2 selects no variant, not the recorded variant-full; cursor not advanced
+        1
+    """
+    recorded = _read_sentinel(name_sentinel)
+    raw_name = read_variant_name(Path(fortify_dir) / "variants.jsonl", index)
+    current = normalise_variant_name(raw_name) if raw_name else ""
+    if not recorded or current != recorded:
+        print(
+            f"! BLOCKED — variant cursor {index} selects {current or 'no variant'}, not the recorded "
+            f"{recorded or 'variant (name sentinel missing)'}; cursor not advanced"
+        )
+        return 1
+    if advance:
+        if not _advance_cursor(idx_sentinel, index):
+            return 1
+        print(f"FORTIFY_CURSOR={index + 1}")
     return 0
 
 
@@ -352,21 +438,45 @@ def main(argv: list[str] | None = None) -> int:
         description="Read the current ablation variant by cursor and pre-register its cleanup path.",
     )
     parser.add_argument("fortify_dir", nargs="?", default="", help="Run directory holding variants.jsonl.")
+    parser.add_argument(
+        "--cursor",
+        choices=("check", "advance"),
+        help="verify (and on advance, move) the cursor for the variant being recorded instead of selecting one",
+    )
     args = parser.parse_args(argv)
     csid = _session_token()
     if not re.fullmatch(r"[A-Za-z0-9._-]+", csid) or ".." in csid:
         print("fortify_next_variant: invalid sentinel session identity", file=sys.stderr)
         return 2
 
-    tmp = _sentinel_dir()
+    try:
+        tmp = sentinel_dir()
+    except OSError as exc:
+        print(f"fortify_next_variant: cannot locate cursor directory: {exc}", file=sys.stderr)
+        return 1
     idx_sentinel = tmp / f"fortify-variant-idx-{csid}"
     try:
         index = int(_read_sentinel(idx_sentinel) or 1)
     except ValueError:
         index = 1
 
-    resolved = _validate_fortify_dir(args.fortify_dir)
-    fortify_dir = str(resolved) if resolved is not None else args.fortify_dir
+    resolved = _validate_fortify_dir(args.fortify_dir, cursor_session=csid if args.cursor else None)
+    if resolved is None:
+        print(
+            f"! BLOCKED — fortify_dir outside allowed roots (project root, .experiments/, "
+            f"~/.claude/projects, tempdir): {args.fortify_dir}"
+        )
+        return 1
+    fortify_dir = str(resolved)
+    name_sentinel = tmp / f"fortify-variant-name-{csid}"
+    if args.cursor is not None:
+        # Bind the recorded name to the ledger in the validated run before any cursor write.
+        return bind_cursor(fortify_dir, index, name_sentinel, idx_sentinel, advance=args.cursor == "advance")
+    return _select_variant(fortify_dir, index, idx_sentinel, name_sentinel)
+
+
+def _select_variant(fortify_dir: str, index: int, idx_sentinel: Path, name_sentinel: Path) -> int:
+    """Select the pending variant in a validated run and record its name for later cursor checks."""
     outcome = _resolve_pending_variant(fortify_dir, index)
     if isinstance(outcome, int):
         return outcome
@@ -377,19 +487,20 @@ def main(argv: list[str] | None = None) -> int:
 
     bare_name = variant_name[len("variant-") :]
     try:
-        write_private_text(tmp / f"fortify-variant-name-{csid}", variant_name + "\n")
+        write_private_text(name_sentinel, variant_name + "\n")
     except OSError as exc:
         print(f"fortify_next_variant: cannot write variant-name sentinel: {exc}", file=sys.stderr)
         return 1
 
     skip_code = _advance_if_terminal(fortify_dir, bare_name, idx_sentinel, index)
     if skip_code is not None:
+        # Recorded but interrupted before teardown: the cursor has moved on, so this is the last mention of its tree.
+        if skip_code == 0:
+            _report_occupied_worktree(fortify_dir, variant_name, "4a-init")
         return skip_code
 
     print(f"→ variant {index}/{total}: {variant_name}")
-    worktree = Path(_worktree_path(fortify_dir, variant_name))
-    if worktree.exists() or worktree.is_symlink():
-        print(f"FORTIFY_STALE_WORKTREE=1 — occupied variant path: {worktree}; run 4f before 4a")
+    _report_occupied_worktree(fortify_dir, variant_name, "4a")
     return 0
 
 

@@ -9,10 +9,11 @@ runs. Every fence on the route must therefore take its runtime values from files
 from __future__ import annotations
 
 import re
+import shutil
 from pathlib import Path
 
 import pytest
-from _fence_harness import FenceHarness, bash_fences, fence_containing, init_record, needs_shell_tools, record
+from _fence_harness import PLUGIN, FenceHarness, bash_fences, fence_containing, init_record, needs_shell_tools, record
 
 _GATE = Path(__file__).resolve().parents[2] / "skills" / "review" / "modes" / "acceptance-gate.md"
 #: A ``<word>`` the orchestrator would have to replace before running the fence; ``<<<`` here-strings never match.
@@ -53,8 +54,8 @@ def test_reject_route_fences_take_no_substituted_text() -> None:
     markers = (
         "REVERT_CANDIDATE=",
         "review-publication.pending",
-        'route: "initial"',
-        'route: "late"',
+        'review_reject_gate.py" value --route initial ',
+        'review_reject_gate.py" value --route late ',
         'gap_emit.py" append',
     )
     assert bash_fences(_GATE) == [fence_containing(_GATE, marker) for marker in markers]
@@ -66,6 +67,7 @@ def test_reject_route_fences_take_no_substituted_text() -> None:
 def test_route_keeps_rejection_evidence_as_file_data(tmp_path: Path, route: str) -> None:
     """The route will not record absent evidence and leaves literal Markdown and shell characters intact."""
     harness = FenceHarness(tmp_path, crlf_jq=True)
+    shutil.copy2(PLUGIN / "bin" / "review_reject_gate.py", harness.root / "bin")
     run = tmp_path / "run"
     init_record(run, "review")
     report = tmp_path / "report"
@@ -73,7 +75,7 @@ def test_route_keeps_rejection_evidence_as_file_data(tmp_path: Path, route: str)
     harness.sentinel("oss-review-run-dir", run)
     harness.sentinel("oss-review-report-dir", report)
     (report / "reject-ground.txt").write_text("REJECT_SCOPE\n", encoding="utf-8")
-    fence = fence_containing(_GATE, f'route: "{route}"')
+    fence = fence_containing(_GATE, f'review_reject_gate.py" value --route {route} ')
     missing = harness.run(fence)
     assert missing.returncode != 0
     assert "reject-evidence.md missing" in missing.stdout

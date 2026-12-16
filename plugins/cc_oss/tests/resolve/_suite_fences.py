@@ -64,6 +64,7 @@ class SuiteFences:
         self.harness = FenceHarness(tmp_path, crlf_jq=True)
         shutil.copy2(PLUGIN / "bin" / "commit_lint_fixes.py", self.harness.root / "bin")
         shutil.copy2(PLUGIN / "bin" / "resolve_commit_hooks.py", self.harness.root / "bin")
+        shutil.copy2(PLUGIN / "bin" / "_sentinel_io.py", self.harness.root / "bin")
         (self.impl / "approved-hooks.txt").write_text("\n", encoding="utf-8", newline="\n")
         self.harness.sentinel("resolve-impl-dir", self.impl)
         self.harness.sentinel("resolve-base-ref", "main")

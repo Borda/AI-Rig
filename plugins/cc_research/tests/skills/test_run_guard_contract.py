@@ -45,81 +45,105 @@ def shell_env(tmp_path: Path) -> dict[str, str]:
     return env
 
 
+_STATE_SITES = [
+    pytest.param("SKILL.md", "### Step R2:", "### Step R3:", "guard", id="precondition-guard"),
+    pytest.param("SKILL.md", "#### Phase 6", "#### Phase 7", "guard", id="iteration-guard"),
+    pytest.param("modes/phase5-metric.md", "## Phase 5", "**If `compute = colab`**", "metric", id="iteration-metric"),
+]
+
+
+def _run_site(tmp_path: Path, env: dict[str, str], prelude: str, block: str) -> subprocess.CompletedProcess[str]:
+    """Run one recipe block in a fresh Bash with ``prelude`` defining stub commands ahead of it."""
+    return subprocess.run(
+        [_BASH, "-c", render_shell(prelude + block, Path(env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN))), "research")],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+
 @pytest.mark.integration
 @_shell_available
-@pytest.mark.parametrize(
-    ("start", "end"),
-    [
-        pytest.param("### Step R2:", "### Step R3:", id="precondition"),
-        pytest.param("#### Phase 6", "#### Phase 7", id="iteration"),
-    ],
-)
-@pytest.mark.parametrize("guard", ["python guard.py --label 'validation guard'", "", None])
-def test_docker_guard_reloads_config_in_a_fresh_shell(
-    tmp_path: Path, shell_env: dict[str, str], start: str, end: str, guard: str | None
+@pytest.mark.parametrize(("relative", "start", "end", "kind"), _STATE_SITES)
+def test_docker_sites_pass_state_path_and_kind_in_a_fresh_shell(
+    tmp_path: Path, shell_env: dict[str, str], relative: str, start: str, end: str, kind: str
 ) -> None:
-    """Both guard entry points pass the saved command intact and block absent commands."""
+    """Each Docker site names the saved state file and command kind; the command text never reaches the shell line.
+
+    The wrapper reads the command itself, so a command with quotes or spaces cannot be re-split, expanded or truncated
+    on its way from ``state.json`` to the container. The network default and the metric timeout stay in the shell lines
+    that set them.
+    """
     state_dir = tmp_path / ".experiments/state/guard-run"
     state_dir.mkdir(parents=True)
-    config = {} if guard is None else {"guard_cmd": guard}
-    (state_dir / "state.json").write_text(json.dumps({"config": config}), encoding="utf-8", newline="\n")
-    block = _block("SKILL.md", start, end, ".config.guard_cmd")
-    script = 'python() { printf "%s\\n" "$SANDBOX_NETWORK" "$@" > "$CAPTURE"; }\n' + block
+    command = "python guard.py --label 'validation guard'"
+    (state_dir / "state.json").write_text(
+        json.dumps({"config": {f"{kind}_cmd": command}}), encoding="utf-8", newline="\n"
+    )
+    block = _block(relative, start, end, f"--kind {kind}")
+    prelude = 'python() { printf "%s\\n" "$SANDBOX_NETWORK" "${SANDBOX_TIMEOUT_SEC-unset}" "$@" > "$CAPTURE"; }\n'
 
-    result = subprocess.run(
-        [_BASH, "-c", render_shell(script, Path(shell_env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN))), "research")],
-        cwd=tmp_path,
-        env=shell_env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
+    result = _run_site(tmp_path, shell_env, prelude, block)
 
-    captured = tmp_path / "wrapper-args"
-    assert result.returncode == (0 if guard else 1), (result.stdout, result.stderr)
-    assert captured.exists() == bool(guard)
-    assert (captured.read_text(encoding="utf-8").splitlines()[-3:] if guard else "! BLOCKED" in result.stdout) == (
-        ["--mode", "verify", guard] if guard else True
-    )
-    assert (captured.read_text(encoding="utf-8").splitlines()[0] if guard else "config.guard_cmd" in result.stdout) == (
-        "bridge" if guard else True
-    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    lines = (tmp_path / "wrapper-args").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "bridge"
+    assert lines[1] == ("120" if kind == "metric" else "unset")
+    assert lines[-6:] == ["--mode", "verify", "--state-json", ".experiments/state/guard-run/state.json", "--kind", kind]
+    assert command not in lines
 
 
 @pytest.mark.integration
 @_shell_available
-@pytest.mark.parametrize(
-    ("start", "end"),
-    [
-        pytest.param("### Step R2:", "### Step R3:", id="precondition"),
-        pytest.param("#### Phase 6", "#### Phase 7", id="iteration"),
-    ],
-)
-def test_docker_guard_checks_jq_before_reading_state(
-    tmp_path: Path, shell_env: dict[str, str], start: str, end: str
+@pytest.mark.parametrize(("relative", "start", "end", "kind"), _STATE_SITES)
+def test_docker_sites_default_to_the_isolated_network(
+    tmp_path: Path, shell_env: dict[str, str], relative: str, start: str, end: str, kind: str
 ) -> None:
-    """An absent jq stops before either config lookup or the sandbox wrapper."""
-    block = _block("SKILL.md", start, end, ".config.guard_cmd")
-    script = (
-        "command() { return 1; }\n"
-        'jq() { printf "jq-called\\n" >> "$CAPTURE"; }\n'
-        'python() { printf "wrapper-called\\n" >> "$CAPTURE"; }\n' + block
-    )
+    """Without a saved network sentinel or an exported override the wrapper runs under ``SANDBOX_NETWORK=none``."""
+    (tmp_path / "research-run-sandbox-network-fresh-guard").unlink()
+    block = _block(relative, start, end, f"--kind {kind}")
+    prelude = 'python() { printf "%s\\n" "$SANDBOX_NETWORK" > "$CAPTURE"; }\n'
 
-    result = subprocess.run(
-        [_BASH, "-c", render_shell(script, Path(shell_env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN))), "research")],
-        cwd=tmp_path,
-        env=shell_env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
+    result = _run_site(tmp_path, shell_env, prelude, block)
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert (tmp_path / "wrapper-args").read_text(encoding="utf-8").splitlines() == ["none"]
+
+
+@pytest.mark.integration
+@_shell_available
+@pytest.mark.parametrize(("relative", "start", "end", "kind"), _STATE_SITES)
+def test_docker_sites_stop_without_a_run_id(
+    tmp_path: Path, shell_env: dict[str, str], relative: str, start: str, end: str, kind: str
+) -> None:
+    """A missing run-id sentinel stops before the wrapper, which would otherwise read a state path with no run."""
+    (tmp_path / "research-run-id-fresh-guard").unlink()
+    block = _block(relative, start, end, f"--kind {kind}")
+
+    result = _run_site(tmp_path, shell_env, 'python() { printf "wrapper-called\\n" > "$CAPTURE"; }\n', block)
 
     assert result.returncode == 1
-    assert "jq not on PATH" in result.stdout
+    assert "! BLOCKED" in result.stdout
     assert not (tmp_path / "wrapper-args").exists()
+
+
+@pytest.mark.integration
+@_shell_available
+@pytest.mark.parametrize(("relative", "start", "end", "kind"), _STATE_SITES)
+def test_docker_sites_need_no_jq(
+    tmp_path: Path, shell_env: dict[str, str], relative: str, start: str, end: str, kind: str
+) -> None:
+    """The wrapper owns the state read, so a host without jq still reaches it; R2 check 11 gates jq elsewhere."""
+    block = _block(relative, start, end, f"--kind {kind}")
+    prelude = 'jq() { printf "jq-called\\n" >> "$CAPTURE"; }\npython() { printf "wrapper-called\\n" >> "$CAPTURE"; }\n'
+
+    result = _run_site(tmp_path, {**shell_env, "PATH": ""}, prelude, block)
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert (tmp_path / "wrapper-args").read_text(encoding="utf-8").splitlines() == ["wrapper-called"]
 
 
 @pytest.mark.integration
@@ -157,7 +181,7 @@ def test_docker_exploration_assigns_and_validates_the_returned_script(
 @_shell_available
 def test_rework_sha_survives_a_fresh_shell_before_scope_check(tmp_path: Path, shell_env: dict[str, str]) -> None:
     """Fold agent commits into the saved experiment before invoking the scope helper."""
-    save = _block("SKILL.md", "#### Phase 7 —", "#### Phase 7a", "git rev-parse HEAD >")
+    save = _block("SKILL.md", "#### Phase 7 —", "#### Phase 7a", "_REWORK_SHA=$(git rev-parse HEAD)")
     saved = subprocess.run(
         [
             _BASH,

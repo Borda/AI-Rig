@@ -9,20 +9,25 @@ CLAUDE.md §6 requires every skill spawning agents to implement: (1) a per-agent
 **Step 1 — Find skills that spawn agents**. Every spawn is a background spawn now: `Agent()` never blocks and there is no `run_in_background` parameter, so matching that dead token would make this check silently N/A everywhere.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 [ "$LOCAL_MODE" = "true" ] && _ROOT="plugins" || _ROOT=".claude"
 printf "=== Check C35: Agent health monitoring ===\n"
 mkdir -p "${TMPDIR:-/tmp}/audit-state-${CSID}"
-find "$_ROOT" -type f -path '*skills/*' -name '*.md' ! -path '*/tests/*' ! -path '*/audit/templates/checks-*.md' -print 2>/dev/null |
+_BG=$(find "$_ROOT" -type f -path '*skills/*' -name '*.md' ! -path '*/tests/*' ! -path '*/audit/templates/checks-*.md' -print 2>/dev/null |
   while IFS= read -r f; do
     tr '\n' ' ' < "$f" | grep -qE 'Agent[[:space:]]*\([^)]*subagent_type[[:space:]]*=' && printf '%s\n' "$f"
   done |
-  sort > "${TMPDIR:-/tmp}/audit-state-${CSID}/c35-bg-skills"
-if [ ! -s "${TMPDIR:-/tmp}/audit-state-${CSID}/c35-bg-skills" ]; then
+  sort)
+if [ -z "$_BG" ]; then
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/c35-bg-skills" || exit $?
     printf "✓: No agent spawns found — C35 N/A\n"
 else
-    cat "${TMPDIR:-/tmp}/audit-state-${CSID}/c35-bg-skills"
+    # Preserve non-UTF-8 bytes within each line of the path inventory.
+    set -o pipefail
+    printf '%s\n' "$_BG" | iconv -f ISO-8859-1 -t UTF-8 | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/c35-bg-skills" - || exit $?
+    printf '%s\n' "$_BG"
 fi  # timeout: 5000
 ```
 
@@ -33,6 +38,7 @@ Step 1's list is re-read from the state file — a variable set in Step 1's bloc
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 while IFS= read -r f; do  # timeout: 5000
+    f=$(printf '%s' "$f" | iconv -f UTF-8 -t ISO-8859-1) || exit $?
     [ -f "$f" ] || continue
     owner_dir=$(dirname "$f")
     while [ ! -f "$owner_dir/SKILL.md" ] && [ "$owner_dir" != "." ] && [ "$owner_dir" != "/" ]; do owner_dir=$(dirname "$owner_dir"); done

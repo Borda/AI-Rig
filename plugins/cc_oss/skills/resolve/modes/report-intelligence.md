@@ -19,10 +19,11 @@ Source file = `REPORT_FILE`, already resolved and gated by SKILL.md Step 1's **R
 Read the validated report's frontmatter `PR:` field once and publish the exact PR number for every later shell. A bare `report` invocation left the Step 1 sentinel at `n/a`; changing only `$ARGUMENTS` here did not change what Step 4 and later blocks read. An absent PR is explicitly `n/a`; malformed or conflicting PR fields block the route.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REPORT_FILE < "${TMPDIR:-/tmp}/resolve-report-file-${CSID}" 2>/dev/null || REPORT_FILE=""
 [ -f "$REPORT_FILE" ] || { echo "! BLOCKED — Report source missing; run the Step 1 report gate"; exit 1; }
-: > "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" || exit $?
 _REPORT_PR_FIELD=$(awk 'NR == 1 { next } { sub(/\015$/, ""); if ($0 == "---") exit; if ($0 ~ /^PR:[[:space:]]*/) { sub(/^PR:[[:space:]]*/, ""); print } }' "$REPORT_FILE")
 # case + prefix strip, not [[ =~ ]]: zsh (the Bash tool's shell on macOS) never sets BASH_REMATCH
 case "$_REPORT_PR_FIELD" in
@@ -36,7 +37,7 @@ case "$PR_NUMBER" in
 esac
 _HEADING_PR=$(sed -nE 's/^## Code Review: (PR #|#)?([1-9][0-9]*)([[:space:]].*)?$/\2/p' "$REPORT_FILE" | head -1)
 [ -z "$_HEADING_PR" ] || [ "$_HEADING_PR" = "$PR_NUMBER" ] || { echo "! BLOCKED — Report PR heading conflicts with frontmatter"; exit 1; }
-printf '%s\n' "$PR_NUMBER" > "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" -- "$PR_NUMBER" || exit $?
 echo "→ Report PR: $PR_NUMBER"
 ```
 
@@ -75,7 +76,7 @@ Step 3b does not run in report mode, so Step 3a owns the item directory and its 
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IMPL_DIR=$(mktemp -d)
-printf '%s\n' "$IMPL_DIR" > "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" -- "$IMPL_DIR" || exit $?;  # timeout: 3000
 # run record: born with the run dir, beside the sentinel; frozen head = PR head, else local HEAD (no PR to pin)
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER="n/a"
 # timeout: 6000
@@ -138,10 +139,11 @@ No PR# in header → skip Steps 3b and 4; work on current branch as-is. Set fall
 On the no-PR path only, publish an explicit local-report marker before Step 8. It keeps per-item, grouped, and all-at-once commit messages truthful when Step 4's PR reference writer is skipped. The Step 1 reset and the Step 8 checks prevent an earlier PR's reference from being reused in this session.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER=""
 [ "$PR_NUMBER" = "n/a" ] || { echo "! BLOCKED — Local report reference requires no PR number"; exit 1; }
-printf '%s\n' 'n/a (local report)' > "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}" 'n/a (local report)' || exit $?
 ```
 
 **Report mode — Step 8 behavior**: use only the `SELECTED_ITEMS` and commit mode produced by Step 3d. If `SELECTED_ITEMS` is empty after the user choice, skip Step 8 and jump to Step 9. Otherwise implement exactly those IDs, including explicitly selected resolved/addressed IDs; never replace the selection with the pending set.

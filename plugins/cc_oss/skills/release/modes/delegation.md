@@ -6,6 +6,7 @@ In `prepare` and `audit` modes, delegate gather/explore/validate to subagent via
 
 1. Create this invocation's gather directory and waived-changes ledger:
    ```bash
+   PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
    export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
    # reload BRANCH/DATE written by SKILL.md Shared setup (Check 41)
    IFS= read -r BRANCH < "${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH" 2>/dev/null || BRANCH=""
@@ -14,11 +15,11 @@ In `prepare` and `audit` modes, delegate gather/explore/validate to subagent via
    # per-invocation dir: gather, changelog-audit and contributors files never meet another run's; agents Write them new
    GATHER_DIR=$(mktemp -d ".temp/release-gather-$BRANCH-$DATE-XXXXXXXX") || exit 1  # timeout: 5000
    GATHER_FILE="$GATHER_DIR/gather.md"
-   printf '%s\n' "$GATHER_FILE" > "${TMPDIR:-/tmp}/release-gather-file-${CSID}"
+   python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-gather-file-${CSID}" -- "$GATHER_FILE" || exit $?
    printf 'GATHER_FILE=%s\n' "$GATHER_FILE"
-   : > "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}";  # set by this gather's envelope validation only
+   python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}" || exit $?;  # set by this gather's envelope validation only
    WAIVED_FILE=$(mktemp ".temp/release-waived-$BRANCH-$DATE-XXXXXXXX") || exit 1  # one atomic, distinct ledger per invocation; preserve earlier runs
-   printf '%s\n' "$WAIVED_FILE" > "${TMPDIR:-/tmp}/release-waived-${CSID}";  # persist for downstream reload (Check 41) — see modes/classify-truth-check.md "Waived changes ledger"
+   python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-waived-${CSID}" -- "$WAIVED_FILE" || exit $?;  # persist for downstream reload (Check 41) — see modes/classify-truth-check.md "Waived changes ledger"
    ```
 2. Before spawning the gather agent, read `modes/classify-truth-check.md` and execute its **Resolve the published baseline** block for this invocation. Bind this invocation's `BASELINE_FILE` and bind `EXPECTED_GATHER_FILE` to the literal printed when allocating the gather directory.
    ```bash
@@ -58,14 +59,15 @@ Include the **Same-release feature+fix dedup** and **Breaking vs Deprecated vs R
    BREAKING=$(printf '%s\n' "$ENVELOPE" | jq -r '.breaking // 0' 2>/dev/null)  # default 0 — never skip migration guide on missing field
    UNCONFIRMED=$(printf '%s\n' "$ENVELOPE" | jq -er 'if (.unconfirmed | type) == "number" and (.unconfirmed >= 0) and (.unconfirmed == (.unconfirmed | floor)) then .unconfirmed else error("invalid unconfirmed") end' 2>/dev/null) || { echo "Error: missing or invalid unconfirmed count" >&2; exit 1; }
    UNCONFIRMED_BREAKING=$(printf '%s\n' "$ENVELOPE" | jq -er 'if (.unconfirmed_breaking | type) == "number" and (.unconfirmed_breaking >= 0) and (.unconfirmed_breaking == (.unconfirmed_breaking | floor)) then .unconfirmed_breaking else error("invalid unconfirmed_breaking") end' 2>/dev/null) || { echo "Error: missing or invalid unconfirmed_breaking count" >&2; exit 1; }
-   printf '%s\n' "$UNCONFIRMED" > "${TMPDIR:-/tmp}/release-envelope-unconfirmed-${CSID}";  # raw envelope count — never release-unconfirmed (verified-count signal, asserted absent on mismatch)
-   printf '%s\n' "$UNCONFIRMED_BREAKING" > "${TMPDIR:-/tmp}/release-envelope-unconfirmed-breaking-${CSID}"
-   printf '%s\n' "${BREAKING:-0}" > "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}";  # prepare's reuse check reads it, no jq
+   python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-envelope-unconfirmed-${CSID}" -- "$UNCONFIRMED" || exit $?;  # raw envelope count — never release-unconfirmed (verified-count signal, asserted absent on mismatch)
+   python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-envelope-unconfirmed-breaking-${CSID}" -- "$UNCONFIRMED_BREAKING" || exit $?
+   python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-gather-breaking-${CSID}" -- "${BREAKING:-0}" || exit $?;  # prepare's reuse check reads it, no jq
    ```
 
 Validate the gather result against this invocation's ledger before any artifact phase. Each `unconfirmed` item has exactly one `REMOVED:` or `NET-STATE-ADD:` line; cross-cycle and post-merge entries use other prefixes. Persist the verified count for `prepare` Phase 6, which runs in a fresh shell:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -n "${UNCONFIRMED:-}" ] || IFS= read -r UNCONFIRMED < "${TMPDIR:-/tmp}/release-envelope-unconfirmed-${CSID}" 2>/dev/null || UNCONFIRMED=""
 [ -n "${UNCONFIRMED_BREAKING:-}" ] || IFS= read -r UNCONFIRMED_BREAKING < "${TMPDIR:-/tmp}/release-envelope-unconfirmed-breaking-${CSID}" 2>/dev/null || UNCONFIRMED_BREAKING=""
@@ -76,8 +78,8 @@ LEDGER_UNCONFIRMED=$(grep -Ec '^(REMOVED|NET-STATE-ADD):' "$WAIVED_FILE" || true
 [ "$LEDGER_UNCONFIRMED" -eq "$UNCONFIRMED" ] || { echo "Error: gather waiver count disagrees with ledger" >&2; exit 1; }
 LEDGER_BREAKING=$(grep -Ec '^(REMOVED|NET-STATE-ADD): ⚠️ Breaking Changes:' "$WAIVED_FILE" || true)
 [ "$LEDGER_BREAKING" -eq "$UNCONFIRMED_BREAKING" ] || { echo "Error: breaking waiver count disagrees with category ledger" >&2; exit 1; }
-printf '%s\n' "$UNCONFIRMED" > "${TMPDIR:-/tmp}/release-unconfirmed-${CSID}"
-printf '%s\n' "$UNCONFIRMED_BREAKING" > "${TMPDIR:-/tmp}/release-unconfirmed-breaking-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-unconfirmed-${CSID}" -- "$UNCONFIRMED" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-unconfirmed-breaking-${CSID}" -- "$UNCONFIRMED_BREAKING" || exit $?
 ```
 
 > After the ledger reconcile above, apply SKILL.md's Delegation strategy gate (breaking-waiver review + unconfirmed notification), then continue with Phases 5–6 below (they run after phases 1–4 complete).

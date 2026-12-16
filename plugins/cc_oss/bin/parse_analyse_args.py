@@ -35,7 +35,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -48,7 +47,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _sentinel_io import write_private_text  # noqa: E402
+from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
 
 #: Matches a bare ``owner/repo`` slug.
 _REPO_SLUG_RE: Final = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -107,9 +106,7 @@ def _sentinel_path(name: str) -> Path:
         temp root to the drive-relative ``D:\\tmp`` and reject a valid write target.
     """
     csid = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
-    tmp_fallback = tempfile.gettempdir() if os.name == "nt" else "/tmp"  # noqa: S108 - shell default of ${TMPDIR:-/tmp}
-    tmpdir = os.environ.get("TMPDIR") or tmp_fallback
-    return Path(tmpdir) / f"{name}-{csid}"
+    return sentinel_dir() / f"{name}-{csid}"
 
 
 #: Set by ``--dry-run``. Suppresses every sentinel write for the process.

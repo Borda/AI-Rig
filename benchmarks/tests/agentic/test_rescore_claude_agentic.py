@@ -65,8 +65,42 @@ def rescore_row() -> Any:
     return rescore
 
 
+class TestCandidateRows:
+    """Which saved rows the offline rescorer picks up."""
+
+    def test_unparsed_rows_are_selected_and_scored_rows_are_kept(self) -> None:
+        """Only a row that failed to parse at run time is rescored; diagnostic scored rows keep their scores."""
+        rescorer = _load_rescorer()
+        unparsed = {"task_id": "a", "answer_scored": False, "answer_error": ENVELOPE_ERROR}
+        diagnostic = {"task_id": "b", "answer_scored": True, "answer_error": ENVELOPE_ERROR}
+        clean = {"task_id": "c", "answer_scored": True, "answer_error": ""}
+        assert rescorer._unparsed_rows([diagnostic, unparsed, clean]) == [unparsed]
+
+
 class TestRescoreRow:
     """Offline rescoring of a result row whose final response failed the strict answer envelope."""
+
+    def test_recovered_count_retains_partial_credit_and_diagnosis(self) -> None:
+        """Recovering a wrong count saves runtime grading and explains the exact mismatch."""
+        rescorer = _load_rescorer()
+        field = "production_importer_count"
+        row = _row('{"production_importer_count": 3}')
+        row.update(
+            answer_scored=False, answer_graded_score=None, answer_graded_components={}, answer_failure_details=[]
+        )
+        task = SimpleNamespace(answer_task={"answer_contract": {"fields": [field], "params": {}}})
+        oracle = agentic_contracts.AgenticOracle(task_id=row["task_id"], fields=(field,), expected={field: 4})
+        runner = SimpleNamespace(ToolCounts=lambda **_kwargs: SimpleNamespace(total=0))
+
+        assert rescorer._unparsed_rows([row]) == [row]
+        rescorer._rescore_row(row, task, oracle, runner)
+        assert row["answer_quality_score"] == 0
+        assert row["answer_graded_score"] == 0.75
+        assert row["answer_graded_components"] == {field: 0.75}
+        assert row["answer_failure_details"] == [
+            {"category": "wrong_counts", "field": field, "expected": 4, "actual": 3}
+        ]
+        assert rescorer._unparsed_rows([row]) == []
 
     def test_keeps_unique_bare_json_diagnostic_only(self, rescore_row: Any) -> None:
         """Offline rescore matches runtime's recoverable-but-unpoolable state for a bare JSON answer.
@@ -103,3 +137,5 @@ class TestRescoreRow:
         assert row["answer_diagnostic_only"] is True
         assert row["answer_pooling_eligible"] is False
         assert "approximate report boundary" in row["answer_error"]
+        assert row["quality"]["rrec"] == 0.0
+        assert record["after"]["rrec"] == 0.0

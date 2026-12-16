@@ -15,7 +15,7 @@ Both approvals are asked at Step 3d, last, so Run 2 stays unattended. They need 
 
 A failed scan is never `deferred` past Step 3d: it gives `ask`, and the question text says the scan was unavailable.
 
-The hook decision passes `--head "$PR_HEAD_OID"`. The helper uses it only while a merge is pending (the Step 3d run after Step 5 staged the base merge): it then compares what the PR head and the checked-out commit commit, plus staged entries that match neither side of the merge, and does not count base-side edits the merge already staged (a version bump in `package.json`) as PR changes. At Step 4 no merge is pending, so it is ignored and the clean checkout is judged exactly as before, staged edits included. A `run` the helper made itself is refreshed the same way here and before every merge commit (`--refresh-approval`, `conflict-resolution.md`); a stale approval it cannot refresh is set aside there, so the run continues with hooks disabled rather than leaving the merge uncommitted.
+The hook decision passes `--head "$PR_HEAD_OID"`. The helper uses it only while a merge is pending (the Step 3d run after Step 5 staged the base merge): it then compares what the PR head and the checked-out commit commit, plus staged entries that match neither side of the merge, and does not count base-side edits the merge already staged (a version bump in `package.json`) as PR changes. At Step 4 no merge is pending, so it is ignored and the clean checkout is judged exactly as before, staged edits included. A `run` the helper made itself is refreshed the same way here (`--refresh-approval`) and before every merge commit (`--commit-merge --run-dir`, `conflict-resolution.md`); a stale approval it cannot refresh is set aside there, so the run continues with hooks disabled rather than leaving the merge uncommitted.
 
 **Auto — a clean scan skips the question; the runs stay in the sandbox.** This covers every run up to Step 9, which decides for itself (`lint-qa-gate.md` 9.0a). Resolve merges the base, pulls later PR commits and edits files before it runs tests, so what runs is never exactly the head any scan read, and a run on unscanned bytes needs the sandbox. Only when all of these hold, checked by `code_safety_status.py check`:
 
@@ -42,39 +42,54 @@ case "$PR_NUMBER" in ''|*[!0-9]*) _NO_PR=true ;; *) _NO_PR=false ;; esac
 IFS= read -r _PREV < "$IMPL_DIR/exec-plan.txt" 2>/dev/null || _PREV=""
 if [ "$_NO_PR" = true ] || [ -z "$PR_HEAD_OID" ] || [ -z "$BASE_REF" ]; then
     _KEEP=deferred; [ -s "$IMPL_DIR/hooks-inspection.json" ] && [ "${_PREV#*hooks=ask}" != "$_PREV" ] && _KEEP=ask  # a lost sentinel never erases an earlier ask
-    printf '%s\n' "pr-code=deferred hooks=$_KEEP" > "$IMPL_DIR/exec-plan.txt"; cat "$IMPL_DIR/exec-plan.txt"; exit 0
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/exec-plan.txt" "pr-code=deferred hooks=$_KEEP" || exit $?; cat "$IMPL_DIR/exec-plan.txt"; exit 0
 fi
-if [ -e "$IMPL_DIR/approved-hooks.txt" ]; then
+_CR=$'\r'; _HD=""; [ -f "$IMPL_DIR/hooks-decision.txt" ] && [ ! -L "$IMPL_DIR/hooks-decision.txt" ] && { IFS= read -r _HD < "$IMPL_DIR/hooks-decision.txt" || [ -n "$_HD" ] || _HD=""; _HD=${_HD%$_CR}; }  # -f: a FIFO planted there would block the read
+# stale = set aside earlier this run: decided and disabled even when approved-hooks.txt went missing
+if { [ -f "$IMPL_DIR/approved-hooks.txt" ] && [ ! -L "$IMPL_DIR/approved-hooks.txt" ]; } || [ "$_HD" = stale ]; then
     _HOOKS=recorded
-    IFS= read -r _HD < "$IMPL_DIR/hooks-decision.txt" 2>/dev/null || _HD=""
-    [ "$_HD" != run ] || python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt" || { : > "$IMPL_DIR/approved-hooks.txt"; printf 'stale\n' > "$IMPL_DIR/hooks-decision.txt"; };  # timeout: 30000 — helper-made run only: digest must cover the staged merge tree or the merge commit is refused; a user's answer is never re-decided
+    # run: digest must cover the staged merge tree or the merge commit is refused; stale: restores the empty file; a user's answer is never re-decided
+    if { [ "$_HD" = run ] || [ "$_HD" = stale ]; } && ! python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --refresh-approval --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" --decision-file "$IMPL_DIR/hooks-decision.txt"; then  # timeout: 30000
+        # helper failed: the writer replaces both entries (a link or a hard link at the name is removed, never written through); the digest first, so a stop between the two leaves hooks disabled
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/approved-hooks.txt" || exit $?
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-decision.txt" stale || exit $?
+        echo "⚠ hook approval refresh failed — hooks stay disabled for this run"
+    fi
 elif [ -s "$IMPL_DIR/hooks-inspection.json" ] && [ "${_PREV#*hooks=ask}" != "$_PREV" ]; then
     _HOOKS=ask; _RD=""  # an earlier ask never becomes an unasked run; deciding again on the staged merge tree refreshes the digest the question shows
-    printf '%s\n' "the digest below was taken before the base merge was staged (re-inspection failed: $IMPL_DIR/hooks-refresh.err); if the merge changes the hooks, an approval of it no longer matches at the merge commit and hooks then stay disabled" > "$IMPL_DIR/hooks-inspection-note.txt"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-inspection-note.txt" "the digest below was taken before the base merge was staged (re-inspection failed: $IMPL_DIR/hooks-refresh.err); if the merge changes the hooks, an approval of it no longer matches at the merge commit and hooks then stay disabled" || exit $?
     # timeout: 30000
-    if python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" > "$IMPL_DIR/hooks-refresh.json" 2> "$IMPL_DIR/hooks-refresh.err"; then
-        jq -b -r '.decision // empty' "$IMPL_DIR/hooks-refresh.json" > "$IMPL_DIR/hooks-refresh-decision.txt" 2> /dev/null
-        IFS= read -r _RD < "$IMPL_DIR/hooks-refresh-decision.txt" 2>/dev/null || _RD=""
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-refresh.err" || exit $?
+    if _RAW_INSPECTION=$(python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" 2> "$IMPL_DIR/hooks-refresh.err"); then
+        _INSPECTION=$(jq -b . <<< "$_RAW_INSPECTION") || exit $?
+        _RD=$(jq -b -r '.decision // empty' <<< "$_INSPECTION") || exit $?
     fi
     # run keeps the question, shown with the merged tree's digest
     case "$_RD" in
-        ask|run) jq -b . "$IMPL_DIR/hooks-refresh.json" > "$IMPL_DIR/hooks-inspection.json" && : > "$IMPL_DIR/hooks-inspection-note.txt" ;;
+        ask|run|none|disabled)
+            # The writer removes its destination first. Preserve the earlier question's evidence until publication succeeds.
+            python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-refresh.json" - <<< "$_INSPECTION" || exit $?
+            python -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$IMPL_DIR/hooks-refresh.json" "$IMPL_DIR/hooks-inspection.json" || exit $?
+            python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-inspection-note.txt" || exit $? ;;
+    esac
+    case "$_RD" in
         none|disabled)  # no hook would run (none installed, or a saved never policy): nothing left to approve
-            jq -b . "$IMPL_DIR/hooks-refresh.json" > "$IMPL_DIR/hooks-inspection.json"; : > "$IMPL_DIR/hooks-inspection-note.txt"
-            : > "$IMPL_DIR/approved-hooks.txt"; printf '%s\n' "$_RD" > "$IMPL_DIR/hooks-decision.txt"; _HOOKS=$_RD
+            python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/approved-hooks.txt" || exit $?; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-decision.txt" -- "$_RD" || exit $?; _HOOKS=$_RD
             jq -b -r '"→ repository hooks: " + .decision + " — " + (.reason // "") + "; the earlier hook question is dropped"' "$IMPL_DIR/hooks-inspection.json" ;;
     esac
 else
     _HOOKS=""
     # timeout: 30000
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-inspection.json" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-inspection.err" || exit $?
     if python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" > "$IMPL_DIR/hooks-inspection.json" 2> "$IMPL_DIR/hooks-inspection.err"; then
-        jq -b -r '.decision // empty' "$IMPL_DIR/hooks-inspection.json" > "$IMPL_DIR/hooks-decision.txt" 2>/dev/null
-        IFS= read -r _HOOKS < "$IMPL_DIR/hooks-decision.txt" 2>/dev/null || _HOOKS=""
+        _HOOKS=$(jq -b -r '.decision // empty' "$IMPL_DIR/hooks-inspection.json" 2>/dev/null) || exit $?
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-decision.txt" - <<< "$_HOOKS" || exit $?
     fi
     case "$_HOOKS" in
         ask) ;;
         none|run|disabled) jq -b -r '"→ repository hooks: " + .decision + " — " + (.reason // "")' "$IMPL_DIR/hooks-inspection.json" ;;
-        *) : > "$IMPL_DIR/approved-hooks.txt"; _HOOKS=disabled; echo "⚠ hook inspection failed — hooks stay disabled for this run ($IMPL_DIR/hooks-inspection.err)" ;;
+        *) python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/approved-hooks.txt" || exit $?; _HOOKS=disabled; echo "⚠ hook inspection failed — hooks stay disabled for this run ($IMPL_DIR/hooks-inspection.err)" ;;
     esac
 fi
 _DEC=""
@@ -90,6 +105,9 @@ elif [ -s "$IMPL_DIR/code-scan.txt" ] && [ "${_PREV#*pr-code=ask}" != "$_PREV" ]
 else
     _PRCODE=ask
     # timeout: 60000
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-scan.json" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-scan.txt" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-scan.err" || exit $?
     if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$PR_HEAD_OID" --base "origin/$BASE_REF" --out "$IMPL_DIR/code-scan.json" --text > "$IMPL_DIR/code-scan.txt" 2> "$IMPL_DIR/code-scan.err"; then
         if [ "$_SANDBOX" = true ]; then
             python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$IMPL_DIR/code-scan.json" --head "$PR_HEAD_OID" > "$IMPL_DIR/code-safety-check.txt"
@@ -97,32 +115,32 @@ else
             case "$_CHECK" in
                 sandbox)
                     if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --head "$PR_HEAD_OID" --base "origin/$BASE_REF" --scope run --tier sandbox --out "$IMPL_DIR/code-approval.txt" > /dev/null; then
-                        echo sandbox > "$IMPL_DIR/pr-code-decision.txt"; _PRCODE=recorded
+                        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-decision.txt" sandbox || exit $?; _PRCODE=recorded
                         echo "→ PR code: --sandbox given; every run stays in the sandbox at head ${PR_HEAD_OID:0:12}, no question"
                         cat "$IMPL_DIR/code-scan.txt"
                     fi ;;
                 deny*)
-                    echo deny > "$IMPL_DIR/pr-code-decision.txt"; _PRCODE=recorded
+                    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-decision.txt" deny || exit $?; _PRCODE=recorded
                     echo "⚠ --sandbox given but this host has no usable sandbox: PR code is not run, tests not run — PR-code execution not approved" ;;
             esac
         else
             case "$REPORT_FILE" in
                 */*) python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check --status "${REPORT_FILE%/*}/code-safety.json" --scan "$IMPL_DIR/code-scan.json" --head "$PR_HEAD_OID" > "$IMPL_DIR/code-safety-check.txt" ;;
-                *) echo "ask reason=no-review-status" > "$IMPL_DIR/code-safety-check.txt" ;;
+                *) python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-safety-check.txt" "ask reason=no-review-status" || exit $?  ;;
             esac
             IFS= read -r _CHECK < "$IMPL_DIR/code-safety-check.txt" 2>/dev/null || _CHECK="ask reason=check-failed"
             [ "$_DEC" != stale ] || _CHECK="ask reason=stale-approval"  # a refusal the renewal in the stale block could not clear is never re-bound without asking
             if [ "$_CHECK" = auto ] && python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --head "$PR_HEAD_OID" --base "origin/$BASE_REF" --scope run --out "$IMPL_DIR/code-approval.txt" > /dev/null; then
-                echo auto > "$IMPL_DIR/pr-code-decision.txt"; _PRCODE=auto
+                python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-decision.txt" auto || exit $?; _PRCODE=auto
                 echo "→ PR code: review and this scan both found nothing at head ${PR_HEAD_OID:0:12}; runs in the sandbox, no question"
                 cat "$IMPL_DIR/code-scan.txt"
             fi
         fi
     else
-        printf '%s\n' "scan unavailable (see $IMPL_DIR/code-scan.err): no verdict or risk level to show; decide without it" > "$IMPL_DIR/code-scan.txt"
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-scan.txt" "scan unavailable (see $IMPL_DIR/code-scan.err): no verdict or risk level to show; decide without it" || exit $?
     fi
 fi
-printf '%s\n' "pr-code=$_PRCODE hooks=$_HOOKS" > "$IMPL_DIR/exec-plan.txt"; cat "$IMPL_DIR/exec-plan.txt"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/exec-plan.txt" "pr-code=$_PRCODE hooks=$_HOOKS" || exit $?; cat "$IMPL_DIR/exec-plan.txt"
 ```
 
 **Stale approvals.** The approval is bound to the PR head, but Step 5 has already merged the base: when that merge changes a dependency manifest, or later work adds a high finding or touches one, the guard refuses the first test as stale (exit 3). The `PR code = stale` block then rescans the committed `HEAD`: when that scan is clean (risk `none`), the host has a sandbox and the approval set aside was a sandbox-tier one the user or a clean scan gave, `check-rebind` renews it at that commit without a question and the run continues; with `--sandbox` the `check-sandbox` rule applies instead, the same one that decided the first question: a rescan of risk `none` or `borderline` on a host with a sandbox renews the approval, whatever the earlier one was, since under the flag every approval is a sandbox one. An earlier unsandboxed answer, any finding or a host without a sandbox keeps the old behaviour: the question is asked once more, at that commit. A second refusal at the same commit (uncommitted work the committed approval cannot cover) is final: the tests are reported as not run.
@@ -150,7 +168,7 @@ IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null |
 [ -n "$IMPL_DIR" ] && [ -n "$PR_HEAD_OID" ] && [ -n "$BASE_REF" ] || { echo "! BLOCKED — IMPL_DIR, PR head or base ref sentinel missing"; exit 1; }
 IFS= read -r _BIND_HEAD < "$IMPL_DIR/pr-code-rebind-head.txt" 2>/dev/null || _BIND_HEAD=""; [ -n "$_BIND_HEAD" ] || _BIND_HEAD="$PR_HEAD_OID"  # after a stale refusal the answer binds the commit the refusal was about, not the PR head
 python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --head "$_BIND_HEAD" --base "origin/$BASE_REF" --scope run --out "$IMPL_DIR/code-approval.txt" > /dev/null || { echo "! BLOCKED — guard record failed; PR code stays unapproved"; exit 1; }  # timeout: 60000
-echo sandbox > "$IMPL_DIR/pr-code-decision.txt"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-decision.txt" sandbox || exit $?
 ```
 
 PR code = unsandboxed:
@@ -164,18 +182,19 @@ IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null |
 [ -n "$IMPL_DIR" ] && [ -n "$PR_HEAD_OID" ] && [ -n "$BASE_REF" ] || { echo "! BLOCKED — IMPL_DIR, PR head or base ref sentinel missing"; exit 1; }
 IFS= read -r _BIND_HEAD < "$IMPL_DIR/pr-code-rebind-head.txt" 2>/dev/null || _BIND_HEAD=""; [ -n "$_BIND_HEAD" ] || _BIND_HEAD="$PR_HEAD_OID"  # after a stale refusal the answer binds the commit the refusal was about, not the PR head
 python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --head "$_BIND_HEAD" --base "origin/$BASE_REF" --scope run --tier env-only --decision unsandboxed --out "$IMPL_DIR/code-approval.txt" > /dev/null || { echo "! BLOCKED — guard record failed; PR code stays unapproved"; exit 1; }  # timeout: 60000
-echo unsandboxed > "$IMPL_DIR/pr-code-decision.txt"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-decision.txt" unsandboxed || exit $?
 ```
 
 PR code = do not run (records no approval, so the final report lists "tests not run — PR-code execution not approved" as an execution gap, never a pass):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
 [ ! -e "$IMPL_DIR/code-approval.txt" ] || mv -f "$IMPL_DIR/code-approval.txt" "$IMPL_DIR/code-approval.set-aside" || { echo "! BLOCKED — could not set the approval file aside; a declined approval must not stay usable"; exit 1; }  # runners read only the approval file, so a declined approval must not stay beside the word
-echo deny > "$IMPL_DIR/pr-code-decision.txt"
-: > "$IMPL_DIR/pr-code-declined.txt" || { echo "! BLOCKED — could not record the refusal"; exit 1; }  # the user's own no: Step 9 honours it
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-decision.txt" deny || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-declined.txt" || { echo "! BLOCKED — could not record the refusal"; exit 1; }  # the user's own no: Step 9 honours it
 ```
 
 PR code = stale (a guard refusal said the approval is stale, from the full suite, a QA run or an item agent; run from the checkout root; a clean rescan renews a sandbox approval without a question, otherwise the question is asked again at the saved current commit):
@@ -188,12 +207,13 @@ IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null |
 IFS= read -r _SANDBOX < "${TMPDIR:-/tmp}/resolve-sandbox-${CSID}" 2>/dev/null || _SANDBOX=false
 [ -n "$IMPL_DIR" ] && [ -n "$BASE_REF" ] || { echo "! BLOCKED — IMPL_DIR or base ref sentinel missing"; exit 1; }
 [ ! -e "$IMPL_DIR/code-approval.txt" ] || mv -f "$IMPL_DIR/code-approval.txt" "$IMPL_DIR/code-approval.set-aside" || { echo "! BLOCKED — could not set the stale approval file aside; the runners would still accept it"; exit 1; }  # a stale approval must not stay beside a later Do-not-run answer
-git rev-parse HEAD > "$IMPL_DIR/pr-code-head-now.txt" || { echo "! BLOCKED — could not read the current HEAD for the new approval"; exit 1; }
+_HEAD_NOW=$(git rev-parse HEAD) || { echo "! BLOCKED — could not read the current HEAD for the new approval"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-head-now.txt" -- "$_HEAD_NOW" || exit $?
 _NOW=""; IFS= read -r _NOW < "$IMPL_DIR/pr-code-head-now.txt" || [ -n "$_NOW" ] || _NOW=""
 _SAVED=""; IFS= read -r _SAVED < "$IMPL_DIR/pr-code-rebind-head.txt" 2>/dev/null || [ -n "$_SAVED" ] || _SAVED=""
-if [ -n "$_SAVED" ] && [ "$_SAVED" = "$_NOW" ]; then echo deny > "$IMPL_DIR/pr-code-decision.txt"; echo "⚠ the approval went stale again at the commit it was re-asked for (an uncommitted dependency or high-finding change?); no more questions this run: tests not run — PR-code execution not approved"; exit 0; fi;  # a committed rebind cannot cover uncommitted work, so a second refusal at the same commit is final
-printf '%s\n' "$_NOW" > "$IMPL_DIR/pr-code-rebind-head.txt";  # the stale refusal is about work since the PR head, so the new scan and bind use this commit
-echo stale > "$IMPL_DIR/pr-code-decision.txt"
+if [ -n "$_SAVED" ] && [ "$_SAVED" = "$_NOW" ]; then python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-decision.txt" deny || exit $?; echo "⚠ the approval went stale again at the commit it was re-asked for (an uncommitted dependency or high-finding change?); no more questions this run: tests not run — PR-code execution not approved"; exit 0; fi;  # a committed rebind cannot cover uncommitted work, so a second refusal at the same commit is final
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-rebind-head.txt" -- "$_NOW" || exit $?;  # the stale refusal is about work since the PR head, so the new scan and bind use this commit
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-decision.txt" stale || exit $?
 # timeout: 60000 — the rescan covers the merged tree, so a clean result is the validation the user would have been asked to make
 if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$_NOW" --base "origin/$BASE_REF" --out "$IMPL_DIR/code-scan.json" --text > "$IMPL_DIR/code-scan.txt" 2> "$IMPL_DIR/code-scan.err"; then
     if [ "$_SANDBOX" = true ]; then
@@ -205,7 +225,7 @@ if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$_NOW" --ba
     case "$_CHECK" in
         auto|sandbox)
             if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --head "$_NOW" --base "origin/$BASE_REF" --scope run --tier sandbox --out "$IMPL_DIR/code-approval.txt" > /dev/null; then
-                echo sandbox > "$IMPL_DIR/pr-code-decision.txt"
+                python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-decision.txt" sandbox || exit $?
                 echo "→ PR code: the base merge changed the approval's inputs; the rescan of ${_NOW:0:12} shows no objection, so the sandbox approval is renewed, no question"
                 cat "$IMPL_DIR/code-scan.txt"
             fi ;;
@@ -213,7 +233,7 @@ if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$_NOW" --ba
 fi
 ```
 
-Hooks: **Run these hooks** and **Run and remember for this repo** save the `sha256` shown in `hooks-inspection.json` as the sole line of `$IMPL_DIR/approved-hooks.txt` with the Write tool, ending in a newline; **Run and remember** also runs `python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --remember approved --sha <the displayed sha256>` (the saved policy binds the digest the user was shown, never a later inspection), and **Never run hooks in this repo** runs `--remember never`. Every other answer writes an empty `approved-hooks.txt` (hooks disabled). The file existing, even empty, means this run already decided; never inherit it from an earlier run.
+Hooks: **Run these hooks** and **Run and remember for this repo** save the `sha256` shown in `hooks-inspection.json` as the sole line of `$IMPL_DIR/approved-hooks.txt` with the Write tool, ending in a newline; **Run and remember** also runs `python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --remember approved --sha <the displayed sha256>` (the saved policy binds the digest the user was shown, never a later inspection), and **Never run hooks in this repo** runs `--remember never`. Every other answer writes an empty `approved-hooks.txt` (hooks disabled). The file existing, even empty, means this run already decided; never inherit it from an earlier run. `hooks-decision.txt` reading `stale` also means decided, with hooks disabled for the rest of the run, even when `approved-hooks.txt` is missing: a merge-commit refresh set the approval aside and could not leave the empty file behind. The Decide block then refreshes, which restores the empty file, and never decides or asks again.
 
 **Mirror the approvals into the run record** — run both blocks once, unedited, right after, and in order behind, every writer of their files: the Decide block (it records `auto`, `sandbox`, `deny` and an empty `approved-hooks.txt` without a question), each answer block above, the `PR code = stale` block, the hooks Write, and the Step 8 prelude's recovery answers. Each reads its compatibility file; the file stays what the guard, hooks and runners read, and the record never stands in for `code-approval.txt`. Nothing decided yet → the block says so and stops, no error.
 
@@ -243,8 +263,10 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
-[ -e "$IMPL_DIR/approved-hooks.txt" ] || { echo "→ no hook decision to record yet"; exit 0; }
-if [ -s "$IMPL_DIR/approved-hooks.txt" ]; then _WORD=approved; else _WORD=disabled; fi
+_CR=$'\r'; _HD=""; [ -f "$IMPL_DIR/hooks-decision.txt" ] && [ ! -L "$IMPL_DIR/hooks-decision.txt" ] && { IFS= read -r _HD < "$IMPL_DIR/hooks-decision.txt" || [ -n "$_HD" ] || _HD=""; _HD=${_HD%$_CR}; }
+# stale = approval set aside earlier this run: disabled, even when approved-hooks.txt went missing
+{ [ -f "$IMPL_DIR/approved-hooks.txt" ] && [ ! -L "$IMPL_DIR/approved-hooks.txt" ]; } || [ "$_HD" = stale ] || { echo "→ no hook decision to record yet"; exit 0; }
+if [ -s "$IMPL_DIR/approved-hooks.txt" ] && [ "$_HD" != stale ]; then _WORD=approved; else _WORD=disabled; fi
 jq -bcn --arg v "$_WORD" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision hooks --step exec-approval --value-stdin || { echo "! BLOCKED — run record not updated (reason above); the hook decision stays unrecorded"; exit 1; }  # timeout: 5000
 ```
 
@@ -254,14 +276,7 @@ jq -bcn --arg v "$_WORD" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set -
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
-[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; the run record cannot be located"; exit 1; }
-_PIN_SHA=""
-if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above): start the run fresh, never guess"; exit 1; }  # timeout: 5000
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]'  # timeout: 5000
 ```

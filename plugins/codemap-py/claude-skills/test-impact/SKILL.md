@@ -37,7 +37,7 @@ NOT for: finding all callers of a function (use `/codemap-py:query-code fn-rdeps
 **Text substitution guard**: `$ARGUMENTS` and any `AskUserQuestion` answer are pasted into double-quoted Bash words below. If either contains a double quote (`"`), backtick (`` ` ``), backslash (`\`), or `$`, do not run any block that substitutes that text: print `! Unsafe argument text — use a plain module::symbol or dotted module, with single quotes if quoting is needed. Re-invoke.` and stop. Check each answer before substituting it into `QNAME`.
 
 ```bash
-# timeout: 10000
+# timeout: 400000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || basename "$PWD")
@@ -47,68 +47,42 @@ _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/nul
 command -v codemap-py >/dev/null 2>&1 || { echo "codemap-py not on PATH — install the codemap-py plugin, or invoke its bin/codemap-py launcher as one standalone command"; exit 1; }
 
 # git-root-anchored, not CWD-relative — resolve_proj_index.py resolves the same pair the engine uses (index_paths.py); a hand-rolled path here disagreed from a subdirectory
-python -I "$PLUGIN_ROOT/bin/resolve_index_env.py" --output-prefix "codemap-${_CM_PROJ}" 2>/dev/null
-IFS= read -r INDEX < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-resolve-index-${CSID}" 2>/dev/null || INDEX=""
+# a refused write (link at the sentinel, unsafe TMPDIR) exits non-zero; reading on would accept whatever the link names
+python -I "$PLUGIN_ROOT/bin/resolve_index_env.py" --output-prefix "codemap-${_CM_PROJ}" || { echo "! resolve_index_env.py failed — check Python availability and CLAUDE_PLUGIN_ROOT"; exit 1; }
+_INDEX_FILE="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-resolve-index-${CSID}"
+[ -f "$_INDEX_FILE" ] && [ ! -L "$_INDEX_FILE" ] && [ -O "$_INDEX_FILE" ] || { echo "! resolve-index sentinel missing or untrusted at $_INDEX_FILE — stop"; exit 1; }
+IFS= read -r INDEX < "$_INDEX_FILE" 2>/dev/null || INDEX=""
 [ -n "$INDEX" ] || { echo "! resolve_index_env.py failed — check Python availability and CLAUDE_PLUGIN_ROOT"; exit 1; }
 
-[ -f "$INDEX" ] || echo "No index found — build requires SCAN_NO_AUTOBUILD != 1"
-```
-
-`SCAN_NO_AUTOBUILD=1` opts out: use index unchanged; no refresh/full build. Echo build wall-time when run, separating build/query cost.
-
-If `$INDEX` missing:
-
-- With `SCAN_NO_AUTOBUILD=1`: print `! codemap index missing and SCAN_NO_AUTOBUILD=1 — refusing to auto-build. Build it manually first: /codemap-py:scan-codebase`; exit 1.
-- Otherwise run foreground `codemap-py index`; wait, then continue. Never invoke `codemap-py:scan-codebase`: `disable-model-invocation:true`, user-slash-only. Build through gated `codemap-py index` dispatcher.
-
-```bash
-# timeout: 400000
-[ "${SCAN_NO_AUTOBUILD:-0}" = "1" ] && { echo "! codemap index missing and SCAN_NO_AUTOBUILD=1 — refusing to auto-build. Build it manually first: /codemap-py:scan-codebase"; exit 1; }
-_CM_BUILD_T0=$(date +%s)
 # forward only when user already overrode CODEMAP_INDEX_DIR — an unconditional export turns the
-# engine's own git-root default into a flat-convention override (index_paths.py), same trap fixed
-# below for the incremental-refresh branch
+# engine's own git-root default into a flat-convention override (index_paths.py), materializing
+# a second index when this ran from a subdirectory
 [ -n "${CODEMAP_INDEX_DIR:-}" ] && export CODEMAP_INDEX_DIR
-codemap-py index --timeout 360 \
-    && echo "[codemap] index built in $(( $(date +%s) - _CM_BUILD_T0 ))s" \
-    || { printf "! codemap-py index failed — cannot proceed without an index\n"; exit 1; }
-```
-
-If index already exists:
-
-```bash
-# timeout: 400000
-if [ "${SCAN_NO_AUTOBUILD:-0}" = "1" ]; then
-    echo "[codemap] SCAN_NO_AUTOBUILD=1 — using existing index as-is (no refresh)"
+_CM_BUILD_T0=$(date +%s)
+if [ -f "$INDEX" ]; then
+    if [ "${SCAN_NO_AUTOBUILD:-0}" = "1" ]; then
+        echo "[codemap] SCAN_NO_AUTOBUILD=1 — using existing index as-is (no refresh)"
+    else
+        codemap-py index --incremental --timeout 360 \
+            && echo "[codemap] index built in $(( $(date +%s) - _CM_BUILD_T0 ))s" \
+            || printf "⚠ codemap-py index --incremental failed — index may be stale; continuing\n"
+    fi
 else
-    _CM_BUILD_T0=$(date +%s)
-    # forward only when user already overrode CODEMAP_INDEX_DIR — an unconditional export turns the
-    # engine's own git-root default into a flat-convention override (index_paths.py), materializing
-    # a second index when this ran from a subdirectory
-    [ -n "${CODEMAP_INDEX_DIR:-}" ] && export CODEMAP_INDEX_DIR
-    codemap-py index --incremental --timeout 360 \
+    [ "${SCAN_NO_AUTOBUILD:-0}" = "1" ] && { echo "! codemap index missing and SCAN_NO_AUTOBUILD=1 — refusing to auto-build. Build it manually first: /codemap-py:scan-codebase"; exit 1; }
+    codemap-py index --timeout 360 \
         && echo "[codemap] index built in $(( $(date +%s) - _CM_BUILD_T0 ))s" \
-        || printf "⚠ codemap-py index --incremental failed — index may be stale; continuing\n"
+        || { printf "! codemap-py index failed — cannot proceed without an index\n"; exit 1; }
 fi
-```
-
-After build/refresh, re-verify index; the block's last command is Step 1's argument parse:
-
-```bash
-# timeout: 5000
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-_CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || basename "$PWD")
-python -I "$PLUGIN_ROOT/bin/resolve_index_env.py" --output-prefix "codemap-${_CM_PROJ}" 2>/dev/null
-IFS= read -r INDEX < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-resolve-index-${CSID}" 2>/dev/null || INDEX=""
-[ -n "$INDEX" ] && [ -f "$INDEX" ] || { printf "! Index not found after refresh at %s — check CODEMAP_INDEX_DIR or re-run /codemap-py:scan-codebase\n" "${INDEX:-<unresolved>}"; exit 1; }
+[ -f "$INDEX" ] || { printf "! Index not found after refresh at %s — check CODEMAP_INDEX_DIR or re-run /codemap-py:scan-codebase\n" "$INDEX"; exit 1; }
 # shlex tokens + exact-token flag match: awk/grep split sent a leading --no-mocks as the target
 python -I "$PLUGIN_ROOT/bin/parse_test_impact_args.py" --output-prefix "codemap-${_CM_PROJ}" --arguments="$ARGUMENTS"
 ```
 
+The block detects the index itself. Missing: foreground `codemap-py index`, fatal on failure; `SCAN_NO_AUTOBUILD=1` refuses the build. Present: `index --incremental`, warn and continue on failure; `SCAN_NO_AUTOBUILD=1` skips the refresh. Never invoke `codemap-py:scan-codebase`: `disable-model-invocation:true`, user-slash-only. Build through gated `codemap-py index` dispatcher.
+
 ## Step 1 — Parse arguments
 
-Extract `QNAME` + `NO_MOCKS` from `$ARGUMENTS` — the parse ran as the last command of the Step 0 re-verify block above. Exit `1` → index not found (its `!` line printed); stop. Exit `0` → target recorded (`ti-qname`/`ti-mocks` sentinels). Exit `2` → relay its `!` line (unknown flag, unbalanced quote, flag-shaped target); stop. Exit `3` → no target given:
+Extract `QNAME` + `NO_MOCKS` from `$ARGUMENTS` — the parse ran as the last command of the Step 0 block above. Exit `1` → index not found (its `!` line printed); stop. Exit `0` → target recorded (`ti-qname`/`ti-mocks` sentinels). Exit `2` → relay its `!` line (unknown flag, unbalanced quote, flag-shaped target); stop. Exit `3` → no target given:
 
 First run `codemap-py query diff-impact` to inspect tracked staged and unstaged Python changes against `HEAD` (untracked files are excluded). If more than one Python file changed (`len(changed_modules) + len(unmapped_files) > 1`), use its `test_impact` union (`test_files`, `total`, `pytest_cmd`) and top-level `index` metadata for Step 3; label the scope `working-tree changes`, skip the single-target question and Step 2. Do not invent `via_call`/`via_mock` counts: omit that breakdown for the union.
 
@@ -118,9 +92,14 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || basename "$PWD")
 _TI_DIFF="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-ti-diff-${CSID}"
-_TI_DIFF_ERR="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-ti-diff-stderr-${CSID}"
-codemap-py query diff-impact >"$_TI_DIFF" 2>"$_TI_DIFF_ERR"
-_TI_RC=$?
+# private random name: stderr is read in this block only
+_TI_DIFF_ERR=$(mktemp "${TMPDIR:-/tmp}/codemap-ti-diff-stderr-XXXXXXXX") || exit 1
+trap 'python -I -c "import os, sys; os.unlink(sys.argv[1])" "$_TI_DIFF_ERR"' EXIT
+# written on failure too: the summary routes on the captured error JSON
+codemap-py query diff-impact 2>"$_TI_DIFF_ERR" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_TI_DIFF" -
+_TI_RC=${PIPESTATUS[0]} _TI_WRITE_RC=${PIPESTATUS[1]} _TI_ZRC=${pipestatus[1]} _TI_ZWRITE_RC=${pipestatus[2]}
+_TI_RC=${_TI_RC:-$_TI_ZRC}; _TI_WRITE_RC=${_TI_WRITE_RC:-$_TI_ZWRITE_RC}
+[ "$_TI_WRITE_RC" -eq 0 ] || exit "$_TI_WRITE_RC"
 python -I "$PLUGIN_ROOT/bin/summarize_test_impact.py" --diff-impact --rc "$_TI_RC" --stderr-file "$_TI_DIFF_ERR" --output-prefix "codemap-${_CM_PROJ}" <"$_TI_DIFF" || printf 'whole-change analysis unavailable\n'
 ```
 
@@ -166,7 +145,9 @@ _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/nul
 IFS= read -r QNAME < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-ti-qname-${CSID}" 2>/dev/null || QNAME=""
 IFS= read -r MOCKS_FLAG < "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-ti-mocks-${CSID}" 2>/dev/null || MOCKS_FLAG=""
 [ -n "$QNAME" ] || { echo "! no test-impact target recorded — finish Step 1 first"; exit 1; }
-_TI_ERR="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-ti-stderr-${CSID}"
+# private random name: stderr is read in this block only
+_TI_ERR=$(mktemp "${TMPDIR:-/tmp}/codemap-ti-stderr-XXXXXXXX") || exit 1
+trap 'python -I -c "import os, sys; os.unlink(sys.argv[1])" "$_TI_ERR"' EXIT
 # capture stderr to file, never 2>/dev/null — swallowed diagnostic rendered a broken index as "no affected tests" before
 RESULT=$(codemap-py query test-impact "$QNAME" $MOCKS_FLAG 2>"$_TI_ERR")
 _TI_RC=$?
@@ -185,15 +166,13 @@ On success the helper prints a summary — Step 3 renders from it only:
 - `index.query_complete` / `index.stale` — completeness signals, always emitted; `query_complete: false` or `stale: true` means the query ran against an incomplete/stale index (e.g. after a soft-failed `--incremental` refresh, Step 0) — surface as caveat on **both** Step 3 branches, independent of `total` or `not_covered`
 - `index.completeness_reason` — human-readable reason when present; absent on a compact+complete answer by design, never treated as a gap or defaulted
 
-**Loud-failure contract**: query failure ≠ empty result. Shell enforces it three ways: nonzero exits skill `1` before field reads; unparsable payload exits helper `1`; `query_complete`/`stale` carry through the same parse so a soft-failed refresh with a clean exit can still be caveated. None of the three may become an uncaveated "no affected tests". False empty set from broken index is worst possible output.
+**Loud-failure contract**: query failure ≠ empty result. Shell enforces it three ways: nonzero exits skill `1` before field reads; unparsable payload exits helper `1`; `query_complete`/`stale` carry through the same parse so a soft-failed refresh with a clean exit can still be caveated. Output may include log/warning prefix/suffix; helper tolerates it — never assume raw valid JSON. Never add per-field `|| echo "0"` / `|| echo "[]"`: `query_complete`/`stale` may legitimately read `null` when the engine omits them; treat `null` as "signal absent", never as false/true.
 
 **Failure routing** (nonzero exit; helper reads the engine's stdout error JSON, then stderr head):
 
 - `rejected_target` present (typo, ambiguous name, module not indexed) → prints `error` plus each `candidates`/`suggestions` entry; no rebuild advice. Relay the candidates; re-run with one exact candidate.
 - Exit `2` without it → rejected argument; no rebuild advice.
 - Anything else (missing/oversized/corrupt index, self-check failure) → rebuild advice.
-
-**JSON guard**: output may include log/warning prefix/suffix; helper tolerates it — never assume raw valid JSON. Never add per-field `|| echo "0"` / `|| echo "[]"`: failed parse must not manufacture benign defaults — `query_complete`/`stale` may legitimately read `null` when the engine omits them; treat `null` as "signal absent", never as false/true.
 
 ## Step 3 — Output
 
@@ -214,7 +193,9 @@ from pathlib import Path
 
 qname = "<unrecorded>"
 try:
-    state = Path(os.environ.get("TMPDIR") or tempfile.gettempdir()) / f"codemap-{sys.argv[1]}-ti-qname-{os.environ['CSID']}"
+    # the shell's ${TMPDIR:-/tmp}: bare gettempdir() honours TEMP/TMP first on POSIX and would read another run's target
+    base = os.environ.get("TMPDIR") or (tempfile.gettempdir() if os.name == "nt" else "/tmp")
+    state = Path(base) / f"codemap-{sys.argv[1]}-ti-qname-{os.environ['CSID']}"
     qname = state.read_text(encoding="utf-8").strip()
     diff = subprocess.run(["git", "diff", "--name-only", "HEAD", "--", "*.py"], capture_output=True, text=True, timeout=10)
     if diff.returncode or not qname:

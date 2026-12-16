@@ -117,6 +117,8 @@ Applies when the project supports more than one OS — declared by a CI OS matri
 - Files a shell block reads back (sentinels, state, watch rows) are written with `newline="\n"`: CRLF leaves a trailing `\r` in the shell variable. A path Git Bash prints is `/c/Users/...` syntax and needs `cygpath -w` before native Python opens it.
 - Per-OS configuration locations differ, not just separators: uv and pip machine config sits under `XDG_CONFIG_DIRS` on POSIX and `ProgramData` on Windows. Resolve each OS's own location; never assume the POSIX one.
 - A timeout on a local helper or `git` call catches a hang, so give it 30 s or more: process start costs about twenty times more on Windows, and a 3 s bound failed mid-plan there. A process-tree kill can race its own target: `taskkill /T /F` exits 255 when a member already ended, so verify with a second pass instead of failing the cleanup.
+- **A per-OS branch keeps one contract.** A helper that takes a different path on one OS returns, raises and treats a missing input the same way everywhere; a branch that raises where the other returns breaks every caller on that OS only.
+- **A long script never travels as an argument.** Windows cuts a `-c` argument near 8,191 characters, and the shell then fails on the half-read script or exits 0 without its tail. Write it to a file and run the file.
 - Green macOS is absence of regression, not Windows support. Prove Windows semantics with `PureWindowsPath` or `ntpath`; monkeypatching `os.name` does not change `pathlib`.
 
 ## Complexity Thresholds

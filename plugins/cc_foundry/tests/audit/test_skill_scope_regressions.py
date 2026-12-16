@@ -6,12 +6,16 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
+from _audit_source_checkout import bind_plugin_root, install_checkout, isolated_env
 from _hook_env import _bash_runs_posix_script
 
 TEMPLATES = Path(__file__).resolve().parents[2] / "skills/audit/templates"
+#: Helpers the audit blocks under test call through ``$PLUGIN_ROOT/bin``.
+_HELPERS = ("plugin_layout.py", "check_dead_fragments.py")
 _BASH_REQUIRED = pytest.mark.skipif(
     not _bash_runs_posix_script() or any(shutil.which(tool) is None for tool in ("grep", "awk", "find", "sed")),
     reason="Executable skill checks require POSIX Bash and text utilities",
@@ -35,14 +39,23 @@ def _write(root: Path, relative: str, text: str) -> None:
 
 
 def _run(
-    root: Path, template: str, heading: str, *, local: bool = True, shell: str = "bash"
+    root: Path, template: str, heading: str, *, local: bool = True, interpreter: str = "bash"
 ) -> subprocess.CompletedProcess[str]:
-    """Execute the shipped Bash block using an isolated session state."""
+    """Execute the shipped Bash block using an isolated session state.
+
+    A block that starts by resolving ``PLUGIN_ROOT`` runs inside a throwaway checkout holding the helpers it calls, so
+    the resolver can neither fail for want of a plugin root nor pick up an installed copy of the helper.
+    """
     _write(root, "audit-state-fixture/local-mode", "true\n" if local else "false\n")
-    env = {**os.environ, "CLAUDE_CODE_SESSION_ID": "fixture", "TMPDIR": str(root)}
-    env.pop("CLAUDE_PLUGIN_ROOT", None)
+    script = _block(template, heading)
+    if "${CLAUDE_PLUGIN_ROOT}" in script:
+        script = bind_plugin_root(script, install_checkout(root, *_HELPERS))
+        env = isolated_env(root, "fixture")
+    else:
+        env = {**os.environ, "CLAUDE_CODE_SESSION_ID": "fixture", "TMPDIR": str(root)}
+        env.pop("CLAUDE_PLUGIN_ROOT", None)
     return subprocess.run(
-        [shell, "-c", _block(template, heading)], cwd=root, env=env, capture_output=True, encoding="utf-8", check=False
+        [interpreter, "-c", script], cwd=root, env=env, capture_output=True, encoding="utf-8", check=False
     )
 
 
@@ -125,7 +138,7 @@ def test_shared_file_cannot_consume_itself(tmp_path: Path, consumer: bool, shell
         "<!-- file: dependency.md — consumers: plugins/cc_demo/skills/_shared/dependency.md -->",
     )
     _write(tmp_path, "plugins/cc_demo/skills/sample/SKILL.md", "dependency.md" if consumer else "No dependency")
-    result = _run(tmp_path, "checks-skills-crossplugin.md", "**Step 4 — Orphaned", shell=shell)
+    result = _run(tmp_path, "checks-skills-crossplugin.md", "**Step 4 — Orphaned", interpreter=shell)
     assert ("unreferenced:" in result.stdout) is not consumer
     assert result.stderr == ""
 
@@ -308,6 +321,100 @@ def test_crossplugin_prose_scan_reads_mode(tmp_path: Path) -> None:
 
 @pytest.mark.integration
 @_BASH_REQUIRED
+def test_crossplugin_owner_map_lists_claude_skill_files_only(tmp_path: Path) -> None:
+    """Check 28 Step 1 maps each file of a Claude skill to its owner and never lists a Codex skill tree."""
+    claude = json.dumps({"name": "demo", "skills": "./claude-skills/"})
+    _write(tmp_path, "plugins/cc_demo/.claude-plugin/plugin.json", claude)
+    _write(tmp_path, "plugins/cc_demo/claude-skills/sample/SKILL.md", "A skill")
+    _write(tmp_path, "plugins/cc_demo/claude-skills/sample/modes/run.md", "A mode")
+    _write(
+        tmp_path, "plugins/cc_demo/.codex-plugin/plugin.json", json.dumps({"name": "demo", "skills": "./codex-skills/"})
+    )
+    _write(tmp_path, "plugins/cc_demo/codex-skills/other/SKILL.md", "A Codex skill")
+    result = _run(tmp_path, "checks-skills-crossplugin.md", "**Step 1 — Map")
+    owner = "plugins/cc_demo/claude-skills/sample/SKILL.md"
+    assert result.stdout.splitlines() == [
+        f"demo sample {owner} owner={owner}",
+        f"demo sample plugins/cc_demo/claude-skills/sample/modes/run.md owner={owner}",
+    ]
+    assert result.stderr == ""
+
+
+@pytest.mark.integration
+@_BASH_REQUIRED
+@pytest.mark.parametrize(
+    ("manifest", "reported"),
+    [
+        pytest.param(json.dumps({"name": "demo"}), False, id="named-manifest-filters-own-prefix"),
+        pytest.param("{not json", True, id="unreadable-manifest-keeps-file-in-scan"),
+    ],
+)
+def test_prose_scan_filters_own_prefix_only_for_a_named_manifest(tmp_path: Path, manifest: str, reported: bool) -> None:
+    """A skill's reference to its own plugin is exempt; an unreadable manifest must not drop the file from the scan."""
+    _write(tmp_path, "plugins/cc_demo/.claude-plugin/plugin.json", manifest)
+    _write(tmp_path, "plugins/cc_demo/skills/sample/SKILL.md", "A skill")
+    _write(tmp_path, "plugins/cc_demo/skills/sample/modes/run.md", "Next: `/demo:inspect`\n")
+    result = _run(tmp_path, "checks-skills-crossplugin.md", "### Sub-check 28c")
+    assert ("28c: plugins/cc_demo/skills/sample/modes/run.md" in result.stdout) is reported
+    assert "✓: Check 28c scan complete" in result.stdout
+    assert result.stderr == ""
+
+
+@pytest.mark.integration
+@_BASH_REQUIRED
+@pytest.mark.parametrize(
+    ("heading", "completion"),
+    [
+        pytest.param("**Step 1 — Map", None, id="dispatch-owners"),
+        pytest.param("**Step 2 — Collect cross-plugin", None, id="dispatch-sources"),
+        pytest.param("### Sub-check 28c", "✓: Check 28c scan complete", id="prose-sources"),
+    ],
+)
+def test_crossplugin_scan_fails_on_a_rejected_manifest_directory(
+    tmp_path: Path, heading: str, completion: str | None
+) -> None:
+    """An invalid ``skills`` declaration fails the block loudly: no silent default scan, no completion line."""
+    _write(tmp_path, "plugins/cc_demo/.claude-plugin/plugin.json", json.dumps({"name": "demo", "skills": "../escape"}))
+    _write(tmp_path, "plugins/cc_demo/skills/sample/SKILL.md", "A skill")
+    result = _run(tmp_path, "checks-skills-crossplugin.md", heading)
+    assert "skills" in result.stderr
+    assert result.returncode != 0
+    if completion is None:
+        assert result.stdout == ""
+    else:
+        assert completion not in result.stdout
+        assert "scan incomplete" in result.stdout
+
+
+@pytest.mark.integration
+@_BASH_REQUIRED
+@pytest.mark.parametrize("local", [True, False], ids=["source-tree", "installed"])
+@pytest.mark.parametrize(
+    ("heading", "kind", "label"),
+    [
+        pytest.param("### Sub-check 32a", "modes", "32a", id="modes"),
+        pytest.param("### Sub-check 32b", "templates", "32b", id="templates"),
+    ],
+)
+def test_dead_fragment_block_reports_only_the_unreferenced_file(
+    tmp_path: Path, local: bool, heading: str, kind: str, label: str
+) -> None:
+    """Checks 32a and 32b name only the fragment no skill file mentions, and end non-zero as the inline blocks did."""
+    root = "plugins/cc_demo" if local else ".claude"
+    _write(tmp_path, f"{root}/skills/sample/SKILL.md", "Loads live.md.")
+    _write(tmp_path, f"{root}/skills/sample/{kind}/live.md", "A fragment")
+    _write(tmp_path, f"{root}/skills/sample/{kind}/orphan.md", "A fragment")
+    result = _run(tmp_path, "checks-skills-deadfiles.md", heading, local=local)
+    assert result.stdout.splitlines() == [
+        f"=== Check {label}: Dead {kind[:-1]} files ===",
+        f"⚠ {label}: {root}/skills/sample/{kind}/orphan.md — not referenced in {root}/skills/sample/SKILL.md "
+        "or any sibling modes/*.md",
+    ]
+    assert (result.returncode, result.stderr) == (1, "")
+
+
+@pytest.mark.integration
+@_BASH_REQUIRED
 def test_question_scan_does_not_invent_branch_cap(tmp_path: Path) -> None:
     """Nine distinct single-question gates remain review candidates rather than cap violations."""
     _write(tmp_path, "plugins/cc_demo/.claude-plugin/plugin.json", json.dumps({"name": "demo"}))
@@ -352,15 +459,50 @@ def test_omitted_effort_is_model_default_advice(tmp_path: Path) -> None:
 @pytest.mark.parametrize("plugin_file", ["empty.txt", "plugins/other/.codex-plugin/plugin.json"])
 def test_empty_claude_scope_does_not_abort_zsh(tmp_path: Path, template: str, heading: str, plugin_file: str) -> None:
     """An empty or non-Claude-only plugin tree emits no zsh glob error."""
-    _write(tmp_path, "audit-state-fixture/local-mode", "true\n")
     _write(tmp_path, plugin_file, json.dumps({"name": "other"}))
-    result = subprocess.run(
-        ["zsh", "-c", _block(template, heading)],
-        cwd=tmp_path,
-        env={**os.environ, "CLAUDE_CODE_SESSION_ID": "fixture", "TMPDIR": str(tmp_path)},
-        capture_output=True,
-        encoding="utf-8",
-        check=False,
-    )
+    result = _run(tmp_path, template, heading, interpreter="zsh")
     assert result.stderr == ""
     assert result.returncode == 0
+
+
+def _raw_names_supported() -> bool:
+    """Probe whether the host permits a non-UTF-8 component."""
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / os.fsdecode(b"\xff")).mkdir()
+            return os.fsencode(os.listdir(root)[0]) == b"\xff"
+    except (OSError, UnicodeError):
+        return False
+
+
+@pytest.mark.integration
+@_BASH_REQUIRED
+@pytest.mark.skipif(not _raw_names_supported(), reason="filesystem lacks raw byte names")
+def test_agent_sweep_checks_non_utf8_skill_paths(tmp_path: Path) -> None:
+    """The second shell must inspect the same skill the inventory found."""
+    template = "checks-skills-sweep.md"
+    path = b"plugins/demo/skills/task-\xff/SKILL.md"
+    _write(tmp_path, os.fsdecode(path), 'Agent(subagent_type="worker")\n')
+    _write(tmp_path, "audit-state-fixture/local-mode", "true\n")
+    root = install_checkout(tmp_path)
+    inventory = bind_plugin_root(_block(template, "## Check C35"), root)
+    check = _block(template, "**Step 2")
+    env = isolated_env(tmp_path, "fixture", LC_ALL="C")
+    subprocess.run(["bash", "-c", inventory], cwd=tmp_path, env=env, capture_output=True, check=True, timeout=30)
+    result = subprocess.run(["bash", "-c", check], cwd=tmp_path, env=env, capture_output=True, timeout=30)
+    assert b"C35a: " + path in result.stdout, result.stderr
+
+
+@_BASH_REQUIRED
+def test_agent_inventory_passes_exact_bytes_to_file_probe(tmp_path: Path) -> None:
+    """Exercise the inventory boundary even on volumes that reject legacy byte names."""
+    template = "checks-skills-sweep.md"
+    root = install_checkout(tmp_path)
+    inventory = bind_plugin_root(_block(template, "## Check C35"), root)
+    check = _block(template, "**Step 2")
+    env = isolated_env(tmp_path, "fixture", LC_ALL="C")
+    inventory = "sort() { command sort >/dev/null; printf 'skill-\\377.md\\n'; }\n" + inventory
+    subprocess.run(["bash", "-c", inventory], cwd=tmp_path, env=env, capture_output=True, check=True, timeout=30)
+    probe = check.replace('[ -f "$f" ] || continue', 'printf "%s" "$f"; continue')
+    result = subprocess.run(["bash", "-c", probe], cwd=tmp_path, env=env, capture_output=True, timeout=30)
+    assert result.stdout == b"skill-\xff.md"

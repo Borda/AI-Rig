@@ -32,11 +32,12 @@ Quota stop adds one stored fact:
 Run at the **first** Phase 2c of the run, ahead of the gate check. The write is guarded on the file's absence, so re-running it after a resume or a compaction cannot reset a budget that is already part-spent:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || RUN_ID=""
 [ -z "$RUN_ID" ] && { echo "! BLOCKED — run-id sentinel missing; R2 must run before Phase 2c"; exit 1; }
 mkdir -p ".experiments/state/${RUN_ID}"  # timeout: 3000
-[ -f ".experiments/state/${RUN_ID}/codex-state" ] || printf '{"codex_iter": 0, "noop_streak": 0}\n' > ".experiments/state/${RUN_ID}/codex-state"
+[ -f ".experiments/state/${RUN_ID}/codex-state" ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" ".experiments/state/${RUN_ID}/codex-state" '{"codex_iter": 0, "noop_streak": 0}' || exit $?
 ```
 
 **Gate check** — reload the counters at the top of every Phase 2c, before deciding anything (bash state dies between calls; context memory dies at compaction). A missing file reads as `0/0`, so an interrupted run resumes with a fresh budget rather than a hard stop:

@@ -571,7 +571,9 @@ def test_bisect_accounts_only_after_full_batch_passes(
     _prepare_edits(tmp_path, bisect_env)
     bisect_env.update(BAD_EDIT=bad_edit, EMPTY_SELECTION=empty)
     result = _run(
-        _block("batch-bisect.md", 'echo "$_BATCH_EDITS" > "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}"'),
+        _block(
+            "batch-bisect.md", 'write_sentinel.py" "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}" "$_BATCH_EDITS"'
+        ),
         tmp_path,
         bisect_env,
     )

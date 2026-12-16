@@ -41,10 +41,16 @@ import hashlib
 import json
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+#: Sibling import: bin/ is not a package, and ``python -I`` drops the script directory from the path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path  # noqa: E402
 
 #: Run-artifact dirs the loop writes itself; never part of an iteration's change set.
 _EXCLUDED_PREFIXES = (".experiments/", ".temp/", ".reports/")
@@ -179,10 +185,10 @@ def changed_paths(root: Path) -> tuple[list[str], list[str]]:
     Raises:
         subprocess.CalledProcessError: git failed.
     """
-    git = shutil.which("git")
+    git = find_on_path("git")
     if git is None:
         raise OSError("git not found on PATH")
-    out = subprocess.run(  # noqa: S603 - fixed argv, git resolved via shutil.which
+    out = subprocess.run(  # noqa: S603 - fixed argv, git resolved via find_on_path
         [git, "status", "--porcelain", "-z", "--untracked-files=all"],
         cwd=root,
         capture_output=True,

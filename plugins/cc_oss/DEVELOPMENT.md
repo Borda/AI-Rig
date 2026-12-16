@@ -575,7 +575,7 @@ Only links this plugin provably owns are replaced or removed: the existing targe
 
 ## Bin helper inventory
 
-### 67 shipped deterministic helpers
+### 75 listed deterministic helpers
 
 These helpers are installed workflow support and maintainer surfaces, not additional slash-command skills. The skills own the orchestration; the helpers handle bounded parsing, evidence collection, path resolution, scoring, and artifact preparation.
 
@@ -595,7 +595,7 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `fetch_pr_intel.py` | Fetch a PR's conversation comments, reviews, inline comments (with resolved-thread flag), commits and linked issues into one deduplicated `pr-intel-raw.jsonl`; `/oss:resolve` Step 3b reads it instead of running the fetch commands through a model. |
 | `classify_breaking.py` | Label changed public symbols as Breaking or internal. |
 | `classify_pr_scope.py` | Classify a pull request as CHORE, FIX, REFACTOR, FEATURE, or MIXED. |
-| `codemap_batch.py` | Batch the per-module codemap supplement queries of `/oss:review` into one `codemap-py` process; `render --fallback` reruns unanswered queries as single `--timeout 5` calls. |
+| `codemap_batch.py` | Run the per-module codemap supplement queries of `/oss:review`: `supplement qa\|docs` checks that the structural-context record belongs to the reviewed head, sends one `codemap-py` batch against that record's index (retrying each unanswered query alone under `--timeout 5`) and prints the text for the caller to append, for the modules the stage does not yet hold a complete section of, so a resume after a cut append recovers exactly the lost modules. `build` only prints the request JSON and runs no query; `render --fallback` reruns each unanswered query as its own `codemap-py` call that drops `--index` and `--root`, so it answers from the index of the checkout it runs in. Neither has the head, index or root checks: use them only where that checkout is the code being described. |
 | `codemap_cache.py` | Materialize review-to-resolve codemap pre-flight cache artifacts. |
 | `detect_codemap.py` | Detect codemap availability, index presence, and currency. |
 | `detect_thread_type.py` | Detect GitHub thread type and report drift. |
@@ -618,6 +618,7 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `check_base_fresh.py` | Re-fetch the target branch and report whether the PR branch still contains its newest commit, so resolve re-merges before QA and surfaces drift before the push. |
 | `next_run_dir.py` | Atomically allocate the next `pr-<N>/run-<NNN>` review report directory and print its path; exits 1 when contested on every retry. |
 | `review_impact_tier.py` | Read `codemap-py query diff-impact` JSON from stdin and print `FULL` or `LIGHT` with a reason; unknown impact always yields `FULL`. |
+| `review_reject_gate.py` | Check the two files of a confirmed `/oss:review` reject (one canonical `REJECT_*` ground, a regular non-empty evidence file) and print the `acceptance-gate` decision value for `run_record.py set`; refuses with a one-line `! BLOCKED` reason and writes nothing. |
 | `commit_action_item.py` | Stage and commit one resolve action item or group with its built or supplied message. |
 | `commit_all_items.py` | Create a bulk commit summarizing resolved review items. |
 | `commit_lint_fixes.py` | Stage tracked lint changes and create the lint-fix commit. |
@@ -635,7 +636,8 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `mint_finding_ids.py` | Give each review finding a stable id (section slug plus file and title hash) that survives line drift. |
 | `parse-resolve-args.py` | Parse `/oss:resolve` arguments into shell assignments. |
 | `parse-skill-flags.py` | Parse shared skill flags into shell assignments; `--keep-state <prefix>` also writes per-session sentinels and clears a stale contract, so skills read values without `eval`. |
-| `parse_audit_json.py` | Summarize `pip-audit` JSON as dependency and vulnerability counts, split new versus pre-existing with `--introduced`, listing requirements pip-audit skipped; `shipped_extra_groups` and `shipped_requirements` read the shipped dependency set from `pyproject.toml` for the release scan. |
+| `parse_audit_json.py` | Summarize `pip-audit` JSON as dependency and vulnerability counts, split new, pre-existing and unclassified with `--introduced` or the audit's report context (pre-existing needs that context's baseline proof), listing requirements pip-audit skipped; `shipped_extra_groups` and `shipped_requirements` read the shipped dependency set from `pyproject.toml` for the release scan. |
+| `resolve_commit_hooks.py` | Inspect and fingerprint repository hooks for resolve commits. `--decide` checks the local Git setup. `--commit-merge --run-dir DIR --record-step STEP` validates the run before changing an existing approval or stale decision, refreshes it, records `hooks` and commits the merge. Approved hooks see the enforced digest as `RESOLVE_APPROVED_HOOKS`. With a pending question and no approval or stale marker, it commits with hooks disabled without refreshing or recording a decision. |
 | `resolve_pr_refs.py` | Resolve the default branch and the PR's head/base/fork metadata before checkout; branch names that git would read as an option are rejected. `--local-base` is the no-PR path (report mode, comment dispatch) that publishes only the default branch as the QA diff base. |
 | `resolve_preflight.py` | Verify tools, authentication, remote state, and native temporary preflight output before resolve. |
 | `resolve_test_plan.py` | Pick targeted tests for a change (codemap test-impact, else path heuristics) and the repo's full-suite command. |
@@ -650,6 +652,7 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `parse_release_envelopes.py` | Validate the changelog-audit and contributors agent envelopes for `/oss:release`. |
 | `release_append_marker.py` | Persist and resolve the release `--append` baseline. |
 | `release_append_publish.py` | Stage, seal, publish, and recover checked plain and `--append` notes artifacts. |
+| `release_head_drift.py` | Warn, without stopping the run, when live `HEAD` is no longer the end commit of the range a release audit pinned (release `audit` and `prepare`); a `--timeout` that is not a finite number of seconds above zero exits 2. |
 | `release_setup.py` | Resolve shared setup values for release modes, including `SHIPPED_ELSEWHERE_TAGS` (newer stable tags cut off HEAD's ancestry); the sentinel directory is private (`0700`) and the helper exits 1 when it is a symlink or owned by another user. |
 | `release_shipped_elsewhere.py` | Find release-range commits an off-branch release tag (a maintenance branch's newer patch release) already shipped: `shipped` = patch-equivalent via `git cherry` with no release-side revert, `review` = same PR number or release-side revert only. Writes a TSV for `--exclude-file`; exit 2 on any git failure. |
 | `resolve_changelog_file.py` | Resolve the repository changelog path for release notes, prepare and audit (root, `docs/`, first one-level `CHANGELOG*`, else `CHANGELOG.md`); `--write-sentinel` stores it for later steps. |
@@ -663,6 +666,8 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `compaction_boundary.py` | Print the compaction Boundary step from the plugin's contract, then run the optional foundry compaction gate. |
 | `write_skill_contract.py` | Write the compaction-boundary contract the PreCompact hook appends verbatim; `--keep-sentinel <name>` appends the user's `--keep` text from the session sentinel. |
 | `_sentinel_io.py` | Private module, never run directly: the resolve, analyse, release and codemap helpers create their session sentinels through it — fresh, owner-only (`0600`), never through a planted file or symlink. |
+| `_path_executable.py` | Private module, never run directly: the Codemap launch sites (`codemap_batch.py`, `detect_codemap.py`, `resolve_test_plan.py`, `review_impact_tier.py`) find `codemap-py` through it, so a same-named file in the reviewed checkout never runs unless `PATH` names that directory. `codemap_batch.py` and `review_impact_tier.py` also start it through it: a Windows `.cmd` launcher gets every argument quoted (refused when quoting cannot keep it literal). `resolve_test_plan.py` passes its argument list directly and starts a `.cmd` launcher only for a module name made of Python identifiers; `detect_codemap.py` only looks the launcher up and runs the currency probe under the Python interpreter. |
+| `write_sentinel.py` | Replace one session sentinel or run-state file for a skill block (`python -I "$PLUGIN_ROOT/bin/write_sentinel.py" PATH [VALUE \| -]`): removes the old entry (including a link or FIFO) when permitted, exclusively creates a fresh file (`0600` on POSIX), and writes `VALUE` plus a line feed, standard input with `-`, or nothing (a reset). Native Windows ignores POSIX ownership bits and may refuse to remove a read-only file. Exits 1 with `! BLOCKED — cannot write sentinel …` when the entry cannot be replaced, 2 on a bad command line. Tests: `tests/common/test_write_sentinel.py`. |
 
 ## Audit log
 

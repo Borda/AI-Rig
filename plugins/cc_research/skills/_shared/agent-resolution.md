@@ -39,9 +39,10 @@ Every background `Agent()` spawn: issue the batch in one response, end that turn
 Arm — once per run, before the first spawn (prints the absolute `WATCH_DIR` the Write tool needs):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r WATCH_DIR < "${TMPDIR:-/tmp}/research-agent-watch-dir-${CSID}" 2>/dev/null || WATCH_DIR=""
-[ -n "$WATCH_DIR" ] || { WATCH_DIR="$PWD/.temp/research/agent-watch-$(date -u +%Y-%m-%dT%H-%M-%SZ)"; echo "$WATCH_DIR" > "${TMPDIR:-/tmp}/research-agent-watch-dir-${CSID}"; }
+[ -n "$WATCH_DIR" ] || { WATCH_DIR="$PWD/.temp/research/agent-watch-$(date -u +%Y-%m-%dT%H-%M-%SZ)"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-agent-watch-dir-${CSID}" "$WATCH_DIR" || exit $?; }
 mkdir -p "$WATCH_DIR" && echo "WATCH_DIR=$WATCH_DIR"  # timeout: 5000
 ```
 

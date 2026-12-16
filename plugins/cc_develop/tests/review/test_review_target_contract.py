@@ -10,11 +10,12 @@ import sys
 from pathlib import Path
 
 import pytest
-from _develop_shell_plugin import shell_path
+from _develop_shell_plugin import render_shell, shell_path
 from _develop_text import bash_blocks, load_module
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILL = _PLUGIN / "skills/review/SKILL.md"
+_PREFLIGHT = _PLUGIN / "skills/_shared/review-codemap-preflight.md"
 _BASH = shutil.which("bash")
 _skip_no_bash = pytest.mark.skipif(_BASH is None, reason="bash unavailable")
 _RECORD = load_module(_PLUGIN / "bin/run_record.py", "develop_review_target_record")
@@ -42,9 +43,9 @@ def _record(run_dir: Path, tmp_path: Path, **scope: object) -> None:
     (tmp_path / "dev-review-run-dir-target-contract").write_bytes(f"{run_dir.as_posix()}\n".encode())
 
 
-def _block(marker: str) -> str:
-    """Find the shipped recipe containing the named operation."""
-    return next(block for block in bash_blocks(_SKILL.read_text(encoding="utf-8")) if marker in block)
+def _block(marker: str, source: Path = _SKILL) -> str:
+    """Find the shipped recipe containing the named operation, in the skill or the doc it loads."""
+    return next(block for block in bash_blocks(source.read_text(encoding="utf-8")) if marker in block)
 
 
 def _run(block: str, tmp_path: Path, prefix: str = "") -> subprocess.CompletedProcess[str]:
@@ -58,7 +59,7 @@ def _run(block: str, tmp_path: Path, prefix: str = "") -> subprocess.CompletedPr
         "PYTHONIOENCODING": "utf-8",
     }
     return subprocess.run(
-        [_BASH, "-c", prefix + block],
+        [_BASH, "-c", render_shell(prefix + block, _PLUGIN, "develop")],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -102,7 +103,7 @@ def test_path_context_queries_selected_modules_and_keeps_full_tier(tmp_path: Pat
         "unrelated.dirty\n", encoding="utf-8", newline="\n"
     )
     result = _run(
-        _block('CODEMAP_CONTEXT_STAGE="'),
+        _block('CODEMAP_CONTEXT_STAGE="', _PREFLIGHT),
         tmp_path,
         'python() { command "$TEST_PYTHON" "$@"; }\n'
         'codemap-py() { printf "%s\\n" "$*" >> "$TMPDIR/queries"; printf \'{"batch":[]}\\n\'; }\n',
@@ -137,7 +138,7 @@ def test_review_run_directory_survives_preflight_and_step_two(tmp_path: Path, ow
     expected_root = tmp_path / ".developments" if owner == "standalone" else root
     assert run_dir.parent == expected_root / "review"
     prefix = 'python() { command "$TEST_PYTHON" "$@"; }\ncodemap-py() { printf \'{"batch":[]}\\n\'; }\n'
-    preflight = _run(_block('CODEMAP_CONTEXT_STAGE="'), tmp_path, prefix)
+    preflight = _run(_block('CODEMAP_CONTEXT_STAGE="', _PREFLIGHT), tmp_path, prefix)
     assert preflight.returncode == 0, preflight.stderr
     assert (run_dir / "dev-review-codemap-batch.json-target-contract").is_file()
     staged = (run_dir / "codemap-context.stage.md").read_bytes()
@@ -185,7 +186,13 @@ def test_worktree_entry_refuses_implicit_retargeting(tmp_path: Path, target: str
     """The entry guard stops dirty implicit targets before loading the worktree entry instructions."""
     (tmp_path / "dev-review-worktree-target-contract").write_text("true\n", encoding="utf-8", newline="\n")
     (tmp_path / "dev-review-clean-args-target-contract").write_text(target + "\n", encoding="utf-8", newline="\n")
-    prefix = f"git() {{ printf '%s' '{dirty}'; }}\npython() {{ echo loaded; }}\n"
+    # the resolver names the plugin, the writer runs for real so the skill sentinel lands, any other helper only reports
+    stub = (
+        'python() { case "$2" in */resolve_plugin_root.py) printf "%s\\n" "$CLAUDE_PLUGIN_ROOT";; '
+        '*/write_sentinel.py) command python -I "$CLAUDE_PLUGIN_ROOT/bin/write_sentinel.py" "${@:3}";; '
+        "*) echo loaded;; esac; }\n"
+    )
+    prefix = f"git() {{ printf '%s' '{dirty}'; }}\n{stub}"
     result = _run(_block('if [ "$WORKTREE_ENABLED" = "true" ]; then python'), tmp_path, prefix)
     assert result.returncode == exit_code, result.stdout + result.stderr
     assert ("loaded" in result.stdout) == (exit_code == 0)

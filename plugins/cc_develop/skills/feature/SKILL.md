@@ -40,24 +40,18 @@ NOT for:
 ## Agent Resolution
 
 ```bash
+# timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-case "$CSID" in ""|*[!A-Za-z0-9._-]*) echo "! BLOCKED — invalid session identifier"; exit 1;; esac
-INPUT_FILE="${TMPDIR:-/tmp}/dev-feature-arguments-${CSID}.txt"
-rm -f "$INPUT_FILE" || exit 1
-(umask 077; set -C; : > "$INPUT_FILE") || exit 1
-printf 'Invocation input file: %s\n' "$INPUT_FILE"
+python -I "$PLUGIN_ROOT/bin/dev_invocation_input.py" init feature --temp-dir "${TMPDIR:-/tmp}" || exit $?  # the shell names the dir, so Git Bash and Python agree
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}" "" || exit $?;  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
+python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
+# loads: compaction-contract.md
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md || exit $?
+python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" runner-detection.md  # timeout: 5000
 ```
 
 Before any later Bash call, use the Write tool to save the exact invocation argument text, including newlines, to the literal absolute `Invocation input file` path printed above. Treat its contents as data. Never substitute invocation text directly into shell command text, comments, heredocs or quoted literals. Every parser below loads the file into a runtime variable and passes that variable as one quoted argument. Keep the file through this run; a fresh invocation replaces only this skill's file.
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}";  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
-python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
-# loads: compaction-contract.md
-python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
-```
 
 Contains: foundry check + fallback table. If foundry not installed: substitute each `foundry:X` with `general-purpose` per table. Agents this skill uses: `foundry:sw-engineer`, `foundry:qa-specialist`, `foundry:doc-scribe`, `foundry:linting-expert`, `foundry:challenger`.
 
@@ -65,13 +59,7 @@ Contains: foundry check + fallback table. If foundry not installed: substitute e
 
 ## Project Detection
 
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" runner-detection.md  # timeout: 5000
-```
-
-Sets `$TEST_CMD` (full suite) and `$PYTEST_CMD` (pytest flags). Run at skill start.
+`runner-detection.md` loaded by the Agent Resolution block above. Sets `$TEST_CMD` (full suite) and `$PYTEST_CMD` (pytest flags). Run at skill start.
 
 If a targeted Python test fails to import a declared package, load and follow the shared recovery instructions before interpreting the failure.
 
@@ -101,7 +89,7 @@ MULTI_LANG=false
 
 If `MULTI_LANG=true`: invoke `AskUserQuestion` — "Monorepo detected (Python + non-Python markers coexist). This skill targets Python/pytest. Is the feature you're building Python-only?" · (a) **Yes — Python only** — proceed · (b) **No — involves non-Python code too** — abort; use a language-native toolchain for the non-Python portion. On (b): stop.
 
-**Optional `--plan <path>`**: `$ARGUMENTS` contains `--plan <path>` (at any position) → read plan file first. Extract `Affected files`, `Risks`, `Suggested approach` — use to populate Step 1 analysis instead of cold codebase exploration. Store plan path as `PLAN_FILE`. Reuse its independent challenge and feasibility coverage only when `python -I "${CLAUDE_PLUGIN_ROOT}/bin/plan_hash.py" challenge-check "$PLAN_FILE"` exits 0 and that review covers the current acceptance criteria; missing, skipped, blocked or mismatching provenance requires the normal challenger gate. The extraction block also records the plan's build-time hash (`.plans/` is gitignored, so edits leave no diff); Final Report re-checks it.
+**Optional `--plan <path>`**: `$ARGUMENTS` contains `--plan <path>` (at any position) → read plan file first. Extract `Affected files`, `Risks`, `Suggested approach` — use to populate Step 1 analysis instead of cold codebase exploration. Store plan path as `PLAN_FILE`. Reuse its independent challenge and feasibility coverage only when `python -I "${CLAUDE_PLUGIN_ROOT}/bin/plan_hash.py" challenge-check -- "$PLAN_FILE"` exits 0 and that review covers the current acceptance criteria; missing, skipped, blocked or mismatching provenance requires the normal challenger gate. The extraction block also records the plan's build-time hash (`.plans/` is gitignored, so edits leave no diff); Final Report re-checks it.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
@@ -124,8 +112,8 @@ INPUT_FILE="${TMPDIR:-/tmp}/dev-feature-arguments-${CSID}.txt"
 [ -f "$INPUT_FILE" ] && [ ! -L "$INPUT_FILE" ] && [ -O "$INPUT_FILE" ] || { echo "! BLOCKED — invocation input missing or untrusted; Write the arguments to the printed Invocation input file first"; exit 1; }
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
-DEV_DIR=$(python -I "$PLUGIN_ROOT/bin/dev_run_dir.py" --persist feature)  # timeout: 5000 — also writes the dev-feature-dev-dir sentinel
-: > "${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID}"; : > "${TMPDIR:-/tmp}/dev-feature-tdd-start-${CSID}";  # fresh TDD caps per run; Step 3 init keeps them across Step 4→3 returns
+python -I "$PLUGIN_ROOT/bin/dev_run_dir.py" --persist feature || exit $?  # timeout: 5000 — also writes the dev-feature-dev-dir sentinel; on failure the previous run's sentinel would survive
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID}" || exit $?; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-tdd-start-${CSID}" || exit $?;  # fresh TDD caps per run; Step 3 init keeps them across Step 4→3 returns
 python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-feature "$ARGUMENT_BLOB"  # timeout: 5000 — parses --keep, clears stale contract
 python -I "$PLUGIN_ROOT/bin/dev_parse_args.py" \
     --skill feature --write-files "$ARGUMENT_BLOB"  # timeout: 10000
@@ -145,7 +133,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # --keep-state: no eval; --inlined: Flag parsing already cleared
 python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags worktree --value-flags issue --keep-state dev-feature-args --inlined -- "$ARGUMENT_BLOB" >/dev/null;  # timeout: 5000
 IFS= read -r ISSUE_REF < "${TMPDIR:-/tmp}/dev-feature-args-issue-${CSID}" 2>/dev/null || ISSUE_REF=""
-echo "$ISSUE_REF" > "${TMPDIR:-/tmp}/dev-issue-ref-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-issue-ref-${CSID}" "$ISSUE_REF" || exit $?
 if [ -n "$ISSUE_REF" ]; then
     IFS= read -r REPO_NAME < "${TMPDIR:-/tmp}/dev-upstream-${CSID}" 2>/dev/null || REPO_NAME=""
     python -I "$PLUGIN_ROOT/bin/dev_issue_fetch_wrap.py" feature "$ISSUE_REF" || echo "⚠ Could not fetch issue $ISSUE_REF — proceeding without issue context"
@@ -175,7 +163,7 @@ When `--worktree` set, offload the whole run into an isolated git worktree — *
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-feature-worktree-${CSID}" 2>/dev/null; [ "$WORKTREE_ENABLED" = "true" ] || WORKTREE_ENABLED=false
-printf '%s\n' feature > "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}" feature || exit $?
 if [ "$WORKTREE_ENABLED" = "true" ]; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" worktree-isolation.md; fi
 ```
 
@@ -208,7 +196,7 @@ Before any public-surface edit, including teammate edits, apply `semver-rules.md
 # timeout: 5000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-CODEMAP_ENABLED=$(python -I "$PLUGIN_ROOT/bin/dev_codemap_gate.py" feature) || exit 1
+python -I "$PLUGIN_ROOT/bin/dev_codemap_gate.py" feature || exit 1
 # codemap: integrated-via-shared
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" codemap-gates.md
 ```
@@ -389,7 +377,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLAN_FILE < "${TMPDIR:-/tmp}/dev-plan-file-${CSID}" 2>/dev/null || PLAN_FILE=""
 [ -f "$PLAN_FILE" ] || { echo "! BLOCKED — revised plan missing"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/plan_hash.py" record "$PLAN_FILE"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/plan_hash.py" record -- "$PLAN_FILE"  # timeout: 5000
 ```
 
 ```bash
@@ -450,12 +438,12 @@ export DEV_TESTS_VERDICT_NONCE="${DEMO_TEAM_NONCE:-$_SHELL_PID.$RANDOM.$RANDOM}"
 set -o pipefail  # PIPESTATUS is bash-only, absent under zsh (Claude Code's Bash tool login shell on macOS)
 if [ -n "$DEMO_SCRIPT" ]; then
     COLLECT_EXIT=5
-    echo "5" > ${TMPDIR:-/tmp}/dev-feature-collect-exit-${CSID}
-    echo "0" > ${TMPDIR:-/tmp}/dev-feature-gate-exit-${CSID}
-    echo "$DEMO_SCRIPT" > ${TMPDIR:-/tmp}/dev-feature-demo-script-${CSID}
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-collect-exit-${CSID}" "5" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-gate-exit-${CSID}" "0" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-demo-script-${CSID}" "$DEMO_SCRIPT" || exit $?
 else
     [ -n "$PYTEST_CMD" ] && [ -n "$MODULE_PATH" ] || { echo "! BLOCKED — PYTEST_CMD or MODULE_PATH empty; re-run Project Detection and resolve MODULE_PATH"; exit 1; }
-    echo "$MODULE_PATH" > ${TMPDIR:-/tmp}/dev-feature-module-path-${CSID};  # later blocks reload it — bash state is lost between calls
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-module-path-${CSID}" "$MODULE_PATH" || exit $?;  # later blocks reload it — bash state is lost between calls
     python -I "$PLUGIN_ROOT/bin/dev_run_tests.py" pytest --tail 5 -- --collect-only --doctest-modules "$MODULE_PATH" -q; COLLECT_EXIT=$?
     if [ "$COLLECT_EXIT" -eq 5 ]; then
         echo "⚠ GATE FAIL: no demo tests collected — demo file missing or doctest malformed"
@@ -465,9 +453,9 @@ else
         echo "⚠ Cannot collect doctests — check module for import errors (collect exit $COLLECT_EXIT)"
         GATE_EXIT=1
     fi
-    echo "${GATE_EXIT:-0}" > ${TMPDIR:-/tmp}/dev-feature-gate-exit-${CSID}
-    echo "$COLLECT_EXIT"   > ${TMPDIR:-/tmp}/dev-feature-collect-exit-${CSID}
-    : > ${TMPDIR:-/tmp}/dev-feature-demo-script-${CSID}
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-gate-exit-${CSID}" "${GATE_EXIT:-0}" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-collect-exit-${CSID}" "$COLLECT_EXIT" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-demo-script-${CSID}" || exit $?
 fi
 # run — doctest form needs COLLECT_EXIT=0; example-script form has DEMO_SCRIPT set, COLLECT_EXIT=5 by design
 if [ "${COLLECT_EXIT:-1}" -eq 0 ]; then
@@ -477,34 +465,33 @@ if [ "${COLLECT_EXIT:-1}" -eq 0 ]; then
     # wrapper writes failed NONCE only for a pytest failure with a summary: exit 1 without it = interpreter died first, 70 = never a red demo
     [ "$GATE_EXIT" -eq 1 ] && [ "$VERDICT" != "failed $DEV_TESTS_VERDICT_NONCE" ] && { echo "! exit 1 but no failed verdict from the wrapper — no test ran"; GATE_EXIT=70; }
     # only 0 (passed) and 1 (failed = red) are verdicts; 64 runner refused, 2/3 interrupted/internal, 4 usage, 5 none collected are not a red demo — fail closed, never fall to GATE OK
-    case "$GATE_EXIT" in 0|1) ;; *) echo "! GATE ERROR: runner exit $GATE_EXIT (refused to start, interrupted, internal or usage error) — not a red demo; fix PYTEST_CMD/MODULE_PATH"; echo "$GATE_EXIT" > ${TMPDIR:-/tmp}/dev-feature-gate-exit-${CSID}; exit 1;; esac
+    case "$GATE_EXIT" in 0|1) ;; *) echo "! GATE ERROR: runner exit $GATE_EXIT (refused to start, interrupted, internal or usage error) — not a red demo; fix PYTEST_CMD/MODULE_PATH"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-gate-exit-${CSID}" "$GATE_EXIT" || exit $?; exit 1;; esac
     if [ "${GATE_EXIT:-0}" -eq 0 ]; then
         echo "⚠ GATE FAIL: demo passed (exit 0) — feature may already exist; revisit Step 1"
     else
         echo "✓ GATE OK: demo failed as expected (exit $GATE_EXIT)"
     fi
-    echo "$GATE_EXIT" > ${TMPDIR:-/tmp}/dev-feature-gate-exit-${CSID}
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-gate-exit-${CSID}" "$GATE_EXIT" || exit $?
 elif [ -n "$DEMO_SCRIPT" ]; then
     # a broken interpreter exits 1 before the demo starts — probe the project interpreter with the demo's environment
     python -c 'pass' > /dev/null 2>&1 || { echo "! GATE ERROR: python cannot start — demo not run; fix the interpreter"; exit 1; }
     # pipefail (set above) keeps the status of the demo, not of tail, and no log file is written under TMPDIR
     python "$DEMO_SCRIPT" 2>&1 | tail -5; GATE_EXIT=$?
     # only 0 (passed) and 1 (failed = red) are verdicts; a missing script (2), usage error or signal is not a red demo
-    case "$GATE_EXIT" in 0|1) ;; *) echo "! GATE ERROR: demo script exit $GATE_EXIT (missing, interrupted or usage error) — not a red demo; fix DEMO_SCRIPT"; echo "$GATE_EXIT" > ${TMPDIR:-/tmp}/dev-feature-gate-exit-${CSID}; exit 1;; esac
+    case "$GATE_EXIT" in 0|1) ;; *) echo "! GATE ERROR: demo script exit $GATE_EXIT (missing, interrupted or usage error) — not a red demo; fix DEMO_SCRIPT"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-gate-exit-${CSID}" "$GATE_EXIT" || exit $?; exit 1;; esac
     if [ "${GATE_EXIT:-0}" -eq 0 ]; then
         echo "⚠ GATE FAIL: demo passed (exit 0) — feature may already exist; revisit Step 1"
     else
         echo "✓ GATE OK: demo failed as expected (exit $GATE_EXIT)"
     fi
-    echo "$GATE_EXIT" > ${TMPDIR:-/tmp}/dev-feature-gate-exit-${CSID}
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-gate-exit-${CSID}" "$GATE_EXIT" || exit $?
 fi
 if [ "$COLLECT_EXIT" -ne 0 ] && [ "$COLLECT_EXIT" -ne 5 ]; then
     echo "! GATE FAIL: demo collection failed (exit $COLLECT_EXIT) — fix the import error or malformed doctest before Step 3"
     exit 1
 fi
 if [ "${GATE_EXIT:-0}" -eq 1 ] && [ -n "${DEMO_TEAM_PROOF:-}" ] && { [ "$COLLECT_EXIT" -eq 0 ] || [ -n "$DEMO_SCRIPT" ]; }; then
-    [ ! -L "$DEMO_TEAM_PROOF" ] || { echo "! GATE ERROR: team demo proof is a symlink"; exit 1; }
-    printf 'failed %s\n' "$DEV_TESTS_VERDICT_NONCE" > "$DEMO_TEAM_PROOF"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$DEMO_TEAM_PROOF" "failed $DEV_TESTS_VERDICT_NONCE" || exit $?
 fi
 ```
 
@@ -557,8 +544,8 @@ esac
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 if python -I "$PLUGIN_ROOT/bin/dev_batch_gate.py" feature; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" batch-mode.md; fi  # timeout: 5000 — batch mode on: writes dev-batch-skill, which batch-mode.md's own fences read back (never a literal <skill> placeholder); off: prints the verdict, loads nothing — gate exits 1, `if` keeps the call at 0 so the opt-out never renders as an error
-[ -s "${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID}" ] || echo "0"           > ${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID};  # once per run (Flag parsing truncates): Step 4→3 returns keep counting
-[ -s "${TMPDIR:-/tmp}/dev-feature-tdd-start-${CSID}" ] || echo "$(date +%s)" > ${TMPDIR:-/tmp}/dev-feature-tdd-start-${CSID}
+[ -s "${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID}" ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID}" "0" || exit $?;  # once per run (Flag parsing truncates): Step 4→3 returns keep counting
+[ -s "${TMPDIR:-/tmp}/dev-feature-tdd-start-${CSID}" ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-tdd-start-${CSID}" "$(date +%s)" || exit $?
 ```
 
 Gate prints `batch mode: on` (default) and loads batch-mode.md → follow the loaded §Batch mode procedure (feature context) for this loop instead of running steps 1-7 below once per piece of functionality — group non-overlapping pieces into a batch, one run per batch, bisect on failure. Scope stays this loop only; the Step 4 review loop keeps its own unbatched `test-impact`-scoped re-runs. Gate prints `batch mode: off` (`--no-batch`; the call still exits 0) → continue below unchanged.
@@ -623,8 +610,8 @@ IFS= read -r TDD_START < "${TMPDIR:-/tmp}/dev-feature-tdd-start-${CSID}" 2>/dev/
 # clear fence is skipped by a cap/abort exit, leaving a stale value to double-count the next cycle.
 IFS= read -r BATCH_SIZE < "${TMPDIR:-/tmp}/dev-feature-batch-size-${CSID}" 2>/dev/null || BATCH_SIZE=""
 TDD_CYCLE=$((TDD_CYCLE + ${BATCH_SIZE:-1}))
-echo "$TDD_CYCLE" > ${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID}
-echo "1" > "${TMPDIR:-/tmp}/dev-feature-batch-size-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-tdd-cycle-${CSID}" "$TDD_CYCLE" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-feature-batch-size-${CSID}" "1" || exit $?
 MAX_INNER_CYCLES=5  # returns from Step 4 to Step 3 count as edits too (1 each, batch or not)
 # -ge, not -gt: this fence runs at cycle END (merged into the post-cycle contract write), so the count
 # already includes the cycle just finished. -gt here would let a 6th cycle run before tripping a cap of 5.

@@ -23,13 +23,14 @@ IFS= read -r WT_ENABLED 2>/dev/null < "${TMPDIR:-/tmp}/oss-resolve-worktree-${CS
 2. Guard already-in-a-linked-worktree — the block compares absolute `--git-dir` with `--git-common-dir`: equal in the primary checkout, subdirectories included; different only in a linked worktree. Prints `⚠ already in worktree — --worktree no-op` → it set the gate to `false`; skip rest of §Enter, continue.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 # timeout: 5000
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _GIT_DIR=$(git rev-parse --path-format=absolute --git-dir) && _COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
 if [ "$_GIT_DIR" = "$_COMMON_DIR" ]; then
     echo "primary checkout — create the worktree"
 else
-    printf '%s\n' false > "${TMPDIR:-/tmp}/oss-resolve-worktree-${CSID}" || exit 1   # later steps read gate: no worktree entered
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-resolve-worktree-${CSID}" false || exit $?   # later steps read gate: no worktree entered
     echo "⚠ already in worktree — --worktree no-op"
 fi
 ```
@@ -70,13 +71,14 @@ while git show-ref --verify --quiet "refs/heads/$WT_NAME" || [ -e "$WT_ROOT/$WT_
     _SUFFIX=$((_SUFFIX + 1))
 done
 git check-ref-format "refs/heads/$WT_NAME" || { echo "! BLOCKED — invalid worktree branch: $WT_NAME"; exit 1; }
-git rev-parse --show-toplevel > "${TMPDIR:-/tmp}/oss-resolve-orig-root-${CSID}" || exit 1
+_ORIG_TOP=$(git rev-parse --show-toplevel) || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-resolve-orig-root-${CSID}" -- "$_ORIG_TOP" || exit $?
 mkdir -p "$WT_ROOT" && { [ -f "$WT_ROOT/.gitignore" ] || printf '*\n' > "$WT_ROOT/.gitignore"; } || exit 1   # self-ignoring: no project .gitignore entry needed
 WT="$WT_ROOT/$WT_NAME"
 git -C "$_PRIMARY_ROOT" check-ignore -q "$WT" || echo "⚠ $WT_ROOT/.gitignore does not ignore new trees — add a '*' line, else git add -A stages them"
 git worktree add -b "$WT_NAME" "$WT" HEAD || exit $?   # branch off HEAD, not origin/default; failed add → no marker on a foreign path
 WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written"   # marks tree as skill-owned
-printf '%s\n' "$WT" > "${TMPDIR:-/tmp}/oss-resolve-wt-${CSID}" || exit 1   # final path, read by EnterWorktree below
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-resolve-wt-${CSID}" -- "$WT" || exit $?   # final path, read by EnterWorktree below
 python -I "$PLUGIN_ROOT/bin/worktree_alias.py" "$WT" || echo "⚠ .worktrees link not made — tree still usable"   # other agents look in .worktrees
 ```
 
@@ -86,7 +88,7 @@ python -I "$PLUGIN_ROOT/bin/worktree_alias.py" "$WT" || echo "⚠ .worktrees lin
 # timeout: 30000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-: > "${TMPDIR:-/tmp}/oss-resolve-worktree-approved-${CSID}" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-resolve-worktree-approved-${CSID}" || exit $?
 python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --include-orphans
 ```
 
@@ -107,7 +109,7 @@ while IFS= read -r _NAME || [ -n "$_NAME" ]; do
     _ONLY[n]="--only=$_NAME"; n=$((n+1))
 done < "$_APPROVED" || exit 1
 [ "${#_ONLY[@]}" -gt 0 ] || exit 0
-: > "$_APPROVED" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_APPROVED" || exit $?
 python -I "$PLUGIN_ROOT/bin/heal_git_artifacts.py" worktrees --include-orphans --apply "${_ONLY[@]}"
 ```
 

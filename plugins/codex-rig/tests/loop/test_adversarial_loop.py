@@ -378,7 +378,7 @@ class TestSummarizeLedger:
         assert loop.summarize_ledger(ledger)["reason"] == reason
 
     @pytest.mark.parametrize(
-        "ledger",
+        ("ledger", "reason"),
         [
             pytest.param(
                 _ledger(
@@ -387,6 +387,7 @@ class TestSummarizeLedger:
                         2, [_finding("security-a", "security", "verified-fixed"), _finding("critical-b", "critical")]
                     ),
                 ),
+                "converging",
                 id="security-replaced-by-critical",
             ),
             pytest.param(
@@ -402,6 +403,7 @@ class TestSummarizeLedger:
                         ],
                     ),
                 ),
+                "slow",
                 id="smaller-decrease",
             ),
             pytest.param(
@@ -419,17 +421,69 @@ class TestSummarizeLedger:
                         ],
                     ),
                 ),
-                id="three-improving-rounds",
+                "whack-a-mole",
+                id="successive-fresh-batches",
             ),
         ],
     )
-    def test_score_decrease_stays_converging(self, loop: ModuleType, ledger: dict[str, Any]) -> None:
-        """Continue after any decrease without a fixed review-round cap.
+    def test_score_decrease_checks_fresh_batches(self, loop: ModuleType, ledger: dict[str, Any], reason: str) -> None:
+        """Stop successive all-new batches even when the score halves each time."""
+        summary = loop.summarize_ledger(ledger)
+        assert summary["reason"] == reason
+        assert summary["status"] == ("stopped" if reason == "whack-a-mole" else "active")
 
-        The score only has to fall from one review to the next; a small fall and a third round are both still
-        converging.
-        """
-        assert loop.summarize_ledger(ledger)["reason"] == "converging"
+    @pytest.mark.parametrize(
+        ("extra", "reading"),
+        [pytest.param([], "converging", id="half"), pytest.param([_finding("extra", "nit")], "slow", id="above-half")],
+    )
+    def test_weighted_half_boundary(self, loop: ModuleType, extra: list[dict[str, Any]], reading: str) -> None:
+        """Distinguish a halving from a one-point excess on a legacy ledger without origin metadata."""
+        prior = [_finding(str(i), "security") for i in range(5)]
+        closed = [item | {"disposition": "verified-fixed"} for item in prior]
+        current = [*closed, *[_finding(f"new-{i}", "critical") for i in range(5)], *extra]
+        ledger = _ledger(_round(1, prior), _round(2, current))
+        assert loop.validate_ledger(ledger) == []
+        summary = loop.summarize_ledger(ledger)
+        assert summary["status"] == "active"
+        assert summary["scores"] == [100, 50 + len(extra)]
+        assert summary["reason"] == reading
+
+    def test_consecutive_slow_stops_like_plateau(self, loop: ModuleType) -> None:
+        """Stop gradual shrinkage and refuse any extension of the stopped ledger."""
+        ledger = _route_ledger(["a", "b", "c", "d"], ["a", "b", "c"], ["a", "b"])
+        ledger["schema_version"] = 3
+        summary = loop.summarize_ledger(ledger)
+        assert summary["status"] == "stopped"
+        assert summary["reason"] == "plateau"
+        assert [row["decision"] for row in summary["rounds"]] == ["baseline", "slow", "slow"]
+        closed = [dict(item, disposition="verified-fixed") for item in ledger["rounds"][-1]["findings"]]
+        ledger["rounds"].append(_round(4, closed))
+        assert _REMAINING_FINDING_ERROR in loop.validate_ledger(ledger)
+
+    def test_legacy_descent_can_be_read_without_bypassing_stop(self, loop: ModuleType, tmp_path: Path) -> None:
+        """Read an older strictly decreasing history but never accept or extend it beyond the new stop."""
+        prior = [_finding("root", "medium", evidence=[]), *[_finding(key, "low", evidence=[]) for key in "xyz"]]
+        rounds = [
+            _round(
+                index,
+                [
+                    item if pos < remaining else dict(item, disposition="verified-fixed", evidence=["verified"])
+                    for pos, item in enumerate(prior)
+                ],
+            )
+            for index, remaining in enumerate((4, 3, 2, 0), start=1)
+        ]
+        ledger = _ledger(*rounds) | {"schema_version": 2}
+        assert loop.validate_ledger(ledger) == []
+        summary = loop.summarize_ledger(ledger)
+        assert summary["reason"] == "plateau"
+        assert summary["scores"] == [10, 8, 6]
+        path = tmp_path / "loop-ledger.json"
+        write_json(path, {key: value for key, value in ledger.items() if key != "rounds"})
+        _seed_rounds(path, *rounds[:-1])
+        result = _append(path, rounds[-1])
+        assert result.returncode == 1
+        assert _REMAINING_FINDING_ERROR in json.loads(result.stderr)["errors"]
 
     @pytest.mark.parametrize(
         ("tier", "reason"),
@@ -467,14 +521,20 @@ class TestSummarizeLedger:
         still refused because the ledger already ended.
         """
         history = [
-            _round(1, [_finding("a", "security")]),
-            _round(2, [_finding("a", "security", "verified-fixed"), _finding("b", "critical")]),
+            _round(1, [_finding("a", "security", evidence=["invariant: boundary"])]),
+            _round(
+                2,
+                [
+                    _finding("a", "security", "verified-fixed"),
+                    _finding("b", "critical", evidence=["invariant: boundary"]),
+                ],
+            ),
             _round(
                 3,
                 [
                     _finding("a", "security", "verified-fixed"),
                     _finding("b", "critical", "verified-fixed"),
-                    _finding("c", "medium"),
+                    _finding("c", "medium", evidence=["invariant: boundary"]),
                 ],
             ),
         ]
@@ -825,6 +885,63 @@ class TestCliSummary:
 class TestCliProgress:
     """The ``--progress`` table printed on stderr."""
 
+    def test_slow_progress_reports_open_mix(self, ledger_path: Path) -> None:
+        """Report shares over previous open count and link paraphrases by component and class."""
+        pair = ["component: Parser", "class: Bounds"]
+        prior = [
+            _finding("original", evidence=[*_FINDING_ENTRIES, *pair, "invariant: within input"]),
+            _finding("other"),
+        ]
+        closed = [item | {"disposition": "verified-fixed"} for item in prior]
+        repeat = _finding(
+            "sibling", evidence=[*_FINDING_ENTRIES, *pair, "invariant: no overflow", "origin: earlier-snapshot"]
+        )
+        missed = _finding("gap", "low", evidence=[*_FINDING_ENTRIES, "origin: earlier-snapshot"])
+        _seed_rounds(ledger_path, _round(1, prior), _round(2, [*closed, repeat, missed]))
+        result = _cli(ledger_path, "--progress", "--plateau-kind")
+        assert json.loads(result.stdout)["reason"] == "slow"
+        assert "plateau-kind: mixed" in result.stderr
+        assert "OLD 1/2 (50.0%), INDUCED 0/2 (0.0%), MISSED 1/2 (50.0%)" in result.stderr
+        assert "above limit: OLD, MISSED" in result.stderr
+
+    def test_known_regression_stops_without_double_counting(self, ledger_path: Path) -> None:
+        """A repeated resolver regression trips the gate even when only OLD counts it."""
+        prior = [_finding("repeat"), _finding("fixed", "security")]
+        repeat = _finding("repeat", evidence=[*_FINDING_ENTRIES, "origin: resolver-edit"])
+        _seed_rounds(ledger_path, _round(1, prior), _round(2, [repeat, dict(prior[1], disposition="verified-fixed")]))
+        result = _cli(ledger_path, "--progress")
+        assert json.loads(result.stdout)["reason"] == "resolver-edit"
+        assert "plateau-kind: stuck" in result.stderr
+        assert "OLD 1/2 (50.0%), INDUCED 0/2 (0.0%), MISSED 0/2 (0.0%)" in result.stderr
+
+    def test_resolver_regression_stops_even_after_halving(self, ledger_path: Path) -> None:
+        """Stop on a regression and partition pending and open findings against the prior count."""
+        prior = [_finding(str(i), "security") for i in range(4)]
+        closed = [dict(item, disposition="verified-fixed") for item in prior[1:]]
+        induced = _finding(
+            "delta",
+            "medium",
+            "fixed-pending-verification",
+            evidence=[*_FINDING_ENTRIES, "origin: Resolver-Edit (diff)"],
+        )
+        missed = _finding("gap", "medium", evidence=[*_FINDING_ENTRIES, "origin: earlier-snapshot"])
+        _seed_rounds(ledger_path, _round(1, prior), _round(2, [prior[0], *closed, induced, missed]))
+        result = _cli(ledger_path, "--progress")
+        summary = json.loads(result.stdout)
+        assert (summary["status"], summary["reason"]) == ("stopped", "resolver-edit")
+        assert "OLD 1/4 (25.0%), INDUCED 1/4 (25.0%), MISSED 1/4 (25.0%)" in result.stderr
+        assert "previous open count" in result.stderr
+
+    def test_original_change_excluded_and_missing_origin_disclosed(self, ledger_path: Path) -> None:
+        """Mark uncertain coverage without assigning original change findings to a share."""
+        prior = _finding("old", "security")
+        current = [dict(prior, disposition="verified-fixed"), _finding("unknown")]
+        current.append(_finding("authored", evidence=[*_FINDING_ENTRIES, "origin: original-change"]))
+        _seed_rounds(ledger_path, _round(1, [prior]), _round(2, current))
+        result = _cli(ledger_path, "--progress")
+        assert "OLD 0/1 (0.0%), INDUCED 0/1 (0.0%), MISSED 1/1 (100.0%)" in result.stderr
+        assert "origin-unknown" in result.stderr
+
     def test_reconciles_closed_history_and_repeat_routes(self, tmp_path: Path) -> None:
         """Separate new routes to closed invariants from findings that survived the previous review."""
         prior = [
@@ -895,7 +1012,7 @@ class TestCliProgress:
         assert result.returncode == 0
         assert "Reconciliation round" not in result.stderr
         assert (
-            "old = repeat of a known invariant (signature or `invariant:` evidence seen in any prior completed "
+            "old = repeat of a known invariant (signature, `invariant:` or class@component seen in any prior completed "
             "round, including closed findings), not necessarily carried from the previous row"
         ) in result.stderr
         assert "weights: security 20, critical 10, high 6, medium 4, low 2, nit 1." in result.stderr
@@ -985,7 +1102,7 @@ class TestCliProgress:
         assert "| 2 | 0 + 0 | 0 + 0 | 1 + 3 | 0 + 0 | 0 + 0 | 0 + 0 | 6 + 18 |" in updated.stderr
         assert json.loads(baseline.stdout) == loop.summarize_ledger(_ledger(_round(1, first)))
         assert json.loads(updated.stdout) == loop.summarize_ledger(ledger)
-        assert json.loads(updated.stdout)["reason"] == "converging"
+        assert json.loads(updated.stdout)["reason"] == "slow"
 
     def test_counts_reopened_signatures_as_old(self, tmp_path: Path) -> None:
         """Use signature history rather than just the previous round's open findings.
@@ -1194,6 +1311,7 @@ class TestAppendRound:
                     _finding("finding-a", disposition="verified-fixed"),
                     _finding("finding-b", "medium"),
                     _finding("finding-c", "medium", evidence=[*_FINDING_ENTRIES, "origin: resolver-edit"]),
+                    _finding("authored", "medium", evidence=[*_FINDING_ENTRIES, "origin: original-change"]),
                     _finding(
                         "finding-f", "medium", evidence=[*_FINDING_ENTRIES, "origin: Resolver-Edit (round 2 diff)"]
                     ),
@@ -1586,7 +1704,7 @@ class TestPlateauKind:
                 _plateau_ledger(
                     [_finding("finding-a", "medium", disposition="verified-fixed"), _finding("finding-b", "low")]
                 ),
-                None,
+                "whack-a-mole",
                 id="score-decreased",
             ),
             pytest.param(
@@ -1595,14 +1713,8 @@ class TestPlateauKind:
             pytest.param(_ledger(_round(1, [_finding("finding-a")])), None, id="baseline-only"),
         ],
     )
-    def test_names_why_the_latest_round_did_not_improve(
-        self, loop: ModuleType, ledger: dict[str, Any], expected: str | None
-    ) -> None:
-        """Tell a fix that never landed from a fix that exposed siblings, without changing the ledger decision.
-
-        Only a round that fails to lower the score has a plateau kind; a fall, a clean result and a lone baseline have
-        none.
-        """
+    def test_names_latest_open_mix(self, loop: ModuleType, ledger: dict[str, Any], expected: str | None) -> None:
+        """Classify every open comparison, leaving clean and baseline readings unclassified."""
         assert loop.validate_ledger(ledger | {"schema_version": 2}) == []
         assert loop.plateau_kind(ledger) == expected
 
@@ -1645,10 +1757,10 @@ class TestPlateauKind:
             ),
         ],
     )
-    def test_flag_names_a_non_stuck_kind_only_for_a_score_stop(
+    def test_flag_classifies_completed_reviews(
         self, ledger_path: Path, second_round: dict[str, Any], expected: str
     ) -> None:
-        """Drive the flag through the CLI for a non-stuck kind, and stay silent when the stop is not a score plateau."""
+        """Exclude an unavailable independent review from the classification."""
         _seed_rounds(ledger_path, _round(1, [_finding("finding-a", "medium")]), second_round)
 
         result = _cli(ledger_path, "--plateau-kind")
@@ -2340,6 +2452,23 @@ class TestActionCoverage:
 class TestThirdOccurrence:
     """Reopened and repeated findings: the third occurrence must stop."""
 
+    @pytest.mark.parametrize(
+        ("generation", "decision", "expected"),
+        [
+            pytest.param(1, "fix", [], id="first-regression"),
+            pytest.param(2, "fix", ["round-1-generation-limit:chain"], id="depth-limit"),
+            pytest.param(3, "fix", ["round-1-generation-limit:chain"], id="past-limit"),
+            pytest.param(2, "reject", [], id="reverted"),
+        ],
+    )
+    def test_generation_limits_fix_chain(
+        self, loop: ModuleType, generation: int, decision: str, expected: list[str]
+    ) -> None:
+        """Use generation from ledger evidence even if the action omits it."""
+        finding = _finding("chain", evidence=["invariant: boundary", f"generation: {generation}"])
+        action = _reworded_action("chain", "boundary") | {"decision": decision}
+        assert loop.validate_actions(_ledger(_round(1, [finding])), _actions([action], version=3)) == expected
+
     def test_reopened_third_occurrence_cannot_be_fixed_despite_improving_total(self, loop: ModuleType) -> None:
         """Count reopened signatures cumulatively so closing other findings cannot hide a third recurrence."""
         tiers = {"repeat": "low", "a": "security", "b": "critical", "c": "high", "d": "medium", "e": "nit"}
@@ -2569,6 +2698,26 @@ class TestInvariantRecurrence:
         )
         actions = _actions([_invariant_action("route-one")], [_invariant_action("route-two")], version=version)
 
+        assert loop.validate_actions(ledger, actions) == expected
+
+    @pytest.mark.parametrize(
+        ("labels", "expected"),
+        [
+            pytest.param(["class: bounds", "component: parser"], ["round-2-repeat-root-cause-required:new"], id="pair"),
+            pytest.param(["class: bounds", "component: store"], [], id="different-component"),
+            pytest.param(["component: parser"], [], id="absent-class"),
+        ],
+    )
+    def test_pair_links_paraphrases_for_action_validation(
+        self, loop: ModuleType, labels: list[str], expected: list[str]
+    ) -> None:
+        """Require root cause for a reworded invariant only when both labels match."""
+        ledger = _route_ledger(["prior"], ["new"], invariants={"prior": "within input", "new": "no overflow"})
+        ledger["rounds"][0]["findings"][0]["evidence"].extend(["class: Bounds", "component: Parser"])
+        ledger["rounds"][1]["findings"][1]["evidence"].extend(labels)
+        actions = _actions(
+            [_reworded_action("prior", "within input")], [_reworded_action("new", "no overflow")], version=3
+        )
         assert loop.validate_actions(ledger, actions) == expected
 
     def test_reworded_invariant_under_known_signature_is_repeat(self, loop: ModuleType) -> None:

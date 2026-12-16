@@ -5,8 +5,7 @@
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/get_plugin_install_path.py" borda-ai-rig foundry > "${TMPDIR:-/tmp}/dev-foundry-path-${CSID}" 2>/dev/null || exit 1
-IFS= read -r FOUNDRY_PATH < "${TMPDIR:-/tmp}/dev-foundry-path-${CSID}" || exit 1
+FOUNDRY_PATH=$(python -I "$PLUGIN_ROOT/bin/get_plugin_install_path.py" borda-ai-rig foundry 2>/dev/null) && [ -n "$FOUNDRY_PATH" ] || exit 1
 [ -f "$FOUNDRY_PATH/agents/sw-engineer.md" ]
 ```
 
@@ -65,9 +64,10 @@ Every `Agent()` spawn runs in the background. Waiting on one is **never** a tool
 Arm — once per run, before the first spawn (prints the absolute `WATCH_DIR` the Write tool needs):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r WATCH_DIR < "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}" 2>/dev/null || WATCH_DIR=""
-[ -n "$WATCH_DIR" ] || { WATCH_DIR="$PWD/.temp/develop/agent-watch-$(date -u +%Y-%m-%dT%H-%M-%SZ)"; echo "$WATCH_DIR" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}"; }
+[ -n "$WATCH_DIR" ] || { WATCH_DIR="$PWD/.temp/develop/agent-watch-$(date -u +%Y-%m-%dT%H-%M-%SZ)"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}" "$WATCH_DIR" || exit $?; }
 mkdir -p "$WATCH_DIR" && echo "WATCH_DIR=$WATCH_DIR"  # timeout: 5000
 ```
 

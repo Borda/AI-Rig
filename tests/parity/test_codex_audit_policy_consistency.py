@@ -113,11 +113,12 @@ def test_plugin_wait_instructions_preserve_host_boundaries() -> None:
 def test_explicit_loop_has_no_implicit_three_round_cap() -> None:
     """Allow a still-decreasing fourth review without waiving explicit caller budgets.
 
-    The specialist-orchestration contract must drop the fixed three-round cap in favour of a strictly decreasing score,
-    while an explicit caller budget still bounds the loop.
+    The specialist-orchestration contract must drop the fixed three-round cap in favour of the shared score and stop
+    rules (a halving score converges, a second slow round stops), while an explicit caller budget still bounds the loop.
     """
     text = (RIG / "shared" / "specialist-orchestration.md").read_text(encoding="utf-8")
 
     assert "up to three serial independent review rounds" not in text
-    assert "strictly decreasing" in text
+    assert "shared score and stop rules" in text
+    assert "`0 < r_n <= 0.5` is converging" in text
     assert "explicit caller" in text

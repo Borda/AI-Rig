@@ -30,6 +30,12 @@ _REPRODUCTION = ("dev-fix-gate-p1", "GATE_P1=$?")
 _STOP_GATE = ('IFS= read -r GATE_P1 < "${TMPDIR:-/tmp}/dev-fix-gate-p1', 'if [ "$GATE_P1" = 0 ]')
 _OUTCOME_B = ("GATE_EXIT=$?", "Outcome B gate not satisfied")
 _CANDIDATE = ("pytest_gate.py", "CANDIDATE_EXIT=$?")
+# the checkpoint block names a run directory through ``python``; the plugin-root resolver and the sentinel writer
+# still run for real
+_PRIVATE_RUN_PYTHON = (
+    'python() { case "${2:-}" in */resolve_plugin_root.py) printf "%s\\n" "$CLAUDE_PLUGIN_ROOT";; '
+    '*/write_sentinel.py) command python "$@";; *) echo private-run;; esac; }\n'
+)
 _BROKEN_PYTHON = (
     'python() { if [ "$1" = -I ] && [[ "${2:-}" == */dev_run_tests.py ]]; then return 1; fi; command python "$@"; }\n'
 )
@@ -123,12 +129,39 @@ class TestPartBReproductionGate:
         """Starting a new fix in the same session prevents old Path 1 evidence from satisfying its stop gate."""
         (tmp_path / f"dev-fix-gate-p1-{_CSID}").write_text("1\n", encoding="utf-8", newline="\n")
         (tmp_path / f"dev-fix-gate-p2-{_CSID}").write_text("1\n", encoding="utf-8", newline="\n")
-        init = _run("python() { echo private-run; }\n" + _block("dev_run_dir.py"), tmp_path, None)
+        # the checkpoint init shares one block with the argument parsers, which read the saved invocation text first
+        (tmp_path / f"dev-fix-arguments-{_CSID}.txt").write_text("", encoding="utf-8")
+        init = _run(_PRIVATE_RUN_PYTHON + _block("dev_run_dir.py"), tmp_path, None)
         assert init.returncode == 0, init.stderr
         assert _gate_sentinels(tmp_path) == ("missing", "missing")
         (tmp_path / f"dev-fix-gate-p2-{_CSID}").write_text("1\n", encoding="utf-8", newline="\n")
         stop = _run(_block(*_STOP_GATE), tmp_path, None)
         assert stop.returncode == 1, stop.stdout
+
+    @requires_symlinks
+    def test_checkpoint_init_replaces_planted_gate_link(self, tmp_path: Path) -> None:
+        """A symlink planted at a gate sentinel is replaced by the init, so the file it points at is not truncated."""
+        victim = tmp_path / "victim.txt"
+        victim.write_text("precious\n", encoding="utf-8")
+        gate = tmp_path / f"dev-fix-gate-p1-{_CSID}"
+        gate.symlink_to(victim)
+        (tmp_path / f"dev-fix-arguments-{_CSID}.txt").write_text("", encoding="utf-8")
+
+        init = _run(_PRIVATE_RUN_PYTHON + _block("dev_run_dir.py"), tmp_path, None)
+
+        assert init.returncode == 0, init.stderr
+        assert (victim.read_text(encoding="utf-8"), gate.is_symlink()) == ("precious\n", False)
+        assert _gate_sentinels(tmp_path) == ("missing", "missing")
+
+    def test_checkpoint_init_stops_when_gate_sentinel_cannot_be_replaced(self, tmp_path: Path) -> None:
+        """A directory at a gate sentinel stops the init with a non-zero exit instead of leaving a stale gate."""
+        (tmp_path / f"dev-fix-gate-p1-{_CSID}").mkdir()
+        (tmp_path / f"dev-fix-arguments-{_CSID}.txt").write_text("", encoding="utf-8")
+
+        init = _run(_PRIVATE_RUN_PYTHON + _block("dev_run_dir.py"), tmp_path, None)
+
+        assert init.returncode != 0, init.stdout
+        assert "cannot write sentinel" in init.stderr
 
     @pytest.mark.parametrize("previous", ["0", "1", "70"])
     def test_skip_cannot_overwrite_a_run_result(self, tmp_path: Path, previous: str) -> None:
@@ -136,7 +169,9 @@ class TestPartBReproductionGate:
         sentinel = tmp_path / f"dev-fix-gate-p1-{_CSID}"
         sentinel.write_text(previous + "\n", encoding="utf-8", newline="\n")
         (tmp_path / f"dev-fix-dev-dir-{_CSID}").write_text(tmp_path.as_posix() + "\n", encoding="utf-8", newline="\n")
-        block = _block("echo skipped >").replace("<why no user-facing flow exists>", "Purely internal calculation.")
+        block = _block('dev-fix-gate-p1-${CSID}" skipped').replace(
+            "<why no user-facing flow exists>", "Purely internal calculation."
+        )
         result = _run(block, tmp_path, None)
         assert result.returncode == 1, result.stdout
         assert sentinel.read_text(encoding="utf-8").strip() == previous
@@ -145,7 +180,9 @@ class TestPartBReproductionGate:
         """The explicit skip route records its reason in the run directory and still requires Path 2 evidence."""
         (tmp_path / f"dev-fix-gate-p1-{_CSID}").write_text("missing\n", encoding="utf-8", newline="\n")
         (tmp_path / f"dev-fix-dev-dir-{_CSID}").write_text(tmp_path.as_posix() + "\n", encoding="utf-8", newline="\n")
-        block = _block("echo skipped >").replace("<why no user-facing flow exists>", "Purely internal calculation.")
+        block = _block('dev-fix-gate-p1-${CSID}" skipped').replace(
+            "<why no user-facing flow exists>", "Purely internal calculation."
+        )
         skipped = _run(block, tmp_path, None)
         assert skipped.returncode == 0, skipped.stdout
         assert (tmp_path / "path-1-skip-reason.txt").read_text(

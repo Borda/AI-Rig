@@ -163,7 +163,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/distill 2>/dev/null)  # timeout: 5000
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — make_run_dir.py returned no run dir; nothing applied"; exit 1; }
-echo "$RUN_DIR" > "${TMPDIR:-/tmp}/distill-memory-run-dir-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/distill-memory-run-dir-${CSID}" "$RUN_DIR" || exit $?
 echo "RUN_DIR=$RUN_DIR"  # bash vars don't persist; later blocks reload the sentinel, L5 prompt substitutes this value
 ```
 
@@ -197,21 +197,11 @@ User selects (b): show the proposed diff for each proposal, including conflicts;
 For either (a) or (b), apply only the chosen proposals. **Snapshot first** — before any target Write or Edit, Write `$RUN_DIR/targets.txt` listing every file the chosen proposals will create or edit, including any cross-reference files needed below (one repo-relative or absolute path per line, no `~`), then run:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-memory-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
-[ -n "$RUN_DIR" ] && [ -s "$RUN_DIR/targets.txt" ] || { echo "! BLOCKED — run dir or targets.txt missing; nothing applied"; exit 1; }
-mkdir -p "$RUN_DIR/pre"; : > "$RUN_DIR/pre/new-files.txt"
-# copy every existing target as-is — pre-existing uncommitted edits included, so a revert restores them instead of HEAD
-while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    if [ -e "$f" ]; then
-        case "$f" in */*) mkdir -p "$RUN_DIR/pre/${f%/*}" ;; esac
-        cp -p "$f" "$RUN_DIR/pre/$f" || { echo "! BLOCKED — snapshot failed for $f; nothing applied"; exit 1; }
-    else
-        echo "$f" >> "$RUN_DIR/pre/new-files.txt"
-    fi
-done < "$RUN_DIR/targets.txt"  # timeout: 10000
-echo "snapshot: existing targets in $RUN_DIR/pre/, new files listed in $RUN_DIR/pre/new-files.txt"
+export TMPDIR="${TMPDIR:-/tmp}"  # native Windows Python then reads the sentinel dir this Bash wrote
+# copies every existing target as-is — pre-existing uncommitted edits included, so a revert restores them instead of HEAD
+python -I "$PLUGIN_ROOT/bin/distill_snapshot.py" snapshot --kind memory  # timeout: 10000
 ```
 
 Block stops with `! BLOCKED`: apply nothing. Otherwise:
@@ -238,29 +228,22 @@ Applied N changes — <date>
 4. **Diff gate** — run after all writes complete; diffs each target against its pre-apply snapshot, so only this run's delta shows, never the user's earlier uncommitted edits:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-memory-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
-[ -n "$RUN_DIR" ] && [ -d "$RUN_DIR/pre" ] || { echo "! BLOCKED — no pre-apply snapshot; inspect changes by hand, revert nothing automatically"; exit 1; }
-while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    if [ -f "$RUN_DIR/pre/$f" ]; then diff -u "$RUN_DIR/pre/$f" "$f"; else echo "=== new file: $f"; cat "$f" 2>/dev/null; fi
-done < "$RUN_DIR/targets.txt"  # timeout: 10000
-echo "--- end distill delta ---"
+export TMPDIR="${TMPDIR:-/tmp}"  # native Windows Python then reads the sentinel dir this Bash wrote
+python -I "$PLUGIN_ROOT/bin/distill_snapshot.py" delta --kind memory  # timeout: 10000
 ```
 
-Print diff. Anything unexpected: Write `$RUN_DIR/revert.txt` (one path per line from `targets.txt`), then restore those files to their snapshot:
+Print diff. A `! NOT VERIFIED` line (exit 1) means that target's change is unproven (unreadable, never created, replaced, backup lost, or listed after the snapshot): report it as unverified, never as applied or unchanged. Anything unexpected: Write `$RUN_DIR/revert.txt` (one path per line from `targets.txt`), then restore those files to their snapshot:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/distill-memory-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
-[ -n "$RUN_DIR" ] && [ -s "$RUN_DIR/revert.txt" ] || { echo "! BLOCKED — run dir or revert.txt missing; nothing reverted"; exit 1; }
-while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    if [ -f "$RUN_DIR/pre/$f" ]; then cp -p "$RUN_DIR/pre/$f" "$f" && echo "restored: $f"; else echo "new file — NOT removed: $f"; fi
-done < "$RUN_DIR/revert.txt"  # timeout: 10000
+export TMPDIR="${TMPDIR:-/tmp}"  # native Windows Python then reads the sentinel dir this Bash wrote
+python -I "$PLUGIN_ROOT/bin/distill_snapshot.py" revert --kind memory  # timeout: 10000
 ```
 
-Never `git checkout HEAD -- <file>` here — it would also wipe uncommitted edits the user made before this run. A file this run created (`new file — NOT removed`) is deleted only after `AskUserQuestion` confirms that exact path (§Report-first gate exclusion: per-item approval after printed diff).
+Never `git checkout HEAD -- <file>` here — it would also wipe uncommitted edits the user made before this run. The helper restores only targets this run snapshotted, whose path still leads to the same file and whose backup is intact: `! BLOCKED` reverts nothing, and `restore FAILED` leaves that file as it is — report both, never retry by hand with `cp`. A file this run created (`new file — NOT removed`) is deleted only after `AskUserQuestion` confirms that exact path (§Report-first gate exclusion: per-item approval after printed diff).
 
 **Quality gate**: after edits in L4, proceed to L5 (`foundry:curator` review) before considering lesson applied. For agent or skill file edits specifically (not rule files), treat L5 curator findings as advisory — address any structural issues found before finalizing.
 

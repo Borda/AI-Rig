@@ -70,7 +70,8 @@ def _run(recipe: str, env: dict[str, str], cwd: Path) -> subprocess.CompletedPro
         cwd=cwd,
         env=env,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=60,
     )
 
@@ -105,9 +106,37 @@ def test_wrapper_recipe_prints_generated_alias(recipe_env, symbol_type: str) -> 
 
 @needs_git_and_bash
 @pytest.mark.integration
+def test_module_overloads_ignore_previous_method_range(recipe_env) -> None:
+    """Only a method selection can consume a class range."""
+    root, sentinels, env = recipe_env
+    (root / "provider.py").write_bytes(b"@overload\ndef old(): ...\n")
+    _save(sentinels, {"sym-qname": "old", "rename-OLD_NAME": "old", "sym-path": "provider.py", "cls-range": "4 9"})
+    result = _run(_block(_SYMBOL, "--kind overload"), env, root)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "provider.py:2:def old(): ...\n"
+
+
+@needs_git_and_bash
+@pytest.mark.integration
+def test_importer_batch_streams_ancestor_queries(recipe_env) -> None:
+    """Batch size can exceed a single argument even when the module fits in a path."""
+    root, sentinels, env = recipe_env
+    module = ".".join(["m" * 38] * 90)
+    _save(sentinels, {"sym-module": module, "rename-OLD_NAME": "old"})
+    lines = _block(_SKILL, "REF_SITES=").splitlines()
+    writer = next(line for line in lines if "ref-batch-in-" in line and "write_sentinel.py" in line)
+    result = _run("\n".join(lines[: lines.index(writer) + 1]), env, root)
+    assert result.returncode == 0, result.stderr
+    batch = json.loads((sentinels / "codemap-proj-ref-batch-in-recipe").read_bytes())
+    assert [item["args"][0] for item in batch[1:]] == [".".join(module.split(".")[:n]) for n in range(90, 0, -1)]
+    assert writer.partition("|")[2].strip().endswith(" - || exit $?")
+
+
+@needs_git_and_bash
+@pytest.mark.integration
 @pytest.mark.parametrize("bounded", [False, True])
 def test_overload_recipe_finds_definition_lines(recipe_env, bounded: bool) -> None:
-    """Overload discovery includes stub definitions and applies class bounds to definition line numbers."""
+    """Overload discovery covers the renamed method's class in the file and its stub, by range or by class name."""
     root, sentinels, env = recipe_env
     (root / "provider.py").write_text(
         "class Other:\n    @overload\n    def old(self): ...\nclass Selected:\n"
@@ -115,15 +144,72 @@ def test_overload_recipe_finds_definition_lines(recipe_env, bounded: bool) -> No
         "    def old(self, x: str): ...\n    def old(self, x): return x\n",
         encoding="utf-8",
     )
-    (root / "provider.pyi").write_text("@overload\ndef old(x: int): ...\n", encoding="utf-8")
-    _save(sentinels, {"rename-OLD_NAME": "old", "sym-path": "provider.py", "cls-range": "4 9" if bounded else ""})
+    (root / "provider.pyi").write_text(
+        "class Other:\n    @overload\n    def old(self): ...\nclass Selected:\n    @overload\n    def old(x: int): ...\n",
+        encoding="utf-8",
+    )
+    _save(
+        sentinels,
+        {
+            "rename-OLD_REF": "old",
+            "sym-qname": "Selected.old",
+            "rename-OLD_NAME": "old",
+            "sym-path": "provider.py",
+            "cls-range": "4 9" if bounded else "",
+        },
+    )
 
-    result = _run(_block(_SYMBOL, "${SYM_PATH%.py}.pyi"), env, root)
+    result = _run(_block(_SYMBOL, "--kind overload"), env, root)
 
-    assert "6-    def old(self, x: int): ..." in result.stdout
-    assert "8-    def old(self, x: str): ..." in result.stdout
-    assert "2-def old(x: int): ..." in result.stdout
-    assert ("3-    def old(self): ..." in result.stdout) is not bounded
+    assert result.returncode == 0, result.stderr
+    assert "provider.py:6:    def old(self, x: int): ..." in result.stdout
+    assert "provider.py:8:    def old(self, x: str): ..." in result.stdout
+    assert "provider.pyi:6:    def old(x: int): ..." in result.stdout
+    assert ":3:    def old(self): ..." not in result.stdout
+
+
+@needs_git_and_bash
+@pytest.mark.integration
+@pytest.mark.parametrize("bounded", [False, True])
+def test_property_recipe_finds_setter_and_deleter_lines(recipe_env, bounded: bool) -> None:
+    """Descriptor discovery reports the class's setter and deleter lines, by range or by class name, never others'."""
+    root, sentinels, env = recipe_env
+    (root / "provider.py").write_text(
+        "class Other:\n    @old.setter\n    def old(self, v): ...\nclass Selected:\n"
+        "    def old(self): ...\n    @old.setter\n    def old(self, v): ...\n    @old.deleter\n    def old(self): ...\n",
+        encoding="utf-8",
+    )
+    _save(
+        sentinels,
+        {
+            "rename-OLD_REF": "old",
+            "sym-qname": "Selected.old",
+            "rename-OLD_NAME": "old",
+            "sym-path": "provider.py",
+            "cls-range": "4 9" if bounded else "",
+        },
+    )
+
+    result = _run(_block(_SYMBOL, "--kind property"), env, root)
+
+    assert result.returncode == 0, result.stderr
+    assert "provider.py:6:    @old.setter" in result.stdout
+    assert "provider.py:8:    @old.deleter" in result.stdout
+    assert "provider.py:2:    @old.setter" not in result.stdout
+
+
+@needs_git_and_bash
+@pytest.mark.integration
+@pytest.mark.parametrize("kind", ["property", "overload"])
+def test_decorated_recipes_stop_on_missing_definition_path(recipe_env, kind: str) -> None:
+    """Without the definition-file sentinel both recipes print the routed stop and never search."""
+    root, sentinels, env = recipe_env
+    _save(sentinels, {"rename-OLD_NAME": "old"})
+
+    result = _run(_block(_SYMBOL, f"--kind {kind}"), env, root)
+
+    assert result.returncode == 1
+    assert "! BLOCKED \u2014 sym-path sentinel missing" in result.stdout
 
 
 @needs_git_and_bash
@@ -164,7 +250,9 @@ def test_reference_recipes_search_from_repository_root(recipe_env, kind: str) ->
     markers = {"discovery": "REF_SITES=", "delete-guard": "grep -rnw", "residual": "printf 'RESIDUAL_COUNT="}
     recipe = _block(_SKILL, markers[kind])
     # Discovery's saved query answers are the input boundary; the reference helper stays real.
-    recipe = "\n".join(line for line in recipe.splitlines() if not line.startswith("codemap-py query"))
+    recipe = "\n".join(
+        line for line in recipe.splitlines() if "codemap-py query" not in line and '"$_BATCH_JSON"' not in line
+    )
 
     result = _run(recipe, env, root / "subdir")
 
@@ -175,30 +263,74 @@ def test_reference_recipes_search_from_repository_root(recipe_env, kind: str) ->
 
 @needs_git_and_bash
 @pytest.mark.integration
+@pytest.mark.parametrize("reference", ["old", "Selected.old"])
+def test_decorators_follow_selected_file_and_scope(recipe_env, reference: str) -> None:
+    """Duplicate class names and bare arguments retain the selected method's source and stub scope."""
+    root, sentinels, env = recipe_env
+    (root / "second.py").write_bytes(
+        b"@overload\ndef old(): ...\nclass Selected:\n    @property\n    def old(self): ...\n"
+        b"    @old.setter\n    def old(self, value): ...\n"
+        b"    @overload\n    def old(self): ...\n"
+    )
+    (root / "second.pyi").write_bytes(b"class Selected:\n    @overload\n    def old(self): ...\n")
+    _save(
+        sentinels,
+        {"rename-OLD_REF": reference, "rename-OLD_NAME": "old", "sym-path": "second.py", "sym-qname": "Selected.old"},
+    )
+    match = {"type": "class", "qualified_name": "Selected"}
+    env["CLASS_QUERY"] = json.dumps(
+        {
+            "matches": [
+                {**match, "path": "first.py", "start_line": 1, "end_line": 12},
+                {**match, "path": "second.py", "start_line": 3, "end_line": 9},
+            ]
+        }
+    )
+    query = 'codemap-py() { printf "%s\\n" "$CLASS_QUERY"; }\n'
+    bound = _run(query + _block(_SYMBOL, "class-range --input"), env, root)
+    assert bound.returncode == 0, bound.stderr
+    descriptor = _run(_block(_SYMBOL, "--kind property"), env, root)
+    overload = _run(_block(_SYMBOL, "--kind overload"), env, root)
+    assert descriptor.returncode == 0, descriptor.stderr
+    assert descriptor.stdout.splitlines() == ["second.py:6:    @old.setter"]
+    assert overload.returncode == 0, overload.stderr
+    assert overload.stdout.splitlines() == ["second.py:9:    def old(self): ...", "second.pyi:3:    def old(self): ..."]
+    assert (sentinels / "codemap-proj-cls-range-recipe").read_bytes() == b"3 9\n"
+
+
+@needs_git_and_bash
+@pytest.mark.integration
 def test_preflight_saves_all_caller_ranges_before_apply(recipe_env) -> None:
     """A real symbols query resolves two callers and saves their source ranges before mutation."""
     root, sentinels, env = recipe_env
-    (root / "consumer.py").write_text("def first():\n    old()\n\ndef second():\n    old()\n", encoding="utf-8")
+    (root / "consumer.py").write_text(
+        "from provider import old\n\ndef first():\n    old()\n\ndef second():\n    old()\n", encoding="utf-8"
+    )
     _save(
         sentinels,
         {
             "rename-SUBCOMMAND": "symbol",
+            "sym-module": "provider",
+            "sym-qname": "old",
             "rdeps-json": {
+                "qname": "provider::old",
+                "resolved_qname": "provider::old",
                 "called_by": [
                     {"caller": "consumer::first", "module": "consumer", "path": "consumer.py"},
                     {"caller": "consumer::second", "module": "consumer", "path": "consumer.py"},
-                ]
+                ],
+                "count": 2,
             },
         },
     )
 
-    result = _run(_block(_SKILL, "caller-ranges-"), env, root / "subdir")
+    result = _run(_block(_SKILL, "rename_caller_preflight.py"), env, root / "subdir")
 
     assert result.returncode == 0, result.stderr
     rows = json.loads((sentinels / "codemap-proj-caller-ranges-recipe").read_text(encoding="utf-8"))
     assert [(row["caller"], row["path"], row["start_line"], row["end_line"]) for row in rows] == [
-        ("consumer::first", "consumer.py", 1, 2),
-        ("consumer::second", "consumer.py", 4, 5),
+        ("consumer::first", "consumer.py", 3, 4),
+        ("consumer::second", "consumer.py", 6, 7),
     ]
     assert rows[1]["source"] == "def second():\n    old()"
 
@@ -220,12 +352,18 @@ def test_preflight_rejects_missing_or_ambiguous_callers(recipe_env, source: str)
         sentinels,
         {
             "rename-SUBCOMMAND": "symbol",
+            "sym-module": "provider",
+            "sym-qname": "old",
             "caller-ranges": "stale",
-            "rdeps-json": {"called_by": [{"caller": "consumer::C.old", "module": "consumer", "path": "consumer.py"}]},
+            "rdeps-json": {
+                "qname": "provider::old",
+                "called_by": [{"caller": "consumer::C.old", "module": "consumer", "path": "consumer.py"}],
+                "count": 1,
+            },
         },
     )
 
-    result = _run(_block(_SKILL, "caller-ranges-"), env, root)
+    result = _run(_block(_SKILL, "rename_caller_preflight.py"), env, root)
 
     assert result.returncode != 0
     assert not (sentinels / "codemap-proj-caller-ranges-recipe").exists()
@@ -275,7 +413,9 @@ def test_project_validation_leaves_missing_index_to_query_preparation(recipe_env
     root, _, env = recipe_env
     (root / "provider.py").write_text("def old(): pass\n", encoding="utf-8")
 
-    result = _run(_block(_SKILL, "resolve_index_env.py"), env, root)
+    recipe = _block(_SKILL, "resolve_index_env.py").replace("$ARGUMENTS", "symbol old new")
+
+    result = _run(recipe, env, root)
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "scan-codebase first" not in result.stdout
@@ -345,114 +485,6 @@ def test_symbol_residual_preserves_non_git_project_support(recipe_env) -> None:
 
     assert result.returncode == 0, result.stderr
     assert "consumer.py:1:callback = old" in result.stdout
-
-
-def _preflight_python() -> str:
-    """Extract the shipped preflight Python for controlled launcher and query-error boundaries."""
-    recipe = _block(_SKILL, "PREFLIGHT_CALLERS=").splitlines()
-    start = next(i for i, line in enumerate(recipe) if "<<'PY'" in line)
-    return "\n".join(recipe[start + 1 : recipe.index("PY", start)])
-
-
-def _controlled_preflight(
-    recipe_env, monkeypatch, query, launcher="C:/tools/codemap-py.cmd", source="def use():\n    old()\n"
-) -> Path:
-    """Execute the real preflight body against a saved caller and controlled external query boundary."""
-    root, sentinels, _ = recipe_env
-    (root / "consumer.py").write_text(source, encoding="utf-8")
-    _save(
-        sentinels,
-        {
-            "rename-OLD_NAME": "old",
-            "rename-OLD_REF": "old",
-            "rdeps-json": {"called_by": [{"caller": "consumer::use", "module": "consumer", "path": "consumer.py"}]},
-        },
-    )
-    monkeypatch.setattr(sys, "argv", ["-", str(sentinels / "codemap-proj"), "recipe", str(root)])
-    with (
-        mock.patch("shutil.which", return_value=launcher, autospec=True),
-        mock.patch("subprocess.run", side_effect=query, autospec=True),
-    ):
-        recipe = sentinels / "preflight.py"
-        recipe.write_text(_preflight_python(), encoding="utf-8")
-        runpy.run_path(str(recipe))
-    return sentinels / "codemap-proj-caller-ranges-recipe"
-
-
-def _symbols_answer(*, complete=True, stale=False) -> subprocess.CompletedProcess[str]:
-    """Return the external symbols query's documented JSON shape."""
-    return subprocess.CompletedProcess(
-        [],
-        0,
-        json.dumps(
-            {
-                "path": "consumer.py",
-                "symbols": [{"qualified_name": "use", "start_line": 1, "end_line": 2}],
-                "index": {"query_complete": complete, "stale": stale},
-            }
-        ),
-        "",
-    )
-
-
-def test_preflight_passes_resolved_launcher_to_subprocess(recipe_env, monkeypatch) -> None:
-    """A PATHEXT-resolved command path reaches subprocess unchanged."""
-    query = mock.Mock(return_value=_symbols_answer())
-
-    output = _controlled_preflight(recipe_env, monkeypatch, query)
-
-    assert output.exists()
-    assert query.call_args.args[0][0] == "C:/tools/codemap-py.cmd"
-
-
-def test_preflight_reports_missing_launcher(recipe_env, monkeypatch) -> None:
-    """An absent executable produces a routed stop without attempting a query."""
-    query = mock.Mock(return_value=_symbols_answer())
-
-    with pytest.raises(SystemExit, match=r"! caller preflight unavailable:.*launcher"):
-        _controlled_preflight(recipe_env, monkeypatch, query, launcher=None)
-
-    query.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("complete", "stale"),
-    [
-        pytest.param(False, True, id="stale"),
-        pytest.param(False, False, id="degraded"),
-    ],
-)
-def test_preflight_honors_recorded_coverage_override(recipe_env, monkeypatch, complete, stale) -> None:
-    """The recorded proceed decision accepts incomplete metadata for a source-verified unique caller."""
-    _, sentinels, _ = recipe_env
-    _save(sentinels, {"rename-PROCEED_STALE": "true"})
-
-    output = _controlled_preflight(
-        recipe_env, monkeypatch, mock.Mock(return_value=_symbols_answer(complete=complete, stale=stale))
-    )
-
-    assert json.loads(output.read_text(encoding="utf-8"))[0]["source"] == "def use():\n    old()"
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [
-        pytest.param(subprocess.CalledProcessError(3, "query", stderr='{"error":"not indexed"}'), id="query-error"),
-        pytest.param(subprocess.TimeoutExpired("query", 25, stderr=b"timed out"), id="timeout"),
-        pytest.param(subprocess.CompletedProcess([], 0, "not json", ""), id="malformed-json"),
-        pytest.param(subprocess.CompletedProcess([], 0, '{"error":"not indexed"}', ""), id="error-payload"),
-        pytest.param(subprocess.CompletedProcess([], 0, '{"index":{}}', ""), id="missing-keys"),
-    ],
-)
-def test_preflight_query_failures_produce_routed_stop(recipe_env, monkeypatch, failure) -> None:
-    """Query errors expose a bounded diagnostic and never leave a traceback or reusable caller ranges."""
-    query = mock.Mock(side_effect=failure) if isinstance(failure, Exception) else mock.Mock(return_value=failure)
-
-    with pytest.raises(SystemExit, match="! caller preflight unavailable: consumer::use"):
-        _controlled_preflight(recipe_env, monkeypatch, query)
-
-    _, sentinels, _ = recipe_env
-    assert not (sentinels / "codemap-proj-caller-ranges-recipe").exists()
 
 
 @needs_git_and_bash
@@ -611,65 +643,6 @@ def test_identity_comparison_transforms_only_provider_prefix(recipe_env, monkeyp
     assert "MISSING_IDENTITIES=[]" in capsys.readouterr().out
     _, sentinels, _ = recipe_env
     assert json.loads((sentinels / "codemap-proj-new-rdeps-json-recipe").read_text()) == after
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "def use():\n    other()\n",
-        'def use():\n    note = "old()"\n',
-    ],
-)
-def test_preflight_override_requires_expected_call(recipe_env, monkeypatch, source) -> None:
-    """Stale permission never licenses a caller range whose saved source lacks the old call."""
-    _, sentinels, _ = recipe_env
-    _save(sentinels, {"rename-PROCEED_STALE": "true"})
-
-    with pytest.raises(SystemExit, match="! caller preflight source mismatch: consumer::use"):
-        _controlled_preflight(
-            recipe_env, monkeypatch, mock.Mock(return_value=_symbols_answer(complete=False, stale=True)), source=source
-        )
-
-    assert not (sentinels / "codemap-proj-caller-ranges-recipe").exists()
-
-
-def test_preflight_without_decision_rejects_missing_coverage(recipe_env, monkeypatch) -> None:
-    """Unknown caller coverage retains its existing stop unless the user's decision was recorded."""
-    with pytest.raises(SystemExit, match="! caller preflight unavailable: consumer::use"):
-        _controlled_preflight(
-            recipe_env, monkeypatch, mock.Mock(return_value=_symbols_answer(complete=None, stale=None))
-        )
-
-
-def test_preflight_override_rejects_replaced_caller_definition(recipe_env, monkeypatch) -> None:
-    """A different function in the stale range cannot impersonate an indexed caller by calling the old name."""
-    _, sentinels, _ = recipe_env
-    _save(sentinels, {"rename-PROCEED_STALE": "true"})
-
-    with pytest.raises(SystemExit, match="! caller preflight source mismatch: consumer::use"):
-        _controlled_preflight(
-            recipe_env,
-            monkeypatch,
-            mock.Mock(return_value=_symbols_answer(complete=False, stale=True)),
-            source="def unrelated():\n    old()\n",
-        )
-
-    assert not (sentinels / "codemap-proj-caller-ranges-recipe").exists()
-
-
-def test_preflight_override_accepts_call_in_partially_parseable_module(recipe_env, monkeypatch) -> None:
-    """Unrelated syntax damage does not veto a uniquely indexed caller with the expected saved call."""
-    _, sentinels, _ = recipe_env
-    _save(sentinels, {"rename-PROCEED_STALE": "true"})
-
-    output = _controlled_preflight(
-        recipe_env,
-        monkeypatch,
-        mock.Mock(return_value=_symbols_answer(complete=False, stale=False)),
-        source="def use():\n    old()\n\nsyntax ???\n",
-    )
-
-    assert output.exists()
 
 
 @needs_git_and_bash

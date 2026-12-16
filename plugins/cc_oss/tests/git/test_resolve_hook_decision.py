@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
+from _process import requires_symlinks
 
 
 @pytest.fixture
@@ -161,6 +165,43 @@ def test_never_policy_disables_hooks_until_forgotten(
     assert hooks.main(["--forget"]) == 0
     capsys.readouterr()
     assert _decide(capsys)["decision"] == "run"
+
+
+@pytest.mark.integration
+@requires_symlinks
+def test_never_policy_behind_symlink_still_disables_hooks(
+    decide_repo: Any, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """A saved never-run policy kept behind a symlink is followed: the repository's denial is never lost."""
+    hooks = importlib.import_module("resolve_commit_hooks")
+    assert hooks.main(["--remember", "never"]) == 0
+    capsys.readouterr()
+    policy = decide_repo.path / ".git" / "resolve-hooks-policy.json"
+    kept = tmp_path / "kept-policy.json"
+    kept.write_bytes(policy.read_bytes())
+    policy.unlink()
+    policy.symlink_to(kept)
+    assert _decide(capsys)["decision"] == "disabled"
+
+
+@pytest.mark.integration
+@requires_symlinks
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="this OS has no named pipes")
+def test_policy_link_to_fifo_never_blocks_decision(decide_repo: Any, tmp_path: Path) -> None:
+    """A policy symlink naming a FIFO with no writer grants nothing and never waits for one."""
+    hooks = importlib.import_module("resolve_commit_hooks")
+    fifo = tmp_path / "policy-fifo"
+    os.mkfifo(fifo)
+    (decide_repo.path / ".git" / "resolve-hooks-policy.json").symlink_to(fifo)
+    done = subprocess.run(
+        [sys.executable, "-I", hooks.__file__, "--decide", "--base", "base"],
+        cwd=decide_repo.path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert (done.returncode, json.loads(done.stdout)["decision"]) == (0, "run")
 
 
 @pytest.mark.integration

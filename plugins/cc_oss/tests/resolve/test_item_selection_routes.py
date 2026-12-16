@@ -97,7 +97,10 @@ def test_selection_commit_mode_controls_first_qa_fix(tmp_path: Path, mode: str) 
     shutil.copy2(_fence_harness.PLUGIN / "bin" / "commit_action_item.py", case.harness.root / "bin")
     (case.impl / "step-3d-selection.txt").write_bytes(b"none\n")
     (case.impl / "step-3d-route.txt").write_bytes(b"merge-only\n")
-    choice = case.run(f'echo {mode} > "${{TMPDIR:-/tmp}}/resolve-commit-mode-', "item-selection")
+    choice = case.run(
+        f'python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${{TMPDIR:-/tmp}}/resolve-commit-mode-${{CSID}}" {mode}',
+        "item-selection",
+    )
     assert choice.returncode == 0, choice.stdout + choice.stderr
     saved = case.run("--decision step-3d-answers --step", "item-selection")
     assert saved.returncode == 0, saved.stdout + saved.stderr

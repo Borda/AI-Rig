@@ -20,7 +20,9 @@ from unittest import mock
 
 import pytest
 import run_record
+from _fence_harness import FenceHarness
 from _oss_shell_plugin import render_shell
+from _process import run_shell_script
 from _resolve_source import read_resolve_source
 from _text_io import bash_block_after, bash_path, dispatch_text
 from _windows_argv import truncate_dash_c as _truncate_dash_c
@@ -94,7 +96,7 @@ _AUTO_ALLOWED_BLOCKS = [
     pytest.param("modes/dispatch-phase2.md", _SPAWN_NOW_LINE, id="spawn-base"),
     pytest.param("modes/dispatch-phase2.md", _LEDGER_FENCE, id="ledger-fence"),
     pytest.param("modes/dispatch-phase2.md", _SKIPPED_FENCE, id="skipped-fence"),
-    pytest.param("SKILL.md", ': > "$IMPL_DIR/straggler-check-ids.txt"', id="straggler-gate"),
+    pytest.param("SKILL.md", 'write_sentinel.py" "$IMPL_DIR/straggler-check-ids.txt"', id="straggler-gate"),
     pytest.param("SKILL.md", 'done < "$IMPL_DIR/straggler-check-ids.txt"', id="straggler-confirm"),
 ]
 #: Step 3d's even-split rule for item-checkbox questions, quoted verbatim so the test below computes the same split.
@@ -165,6 +167,11 @@ def _push_step(skill: str) -> str:
     return _between(skill, "## Step 10: Push", "## Step 11")
 
 
+def _writer_call(sentinel: str, value: str) -> str:
+    """Return the fixed-text writer call a fenced block uses to record ``value`` in a session sentinel."""
+    return f'python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${{TMPDIR:-/tmp}}/{sentinel}-${{CSID}}" {value}'
+
+
 def _sentences(text: str) -> list[str]:
     """Split prose into sentences one line at a time, so the result never depends on where a paragraph wraps."""
     return [sentence for line in text.splitlines() for sentence in line.split(".")]
@@ -224,9 +231,10 @@ def _shell_env(tmp_path: Path, **extra: str) -> dict[str, str]:
 def _run_shell(
     block: str, cwd: Path, env: dict[str, str], shell: str | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Run one fenced block with ``<shell> -c`` (bash unless told otherwise) and capture its text output."""
-    return subprocess.run(
-        [shell or _BASH, "-c", render_shell(block, Path(env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN))), "oss")],
+    """Run one fenced block from a script file (bash unless told otherwise) and capture its text output."""
+    return run_shell_script(
+        str(shell or _BASH),
+        render_shell(block, Path(env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN))), "oss"),
         cwd=cwd,
         env=env,
         capture_output=True,
@@ -650,7 +658,7 @@ class TestStep1Sentinels:
     ) -> tuple[dict[str, str], subprocess.CompletedProcess[str]]:
         """Run Step 1's parser with ``--agent`` flags; return the environment it used and the finished process."""
         env = _shell_env(tmp_path, ARGUMENTS=f"42 {agent_flag}".strip())
-        return env, _run_shell(_step_1_block("echo skip >") + tail, tmp_path, env)
+        return env, _run_shell(_step_1_block(_writer_call("resolve-post-pr-action", "skip")) + tail, tmp_path, env)
 
     @_skip_no_bash
     @pytest.mark.parametrize(
@@ -2197,11 +2205,11 @@ class TestStep3dWidth:
         dispatch = _dispatch_text()
         modes = ("auto", "sequential", "per-specialist", "preview")
 
-        missing = [m for m in modes if f'echo {m} > "${{TMPDIR:-/tmp}}/resolve-dispatch-mode-${{CSID}}"' not in skill]
+        missing = [m for m in modes if _writer_call("resolve-dispatch-mode", m) not in skill]
 
         assert missing == []
         assert "Dispatch-granularity question — multiSelect: FALSE" in skill
-        assert 'echo auto > "${TMPDIR:-/tmp}/resolve-dispatch-mode-${CSID}";  # timeout: 3000' in skill
+        assert _writer_call("resolve-dispatch-mode", "auto") + " || exit $?;  # timeout: 3000" in skill
         assert "| 1 | Q1 bulk · Q2 commit-mode · Q3 dispatch — no item question |" in skill
         assert "| 2-3 | Q1 bulk · Q2 items · Q3 commit-mode · Q4 dispatch |" in skill
         assert (
@@ -2310,10 +2318,10 @@ class TestPush:
         selection = _between(skill, "## Step 3d", "## Step 7b join")
         push_step = _push_step(skill)
         blocks = [
-            'echo push > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}"',
-            'echo skip > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}"',
-            'echo open > "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}"',
-            'echo skip > "${TMPDIR:-/tmp}/resolve-post-pr-action-${CSID}"',
+            _writer_call("resolve-push-auth", "push"),
+            _writer_call("resolve-push-auth", "skip"),
+            _writer_call("resolve-post-pr-action", "open"),
+            _writer_call("resolve-post-pr-action", "skip"),
         ]
 
         assert [block in selection for block in blocks] == [True] * 4
@@ -2337,7 +2345,7 @@ class TestPush:
         assert "PR head: `<PR_HEAD_OID>`" in form
         assert "| run approval: Approve | push-run | skip |" in selection
         assert "| run approval: Decline | skip | skip |" in selection
-        assert 'echo push-run > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}"' in selection
+        assert _writer_call("resolve-push-auth", "push-run") in selection
         assert "`PR_HEAD_OID`" in _resolve_text("modes/pr-intelligence.md")
         assert "headRefOid" in _resolve_text("modes/pr-intelligence.md")
 
@@ -2423,7 +2431,7 @@ class TestPush:
         """
         push_step = _push_step(_resolve_text("SKILL.md"))
 
-        assert f'echo {status} > "${{TMPDIR:-/tmp}}/resolve-push-status-${{CSID}}"' in push_step
+        assert _writer_call("resolve-push-status", status) in push_step
 
     def test_blocked_push_keeps_guard_lines_verbatim_and_never_bypasses_the_guard(self) -> None:
         """A guard-blocked push saves the guard's own lines and the report ends with them.
@@ -2655,6 +2663,32 @@ class TestPhase2Fixtures:
         assert mock_run.called
         assert result.returncode == 0, result.stdout + result.stderr
         assert result.stdout == payload + "\n"
+
+    @_skip_no_bash
+    @pytest.mark.parametrize(
+        "runner", [pytest.param("block", id="block-runner"), pytest.param("fence", id="fence-harness")]
+    )
+    @mock.patch("subprocess.run", autospec=True, side_effect=_truncate_dash_c)
+    def test_fence_runners_deliver_script_tail_past_argument_limit(
+        self, mock_run: mock.Mock, tmp_path: Path, runner: str
+    ) -> None:
+        """A fence longer than the Git Bash ``-c`` limit still runs to its last line under both shared runners.
+
+        Git Bash cut such scripts near 8,190 characters on Windows CI, and a cut at a line boundary still exits 0, so
+        only the tail's own output proves the whole script ran.
+        """
+        filler = "# padding line kept by the shell as a comment\n" * 200
+        block = f"{filler}printf '%s\\n' tail-reached\n"
+        assert len(block) > 8191
+
+        if runner == "block":
+            result = _run_shell(block, tmp_path, _shell_env(tmp_path))
+        else:
+            result = FenceHarness(tmp_path).run(block, cwd=tmp_path)
+
+        assert mock_run.called
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert result.stdout.splitlines()[-1:] == ["tail-reached"]
 
 
 class TestLedgerFence:
@@ -3376,7 +3410,9 @@ class TestChallengeLog:
         _write_impl_file(tmp_path, "challenge-verdicts-logic.json", json.dumps({"items": [valid, unverified, fixed]}))
         _write_impl_file(tmp_path, "item-tasks.tsv", "1\ttask-one\n2\ttask-two\n3\ttask-three\n")
         impl = tmp_path / "impl"
-        gate = _bash_block_containing(_resolve_text("SKILL.md"), ': > "$IMPL_DIR/straggler-check-ids.txt"')
+        gate = _bash_block_containing(
+            _resolve_text("SKILL.md"), 'write_sentinel.py" "$IMPL_DIR/straggler-check-ids.txt"'
+        )
 
         logged = _run_resolve_block(_challenge_log_block(), tmp_path, tmp_path, "a" * 40, shell)
         records = parse_challenge_log(_read_impl_file(tmp_path, "challenge-log.txt"))
@@ -3667,7 +3703,7 @@ class TestPerItemBlocks:
         _write_impl_file(tmp_path, "skipped-items.txt", "5\talready fixed\n")
         _seed(tmp_path, {"commit-mode": "each"})
         skill = _resolve_text("SKILL.md")
-        block = _bash_block_containing(skill, ': > "$IMPL_DIR/straggler-check-ids.txt"')
+        block = _bash_block_containing(skill, 'write_sentinel.py" "$IMPL_DIR/straggler-check-ids.txt"')
 
         result = _run_resolve_block(block, tmp_path, lineage.repo, lineage.tip, shell)
 

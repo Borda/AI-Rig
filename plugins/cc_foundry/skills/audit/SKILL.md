@@ -3,7 +3,7 @@ name: audit
 description: Full-sweep quality audit of .claude/ config — cross-references, permissions, model tiers, docs freshness. Scope tokens select what to audit; --upgrade applies docs-sourced improvements; --adversarial runs foundry:challenger + Codex adversarial review; --efficiency sweeps model tiers, token bloat, spawn patterns, boilerplate duplication, and bin/ extraction candidates (extraction performed separately via /foundry:distill executables); --consolidate proposes merging overlapping narrow rules into fewer broader ones and sharpening overlapping skill notes and agent clauses (advisory, edits nothing). Fix level chosen via conditional follow-up gate after report.
 argument-hint: '[<scope>...] [--local] [--upgrade | --adversarial | --efficiency | --consolidate] [--measured] [--fast] [--skip-gate] [--keep "<items>"]'
 disable-model-invocation: true
-allowed-tools: Read, Write, Edit, Bash, Grep, Glob, Agent, WebFetch, Skill, TaskCreate, TaskUpdate, TaskList, AskUserQuestion
+allowed-tools: Read, Write, Edit, Bash, Grep, Glob, Agent, Skill, TaskCreate, TaskUpdate, TaskList, AskUserQuestion
 effort: high
 ---
 
@@ -20,10 +20,10 @@ Full-sweep audit of `.claude/` config + all `plugins/*/` files: agents, skills, 
   **Flags** (order independent, any combination with scope):
 
   - `--local` — audit source tree (`plugins/*/`) not project setup (`.claude/`); plugin-dev workflows where local edits not yet installed; sets `LOCAL_MODE=true`
-  - `--upgrade` — fetch latest Claude Code docs, filter new features by genuine value, apply: **config** changes (apply + correctness check), **capability** changes (`--local` only: calibrate before → apply → calibrate after → accept if Δrecall ≥ 0 and ΔF1 ≥ 0 and at least one delta ≥ 0.05, the noise floor; without `--local` each is reported as skipped). Skip to **Mode: upgrade**. Among `--upgrade`, `--adversarial`, `--efficiency`, `--consolidate`: `--upgrade` and `--consolidate` each exclude all others; `--adversarial` and `--efficiency` may combine; error on all other mode combinations.
-  - `--adversarial` (alias: `--challenge`) — adversarial review of all agents + skills in scope using `foundry:challenger` (Phase A) + Codex adversarial pass (Phase B); surfaces issues beyond standard per-file audit; see **Mode: adversarial**. Among `--upgrade`, `--adversarial`, `--efficiency`, `--consolidate`: `--upgrade` and `--consolidate` each exclude all others; `--adversarial` and `--efficiency` may combine; error on all other mode combinations.
-  - `--efficiency` — cost and efficiency sweep: model tier validation, token bloat detection, unbounded spawn patterns, cross-file boilerplate duplication, missing model declarations, bin/ extraction candidates (Check 33), size against importance (E11). Generates prioritized cost-reduction plan with estimated savings. Detection only — run `/foundry:distill executables` to act on extraction candidates. Skip to **Mode: efficiency**. Mutually exclusive with `--upgrade` and `--consolidate`; combinable with `--adversarial`.
-  - `--consolidate` — advisory consolidation sweep (Check 47): clusters rule, skill and agent sections that express one intent in different words, proposes fewer broader ones with an obligation map and an independent `foundry:challenger` review, and reports tokens saved per load class. Edits nothing; no fix gate. Skip to **Mode: consolidate**. Standalone — error if combined with `--upgrade`, `--adversarial` or `--efficiency`.
+  - `--upgrade` — fetch latest Claude Code docs, filter new features by genuine value, apply: **config** changes (apply + correctness check), **capability** changes (`--local` only: calibrate before → apply → calibrate after → accept if Δrecall ≥ 0 and ΔF1 ≥ 0 and at least one delta ≥ 0.05, the noise floor; without `--local` each is reported as skipped). Skip to **Mode: upgrade**. Mode combinations: **Valid combinations** below.
+  - `--adversarial` (alias: `--challenge`) — adversarial review of all agents + skills in scope using `foundry:challenger` (Phase A) + Codex adversarial pass (Phase B); surfaces issues beyond standard per-file audit; see **Mode: adversarial**. Mode combinations: **Valid combinations** below.
+  - `--efficiency` — cost and efficiency sweep: model tier validation, token bloat detection, unbounded spawn patterns, cross-file boilerplate duplication, missing model declarations, bin/ extraction candidates (Check 33), size against importance (E11). Generates prioritized cost-reduction plan with estimated savings. Detection only — run `/foundry:distill executables` to act on extraction candidates. Skip to **Mode: efficiency**. Mode combinations: **Valid combinations** below.
+  - `--consolidate` — advisory consolidation sweep (Check 47): clusters rule, skill and agent sections that express one intent in different words, proposes fewer broader ones with an obligation map and an independent `foundry:challenger` review, and reports tokens saved per load class. Edits nothing; no fix gate. Skip to **Mode: consolidate**. Standalone. Mode combinations: **Valid combinations** below.
   - `--measured` — with `--efficiency` only: a question picks which of the projects whose sessions ran a flagged skill to measure, and the audit adds measured dollars from their transcripts (read-only, ids, counts and dollars only) and append the run to `.notes/efficiency/baselines.jsonl`, so a re-run prints the change against the first recorded baseline (Phase B3). Off by default: it reads transcripts and writes a ledger. Error without `--efficiency`
   - `--skip-gate` — suppress follow-up gate and record BREAKING acknowledgments without a question (for automation pipelines); does not authorize fixes or bypass fatal pre-flight errors
   - `--fast` — widen fan-out from `MAX_BATCHES` toward that phase's model-tier ceiling (`CAP_OPUS`/`CAP_SONNET`, see `<constants>` and claude-config.md §Parallel Spawn Ceilings), trading tokens for wall-clock. **Not free**: each extra agent costs ~120,851 tok of fixed overhead regardless of how little work it does. Curator-spawning phases (opus tier) have little headroom above `MAX_BATCHES=4` toward `CAP_OPUS=5`; Phase D's qa-specialist (sonnet tier) has more, toward `CAP_SONNET=8`. Use when latency matters more than cost; omit by default. Combinable with every other flag.
@@ -143,8 +143,8 @@ The helper resolves tier-2 aliases to their actual directory names in `scope=` a
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/audit_preflight.py" --arguments "$ARGUMENTS" || exit $?  # timeout: 20000
-: > "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir"
-: > "${TMPDIR:-/tmp}/audit-state-${CSID}/unscanned-plugins"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/unscanned-plugins" || exit $?
 ```
 
 Reset these sentinels only on a new invocation after successful pre-flight, never when resuming a phase or entering the second mode of a combined run.
@@ -176,18 +176,20 @@ Place these three lines at the top of every Bash block in Steps 2–11 that refe
 Skip entirely when pre-flight printed `dispatch=mode:consolidate`.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-: > "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt" || exit $?
 VALIDATION_EXIT=0
-printf 'validation_status=not-configured\n' > "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-status.txt"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-status.txt" 'validation_status=not-configured' || exit $?
 if [ -f .pre-commit-config.yaml ]; then
     if command -v pre-commit >/dev/null 2>&1; then
-        pre-commit validate-config .pre-commit-config.yaml > "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt" 2>&1;  # timeout: 15000
+        _PC_OUT=$(pre-commit validate-config .pre-commit-config.yaml 2>&1);  # timeout: 15000
         VALIDATION_EXIT=$?
-        printf 'validation_status=%s\n' "$VALIDATION_EXIT" > "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-status.txt"
+        [ -z "$_PC_OUT" ] || printf '%s\n' "$_PC_OUT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt" - || exit $?
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-status.txt" "validation_status=$VALIDATION_EXIT" || exit $?
     else
-        printf 'validation_status=unavailable\n' > "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-status.txt"
-        printf '⚠ pre-commit unavailable — config validation skipped\n' > "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt"
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-status.txt" 'validation_status=unavailable' || exit $?
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt" '⚠ pre-commit unavailable — config validation skipped' || exit $?
         cat "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt"
     fi
 fi
@@ -208,8 +210,8 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # timeout: 140000
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 STATIC_SCOPE=$( [ "$LOCAL_MODE" = true ] && echo plugins || echo .claude )
-python -I "$PLUGIN_ROOT/bin/audit_churn.py" --limit 300 --path plugins \
-    > "${TMPDIR:-/tmp}/audit-state-${CSID}/churn-signal.json" 2>/dev/null;  # timeout: 20000
+_CHURN=$(python -I "$PLUGIN_ROOT/bin/audit_churn.py" --limit 300 --path plugins 2>/dev/null);  # timeout: 20000
+printf '%s\n' "$_CHURN" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/churn-signal.json" - || exit $?
 python -I "$PLUGIN_ROOT/bin/audit_static.py" --scan-dir "$STATIC_SCOPE" \
     --jsonl "${TMPDIR:-/tmp}/audit-state-${CSID}/static-findings.jsonl"  # timeout: 120000
 ```
@@ -246,6 +248,19 @@ Use `churn-signal.json` (`commit_types`, `top_churn`, `recurring_hint`) to: (1) 
 ## Step 2: Collect all config files
 
 Enumerate everything in scope with built-in tools. Run all Glob calls in parallel.
+
+**Full coverage inventory** — only for bare `plugins` or the default full sweep with `--local`, run the first block before layout discovery. A missing base set would hide plugins nobody scanned. On `! BLOCKED` stop the audit. Every narrower scope skips this block, including `plugins <name>`.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
+ALL_PLUGINS="${TMPDIR:-/tmp}/audit-state-${CSID}/all-plugins"
+if [ "$LOCAL_MODE" = "true" ]; then
+    _PLUGINS=$(set -o pipefail; find plugins -mindepth 1 -maxdepth 1 -type d ! -name ".*" | sed 's|plugins/||' | sort) || { echo "! BLOCKED — plugin inventory not listed"; exit 1; }
+    printf '%s\n' "$_PLUGINS" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$ALL_PLUGINS" - || { echo "! BLOCKED — plugin inventory not written to $ALL_PLUGINS"; exit 1; }
+fi
+```
 
 **Plugin layout resolution** (`--local`/`plugins` scope — multi-plugin source tree, mandatory before the fixed-pattern Globs below): don't assume every plugin uses `skills/`+`agents/` — a plugin can override the convention in its own manifest (e.g. `plugins/codemap-py/.claude-plugin/plugin.json` declares `"skills": "./claude-skills/"`, not `./skills/`; a fixed `*/skills/*/SKILL.md` glob silently never matches). Resolve each plugin's real dir names first:
 
@@ -289,19 +304,14 @@ Merge into single flat inventory. When `LOCAL_MODE=true` and same logical name i
 **Coverage reconciliation** (bare `plugins` scope, or default full sweep with `--local` — mandatory, not optional; **NOT** `plugins <name>` / tier-2 single-plugin scope, see narrowed check below):
 
 - A plugin contributing zero files to the inventory is invisible to every downstream check and must never pass as a silent clean sweep — same failure shape as a check that always no-ops: absence of findings misread as absence of problems.
-- Base set for this comparison is **every directory under `plugins/`**, not just ones that produced a `PLUGIN_LAYOUT:` line above — a plugin with a missing or malformed `plugin.json` contributes no `PLUGIN_LAYOUT:` line either, so comparing against that subset would make it invisible again:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-mkdir -p "${TMPDIR:-/tmp}/audit-state-${CSID}"
-find plugins -mindepth 1 -maxdepth 1 -type d ! -name ".*" 2>/dev/null | sed 's|plugins/||' | sort > "${TMPDIR:-/tmp}/audit-state-${CSID}/all-plugins"
-```
+- Base set for this comparison is **every directory under `plugins/`**, not just ones that produced a `PLUGIN_LAYOUT:` line above — a plugin with a missing or malformed `plugin.json` contributes no `PLUGIN_LAYOUT:` line either, so comparing against that subset would make it invisible again. The full coverage inventory block above already wrote that set to `${TMPDIR:-/tmp}/audit-state-${CSID}/all-plugins`.
 
 After inventory built (model-context comparison — inventory already in context, not re-read from disk): compare every name in `all-plugins` against plugin names actually present in inventory. For each plugin with zero inventory entries, print and persist in the **same** bash call (re-export `CSID` here too — a later call starts a fresh shell and an unexported `$CSID` silently writes to the wrong sentinel path):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-: > "${TMPDIR:-/tmp}/audit-state-${CSID}/unscanned-plugins"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/unscanned-plugins" || exit $?
 # for each zero-contribution plugin found above:
 printf "⚠ UNSCANNED: %s — no files matched scope globs\n" "<plugin>" | tee -a "${TMPDIR:-/tmp}/audit-state-${CSID}/unscanned-plugins"
 ```
@@ -310,20 +320,15 @@ Step 11 reads this sentinel and surfaces it as a top-level report section — a 
 
 **Narrowed check for `plugins <name>` / tier-2 single-plugin scope**: the all-plugins comparison above does NOT apply — every other plugin under `plugins/` is out of scope by design, and reporting it `UNSCANNED` would be a false positive on every such run. Instead, verify only that the one requested plugin contributed at least one file to the inventory; if it contributed zero, print/persist the same `⚠ UNSCANNED: <name> — no files matched scope globs` line for that single plugin only.
 
-**Default-scope coverage guard** (`LOCAL_MODE=false` — full sweep, `agents` or `skills` scope; mandatory): plugin installs never create `.claude/agents/` or `.claude/skills/` — installed agents and skills live in the plugin cache, which this scope does not read. Without this guard a project with no local agents or skills audits zero of them and reports clean. Reset the sentinel first, every run, so an earlier run's lines never leak into this report:
+**Default-scope coverage guard** (`LOCAL_MODE=false` — full sweep, `agents` or `skills` scope; mandatory): plugin installs never create `.claude/agents/` or `.claude/skills/` — installed agents and skills live in the plugin cache, which this scope does not read. Without this guard a project with no local agents or skills audits zero of them and reports clean.
+
+Inventory holds zero agents and zero skills (`agents`/`skills` scope: zero files of that kind) → reset the sentinel, print and persist in one bash call, so an earlier run's lines never leak into this report:
 
 ```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-mkdir -p "${TMPDIR:-/tmp}/audit-state-${CSID}"
-: > "${TMPDIR:-/tmp}/audit-state-${CSID}/unscanned-plugins"
-```
-
-Inventory holds zero agents and zero skills (`agents`/`skills` scope: zero files of that kind) → print and persist in one bash call:
-
-```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _UNSCANNED="${TMPDIR:-/tmp}/audit-state-${CSID}/unscanned-plugins"
-printf "⚠ UNSCANNED: %s — no files matched scope globs\n" ".claude/ agents and skills (installed plugins are not audited; run --local in a plugin checkout)" >> "$_UNSCANNED"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_UNSCANNED" "⚠ UNSCANNED: .claude/ agents and skills (installed plugins are not audited; run --local in a plugin checkout) — no files matched scope globs" || { echo "! BLOCKED — coverage warning not written to $_UNSCANNED"; exit 1; }
 cat "$_UNSCANNED"
 ```
 
@@ -388,7 +393,7 @@ IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/de
 RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/audit)  # timeout: 5000
 [ -z "$RUN_DIR" ] && { printf "! BREAKING: make_run_dir.py returned empty path — check Python availability and write permission on .reports/\n"; exit 1; }
 echo "Run dir: $RUN_DIR"
-echo "$RUN_DIR" > "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" "$RUN_DIR" || { echo "! BLOCKED — run-dir state not written"; exit 1; }
 python -I "$PLUGIN_ROOT/bin/load_mode.py" audit templates curator-prompt.md $( [ "$LOCAL_MODE" = true ] && echo "--local" )  # timeout: 5000
 ```
 
@@ -433,9 +438,9 @@ IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/de
 python -I "$PLUGIN_ROOT/bin/load_mode.py" audit modes steps-4-5-7.md $( [ "$LOCAL_MODE" = true ] && echo "--local" )  # timeout: 5000
 ```
 
-> loads: modes/steps-4-5-7.md (§Step 4–5b and §Step 7)
+> loads: modes/steps-4-5-7.md (§Step 4–5b and §Step 7); modes/lowconf-remediation.md (Step 5b body, loaded by steps-4-5-7.md only when a file scored \<0.80)
 
-Execute §Step 4–5b loaded above — system-wide checks (scope-dispatched), aggregate + classify findings, low-confidence remediation (conditional, skipped when no file scored \<0.80). Include `${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt` as a Step 5 consolidator input alongside the Step 3/4 reports and `static-findings.jsonl`; pass its literal path in the consolidator prompt and classify any validation failure as a preflight finding. State on disk in `summary.jsonl`, `$RUN_DIR`, `$AUDIT_TPL`. Returns here to Step 6.
+Execute §Step 4–5b loaded above — system-wide checks (scope-dispatched), aggregate + classify findings, low-confidence remediation (conditional: Step 5b loads its body only when a file scored \<0.80, skipped otherwise). Include `${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt` as a Step 5 consolidator input alongside the Step 3/4 reports and `static-findings.jsonl`; pass its literal path in the consolidator prompt and classify any validation failure as a preflight finding. State on disk in `summary.jsonl`, `$RUN_DIR`, `$AUDIT_TPL`. Returns here to Step 6.
 
 ## Step 6: Cross-validate critical findings
 
@@ -463,7 +468,7 @@ IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/de
 python -I "$PLUGIN_ROOT/bin/load_mode.py" audit modes fix.md $( [ "$LOCAL_MODE" = true ] && echo "--local" )  # timeout: 5000
 ```
 
-> loads: modes/fix.md Execute Steps 8–10 loaded above inline (state on disk in `summary.jsonl`, `$RUN_DIR`, `$AUDIT_TPL`). On convergence (clean or 5-pass limit), continue to Step 11 below. If no fix option was picked and no fix scope was already authorized, skip directly to Step 11.
+> loads: modes/fix.md Execute Steps 8–10 loaded above inline (state on disk in `summary.jsonl`, `$RUN_DIR`, `$AUDIT_TPL`). After a clean pass, a shared loop stop or the 5-pass limit, continue to Step 11 below. If no fix option was picked and no fix scope was already authorized, skip directly to Step 11.
 
 ## Step 11: Final report
 
@@ -573,10 +578,12 @@ Applies to every `bridge:*` call in this run: Step 5b, adversarial Phase B, fix 
 - Report the skipped Codex work as `codex-blocked:quota`, never as a no-op, a failure or an absent bridge. The stop adds no question.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — audit run-dir sentinel missing; cannot record the quota stop"; exit 1; }
-printf '%s\n' codex-blocked:quota > "$RUN_DIR/codex-blocked.txt"; echo "codex-blocked:quota recorded in $RUN_DIR"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/codex-blocked.txt" codex-blocked:quota || exit $?
+echo "codex-blocked:quota recorded in $RUN_DIR"
 ```
 
 ## Follow-up gate
@@ -642,7 +649,7 @@ After completing `--upgrade`, `--adversarial`, or `--efficiency`: apply the same
 
 - **Dead loops need human judgment**: cycle in follow-up chains may be intentional (e.g. refactor → review → fix → refactor) — flag + explain, don't auto-remove
 
-- **Convergence loop replaces cycle cap**: fix loop runs until zero fixable findings or 5-pass hard limit — see `modes/fix.md` Step 10 for full protocol
+- **Convergence loop replaces cycle cap**: fix loop runs until zero fixable findings, a shared loop stop or the 5-pass hard limit — see `modes/fix.md` Step 10 for full protocol
 
 - **Relationship to curator**: `foundry:curator` = single-file reactive audit; `/foundry:audit` = system-wide sweep running foundry:curator at scale + cross-file checks
 

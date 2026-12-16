@@ -4,6 +4,7 @@ The gate used to test the raw argument text in shell (``TOKEN="$ARGUMENTS"`` plu
 quote or newline in the text broke the block, ``42 --full`` missed PR mode, and oss availability came from a cache glob
 that also matched orphaned versions. It now reads the ``dev-review-pr-number`` sentinel ``dev_parse_args.py`` classifies
 (``tests/parsing/test_dev_parse_args.py::TestReviewPrNumberSentinel``) and checks oss through the install record.
+It ends the Flag parsing block, so these tests run that whole block against a saved invocation file.
 The severity checklist used to be read out of the oss plugin; develop now ships its own copy under ``templates/``.
 """
 
@@ -18,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from _develop_text import bash_blocks
+from _develop_shell_redirects import fenced_shell_blocks
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILL = _PLUGIN / "skills/review/SKILL.md"
@@ -33,10 +34,14 @@ def _skill_text() -> str:
     return _SKILL.read_text(encoding="utf-8")
 
 
+def _blocks_text() -> list[str]:
+    """Return every fenced shell block of the skill as one text each."""
+    return ["\n".join(block.lines) for block in fenced_shell_blocks(_skill_text())]
+
+
 def _gate_block() -> str:
-    """Return the bash block that reads the classified PR-number sentinel."""
-    blocks = bash_blocks(_skill_text())
-    return next(block for block in blocks if "dev-review-pr-number-" in block and "OSS_AVAILABLE=" in block)
+    """Return the Flag parsing bash block, which ends with the gate that reads the classified PR-number sentinel."""
+    return next(block for block in _blocks_text() if "dev-review-pr-number-" in block and "OSS_AVAILABLE=" in block)
 
 
 def _write_registry(home: Path, plugins: dict[str, list[dict[str, str]]]) -> None:
@@ -58,9 +63,9 @@ def _oss_entry(install: Path) -> dict[str, list[dict[str, str]]]:
     return {"oss@borda-ai-rig": [{"installedAt": "2026-10-01T00:00:00Z", "installPath": install.as_posix()}]}
 
 
-def _run_gate(tmp_path: Path, pr_number: str) -> subprocess.CompletedProcess[str]:
-    """Run the gate block with a temp sentinel dir, the temp home's registry, and this plugin's bin/."""
-    (tmp_path / f"dev-review-pr-number-{_CSID}").write_text(f"{pr_number}\n", encoding="utf-8", newline="\n")
+def _run_gate(tmp_path: Path, arguments: str) -> subprocess.CompletedProcess[str]:
+    """Run the Flag parsing block on a saved invocation file, with a temp sentinel dir and the temp home's registry."""
+    (tmp_path / f"dev-review-arguments-{_CSID}.txt").write_text(arguments, encoding="utf-8", newline="\n")
     home = tmp_path / "home"
     env = {
         **os.environ,
@@ -72,6 +77,13 @@ def _run_gate(tmp_path: Path, pr_number: str) -> subprocess.CompletedProcess[str
         "PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", ""),
     }
     return subprocess.run([_BASH, "-c", _gate_block()], capture_output=True, encoding="utf-8", env=env, check=False)
+
+
+def _gate_lines(result: subprocess.CompletedProcess[str]) -> list[str]:
+    """Return the output lines the gate printed, after the flag summary line the parsing half ends with."""
+    lines = result.stdout.splitlines()
+    summary = next(index for index, line in enumerate(lines) if line.startswith("REVIEW_ARGS="))
+    return lines[summary + 1 :]
 
 
 def _plant_orphaned_cache(tmp_path: Path) -> None:
@@ -92,22 +104,27 @@ def _plant_install_without_review_skill(tmp_path: Path) -> None:
 class TestPrGateExecution:
     """The gate block, run in bash against a temp sentinel dir and a temp registry, reads only the install record."""
 
-    def test_local_target_skips_the_oss_question(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("arguments", [pytest.param("", id="diff"), pytest.param("src/x.py", id="path")])
+    def test_local_target_skips_the_oss_question(self, tmp_path: Path, arguments: str) -> None:
         """An empty sentinel (path, directory or diff review) prints ``skip`` and never probes oss.
 
         This is the common path; it must not print the PR-detected line or touch the registry.
         """
         _write_registry(tmp_path / "home", {})
-        result = _run_gate(tmp_path, "")
-        assert (result.returncode, result.stdout) == (0, "OSS_AVAILABLE=skip PR_NUMBER=\n")
+        result = _run_gate(tmp_path, arguments)
+        assert (result.returncode, _gate_lines(result)) == (0, ["OSS_AVAILABLE=skip PR_NUMBER="])
 
-    def test_installed_oss_offers_the_pr_review(self, tmp_path: Path) -> None:
-        """A PR number with oss recorded as installed, review skill on disk, offers ``/oss:review``."""
+    @pytest.mark.parametrize("arguments", [pytest.param("42", id="bare"), pytest.param("42 --full", id="beside-flag")])
+    def test_installed_oss_offers_the_pr_review(self, tmp_path: Path, arguments: str) -> None:
+        """A PR number with oss recorded as installed, review skill on disk, offers ``/oss:review``.
+
+        The number counts with a develop flag beside it, because the parser classifies the flag-stripped target.
+        """
         install = tmp_path / "cache" / "oss" / "1.0.0"
         _write_review_skill(install)
         _write_registry(tmp_path / "home", _oss_entry(install))
-        result = _run_gate(tmp_path, "42")
-        assert result.stdout.splitlines() == [
+        result = _run_gate(tmp_path, arguments)
+        assert _gate_lines(result) == [
             "PR number detected — checking oss plugin availability",
             "OSS_AVAILABLE=true PR_NUMBER=42",
         ]
@@ -129,7 +146,7 @@ class TestPrGateExecution:
         """
         plant(tmp_path)
         result = _run_gate(tmp_path, "42")
-        assert result.stdout.splitlines()[-1] == "OSS_AVAILABLE=false PR_NUMBER=42"
+        assert _gate_lines(result)[-1] == "OSS_AVAILABLE=false PR_NUMBER=42"
 
 
 class TestPrGateText:
@@ -140,11 +157,12 @@ class TestPrGateText:
         block = _gate_block()
         assert ("$ARGUMENTS" in block, "[[" in block, "plugins/cache" in block) == (False, False, False)
 
-    def test_runs_after_flag_parsing_and_before_worktree_isolation(self) -> None:
-        """The sentinel exists only once Flag parsing ran, and the gate must still precede Step 1."""
+    def test_reads_sentinel_after_parser_writes_it_and_before_worktree_isolation(self) -> None:
+        """The sentinel exists only after the parser ran in the same block, and the gate must precede Step 1."""
         text = _skill_text()
-        gate = text.index(_gate_block())
-        assert text.index("## Flag parsing") < gate < text.index("## Worktree isolation")
+        block = _gate_block()
+        assert block.index("dev_parse_args.py") < block.index("dev-review-pr-number-") < block.index("OSS_AVAILABLE=")
+        assert text.index("## Flag parsing") < text.index(block) < text.index("## Worktree isolation")
 
 
 class TestPrGateAnswers:
@@ -154,10 +172,41 @@ class TestPrGateAnswers:
         """``/oss:review`` gets the classified number, never the develop flags passed beside it."""
         assert 'Skill(skill="oss:review", args="<PR_NUMBER>")' in _skill_text()
 
-    def test_local_path_answer_replaces_the_clean_args(self) -> None:
+    @_skip_no_bash
+    @pytest.mark.integration
+    @pytest.mark.parametrize("answer", ["--help", "-local", "-", "local files"])
+    def test_local_path_replaces_pr_number(self, tmp_path: Path, answer: str) -> None:
+        """A literal local path replaces the prior PR number even when it resembles a CLI option."""
+        target = tmp_path / f"dev-review-clean-args-{_CSID}"
+        target.write_bytes(b"42\n")
+        (tmp_path / answer).mkdir()
+        block = next(joined for joined in _blocks_text() if "Q2_PATH=" in joined)
+        done = subprocess.run(
+            [_BASH, "-c", block.replace("<Q2 path>", answer)],
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "TMPDIR": tmp_path.as_posix(),
+                "CLAUDE_CODE_SESSION_ID": _CSID,
+                "CLAUDE_PLUGIN_ROOT": _PLUGIN.as_posix(),
+                "PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", ""),
+            },
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr
+        assert target.read_bytes() == (answer + "\n").encode("utf-8")
+        assert "dev-review-q2-path" not in _skill_text()
+
+    def test_local_path_answer_replaces_clean_args(self) -> None:
         """The Q2 path lands in the sentinel Step 1 re-reads; the gate runs after Flag parsing, so no read-back."""
         text = _skill_text()
-        assert 'printf \'%s\\n\' "$Q2_PATH" > "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}"' in text
+        command = (
+            'python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}" '
+            '- <<< "$Q2_PATH" || exit $?'
+        )
+        assert any(command in block.lines for block in fenced_shell_blocks(text))
         assert "dev-review-q2-path" not in text
 
     def test_missing_clean_args_never_falls_back_to_raw_arguments(self) -> None:

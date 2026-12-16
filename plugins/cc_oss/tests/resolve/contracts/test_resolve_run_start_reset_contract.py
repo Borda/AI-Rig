@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from _oss_shell_plugin import render_shell
+from _process import run_shell_script
 from _text_io import bash_block_after, write_lf
 
 _PLUGIN = Path(__file__).resolve().parents[3]
@@ -25,7 +26,7 @@ _PR_REFS = _PLUGIN / "bin/resolve_pr_refs.py"
 _BASH = shutil.which("bash")
 _SESSION = "resolve-run-start-test"
 #: A shell redirect that writes one session sentinel, capturing its name.
-_SENTINEL_WRITE = re.compile(r'>\s*"\$\{TMPDIR:-/tmp\}/(resolve-[a-z0-9-]+)-\$\{CSID\}"')
+_SENTINEL_WRITE = re.compile(r'(?:>|write_sentinel\.py")\s*"\$\{TMPDIR:-/tmp\}/(resolve-[a-z0-9-]+)-\$\{CSID\}"')
 
 
 def _published_by_pr_refs() -> set[str]:
@@ -76,8 +77,9 @@ def test_report_run_after_a_pr_run_starts_without_its_pr_head(tmp_path: Path) ->
         "ARGUMENTS": "report",
         "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}",
     }
-    result = subprocess.run(
-        [_BASH, "-c", render_shell(block, _PLUGIN, "oss")],
+    result = run_shell_script(
+        str(_BASH),
+        render_shell(block, _PLUGIN, "oss"),
         cwd=repo,
         env=env,
         capture_output=True,

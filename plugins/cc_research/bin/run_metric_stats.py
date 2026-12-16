@@ -51,6 +51,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import stat
 import sys
 from dataclasses import dataclass
 from enum import Enum
@@ -119,7 +120,12 @@ def _finite(value: object) -> float | None:
 
 
 def _read_limited_text(path: Path) -> str:
-    """Read UTF-8 run input within the metric-ledger byte ceiling, rejecting oversized files."""
+    """Read UTF-8 run input within the metric-ledger byte ceiling, rejecting oversized and non-regular files.
+
+    A sandboxed metric command can write the run directory, and opening a named pipe left there would never return.
+    """
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError(f"{path} is not a regular file")
     with path.open("rb") as handle:
         raw = handle.read(MAX_JSONL_BYTES + 1)
     if len(raw) > MAX_JSONL_BYTES:

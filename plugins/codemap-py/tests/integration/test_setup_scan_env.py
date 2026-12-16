@@ -330,11 +330,15 @@ class TestHappyPath:
     def test_root_dot_keeps_repo_basename(
         self, run_setup: Callable[..., subprocess.CompletedProcess[str]], fake_repo: Path
     ) -> None:
-        """``--root .`` resolves like an absent ``--root`` — basename('.') would be empty."""
+        """``--root .`` resolves like an absent ``--root`` — basename('.') would be empty.
+
+        The scanner must not receive it either: it would name the index after the empty last component of ``.``.
+        """
         r = run_setup("--arguments", "--root .")
 
         assert r.returncode == 0, r.stderr
-        assert _read_state(Path(r.stdout.strip()))["PROJ_NAME"] == fake_repo.name
+        state = _read_state(Path(r.stdout.strip()))
+        assert (state["PROJ_NAME"], state["SCAN_ARGS_RAW"]) == (fake_repo.name, "")
 
 
 @_skip_posix_entrypoints_unavailable

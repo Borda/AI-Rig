@@ -47,7 +47,14 @@ def _run(block: str, tmp_path: Path, changed: list[str]) -> tuple[subprocess.Com
     (tmp_path / "oss-review-snap-dir-test").write_text(f"{snap}\n", encoding="utf-8", newline="\n")
     (tmp_path / "oss-review-flags-test").write_text("DIRECT_PATH_MODE=false\n", encoding="utf-8", newline="\n")
     environment = os.environ.copy()
-    environment.update({"TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "test"})
+    environment.update(
+        {
+            "TMPDIR": str(tmp_path),
+            "CLAUDE_CODE_SESSION_ID": "test",
+            "PLUGIN_ROOT": str(Path(__file__).resolve().parents[2]),
+            "CLAUDE_PLUGIN_ROOT": str(Path(__file__).resolve().parents[2]),
+        }
+    )
     completed = subprocess.run(
         [_BASH, "-c", block], cwd=tmp_path, env=environment, capture_output=True, text=True, check=False
     )

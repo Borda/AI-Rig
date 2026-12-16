@@ -128,6 +128,17 @@ class TestMain:
         run_dir.mkdir()
         return run_dir / "batch.json"
 
+    def test_batch_accepts_long_output_name(self, out: Path) -> None:
+        """Staging must fit even when the destination uses nearly all available filename bytes."""
+        target = out.with_name("x" * 245 + ".json")
+        original = out.parent.parent / "original"
+        original.write_bytes(b"old")
+        target.hardlink_to(original)
+        assert bcb.main([str(target), "--modules", "pkg"]) == 0
+        assert original.read_bytes() == b"old"
+        assert json.loads(target.read_bytes()) == bcb.build_batch_request(["pkg"])
+        assert list(target.parent.iterdir()) == [target]
+
     @pytest.mark.parametrize(
         ("diff_files", "printed", "rdeps_args"),
         [

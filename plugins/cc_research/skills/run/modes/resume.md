@@ -20,7 +20,7 @@ RESUME_RUN_ID="<run-id>"
 case "$RESUME_RUN_ID" in *'<'*'>'*|""|*/*) echo "! BLOCKED — resume: run-id not substituted"; exit 1;; esac
 [ -f ".experiments/state/$RESUME_RUN_ID/state.json" ] || { echo "! BLOCKED — resume: .experiments/state/$RESUME_RUN_ID/state.json not found"; exit 1; }
 mkdir -p ".experiments/$RESUME_RUN_ID"  # timeout: 5000 — RUN_DIR: hypothesis queue, checkpoint, journal
-echo "$RESUME_RUN_ID" > "${TMPDIR:-/tmp}/research-run-id-${CSID}"
+printf '%s\n' "$RESUME_RUN_ID" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-id-${CSID}" - || exit $?
 echo "RUN_ID=$RESUME_RUN_ID RUN_DIR=.experiments/$RESUME_RUN_ID"
 ```
 
@@ -50,7 +50,7 @@ IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || R
 [ -n "$RUN_ID" ] || { echo "! BLOCKED — resume: run-id sentinel missing"; exit 1; }
 STATE=".experiments/state/$RUN_ID/state.json"
 RECOVER_FILE="${TMPDIR:-/tmp}/research-run-resume-iter-${CSID}"
-: > "$RECOVER_FILE" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RECOVER_FILE" || exit $?
 STOP=$(python -I "$PLUGIN_ROOT/bin/colab_call.py" --state-file "$STATE" state stop get); STOP_RC=$?  # timeout: 15000
 printf '%s\n' "$STOP"
 [ "$STOP_RC" -eq 0 ] || exit "$STOP_RC"
@@ -65,19 +65,35 @@ RECOVER_ITERATION=$(jq -b -er --arg pending "${PENDING#PENDING=}" --arg stop "${
     // ((.iteration // 0) + 1)
     | select(type == "number" and . > 0 and floor == .)
 ' "$STATE") || { echo "! BLOCKED — resume: cannot identify interrupted iteration"; exit 1; }
-printf '%s\n' "$RECOVER_ITERATION" > "$RECOVER_FILE" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RECOVER_FILE" "$RECOVER_ITERATION" || exit $?
 printf 'RECOVER_ITERATION=%s\n' "$RECOVER_ITERATION"
+```
+
+**Network setting** — step 2 below stores the re-parsed `sandbox_network` (the sentinel is per session): run exactly one block, with R1's rules for an absent or unknown value (`none`). `! BLOCKED` → stop; no network setting was stored. Both stay top-level so each is a fixed manifest entry.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" none || { echo "! BLOCKED — cannot store sandbox_network=none"; exit 1; }
+```
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" bridge || { echo "! BLOCKED — cannot store sandbox_network=bridge"; exit 1; }
 ```
 
 1. Read `state.json`. Restore `clarification_prompt`, `colab_hw`, `sandbox_mode`, and the `flags` object R1 persisted (`--team`, `--compute`, `--codex`, `--researcher`, `--architect`, `--journal`, `--hypothesis`, `--scientist`). `flags` absent (run started before R1 persisted it) → no stored flags. Precedence: flags passed with this `--resume` invocation override stored ones; a typed `--colab[=HW]` or `--compute=X` sets `flags.compute_requested` and `flags.colab` as R1 parses them, otherwise keep the stored `flags.colab` and set `flags.compute_requested` to the stored resolved `flags.compute` to preserve the campaign route. A fresh automatic Colab route with no baseline or best commit leaves `flags.compute_requested` unset so the automatic fallback stays available. `team_mode` present → team run: restore `RUN_DIR` = `team_mode.run_dir`, but defer dispatch until the recovery and precondition steps below finish.
 
-2. **Re-parse program file**: `program_file` null or program file missing → for a stored Colab route apply Batch step 6 as in step 3 below, then print `! BLOCKED — an existing program file is required` and stop before interrupted-iteration recovery. Otherwise re-read/re-parse (R1 rules) and re-write `state.json` `config` in R1's shape (fortify and retro read it) — applies edits made between runs. Re-run R1's `sandbox_network` sentinel block for the re-parsed value (the sentinel is per session). Edits during active loop take effect only on next `resume`.
+2. **Re-parse program file**: `program_file` null or program file missing → for a stored Colab route apply Batch step 6 as in step 3 below, then print `! BLOCKED — an existing program file is required` and stop before interrupted-iteration recovery. Otherwise re-read/re-parse (R1 rules) and re-write `state.json` `config` in R1's shape (fortify and retro read it) — applies edits made between runs. Then store the re-parsed `sandbox_network` with the matching **Network setting** block above, never R1's own block: R1's mints a new run-id and would orphan the restored run. Edits during active loop take effect only on next `resume`.
 
 3. A stored Colab route (`flags.compute` = `colab`) follows Batch step 6 (load `run/SKILL.md` `## Mode: colab`) before this step's or step 4's question. Ask only after `RELEASE=verified` or `RELEASE=none-held`. **Validate `experiments.jsonl`**: read last line, parse as JSON. If truncated or invalid: invoke `AskUserQuestion` tool — question: "experiments.jsonl last line appears corrupt (truncated or invalid JSON). How to proceed?", (a) label: `truncate corrupt entry and resume`, (b) label: `abort — fix manually`. If (a), remove last line; if (b), stop.
 
 4. Validate git ancestry: `best_commit` null → skip. Else `git merge-base --is-ancestor <best_commit> HEAD` — exit 0 is normal (revert commits stack on top of `best_commit`). Non-zero (history rewritten, other branch) → invoke `AskUserQuestion` tool — question: "HEAD no longer descends from best_commit in state.json. Continue anyway?", (a) label: `yes, continue from current HEAD`, (b) label: `no, abort`. If (b), stop.
 
 5. **Recover interrupted iteration** — before R2 measures the current tree or any team Phase C dispatch, require R2's clean-tree and attached-branch checks, then inspect `git log -1 --format=%s` and the validated `experiments.jsonl` rows. For this preliminary clean-tree check only, exclude the program input without comparing its hash: step 2 deliberately accepts program edits between runs. Keep the old snapshot unchanged through recovery; step 6 binds the next active iteration to the re-parsed input. Use `<R>` from the Colab state block's `RECOVER_ITERATION=` for every recovery branch below.
+
+   - Before using the selected iteration for a legacy team run missing either active field, check the queue, team results, experiment history and iteration ideation artifacts for an interrupted hypothesis, including one whose experiment already advanced the cursor. If none is outstanding, leave state unchanged. For one unambiguous mapping, persist `team_mode.active_iteration` and `team_mode.active_queue_position` together in `state.json` without moving `current_hypothesis`. Rerun the Colab state block to refresh `RECOVER_ITERATION` and its sentinel before checking for a logged outcome. Preserve any existing association and require agreement with pending or stopped Colab records. If ambiguous or contradictory, stop with `! BLOCKED — cannot identify interrupted team hypothesis`, preserve artifacts and follow the Colab release rule above.
 
    - **Logged outcome first (any mode)** — check for an `experiments.jsonl` row for iteration `<R>` before every other branch, a stored stop included. If the row exists (even if Phase 8 already advanced `state.json.iteration`), run the Phase 8 flush block once to append only records still staged; never delete these `.rec` files and never stage a second outcome for `<R>`. After the flush succeeds, advance `state.json.iteration` to at least `<R>`; run **Team reconciliation** below if applicable and clear the matching Colab pending marker. Never revert, re-measure or rerun `<R>`, regardless of HEAD's subject. With a stored stop, proceed directly to its finalization below; otherwise proceed to step 6.
 
@@ -109,8 +125,8 @@ printf 'RECOVER_ITERATION=%s\n' "$RECOVER_ITERATION"
          *) echo "! BLOCKED — resume: HEAD is not iteration $I's experiment commit"; exit 1;;
      esac
      [ "$(git rev-parse HEAD~1 2>/dev/null)" = "$BASE_SHA" ] || { echo "! BLOCKED — resume: HEAD's parent is not pending base $BASE_SHA; show git log --oneline $BASE_SHA..HEAD"; exit 1; }
-     echo "$I" > "${TMPDIR:-/tmp}/research-run-iter-${CSID}"
-     echo "$BASE_SHA" > "${TMPDIR:-/tmp}/research-run-iter-sha-${CSID}"
+     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-iter-${CSID}" "$I" || exit $?
+     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-iter-sha-${CSID}" "$BASE_SHA" || exit $?
      rm -f ".experiments/state/$RUN_ID/experiments.jsonl.rec" ".experiments/state/$RUN_ID/diary.md.rec" ".experiments/state/$RUN_ID/metric-runs.jsonl.rec" "$RUN_DIR/checkpoint.jsonl.rec" "$RUN_DIR/journal.md.rec" "$RUN_DIR/team-results.jsonl.rec" || exit 1
      echo "iteration=$I re-measure"
      ```
@@ -130,7 +146,7 @@ printf 'RECOVER_ITERATION=%s\n' "$RECOVER_ITERATION"
      IFS= read -r I < "${TMPDIR:-/tmp}/research-run-resume-iter-${CSID}" 2>/dev/null || I=""
      [ -n "$I" ] || { echo "! BLOCKED — resume: recovering iteration missing; run the Colab state block"; exit 1; }
      RUN_DIR=$(jq -b -r --arg run_id "$RUN_ID" '.team_mode.run_dir // (".experiments/" + $run_id)' ".experiments/state/$RUN_ID/state.json") || { echo "! BLOCKED — resume: state.json unreadable"; exit 1; }
-     echo "$I" > "${TMPDIR:-/tmp}/research-run-iter-${CSID}"
+     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-iter-${CSID}" "$I" || exit $?
      HEAD_SUBJECT=$(git log -1 --format=%s) || { echo "! BLOCKED — resume: HEAD unreadable"; exit 1; }
      case "$HEAD_SUBJECT" in
          "experiment(optimize/i$I):"*|"Revert \"experiment(optimize/i$I):"*) ;;

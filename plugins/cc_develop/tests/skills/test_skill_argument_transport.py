@@ -59,11 +59,28 @@ def _run(skill: str, tmp_path: Path, payload: str, setup: str = "") -> subproces
 
 @_requires_bash
 @pytest.mark.parametrize("skill", ["debug", "feature", "fix", "refactor", "plan", "review"])
-def test_host_argument_substitution_cannot_execute_a_shell_command(skill: str, tmp_path: Path) -> None:
-    """A quote in user text cannot escape a documented parser invocation and execute another command."""
-    result = _run(skill, tmp_path, '"; printf injected > injected; #')
+@pytest.mark.parametrize(
+    ("payload", "fix_refuses"),
+    [
+        pytest.param('"; printf injected > injected; #', True, id="quote-escape"),
+        pytest.param("`printf injected > injected` $(printf injected > injected)", False, id="substitution"),
+    ],
+)
+def test_host_argument_substitution_cannot_execute_a_shell_command(
+    skill: str, payload: str, fix_refuses: bool, tmp_path: Path
+) -> None:
+    """Hostile user text cannot escape a documented parser invocation and execute another command.
+
+    The fix recipe parses ``--diagnosis`` in the same block, and that parser refuses an unbalanced quote with exit 1
+    before any later parser runs; the old standalone diagnosis block exited 1 on the same text.
+    """
+    result = _run(skill, tmp_path, payload)
     assert not (tmp_path / "injected").exists(), (result.stdout, result.stderr)
-    assert result.returncode == 0, (result.stdout, result.stderr)
+    if skill == "fix" and fix_refuses:
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert "malformed argument quoting" in result.stdout
+    else:
+        assert result.returncode == 0, (result.stdout, result.stderr)
 
 
 @_requires_bash
@@ -71,7 +88,9 @@ def test_host_argument_substitution_cannot_execute_a_shell_command(skill: str, t
 def test_parser_receives_literal_text_and_trailing_newlines(skill: str, tmp_path: Path) -> None:
     """Reading staged input preserves shell syntax as data, including every trailing newline."""
     payload = '`printf backtick` $(printf dollar) "quoted"\nnext line\n\n'
-    result = _run(skill, tmp_path, payload, 'python() { printf "%s\\0" "$@" > parser-argv; }\n')
+    # only the parser call is recorded: the plugin-root resolver and the sentinel writer also run through ``python``
+    stub = 'python() { case "$2" in */write_sentinel.py|*/resolve_plugin_root.py) return 0;; esac; printf "%s\\0" "$@" > parser-argv; }\n'
+    result = _run(skill, tmp_path, payload, stub)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert (tmp_path / "parser-argv").read_bytes().split(b"\0")[-2] == payload.encode()
 

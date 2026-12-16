@@ -47,11 +47,11 @@ if [ ! -d "$_OSS_SHARED" ]; then
         echo "⚠ _OSS_SHARED resolved to '$_OSS_SHARED' but dir absent — continuing with degraded functionality (oss skill-specific shared helpers unavailable; --reply mode will not work in this run)"
     fi
 fi
-printf '%s\n' "$_OSS_SHARED" > "${TMPDIR:-/tmp}/review-oss-shared-${CSID}";  # cross-block (Check 41)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/review-oss-shared-${CSID}" -- "$_OSS_SHARED" || exit $?;  # cross-block (Check 41)
 [ -d "$_OSS_SHARED" ] && cat "$_OSS_SHARED/agent-resolution.md"  # timeout: 5000
 
 REVIEW_SKILL_DIR="$PLUGIN_ROOT/skills/review"
-printf '%s\n' "$REVIEW_SKILL_DIR" > "${TMPDIR:-/tmp}/review-skill-dir-${CSID}";  # cross-block (Check 41)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" -- "$REVIEW_SKILL_DIR" || exit $?;  # cross-block (Check 41)
 
 # parses --reply/--no-challenge/--worktree/--full/--keep + --fill-gaps/--roles/--candidates values; codemap flags detected-only, re-derived independently below
 # shared flag/--keep parser (C5; also resolve/analyse SKILL.md); --keep-state: no eval, one oss-review-<flag>-${CSID} sentinel per flag + clean-args + keep-items (compaction-contract.md §keep: semantics), owner-safe clear of a crashed run's stale contract (§Lifecycle)
@@ -71,10 +71,10 @@ fi
 FANOUT_CAP=3; [ "$FLAG_FULL" = "true" ] && FANOUT_CAP=0  # 0 = no cap: all scope-preselected dimensions
 [ "$FLAG_NO_CHALLENGE" = "true" ] && CHALLENGE_ENABLED=false || CHALLENGE_ENABLED=true
 # fill-gaps values rewritten every run — a crashed fill-gaps run must never leak its plan into a plain review
-printf '%s\n' "$VALUE_FILL_GAPS" > "${TMPDIR:-/tmp}/oss-review-fill-report-${CSID}"
-printf '%s\n' "$VALUE_ROLES" > "${TMPDIR:-/tmp}/oss-review-fill-roles-${CSID}"
-printf '%s\n' "$VALUE_CANDIDATES" > "${TMPDIR:-/tmp}/oss-review-fill-candidates-${CSID}"
-: > "${TMPDIR:-/tmp}/oss-review-fill-plan-${CSID}"; : > "${TMPDIR:-/tmp}/oss-review-fill-head-${CSID}"
+printf '%s\n' "$VALUE_FILL_GAPS" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-fill-report-${CSID}" - || exit $?
+printf '%s\n' "$VALUE_ROLES" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-fill-roles-${CSID}" - || exit $?
+printf '%s\n' "$VALUE_CANDIDATES" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-fill-candidates-${CSID}" - || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-fill-plan-${CSID}" || exit $?; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-fill-head-${CSID}" || exit $?
 FILL_GAPS_MODE=false; [ -n "$VALUE_FILL_GAPS$VALUE_ROLES$VALUE_CANDIDATES" ] && FILL_GAPS_MODE=true
 if [ "$FILL_GAPS_MODE" = "true" ]; then
     [ -n "$VALUE_FILL_GAPS" ] || { echo "! BLOCKED — --roles/--candidates need --fill-gaps <path/to/review-report.md>"; exit 1; }
@@ -90,13 +90,19 @@ rm -f "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" "${TMPDIR:-/tmp}/oss-revie
 rm -f "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" "${TMPDIR:-/tmp}/oss-review-wt-${CSID}" || exit 1  # timeout: 5000
 
 # flags sentinel; CHALLENGE_ENABLED kept in its own sentinel so the challenge-skip fence can rewrite it alone
-{
-    printf '%s\n' "REPLY_MODE=$REPLY_MODE"
-    printf '%s\n' "WT_ENABLED=$WT_ENABLED"
-    printf '%s\n' "FILL_GAPS_MODE=$FILL_GAPS_MODE"
-} > "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
-printf '%s\n' "$CHALLENGE_ENABLED" > "${TMPDIR:-/tmp}/oss-review-challenge-enabled-${CSID}"
-printf '%s\n' "${CLEAN_ARGS%$_CR}" > "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" || exit 1
+printf '%s\n' "REPLY_MODE=$REPLY_MODE" "WT_ENABLED=$WT_ENABLED" "FILL_GAPS_MODE=$FILL_GAPS_MODE" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" - || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-challenge-enabled-${CSID}" -- "$CHALLENGE_ENABLED" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" -- "${CLEAN_ARGS%$_CR}" || exit $?
+# results keyed by this PR number outlive a review (same session, newer head, or --no-codemap that skips the codemap block): reset them so Step 2 never copies an earlier head's evidence
+case "${CLEAN_ARGS%$_CR}" in
+    ''|*[!0-9]*) ;;
+    *)
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-codemap-available-${CLEAN_ARGS%$_CR}-${CSID}" false || exit $?
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS%$_CR}-${CSID}" || exit $?
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-codemap-context-stage-${CLEAN_ARGS%$_CR}-${CSID}" || exit $?
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS%$_CR}-${CSID}.json" || exit $?
+        ;;
+esac
 
 DIRECT_PATH_MODE=false
 if [[ "$CLEAN_ARGS" == *.md ]]; then
@@ -109,7 +115,7 @@ if [[ "$CLEAN_ARGS" == *.md ]]; then
     if [ -f "$CLEAN_ARGS" ] && grep -qE '^(Outcome: *(APPROVE|MINOR_EDITS|MAJOR_REVISION|NEEDS_WORK|INSUFFICIENT_BUT_PROMISING|REJECT|REQUEST_CHANGES)|Gate: *(REVIEW_V1_)?(PASS|BLOCK|REJECT_[A-Z]+))([[:space:]]|$)' "$CLEAN_ARGS" 2>/dev/null; then
         # Intake returns nonzero for REJECT even when the report is valid. Drafting can use that publication.
         _INTAKE_PATH="${TMPDIR:-/tmp}/oss-review-direct-intake-${CSID}"
-        : > "$_INTAKE_PATH" || exit 1
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_INTAKE_PATH" || exit $?
         python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$CLEAN_ARGS" --path-out "$_INTAKE_PATH"  # timeout: 5000
         IFS= read -r _VALIDATED_REPORT < "$_INTAKE_PATH" || exit 1
         [ -n "$_VALIDATED_REPORT" ] || exit 1
@@ -136,6 +142,7 @@ Classify PR from changed file patterns. Default `PR_TYPE=CODE`; override only wh
 **PR snapshot.** All later steps reuse the frozen metadata, diff and files. Check runs can change on the same commit, so Step 5 refreshes CI before consolidation.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 [ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REPLY_MODE) REPLY_MODE=$_SV ;; WT_ENABLED) WT_ENABLED=$_SV ;; FILL_GAPS_MODE) FILL_GAPS_MODE=$_SV ;; DIRECT_PATH_MODE) DIRECT_PATH_MODE=$_SV ;; REVIEW_FILE) REVIEW_FILE=$_SV ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
@@ -152,7 +159,7 @@ if [ "$DIRECT_PATH_MODE" = "false" ] && [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
         _FETCH_URL=$(git remote get-url "$_REMOTE") || continue
         case "$_FETCH_URL" in *[:/]"$_PR_REPO_PATH"|*[:/]"$_PR_REPO_PATH.git") _PR_SOURCE="$_REMOTE"; break ;; esac
     done < <(git remote)
-    printf '%s\n' "$_PR_SOURCE" > "$SNAP_DIR/repo-source.txt"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SNAP_DIR/repo-source.txt" -- "$_PR_SOURCE" || exit $?
     git fetch --no-tags "$_PR_SOURCE" "refs/pull/$CLEAN_ARGS/head" || { echo "! BLOCKED — PR head fetch failed for $_PR_REPO_URL"; exit 1; }  # timeout: 120000
     FETCHED_HEAD=$(git rev-parse 'FETCH_HEAD^{commit}') || { echo "! BLOCKED — fetched PR commit unavailable"; exit 1; }
     [ "$FETCHED_HEAD" = "$PR_HEAD_SHA" ] || { echo "! BLOCKED — PR head moved during snapshot; restart Step 0"; exit 1; }
@@ -167,9 +174,9 @@ if [ "$DIRECT_PATH_MODE" = "false" ] && [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
     [ -s "$SNAP_DIR/pr.diff" ] && [ -s "$SNAP_DIR/files.txt" ] || { echo "! BLOCKED — PR diff or changed-file snapshot empty"; exit 1; }
     _REMOTE_HEAD=$(git ls-remote "$_PR_SOURCE" "refs/pull/$CLEAN_ARGS/head") || { echo "! BLOCKED — PR head recheck failed for $_PR_REPO_URL"; exit 1; }  # timeout: 15000
     [ "${_REMOTE_HEAD%%[[:space:]]*}" = "$PR_HEAD_SHA" ] || { echo "! BLOCKED — PR head moved while collecting diff and files; restart Step 0"; exit 1; }
-    printf '%s\n' "$SNAP_DIR" > "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}"
-    printf '%s\n' "$SNAP_DIR" > "${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}"
-    echo granted > "${TMPDIR:-/tmp}/oss-review-ci-initial-${CSID}"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" -- "$SNAP_DIR" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}" -- "$SNAP_DIR" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-ci-initial-${CSID}" granted || exit $?
 fi
 ```
 
@@ -232,7 +239,7 @@ fi
 # /oss:resolve appends what it fixed/rejected to resolution.jsonl beside the report it consumed; a re-run carries it forward
 _PRIOR_RES=""
 [ -n "$_PRIOR" ] && [ -s "$(dirname "$_PRIOR")/resolution.jsonl" ] && _PRIOR_RES="$(dirname "$_PRIOR")/resolution.jsonl"
-printf '%s\n' "$_PRIOR_RES" > "${TMPDIR:-/tmp}/oss-review-prior-resolution-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-prior-resolution-${CSID}" -- "$_PRIOR_RES" || exit $?
 [ -z "$_PRIOR_RES" ] || echo "PRIOR_RESOLUTION=$_PRIOR_RES ($(grep -c . "$_PRIOR_RES") records)"
 ```
 
@@ -266,7 +273,7 @@ _PR_LAYOUT='^https?://([^/]+)/([^/]+/[^/]+)/pull/([0-9]+)$'
 [[ "$_PR_URL" =~ $_PR_LAYOUT ]] || { echo "! BLOCKED — snapshot PR URL cannot identify the conversation endpoints"; exit 1; }
 _HOST="${BASH_REMATCH[1]}" _REPO="${BASH_REMATCH[2]}" _PR="${BASH_REMATCH[3]}"
 _COVERAGE="$SNAP_DIR/conversation-coverage.txt"
-: > "$_COVERAGE" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_COVERAGE" || exit $?
 for _SOURCE in review-bodies inline-comments general-comments; do
     case "$_SOURCE" in
         review-bodies) _ENDPOINT="pulls/$_PR/reviews" ;;
@@ -279,7 +286,7 @@ for _SOURCE in review-bodies inline-comments general-comments; do
         continue
     fi
     printf '%s unavailable: paginated fetch failed or returned invalid data\n' "$_SOURCE" >> "$_COVERAGE" || exit 1
-    : > "$_DEST" || exit 1
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_DEST" || exit $?
 done
 if [ -s "$SNAP_DIR/conversation-general-comments.json" ]; then
     jq '{comments: map(. + {author: {login: .user.login}})}' "$SNAP_DIR/conversation-general-comments.json" > "$SNAP_DIR/pr-comments.json" || exit 1
@@ -303,7 +310,7 @@ python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$REVIEW_FILE" --pub
 # A separate request to show the same report in this session needs a fresh delivery check.
 rm -f "${TMPDIR:-/tmp}/report-delivered-oss-review-report-dir-${CSID}" || exit 1
 REPORT_DIR="${REVIEW_FILE%/*}"
-printf '%s\n' "${REPORT_DIR%$_CR}" > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" -- "${REPORT_DIR%$_CR}" || exit $?
 echo "REPORT_DIR=$REPORT_DIR"  # timeout: 3000
 ```
 
@@ -328,6 +335,7 @@ echo "REVIEW_FILE=$REVIEW_FILE"  # timeout: 3000
 Step 8 reads `REVIEW_FILE` from the flags sentinel whenever it is set there — this redirect and the direct-report fast path share that source; only an unset value falls back to Step 5's output file.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 [ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REPLY_MODE) REPLY_MODE=$_SV ;; WT_ENABLED) WT_ENABLED=$_SV ;; FILL_GAPS_MODE) FILL_GAPS_MODE=$_SV ;; DIRECT_PATH_MODE) DIRECT_PATH_MODE=$_SV ;; REVIEW_FILE) REVIEW_FILE=$_SV ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
@@ -358,17 +366,13 @@ if [ "$DIRECT_PATH_MODE" = "false" ] && [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
     echo "→ PR_TYPE=$PR_TYPE (_py_logic=$_PY_LOGIC_COUNT, _all=$_ALL_COUNT)"
 fi
 # persist PR_TYPE/mode flags (Check 41) — reloaded by Steps 2/5
-{
-    printf '%s\n' "PR_TYPE=$PR_TYPE"
-    printf '%s\n' "DOCS_TYPING_MODE=$DOCS_TYPING_MODE"
-    printf '%s\n' "TESTS_CI_MODE=$TESTS_CI_MODE"
-} > "${TMPDIR:-/tmp}/oss-review-mode-flags-${CLEAN_ARGS}-${CSID}"
+printf '%s\n' "PR_TYPE=$PR_TYPE" "DOCS_TYPING_MODE=$DOCS_TYPING_MODE" "TESTS_CI_MODE=$TESTS_CI_MODE" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-mode-flags-${CLEAN_ARGS}-${CSID}" - || exit $?
 # challenge skip — challenger adds no value for non-logic PRs
 IFS= read -r CHALLENGE_ENABLED < "${TMPDIR:-/tmp}/oss-review-challenge-enabled-${CSID}" 2>/dev/null; [ "$CHALLENGE_ENABLED" = "false" ] || CHALLENGE_ENABLED=true
 if [ "$PR_TYPE" = "DOCS_TYPING" ] || [ "$PR_TYPE" = "TESTS_CI" ]; then
     CHALLENGE_ENABLED=false
 fi
-printf '%s\n' "$CHALLENGE_ENABLED" > "${TMPDIR:-/tmp}/oss-review-challenge-enabled-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-challenge-enabled-${CSID}" -- "$CHALLENGE_ENABLED" || exit $?
 ```
 
 Agent lineup — `PR_TYPE != CODE` overrides scope-based rules in Step 1:

@@ -45,12 +45,11 @@ Every check ends with a printed finding and explicit design implication. Do not 
 
 ### Modality display
 
-Load `modality-dispatch.md`:
+Load `modality-dispatch.md` (an index: run only the printed block(s) mapped to the grounded `input_modality`, one per grounded part for `mixed`, none for `time-series`, never the others):
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-_KAGGLE_MODES="$PLUGIN_ROOT/skills/kaggle/modes"
-cat "$_KAGGLE_MODES/modality-dispatch.md"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/kaggle/modes/modality-dispatch.md"  # timeout: 5000
 ```
 
 Select only the grounded branch, and define its visualization helper immediately before first use. Adapt every placeholder column and path from the fact table. Show representative samples and, where applicable, width/height, volume-shape, sequence-length, or point-count distributions.

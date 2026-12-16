@@ -27,7 +27,8 @@ def test_prepare_rechecks_scope_on_changelog_selected_for_stamp() -> None:
     assert "Phase 1's BLOCKED instructions" in gate
     assert "Final HEAD check" in gate
     assert "`medium`" in gate
-    assert "warnings and continue" in gate
+    assert "Release-scope gate" in gate
+    assert "open release-scope findings" in gate
     assert "verified prior shipment" in gate
 
     audit = lines.index("### Audit")

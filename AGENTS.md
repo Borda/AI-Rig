@@ -91,6 +91,7 @@ This repository supports Linux, macOS, and native Windows, so the shipped multi-
 
 - Windows is a CI gate, never a follow-up. Before handoff, a change touching subprocess output, file or sentinel writes, paths, environment, config locations, timeouts or fixtures is walked against those bullets (decode in pipe threads, CRLF sentinels, Git Bash paths, per-OS config, tight timeouts); macOS green is not evidence.
 - A Windows-only failure is fixed in the code, or in an OS-aware test that keeps the case on every OS, never by a blanket skip.
+- A Windows CI failure is fixed for its whole class: search every other use of the same construct, add a test that forces the Windows branch on every host, and call the fix unproven until the Windows legs pass — local runs and a green macOS leg do not exercise it.
 - A fixture or test over 10 s on a Windows leg is optimized (one build per run shared across xdist workers, fewer spawned processes), not given a longer deadline.
 
 ## Project Workflow

@@ -207,6 +207,18 @@ class TestMainCLI:
             ),
             pytest.param(
                 "experiments.jsonl",
+                _jsonl([{"status": "baseline", "metric": 1.0}]) + "null\n",
+                "line 2 is not a JSON object",
+                id="null-row-after-baseline",
+            ),
+            pytest.param(
+                "experiments.jsonl",
+                _jsonl([{"status": "baseline", "metric": 1.0}]) + "[" * 200_000 + "\n",
+                "recursion",
+                id="nesting-beyond-parser-limit",
+            ),
+            pytest.param(
+                "experiments.jsonl",
                 _jsonl([{"status": "baseline", "metric": 1.0}]).rstrip("\n")
                 + '\n{"status": "kept", bad}\n'
                 + json.dumps({"status": "kept", "metric": 1.2})
@@ -231,7 +243,9 @@ class TestMainCLI:
         text: str,
         message: str,
     ) -> None:
-        """A missing file, absent baseline record or malformed JSON mid-file exits 2 with an ``error`` message.
+        """A missing file, absent baseline record, non-object row or malformed JSON mid-file exits 2 with an ``error``.
+
+        An uncaught exception would exit 1, which callers read as "not significant".
 
         A malformed line that is not the last line (even when only a blank line follows it) is a data error, not a
         tolerated trailing truncation: the streamed reader holds a bad line back until it sees the next line, exactly as

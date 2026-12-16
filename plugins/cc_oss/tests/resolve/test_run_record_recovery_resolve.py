@@ -262,9 +262,11 @@ class TestCheckRefusesUnusableRecord:
 # --- contract: the mode files record and resume through the run record ----------------------------------------------
 
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
-_SET_RE = re.compile(r"run_record\.py\"?\s+set\b")
-_CHECK_RE = re.compile(r"run_record\.py\"?\s+check\b")
-_READ_RE = re.compile(r"run_record\.py\"?\s+read\b")
+#: A recording call: ``run_record.py set``, or the merge-commit helper that records the ``hooks`` decision itself.
+_SET_RE = re.compile(r"run_record\.py\"?\s+set\b|resolve_commit_hooks\.py\"?\s+--commit-merge\b.*--record-step\b")
+#: ``resume`` is the check and the read in one process, so it satisfies both halves of the resume rule.
+_CHECK_RE = re.compile(r"run_record\.py\"?\s+(?:check|resume)\b")
+_READ_RE = re.compile(r"run_record\.py\"?\s+(?:read|resume)\b")
 
 
 def _mode_lines(name: str) -> list[str]:
@@ -334,7 +336,7 @@ _WRITERS: list[Any] = [
     pytest.param(("dispatch-phase3.md",), r"phase2-plan-shas", id="phase3-plan-shas"),
     pytest.param(("dispatch-phase3.md",), r"base-sha", id="phase3-base-sha"),
     pytest.param(("conflict-resolution.md",), r"remote-imports", id="conflict-remote-imports"),
-    pytest.param(("conflict-resolution.md",), r"approved-hooks", id="conflict-approved-hooks-refresh"),
+    pytest.param(("conflict-resolution.md",), r"--record-step", id="conflict-approved-hooks-refresh"),
     pytest.param(("run-coordination.md",), r"WATCH_BATCH", id="watched-dispatch-attempt"),
     pytest.param(("dispatch-closeout.md",), r"step-8", id="closeout-step-8"),
     pytest.param(("push.md",), r"push-status", id="push-status"),
@@ -386,7 +388,7 @@ class TestModeFilesResumeFromRecord:
 
     @pytest.mark.parametrize("name", _RESUMERS)
     def test_resume_step_checks_then_reads_the_record(self, name: str) -> None:
-        """A fenced block holds ``run_record.py check --skill resolve`` and a ``read``, and stops when the check fails.
+        """A fenced block holds ``check --skill resolve`` and a ``read`` (or one ``resume``), and stops when it fails.
 
         After a compaction or spawn failure the step must refuse a missing, corrupt, wrong-skill or stale record with
         the named reason and never guess state from report text, branch names or conversation.

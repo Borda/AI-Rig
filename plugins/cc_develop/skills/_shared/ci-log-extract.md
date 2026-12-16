@@ -31,9 +31,9 @@ fi
 # digits-only gate: the value reaches gh argv, so an option-shaped value must fail here
 case "$CI_RUN_ID" in ''|*[!0-9]*) printf "! --ci-run is neither a run ID nor an Actions run URL with /runs/<digits>: %s\n" "$_RAW_CI"; exit 1;; esac
 [ -z "$CI_REPO" ] || python -I "$PLUGIN_ROOT/bin/dev_ci_log_fence.py" "--check-repo=$CI_REPO" || exit 1
-echo "$CI_RUN_ID" > "${TMPDIR:-/tmp}/dev-ci-run-number-${CSID}"
-echo "$CI_REPO" > "${TMPDIR:-/tmp}/dev-ci-repo-${CSID}"
-echo "$CI_ATTEMPT" > "${TMPDIR:-/tmp}/dev-ci-attempt-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-ci-run-number-${CSID}" "$CI_RUN_ID" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-ci-repo-${CSID}" "$CI_REPO" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-ci-attempt-${CSID}" "$CI_ATTEMPT" || exit $?
 ```
 
 After normalization `dev-ci-run-number-${CSID}` holds a bare integer and `dev-ci-repo-${CSID}` holds the URL's owner/repo, or `dev-upstream-${CSID}` for a bare ID. Every later block reloads both. Fail fast if the value is neither digits nor an Actions run URL with a `/runs/<digits>` segment.
@@ -56,11 +56,14 @@ IFS= read -r CI_ATTEMPT < "${TMPDIR:-/tmp}/dev-ci-attempt-${CSID}" 2>/dev/null |
 set -- "$CI_RUN_ID"
 [ -z "$CI_REPO" ] || set -- "$@" --repo "$CI_REPO"
 case "$CI_ATTEMPT" in '') ;; *[!0-9]*) echo "! invalid CI attempt"; exit 1;; *) set -- "$@" --attempt "$CI_ATTEMPT";; esac
-gh run view "$@" --log-failed > "$CI_RAW" 2>&1 || printf "⚠ gh run view exited %s — continuing with partial log\n" "$?"
-grep -v '::set-output\|##\[group\]\|##\[endgroup\]' "$CI_RAW" > "$CI_LOG"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_RAW" || exit $?
+gh run view "$@" --log-failed >> "$CI_RAW" 2>&1 || printf "⚠ gh run view exited %s — continuing with partial log\n" "$?"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_LOG" || exit $?
+grep -v '::set-output\|##\[group\]\|##\[endgroup\]' "$CI_RAW" >> "$CI_LOG"
 if ! grep -qE 'FAILED|ERROR|error:|Traceback' "$CI_LOG"; then
-  gh run view "$@" --log 2>&1 | grep -A 40 'FAILED\|ERROR\|Traceback' > "$CI_FALLBACK"
-  [ -s "$CI_FALLBACK" ] && cat "$CI_FALLBACK" > "$CI_LOG"
+  python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_FALLBACK" || exit $?
+  gh run view "$@" --log 2>&1 | grep -A 40 'FAILED\|ERROR\|Traceback' >> "$CI_FALLBACK"
+  if [ -s "$CI_FALLBACK" ]; then python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_LOG" || exit $?; cat "$CI_FALLBACK" >> "$CI_LOG"; fi
 fi
 [ -s "$CI_LOG" ] || echo "! CI log unavailable for run $CI_RUN_ID — fall back to local pytest if possible"
 wc -l "$CI_LOG"

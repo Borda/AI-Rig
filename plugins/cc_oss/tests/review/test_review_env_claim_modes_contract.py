@@ -131,7 +131,7 @@ class TestAuthorizeBlock:
 
         The run treats an empty approval file as no approval.
         """
-        empty = next(i for i, ln in enumerate(block) if ln.strip().startswith(': > "$RUN_DIR/claim-approval-'))
+        empty = next(i for i, ln in enumerate(block) if 'write_sentinel.py" "$RUN_DIR/claim-approval-' in ln)
         bind = next(i for i, ln in enumerate(block) if _RECORD in ln)
         assert empty < bind
 
@@ -189,6 +189,7 @@ def claim_step_env(tmp_path: Path) -> dict[str, str]:
         "CLAUDE_CODE_SESSION_ID": session,
         "CLAUDE_PLUGIN_ROOT": tmp_path.as_posix(),
         "TMPDIR": tmp_path.as_posix(),
+        "WRITER": (Path(__file__).resolve().parents[2] / "bin" / "write_sentinel.py").as_posix(),
     }
 
 
@@ -197,7 +198,7 @@ def _run_claim_step(
 ) -> subprocess.CompletedProcess[str]:
     """Run the actual shipped fence while supplying a controlled Python helper response."""
     block = next(b for b in _blocks("claim-repro.md") if any(f'review_claim_repro.py" {step} ' in ln for ln in b))
-    stub = 'python() {\n  case "$1:$2" in -I:*/resolve_plugin_root.py) printf "%s\\n" "$CLAUDE_PLUGIN_ROOT"; return;; esac\n'
+    stub = 'python() {\n  case "$1:$2" in -I:*/write_sentinel.py) shift 2; command python -I "$WRITER" "$@"; return;; -I:*/resolve_plugin_root.py) printf "%s\\n" "$CLAUDE_PLUGIN_ROOT"; return;; esac\n'
     script = "\n".join((stub, helper, "}", *block))
     return subprocess.run([shell, "-c", script], cwd=env["TMPDIR"], env=env, capture_output=True, text=True, timeout=30)
 
@@ -250,7 +251,7 @@ def test_claim_authorization_requires_a_known_sandbox_choice(
     block = next(b for b in _blocks("claim-repro.md") if any(_RECORD in ln for ln in b))
     stub = """python() {
     case "$1:$2:$3" in
-        -I:*/resolve_plugin_root.py:*) printf '%s\n' "$CLAUDE_PLUGIN_ROOT";;
+        -I:*/write_sentinel.py:*) shift 2; command python -I "$WRITER" "$@"; return;; -I:*/resolve_plugin_root.py:*) printf '%s\n' "$CLAUDE_PLUGIN_ROOT";;
         -I:*/untrusted_code_guard.py:scan) :;;
         -I:*/code_safety_status.py:check-sandbox) echo sandbox;;
         -I:*/code_safety_status.py:check-scan) echo auto;;
@@ -303,7 +304,7 @@ def test_agent_scan_requires_a_known_sandbox_choice(
     block = next(b for b in _blocks("../templates/agent-prompts.md") if any("$_CHECK_MODE" in ln for ln in b))
     stub = """python() {
     case "$1:$2:$3" in
-        -I:*/resolve_plugin_root.py:*) printf '%s\n' "$CLAUDE_PLUGIN_ROOT";;
+        -I:*/write_sentinel.py:*) shift 2; command python -I "$WRITER" "$@"; return;; -I:*/resolve_plugin_root.py:*) printf '%s\n' "$CLAUDE_PLUGIN_ROOT";;
         -I:*/untrusted_code_guard.py:scan) return "$SCAN_STATUS";;
         -I:*/code_safety_status.py:check-sandbox) echo sandbox;;
         -I:*/code_safety_status.py:check-scan) echo auto;;
@@ -398,7 +399,7 @@ def test_claim_decision_keeps_the_helper_refusal(
     payload = json.dumps({"verdict": "not-run", "reason": reason})
     done = _run_claim_step(step, claim_step_env, f"printf '%s\n' '{payload}'; return 2", shell=shell)
     block = next(b for b in _blocks("claim-repro.md") if any(f"--decision {decision} --step" in ln for ln in b))
-    stub = 'python() { case "$1:$2" in -I:*/resolve_plugin_root.py) echo "$CLAUDE_PLUGIN_ROOT";; *) cat;; esac; }'
+    stub = 'python() { case "$1:$2" in -I:*/write_sentinel.py) shift 2; command python -I "$WRITER" "$@"; return;; -I:*/resolve_plugin_root.py) echo "$CLAUDE_PLUGIN_ROOT";; *) cat;; esac; }'
     mirror = subprocess.run(
         [shell, "-c", "\n".join((stub, *block))],
         cwd=tmp_path,
@@ -463,7 +464,7 @@ def test_reextraction_invalidates_prior_verdict_and_mirrors_refusal(
     )
     done = _run_claim_step("extract", claim_step_env, helper, shell=shell)
     block = next(b for b in _blocks("claim-repro.md") if any("--decision claims-extracted" in ln for ln in b))
-    stub = 'python() { case "$1:$2" in -I:*/resolve_plugin_root.py) echo "$CLAUDE_PLUGIN_ROOT";; *) cat;; esac; }'
+    stub = 'python() { case "$1:$2" in -I:*/write_sentinel.py) shift 2; command python -I "$WRITER" "$@"; return;; -I:*/resolve_plugin_root.py) echo "$CLAUDE_PLUGIN_ROOT";; *) cat;; esac; }'
     mirror = subprocess.run(
         [shell, "-c", "\n".join((stub, *block))],
         cwd=tmp_path,

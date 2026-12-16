@@ -106,18 +106,20 @@ def test_delete_keeps_hook_when_registration_remains(tmp_path: Path) -> None:
 
 @_BASH
 @pytest.mark.parametrize(
-    ("heading", "index"),
+    ("relative", "heading", "index"),
     [
-        pytest.param("### Mode: Add Permission", 0, id="project-add"),
-        pytest.param("### Mode: Add Permission", 1, id="shipped-add"),
-        pytest.param("### Mode: Add Permission", 2, id="verify-add"),
-        pytest.param("### Mode: Remove Permission", 0, id="project-remove"),
-        pytest.param("### Mode: Remove Permission", 1, id="verify-remove"),
+        pytest.param("modes/perm-add.md", "### Mode: Add Permission", 0, id="shipped-add"),
+        pytest.param("modes/perm-add.md", "### Mode: Add Permission", 1, id="project-add"),
+        pytest.param("modes/perm-add.md", "### Mode: Add Permission", 2, id="verify-add"),
+        pytest.param("modes/perm.md", "### Mode: Remove Permission", 0, id="project-remove"),
+        pytest.param("modes/perm.md", "### Mode: Remove Permission", 1, id="verify-remove"),
     ],
 )
-def test_unsubstituted_permission_is_rejected_before_any_helper(tmp_path: Path, heading: str, index: int) -> None:
+def test_unsubstituted_permission_is_rejected_before_any_helper(
+    tmp_path: Path, relative: str, heading: str, index: int
+) -> None:
     """Every independently executed permission recipe rejects its literal rule placeholder."""
-    recipe = _blocks("modes/perm.md", heading)[index]
+    recipe = _blocks(relative, heading)[index]
     result = _run("python() { echo unexpected-helper-call; return 0; }\n" + recipe, tmp_path)
     assert result.returncode != 0
     assert "unexpected-helper-call" not in result.stdout
@@ -177,7 +179,7 @@ def test_schema_cache_requires_fields_and_completed_validation(
     cache = tmp_path / ".cache/manage" / filename
     cache.parent.mkdir(parents=True)
     cache.write_text(contents, encoding="utf-8")
-    recipe = _blocks("modes/create.md", f"### Mode: Create {kind}")[0]
+    recipe = _blocks(f"modes/create-{kind.lower()}.md", f"### Mode: Create {kind}")[0]
     result = _run(recipe + f'\nprintf "cache-state=%s\\n" "${variable}"\n', tmp_path)
     assert result.returncode == 0, result.stderr
     assert f"cache-state={str(cached).lower()}" in result.stdout.splitlines()
@@ -185,14 +187,28 @@ def test_schema_cache_requires_fields_and_completed_validation(
 
 def test_permission_shipping_requires_an_explicit_scope_choice() -> None:
     """Source-tree presence alone never opts a project permission into the shipped allow list."""
-    lines = (_PLUGIN / "skills/manage/modes/perm.md").read_text(encoding="utf-8").splitlines()
+    lines = (_PLUGIN / "skills/manage/modes/perm-add.md").read_text(encoding="utf-8").splitlines()
     choice = next(index for index, line in enumerate(lines) if "AskUserQuestion" in line)
     first_write = next(index for index, line in enumerate(lines) if "jq_write.py" in line)
     assert choice < first_write
     assert "Project-only" in lines[choice]
     assert "default" in lines[choice]
     assert any("SHIP_PERMISSION=true" in line and "explicit" in line for line in lines)
-    assert any('"$SHIP_PERMISSION" = true' in line for line in lines)
+    assert "Step 2" in lines[choice]
+    assert "skip Step 2" in lines[choice]
+
+
+@_BASH
+def test_add_perm_load_block_stops_when_the_validation_load_fails(tmp_path: Path) -> None:
+    """A failed `perm.md` load is never hidden behind a successful `perm-add.md` load."""
+    recipe = next(block for block in _blocks("SKILL.md", "## Step 4: Execute operation") if "perm-add.md" in block)
+    stub = (
+        "python() { case \"$*\" in *'modes perm.md'*) return 7;; *'modes perm-add.md'*) echo ADD-LOADED;; "
+        '*) "$MANAGE_PYTHON" "$@";; esac; }\n'
+    )
+    result = _run(stub + recipe, tmp_path)
+    assert result.returncode == 7, result.stderr
+    assert "ADD-LOADED" not in result.stdout
 
 
 @_BASH
@@ -239,9 +255,14 @@ def test_permission_source_write_obeys_scope_even_when_source_exists(tmp_path: P
     source = tmp_path / "plugins/cc_foundry/.claude-plugin/permissions-allow.json"
     source.parent.mkdir(parents=True)
     source.write_text("[]\n", encoding="utf-8")
-    recipe = _blocks("modes/perm.md", "### Mode: Add Permission")[1]
-    result = _run(recipe.replace("<rule>", "WebSearch").replace("<true-or-false>", str(ship).lower()), tmp_path)
+    recipe = _blocks("modes/perm-add.md", "### Mode: Add Permission")[0]
+    settings = tmp_path / ".claude/settings.json"
+    settings.parent.mkdir()
+    settings.write_bytes(b'{"permissions":{"allow":[]}}')
+    project = _blocks("modes/perm-add.md", "### Mode: Add Permission")[1]
+    result = _run(recipe if ship else project, tmp_path, PERM_RULE="WebSearch", SHIP_PERMISSION=str(ship).lower())
     assert result.returncode == 0, result.stderr
+    assert json.loads(settings.read_bytes())["permissions"]["allow"] == ([] if ship else ["WebSearch"])
     assert json.loads(source.read_text()) == (["WebSearch"] if ship else [])
 
 
@@ -447,3 +468,52 @@ def test_rule_rename_copies_exact_bytes_before_deleting(tmp_path: Path, contents
     assert result.returncode == 0, result.stderr
     assert source.read_bytes() == contents
     assert source.with_name("new.md").read_bytes() == contents
+
+
+def test_manage_step_one_prints_skip_audit_without_a_path_sentinel() -> None:
+    """Step 9 reads the skip decision Step 1 printed, so no later block re-reads a sentinel path."""
+    manage = _PLUGIN / "skills/manage"
+    recipe = _blocks("SKILL.md", "## Step 1: Parse and validate")[0]
+    assert 'printf "Skip audit: %s\\n" "$SKIP_AUDIT"' in recipe
+    assert not any("manage-skip-audit-path" in path.read_text(encoding="utf-8") for path in manage.rglob("*.md"))
+
+
+@_BASH
+@pytest.mark.parametrize("flag", [False, True])
+def test_manage_step_one_reports_the_skip_audit_flag(tmp_path: Path, flag: bool) -> None:
+    """The parsed `--skip-audit` flag reaches stdout as the value Step 9 consumes."""
+    recipe = _blocks("SKILL.md", "## Step 1: Parse and validate")[0]
+    arguments = 'update planner "revise workflow"' + (" --skip-audit" if flag else "")
+    result = _run(recipe, tmp_path, ARGUMENTS=arguments, TMPDIR=str(tmp_path), CLAUDE_CODE_SESSION_ID="manage-skip")
+    assert result.returncode == 0, result.stderr
+    assert f"Skip audit: {str(flag).lower()}" in result.stdout.splitlines()
+
+
+@_BASH
+@pytest.mark.parametrize("payload", ["", "{not json", "[]\n[]", "null", "[1]"])
+def test_invalid_shipped_list_prevents_permission_activation(tmp_path: Path, payload: str) -> None:
+    """A malformed shipped allow list stops the recipe before the project rule becomes active."""
+    source = tmp_path / "plugins/cc_foundry/.claude-plugin/permissions-allow.json"
+    source.parent.mkdir(parents=True)
+    source.write_text(payload, encoding="utf-8", newline="\n")
+    settings = tmp_path / ".claude/settings.json"
+    settings.parent.mkdir()
+    settings.write_text('{"permissions":{"allow":[]}}', encoding="utf-8")
+    blocks = _blocks("modes/perm-add.md", "### Mode: Add Permission")
+    result = _run("\n".join(blocks[:2]), tmp_path, PERM_RULE="WebSearch", SHIP_PERMISSION="true")
+    assert result.returncode != 0
+    assert source.read_text(encoding="utf-8") == payload
+    assert json.loads(settings.read_text(encoding="utf-8")) == {"permissions": {"allow": []}}
+
+
+@_BASH
+@pytest.mark.parametrize("scope", ["false", ""])
+def test_source_write_requires_explicit_shipping_choice(tmp_path: Path, scope: str) -> None:
+    """Accidentally executing the shipping block cannot override a project-only decision."""
+    source = tmp_path / "plugins/cc_foundry/.claude-plugin/permissions-allow.json"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"[]")
+    recipe = _blocks("modes/perm-add.md", "### Mode: Add Permission")[0]
+    result = _run(recipe, tmp_path, PERM_RULE="WebSearch", SHIP_PERMISSION=scope)
+    assert result.returncode != 0
+    assert source.read_bytes() == b"[]"

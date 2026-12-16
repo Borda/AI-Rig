@@ -7,6 +7,7 @@ through ``shutil.which`` and ``subprocess.run`` so both the codemap path and eve
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -54,13 +55,13 @@ def repo(tmp_path: Path) -> Path:
 @pytest.fixture
 def no_codemap(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make ``codemap-py`` look uninstalled, so selection can only use heuristics."""
-    monkeypatch.setattr(rtp.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
 
 
 @pytest.fixture
 def codemap_installed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make ``codemap-py`` look installed; each test scripts what its query returns."""
-    monkeypatch.setattr(rtp.shutil, "which", lambda _name: "/fake/codemap-py")
+    monkeypatch.setattr(shutil, "which", lambda _name: "/fake/codemap-py")
 
 
 class TestModuleName:

@@ -32,8 +32,9 @@ IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || R
 STATE=".experiments/state/$RUN_ID/state.json"
 SCOPE_LIST="${TMPDIR:-/tmp}/research-run-colab-scope-${CSID}"
 REFUSAL_FILE="${TMPDIR:-/tmp}/research-run-colab-refusal-${CSID}"
-: > "$REFUSAL_FILE"
-jq -b -r '.config.scope_files[]?' "$STATE" > "$SCOPE_LIST" || { echo "! BLOCKED — Colab request: state.json unreadable"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$REFUSAL_FILE" || exit $?
+_SCOPE=$(jq -b -r '.config.scope_files[]?' "$STATE") || { echo "! BLOCKED — Colab request: state.json unreadable"; exit 1; }
+{ [ -z "$_SCOPE" ] || printf '%s\n' "$_SCOPE"; } | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SCOPE_LIST" - || exit $?
 METRIC_CMD=$(jq -b -r '.config.metric_cmd // empty' "$STATE")
 GUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' "$STATE")
 SETUP_CMD=$(jq -b -r '.config.colab_setup // empty' "$STATE")
@@ -56,7 +57,8 @@ PREFLIGHT=$(python -I "$PLUGIN_ROOT/bin/colab_call.py" --state-file "$STATE" pre
 printf '%s\n' "$PREFLIGHT"
 # The refusal line names the cause in the local fallback block's warning.
 [ "$PREFLIGHT_RC" -eq 0 ] || {
-    printf '%s\n' "$PREFLIGHT" | grep -m1 -E '^(REFUSED|COLAB_FAIL|USAGE|APPROVAL)=' > "$REFUSAL_FILE" || echo 'preflight failed' > "$REFUSAL_FILE"
+    _REFUSAL=$(printf '%s\n' "$PREFLIGHT" | grep -m1 -E '^(REFUSED|COLAB_FAIL|USAGE|APPROVAL)=') || _REFUSAL='preflight failed'
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$REFUSAL_FILE" "$_REFUSAL"
     exit "$PREFLIGHT_RC"
 }
 set -- "$@" --metric-cmd "$METRIC_CMD" --guard-cmd "$GUARD_CMD"
@@ -66,7 +68,8 @@ while IFS= read -r SCOPE_FILE; do [ -z "$SCOPE_FILE" ] || set -- "$@" --scope-fi
 REQUEST=$(python -I "$PLUGIN_ROOT/bin/colab_call.py" --state-file "$STATE" request "$@"); REQUEST_RC=$?  # timeout: 600000
 printf '%s\n' "$REQUEST"
 [ "$REQUEST_RC" -eq 0 ] || {
-    printf '%s\n' "$REQUEST" | grep -m1 -E '^(REFUSED|COLAB_FAIL|USAGE|APPROVAL)=' > "$REFUSAL_FILE" || echo 'request failed' > "$REFUSAL_FILE"
+    _REFUSAL=$(printf '%s\n' "$REQUEST" | grep -m1 -E '^(REFUSED|COLAB_FAIL|USAGE|APPROVAL)=') || _REFUSAL='request failed'
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$REFUSAL_FILE" "$_REFUSAL"
     exit "$REQUEST_RC"
 }
 ```
@@ -81,9 +84,10 @@ printf '%s\n' "$REQUEST"
 Clear refusal block (step 5) — a declined re-ask replaces any refusal recorded by `up`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # Clear the refusal that led to the re-ask so the fallback reports the decline.
-: > "${TMPDIR:-/tmp}/research-run-colab-refusal-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-colab-refusal-${CSID}" || exit $?
 ```
 
 Contract block (step 2) — R1 and resume clear the iteration contract, so this one covers the question, R2's batch, iteration 1 and resume's re-measure:
@@ -112,7 +116,8 @@ FRESH_AUTO=$(jq -b -r '.flags.colab_auto == true and (.baseline_commit // .best_
 [ "$FRESH_AUTO" = true ] || { echo "! BLOCKED — Colab local fallback: only a fresh automatic route falls back; stop instead"; exit 1; }
 ACCELERATOR=$(jq -b -r '.config.accelerator // "none"' "$STATE") || exit 1
 IFS= read -r REFUSAL < "${TMPDIR:-/tmp}/research-run-colab-refusal-${CSID}" 2>/dev/null || REFUSAL=""
-jq -b '.flags.compute = "local" | .config.compute = "local" | .flags.colab_auto = false | .colab_hw = null' "$STATE" > "$STATE.route" || exit 1
+_ROUTED=$(jq -b -e '.flags.compute = "local" | .config.compute = "local" | .flags.colab_auto = false | .colab_hw = null' "$STATE") || exit 1
+printf '%s\n' "$_ROUTED" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$STATE.route" - || exit $?
 python -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$STATE.route" "$STATE" || exit 1
 [ -z "$REFUSAL" ] || { echo "WARNING=accelerator wanted but Colab refused this run ($REFUSAL); running locally. Set accelerator: none or pass --compute=local to run locally without this warning."; exit 0; }
 python -I "$PLUGIN_ROOT/bin/colab_call.py" resolve-compute --accelerator "$ACCELERATOR" --declined  # timeout: 600000
@@ -146,7 +151,8 @@ case "$UP_RC" in
     0|3) ;;
     *)
         REFUSAL_FILE="${TMPDIR:-/tmp}/research-run-colab-refusal-${CSID}"
-        printf '%s\n' "$UP" | grep -m1 -E '^(REFUSED|COLAB_FAIL|USAGE|APPROVAL)=' > "$REFUSAL_FILE" || echo 'up failed' > "$REFUSAL_FILE"
+        _REFUSAL=$(printf '%s\n' "$UP" | grep -m1 -E '^(REFUSED|COLAB_FAIL|USAGE|APPROVAL)=') || _REFUSAL='up failed'
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$REFUSAL_FILE" "$_REFUSAL"
         ;;
 esac
 exit "$UP_RC"

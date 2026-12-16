@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import check_bridge
@@ -219,3 +222,16 @@ class TestMain:
 
         assert check_bridge.main([]) == 0
         assert capsys.readouterr().out.strip() == "true"
+
+    def test_status_line_ends_in_lf_on_every_os(self, tmp_path: Path) -> None:
+        """Skills compare ``$(python -I check_bridge.py --status)`` exactly; a CR would make ``available`` unequal.
+
+        A text-mode ``print`` writes CRLF on native Windows, and command substitution strips only the LF.
+        """
+        env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+        script = Path(check_bridge.__file__)
+        result = subprocess.run(
+            [sys.executable, "-I", str(script), "--status"], cwd=tmp_path, env=env, capture_output=True, timeout=60
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == b"absent\n"

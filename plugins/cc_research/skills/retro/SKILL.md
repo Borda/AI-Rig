@@ -69,69 +69,143 @@ If `--compare <run-id-2>` present: load second run identically from `.experiment
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # retro has no boolean flag; --flags must be non-empty, so a placeholder name. --keep-state: no eval; --inlined: retro keeps no compaction contract, so it clears none
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags retro --value-flags compare,threshold,alpha --keep-state retro --inlined -- "$ARGUMENTS" >/dev/null;  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags retro --value-flags compare,threshold,alpha --keep-state retro --inlined -- "$ARGUMENTS" >/dev/null || exit 1  # timeout: 5000 — unchecked failure would analyse an earlier retro's arguments
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/retro-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 IFS= read -r VALUE_ALPHA < "${TMPDIR:-/tmp}/retro-alpha-${CSID}" 2>/dev/null || VALUE_ALPHA=""
 IFS= read -r VALUE_COMPARE < "${TMPDIR:-/tmp}/retro-compare-${CSID}" 2>/dev/null || VALUE_COMPARE=""
 RUN_ID_ARG=$(echo "$CLEAN_ARGS" | awk '{for (i=1; i<=NF; i++) if ($i !~ /^--/) { print $i; exit }}')
 RUN_ID_ARG="${RUN_ID_ARG:-}"
-echo "$RUN_ID_ARG" > "${TMPDIR:-/tmp}/retro-run-id-${CSID}";  # persist for T3 (vars lost between Bash calls)
-echo "${VALUE_ALPHA:-0.05}" > "${TMPDIR:-/tmp}/retro-alpha-${CSID}"
+printf '%s\n' "$RUN_ID_ARG" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/retro-run-id-${CSID}" - || exit $?  # persist for T3 (vars lost between Bash calls); stdin: a user token starting with - is never an option
+printf '%s\n' "${VALUE_ALPHA:-0.05}" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/retro-alpha-${CSID}" - || exit $?
 RUN_ID="$RUN_ID_ARG"
 [ -n "$RUN_ID" ] || RUN_ID=$(python -I "$PLUGIN_ROOT/bin/find_run_id.py" .experiments/state 2>/dev/null);  # loads: find_run_id.py
 # find_run_id.py stderr suppressed; empty case surfaced to avoid double-slash path
 [ -z "$RUN_ID" ] && { echo "! Failed to resolve run ID — no completed run found or bin/find_run_id.py unavailable; check research plugin install."; exit 1; }
-echo "$RUN_ID" > "${TMPDIR:-/tmp}/retro-run-id-resolved-${CSID}"
+printf '%s\n' "$RUN_ID" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/retro-run-id-resolved-${CSID}" - || exit $?  # replaces a stale value: T2 must pair this run's ledger with this run's state
 RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" "retro" ".experiments" 2>/dev/null);  # timeout: 5000
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — retro T1: make_run_dir.py returned empty; check research plugin install"; exit 1; }
 mkdir -p "$RUN_DIR/scripts"  # timeout: 3000
-echo "$RUN_DIR" > "${TMPDIR:-/tmp}/retro-run-dir-${CSID}";  # T3 + fallback path reload from temp file
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/retro-run-dir-${CSID}" "$RUN_DIR" || exit $?  # T3 + fallback path reload from temp file
 RAW_JSONL=".experiments/state/$RUN_ID/experiments.jsonl"
 [ -f "$RAW_JSONL" ] || { echo "! BLOCKED — retro T1: $RAW_JSONL not found; run-id '$RUN_ID' has no iteration history"; exit 1; }
-# sanitized copy after RUN_DIR exists; truncated last line dropped (sed '$d' — `head -n -1` absent on macOS)
-if tail -n 1 "$RAW_JSONL" | python -m json.tool >/dev/null 2>&1; then cp "$RAW_JSONL" "$RUN_DIR/experiments-clean.jsonl"; else echo "⚠ experiments.jsonl last line truncated — dropped from sanitized copy"; sed '$d' "$RAW_JSONL" > "$RUN_DIR/experiments-clean.jsonl"; fi
-echo "$RUN_DIR/experiments-clean.jsonl" > "${TMPDIR:-/tmp}/retro-jsonl-path-${CSID}"
-echo "$VALUE_COMPARE" > "${TMPDIR:-/tmp}/retro-compare-id-${CSID}";  # empty = no --compare; overwrites a prior retro's value
+# sanitized copy after RUN_DIR exists; truncated last line dropped (head -n -1 absent on macOS).
+# Match retro_analyze.py's byte ceiling before decoding. Validate retained bytes before the text writer sees them.
+set -o pipefail
+sanitize_history() {
+  python -I -c '
+import json, sys
+limit = 64 * 1024 * 1024
+with open(sys.argv[1], "rb") as stream:
+    data = stream.read(limit + 1)
+if len(data) > limit:
+    sys.exit("! BLOCKED — retro T1: ledger exceeds 64 MiB")
+start = data.rfind(b"\n", 0, len(data) - 1) + 1
+try:
+    json.loads(data[start:].decode("utf-8"))
+except (UnicodeDecodeError, json.JSONDecodeError):
+    print(f"retro: {sys.argv[1]} last line truncated — dropped from sanitized copy", file=sys.stderr)
+    data = data[:start]
+try:
+    data.decode("utf-8")
+except UnicodeDecodeError:
+    sys.exit("! BLOCKED — retro T1: invalid UTF-8 in ledger")
+sys.stdout.buffer.write(data)
+' "$1" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$2" -
+}
+sanitize_history "$RAW_JSONL" "$RUN_DIR/experiments-clean.jsonl" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/retro-jsonl-path-${CSID}" "$RUN_DIR/experiments-clean.jsonl" || exit $?
+printf '%s\n' "$VALUE_COMPARE" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/retro-compare-id-${CSID}" - || exit $?  # empty = no --compare; replaces a prior retro's value
 if [ -n "$VALUE_COMPARE" ]; then
   RAW2=".experiments/state/$VALUE_COMPARE/experiments.jsonl"
   [ -f "$RAW2" ] || { echo "Compare target not found: .experiments/state/$VALUE_COMPARE/. Check run ID and retry."; exit 1; }
-  if tail -n 1 "$RAW2" | python -m json.tool >/dev/null 2>&1; then cp "$RAW2" "$RUN_DIR/experiments-clean-2.jsonl"; else echo "⚠ compare run: experiments.jsonl last line truncated — dropped from sanitized copy"; sed '$d' "$RAW2" > "$RUN_DIR/experiments-clean-2.jsonl"; fi
-  echo "$RUN_DIR/experiments-clean-2.jsonl" > "${TMPDIR:-/tmp}/retro-jsonl2-path-${CSID}"
+  sanitize_history "$RAW2" "$RUN_DIR/experiments-clean-2.jsonl" || exit $?
+  python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/retro-jsonl2-path-${CSID}" "$RUN_DIR/experiments-clean-2.jsonl" || exit $?
 fi
 echo "RUN_ID=$RUN_ID RUN_DIR=$RUN_DIR"
 ```
 
 ### Step T2: Statistical significance analysis
 
-Run the Wilcoxon signed-rank test via the bundled bin/ script — pure Python with scipy.stats:
+Run the Wilcoxon signed-rank test via the bundled bin/ script — pure Python with scipy.stats. One block runs T2, the `--compare` second run (it skips itself in-shell when none was given, never with `exit`, so T3 still runs) and T3's dead-iteration/jump scanner: no decision sits between them. Set the Bash `timeout` to 160000 (3 × 30000 + 11 × 5000 ms plus 15000 ms for setup and writes). Every `exit 1` is a hard stop — the orchestrator must treat non-zero as stopping before T4:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/retro-run-id-resolved-${CSID}" 2>/dev/null || RUN_ID=""  # re-hydrate RUN_ID from T1 (Check 41: fresh shell)
 IFS= read -r ALPHA < "${TMPDIR:-/tmp}/retro-alpha-${CSID}" 2>/dev/null || ALPHA="0.05"
-METRIC_DIRECTION=$(python -I "$PLUGIN_ROOT/bin/read_state_field.py" ".experiments/state/$RUN_ID/state.json" "config.metric.direction" --default "" 2>/dev/null || echo "")  # loads: read_state_field.py
+# helper exit 1 = state unreadable: stop; only a readable state without the field may fall back to `higher`
+METRIC_DIRECTION=$(python -I "$PLUGIN_ROOT/bin/read_state_field.py" ".experiments/state/$RUN_ID/state.json" "config.metric.direction" --default "") || { echo "! BLOCKED — retro T2: cannot read .experiments/state/$RUN_ID/state.json — metric direction unknown"; exit 1; }  # loads: read_state_field.py
 # runs before config persistence wrote `config: {}` — say so; a silent `higher` runs the wrong one-sided test on loss/latency
 [ -n "$METRIC_DIRECTION" ] || { echo "⚠ state.json records no config.metric.direction (run predates config persistence) — assuming higher; wrong for a lower-is-better metric"; METRIC_DIRECTION=higher; }
-IFS= read -r _RETRO_RUN_DIR < "${TMPDIR:-/tmp}/retro-run-dir-${CSID}" 2>/dev/null || _RETRO_RUN_DIR=""
-IFS= read -r RETRO_JSONL < "${TMPDIR:-/tmp}/retro-jsonl-path-${CSID}" 2>/dev/null || RETRO_JSONL="$_RETRO_RUN_DIR/experiments-clean.jsonl"  # re-hydrate sanitized path from T1 (Check 41: fresh shell)
+IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/retro-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
+IFS= read -r RETRO_JSONL < "${TMPDIR:-/tmp}/retro-jsonl-path-${CSID}" 2>/dev/null || RETRO_JSONL="$RUN_DIR/experiments-clean.jsonl"  # re-hydrate sanitized path from T1 (Check 41: fresh shell)
 # no raw-jsonl fallback: T2/T3/T5 must share one iteration set
 [ -f "$RETRO_JSONL" ] || { echo "! BLOCKED — retro T2: sanitized copy '$RETRO_JSONL' missing — run the T1 setup block first"; exit 1; }
 RETRO_RESULT=$(python -I "$PLUGIN_ROOT/bin/retro_analyze.py" --jsonl "$RETRO_JSONL" --baseline "baseline" --alpha "$ALPHA" --direction "$METRIC_DIRECTION")  # timeout: 30000
 RETRO_EXIT=$?
-echo "$RETRO_RESULT" > "${TMPDIR:-/tmp}/retro-result-${CSID}"
+printf '%s\n' "$RETRO_RESULT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/retro-result-${CSID}" - || exit $?
 [ "$RETRO_EXIT" -eq 2 ] && { echo "retro: Input error (exit 2) — run-id '$RUN_ID' missing, malformed, no baseline record, or invalid --alpha value (input: $RETRO_JSONL); no baseline record → that run never finished R4 baseline"; exit 1; }
-# effect size: script does not return rank-biserial r directly
-EFFECT_R=$(echo "$RETRO_RESULT" | python -I "$PLUGIN_ROOT/bin/compute_effect_size.py")  # timeout: 5000
+# effect size: script does not return rank-biserial r directly. Exit 1 = "not significant" or a crash; only a crash leaves no result, so this step fails
+EFFECT_R=$(echo "$RETRO_RESULT" | python -I "$PLUGIN_ROOT/bin/compute_effect_size.py") || { echo "! BLOCKED — retro T2: no usable result for run '$RUN_ID' (retro_analyze.py exit $RETRO_EXIT)"; exit 1; }  # timeout: 5000
 echo "retro_result: $RETRO_RESULT"
 echo "effect_r: $EFFECT_R"
+IFS= read -r CMP_ID < "${TMPDIR:-/tmp}/retro-compare-id-${CSID}" 2>/dev/null || CMP_ID=""
+if [ -n "$CMP_ID" ]; then
+  IFS= read -r RETRO_JSONL2 < "${TMPDIR:-/tmp}/retro-jsonl2-path-${CSID}" 2>/dev/null || RETRO_JSONL2=""
+  [ -f "$RETRO_JSONL2" ] || { echo "! BLOCKED — retro T2: sanitized compare copy '$RETRO_JSONL2' missing — run the T1 setup block first"; exit 1; }
+  [ -n "$RUN_ID" ] || { echo "! BLOCKED — retro T2: resolved run-id sentinel missing — run the T1 setup block first"; exit 1; }
+  # same program = same file, same goal and same recorded content hash: program.md at one path is rewritten for the next campaign
+  python -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from read_state_field import _load_state_dict
+sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+states = []
+for path in sys.argv[2:]:
+    state, reason = _load_state_dict(path)
+    if state is None:
+        print(f"! BLOCKED — retro T2: cannot read {path}: {reason}")
+        sys.exit(1)
+    states.append(state)
+for field in ("program_file", "goal", "program_sha256"):
+    first, second = (state.get(field) for state in states)
+    if any(value is not None and not isinstance(value, str) for value in (first, second)) or first != second:
+        print(f"! BLOCKED — Cannot compare runs of different programs ({field}): {first!r} vs {second!r}")
+        sys.exit(1)
+    if not first:
+        print(f"⚠ neither run records {field} — program identity unverified")
+' "$PLUGIN_ROOT/bin" ".experiments/state/$RUN_ID/state.json" ".experiments/state/$CMP_ID/state.json" || exit 1  # timeout: 5000
+  METRIC1=$(python -I "$PLUGIN_ROOT/bin/read_state_field.py" ".experiments/state/$RUN_ID/state.json" "config.metric_cmd" --default "") || { echo "! BLOCKED — retro T2: cannot read .experiments/state/$RUN_ID/state.json"; exit 1; }  # timeout: 5000
+  METRIC2=$(python -I "$PLUGIN_ROOT/bin/read_state_field.py" ".experiments/state/$CMP_ID/state.json" "config.metric_cmd" --default "") || { echo "! BLOCKED — retro T2: cannot read .experiments/state/$CMP_ID/state.json"; exit 1; }  # timeout: 5000
+  [ "$METRIC1" = "$METRIC2" ] || { echo "! BLOCKED — Cannot compare runs with different metrics: $METRIC1 vs $METRIC2"; exit 1; }
+  [ -n "$METRIC1" ] || echo "⚠ neither run records config.metric_cmd — metric equality unverified"
+  DIRECTION2=$(python -I "$PLUGIN_ROOT/bin/read_state_field.py" ".experiments/state/$CMP_ID/state.json" "config.metric.direction" --default "") || { echo "! BLOCKED — retro T2: cannot read .experiments/state/$CMP_ID/state.json"; exit 1; }  # timeout: 5000
+  [ -n "$DIRECTION2" ] || { echo "⚠ compare run records no config.metric.direction (predates config persistence) — assuming higher"; DIRECTION2=higher; }
+  [ "$DIRECTION2" = "$METRIC_DIRECTION" ] || { echo "! BLOCKED — Cannot compare runs with different metric directions: $METRIC_DIRECTION vs $DIRECTION2"; exit 1; }  # same metric command, opposite goal = a different campaign
+  RETRO_RESULT2=$(python -I "$PLUGIN_ROOT/bin/retro_analyze.py" --jsonl "$RETRO_JSONL2" --baseline "baseline" --alpha "$ALPHA" --direction "$DIRECTION2")  # timeout: 30000
+  RETRO_EXIT2=$?
+  [ "$RETRO_EXIT2" -eq 2 ] && { echo "retro: Input error (exit 2) — compare run '$CMP_ID' malformed or no baseline record (input: $RETRO_JSONL2)"; exit 1; }
+  EFFECT_R2=$(echo "$RETRO_RESULT2" | python -I "$PLUGIN_ROOT/bin/compute_effect_size.py") || { echo "! BLOCKED — retro T2: no usable result for run '$CMP_ID' (retro_analyze.py exit $RETRO_EXIT2)"; exit 1; }  # timeout: 5000
+  echo "retro_result_compare: $RETRO_RESULT2"
+  echo "effect_r_compare: $EFFECT_R2"
+else
+  echo "retro: no --compare — second run skipped"
+fi
+IFS= read -r THRESHOLD < "${TMPDIR:-/tmp}/retro-threshold-${CSID}" 2>/dev/null || THRESHOLD=""
+# one call reports both missing values; `|| … &&` precedence subtle, trailing `[ -z ] && {…}` leaves exit 1 even when value present
+python -I "$PLUGIN_ROOT/bin/require-vars.py" "$RUN_DIR" "retro T3: RUN_DIR missing — T1 must run first" "$RUN_ID" "retro T3: RUN_ID missing — T1 must run first" || exit 1
+if [ -n "$THRESHOLD" ]; then
+  python -I "$PLUGIN_ROOT/bin/retro_scan.py" --jsonl "$RETRO_JSONL" --out-dir "$RUN_DIR" --direction "$METRIC_DIRECTION" --threshold "$THRESHOLD" || exit 1  # timeout: 30000
+else
+  python -I "$PLUGIN_ROOT/bin/retro_scan.py" --jsonl "$RETRO_JSONL" --out-dir "$RUN_DIR" --direction "$METRIC_DIRECTION" || exit 1  # timeout: 30000
+fi
 ```
 
 **Contract** — script reads JSONL, extracts metric values for ALL iterations with `status == "kept"`, runs one-sided **one-sample** Wilcoxon signed-rank test of "kept iterations vs single baseline metric" (`status == "baseline"`). Not a paired test — run records one baseline metric, no per-iteration matched baseline; baseline scalar compared against each kept value. Prints single line of JSON to stdout:
 
 - `{"significant": bool, "p_value": float, "statistic": float, "n": int}` on success
 - `{"significant": false, "p_value": null, "statistic": null, "n": <N>, "reason": "<msg>"}` when `N < 6` or scipy missing
-- `{"error": "<msg>"}` on input error (exit 2 — missing file, malformed JSON, no baseline record)
+- `{"error": "<msg>"}` on input error (exit 2 — missing file, malformed JSON, a row that is not an object, no baseline record)
 
 Exit codes: `0` = significant · `1` = not significant (or insufficient data) · `2` = input error.
 
@@ -144,30 +218,7 @@ Read `direction` from `state.json` config (or infer from goal text), pass via `$
 
 **Effect size** — script does not return rank-biserial `r` directly; the T2 block computes it via the bundled `compute_effect_size.py` and prints both `retro_result` JSON and `effect_r`.
 
-**If `--compare`**: invoke the script a second time on the second run's sanitized copy `experiments-clean-2.jsonl` (T1 builds it with the same truncation rule as the first run's copy — never the raw file, so both runs are tested on complete iteration sets); downstream report renders second row. Skips itself when no `--compare` was given:
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r CMP_ID < "${TMPDIR:-/tmp}/retro-compare-id-${CSID}" 2>/dev/null || CMP_ID=""
-[ -n "$CMP_ID" ] || { echo "retro: no --compare — second run skipped"; exit 0; }
-IFS= read -r ALPHA < "${TMPDIR:-/tmp}/retro-alpha-${CSID}" 2>/dev/null || ALPHA="0.05"
-IFS= read -r RETRO_JSONL2 < "${TMPDIR:-/tmp}/retro-jsonl2-path-${CSID}" 2>/dev/null || RETRO_JSONL2=""
-[ -f "$RETRO_JSONL2" ] || { echo "! BLOCKED — retro T2: sanitized compare copy '$RETRO_JSONL2' missing — run the T1 setup block first"; exit 1; }
-IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/retro-run-id-resolved-${CSID}" 2>/dev/null || RUN_ID=""
-[ -n "$RUN_ID" ] || { echo "! BLOCKED — retro T2: resolved run-id sentinel missing — run the T1 setup block first"; exit 1; }
-METRIC1=$(python -I "$PLUGIN_ROOT/bin/read_state_field.py" ".experiments/state/$RUN_ID/state.json" "config.metric_cmd" --default "" 2>/dev/null)  # timeout: 5000
-METRIC2=$(python -I "$PLUGIN_ROOT/bin/read_state_field.py" ".experiments/state/$CMP_ID/state.json" "config.metric_cmd" --default "" 2>/dev/null)  # timeout: 5000
-[ "$METRIC1" = "$METRIC2" ] || { echo "! BLOCKED — Cannot compare runs with different metrics: $METRIC1 vs $METRIC2"; exit 1; }
-[ -n "$METRIC1" ] || echo "⚠ neither run records config.metric_cmd — metric equality unverified"
-DIRECTION2=$(python -I "$PLUGIN_ROOT/bin/read_state_field.py" ".experiments/state/$CMP_ID/state.json" "config.metric.direction" --default "" 2>/dev/null || echo "")  # timeout: 5000
-[ -n "$DIRECTION2" ] || { echo "⚠ compare run records no config.metric.direction (predates config persistence) — assuming higher"; DIRECTION2=higher; }
-RETRO_RESULT2=$(python -I "$PLUGIN_ROOT/bin/retro_analyze.py" --jsonl "$RETRO_JSONL2" --baseline "baseline" --alpha "$ALPHA" --direction "$DIRECTION2")  # timeout: 30000
-[ "$?" -eq 2 ] && { echo "retro: Input error (exit 2) — compare run '$CMP_ID' malformed or no baseline record (input: $RETRO_JSONL2)"; exit 1; }
-EFFECT_R2=$(echo "$RETRO_RESULT2" | python -I "$PLUGIN_ROOT/bin/compute_effect_size.py")  # timeout: 5000
-echo "retro_result_compare: $RETRO_RESULT2"
-echo "effect_r_compare: $EFFECT_R2"
-```
+**If `--compare`**: the same block invokes the script a second time on the second run's sanitized copy `experiments-clean-2.jsonl` (T1 builds it with the same truncation rule as the first run's copy — never the raw file, so both runs are tested on complete iteration sets); downstream report renders second row. Before that it requires both runs to record the same `program_file`, `goal`, `program_sha256`, `config.metric_cmd` and `config.metric.direction`; a difference, or a value only one run records, stops with `! BLOCKED — Cannot compare runs …`, and a value neither records only warns as unverified (a missing direction is the visible `higher` assumption, so it is compared as `higher`).
 
 Write the combined results (parsed JSON plus computed `r`) to `$RUN_DIR/stats-results.json` via Write tool.
 
@@ -183,39 +234,13 @@ Write the combined results (parsed JSON plus computed `r`) to `$RUN_DIR/stats-re
   Proceeding with --threshold [threshold] — override with: /research:retro <run-id> --threshold <value>
 ```
 
-Apply advisory threshold automatically only when `--threshold` not explicitly provided by user.
+The scanner applies the advisory threshold only when `--threshold` was not supplied.
 
 **Timeout detection**: when scanning reverted iterations, check `status` field. If `status == "timeout"`: classify as `unreliable-timeout` (see Notes). Else: flag any reverted iteration where `delta` is in correct improvement direction (metric moved toward goal) as "possible timeout — verify commit [sha]"; don't count delta as valid.
 
-Scan `experiments.jsonl` sequentially, skipping iteration 0 (baseline). For each window of 3+ consecutive iterations where `delta: null` or `abs(delta) < threshold`:
+The scanner runs in the T2 block above, after the `--compare` branch; its `exit 1` stops before T4.
 
-- Record: `start_iter`, `end_iter`, `count`
-- Classify type: `dead-plateau` if all iterations in window have `status: kept`; `dead-churn` if mixed `kept`/`reverted`/other
-- Compute `wasted_iters` = total iterations in all dead windows
-
-Re-hydrate cross-Bash state at the start of every separate Bash invocation in T3 (each Bash call is a fresh shell — `$RUN_DIR` / `$RUN_ID_ARG` lost across calls):
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/retro-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
-IFS= read -r RUN_ID_ARG < "${TMPDIR:-/tmp}/retro-run-id-${CSID}" 2>/dev/null || RUN_ID_ARG=""
-IFS= read -r RUN_ID < "${TMPDIR:-/tmp}/retro-run-id-resolved-${CSID}" 2>/dev/null || RUN_ID=""
-IFS= read -r RETRO_JSONL < "${TMPDIR:-/tmp}/retro-jsonl-path-${CSID}" 2>/dev/null || RETRO_JSONL="$RUN_DIR/experiments-clean.jsonl"
-# one call reports both missing values; `|| … &&` precedence subtle, trailing `[ -z ] && {…}` leaves exit 1 even when value present
-# `exit 1` ends Bash subprocess only — orchestrator must treat non-zero as hard stop, not proceed to T4
-python -I "$PLUGIN_ROOT/bin/require-vars.py" "$RUN_DIR" "retro T3: RUN_DIR missing — T1 must run first" "$RUN_ID" "retro T3: RUN_ID missing — T1 must run first" || exit 1
-IFS= read -r THRESHOLD < "${TMPDIR:-/tmp}/retro-threshold-${CSID}" 2>/dev/null || THRESHOLD=""
-METRIC_DIRECTION=$(python -I "$PLUGIN_ROOT/bin/read_state_field.py" ".experiments/state/$RUN_ID/state.json" "config.metric.direction" --default "higher") || exit 1  # timeout: 5000
-[ -f "$RETRO_JSONL" ] || { echo "! BLOCKED — retro T3: sanitized copy missing — run T1 first"; exit 1; }
-if [ -n "$THRESHOLD" ]; then
-  python -I "$PLUGIN_ROOT/bin/retro_scan.py" --jsonl "$RETRO_JSONL" --out-dir "$RUN_DIR" --direction "$METRIC_DIRECTION" --threshold "$THRESHOLD" || exit 1  # timeout: 30000
-else
-  python -I "$PLUGIN_ROOT/bin/retro_scan.py" --jsonl "$RETRO_JSONL" --out-dir "$RUN_DIR" --direction "$METRIC_DIRECTION" || exit 1  # timeout: 30000
-fi
-```
-
-The bundled scanner writes `$RUN_DIR/dead-iters.json` and `$RUN_DIR/suspicious-jumps.json` together from the same sanitized history. The dead-window summary has this shape, plus the applied `threshold`:
+The bundled scanner writes `$RUN_DIR/dead-iters.json` and `$RUN_DIR/suspicious-jumps.json` together from the same sanitized history. The dead-window summary has this shape, plus the applied `threshold`; `type` is `dead-plateau` (every iteration in the window `kept`) or `dead-churn` (mixed statuses), and `total_dead` is the wasted-iteration count across all windows:
 
 ```json
 {
@@ -230,9 +255,7 @@ Read the scanner outputs; never re-author a scan script or recompute their arith
 
 ### Step T4: Suspicious jump detection
 
-Use `$RUN_DIR/suspicious-jumps.json` from the T3 scanner. It computes absolute deltas for kept iterations with numeric measurements only and compares each improvement with the previous five kept deltas, using their mean and sample standard deviation; the candidate is excluded from its own reference window.
-
-Flag any single-step improvement where `abs(delta) > running_mean + 2 * running_std`:
+Use `$RUN_DIR/suspicious-jumps.json` from the T3 scanner. It reports `jumps`, `kept_samples` and a `reason` when fewer than six usable kept measurements exist. Severity per jump:
 
 | Severity | Condition |
 | -- | -- |
@@ -247,7 +270,7 @@ For each flagged jump, record:
 
 **Minimum data**: require ≥6 kept iterations before flagging (need 5 for window + 1 to test). Fewer → skip suspicious-jump detection entirely, write `"⚠ Insufficient data for trend analysis (need ≥6 data points, have <N>)"` in Suspicious Metric Jumps section of report.
 
-The scanner records `jumps` and `kept_samples`, plus a `reason` when there are fewer than six usable kept measurements. A zero reference standard deviation makes `sigma: null`; display this as `n/a (zero variance)` while retaining the threshold-based severity. Add corresponding diary context to the report without rewriting the scanner output.
+A zero reference standard deviation makes `sigma: null`; display this as `n/a (zero variance)` while retaining the threshold-based severity. Add corresponding diary context to the report without rewriting the scanner output.
 
 ### Step T5: Scientist learning summary
 
@@ -297,10 +320,7 @@ Parse returned JSON envelope. Record `hypotheses` count and `confidence` for T6.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-mkdir -p .reports/research  # timeout: 3000
-BRANCH=$(git branch --show-current 2>/dev/null | tr '/' '-' || echo 'main')  # timeout: 3000
-OUT=$(python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research "retro-$BRANCH-$(date +%Y-%m-%d)")  # timeout: 5000 — counter suffix (-2, -3, …) when the file exists
-echo "OUT=$OUT"
+printf 'OUT='; python -I "$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py" .reports/research retro --branch-date --mkdir  # timeout: 5000 — counter suffix (-2, -3, …) when the file exists
 ```
 
 Write full report to the printed `OUT` via Write tool.
@@ -434,7 +454,7 @@ If `scientist_status == "timed_out"` or `<RUN_DIR>/hypotheses.jsonl` does not ex
 - `.experiments/retro-<timestamp>/` stores analysis scripts, intermediate JSON, scientist output, hypotheses.jsonl
 - Retro run dirs don't write `result.jsonl` — exempt from automated 30-day TTL cleanup (per `.claude/rules/foundry-artifact-lifecycle.md`, installed via `/foundry:setup` — requires `foundry` plugin: no `result.jsonl` = cleanup skipped); remove manually when done (`rm -rf .experiments/retro-*/`) <!-- policy-sibling: plugins/cc_research/skills/fortify/SKILL.md, plugins/cc_research/skills/judge/SKILL.md, plugins/cc_research/skills/plan/SKILL.md, plugins/cc_research/skills/verify/SKILL.md — TTL-exemption note (no result.jsonl → skip 30-day cleanup) restated in each; keep in sync (plugins/CLAUDE.md §Policy Duplication Marker). -->
 - `hypotheses.jsonl` uses `source: "retro"` — compatible with `--hypothesis` flag of `/research:run`; `"retro"` extends oracle schema (see `protocol.md`); feasibility fields omitted, treated as feasible:true by run
-- `--compare` requires both runs use same metric; if metric names differ, stop: `"Cannot compare runs with different metrics: <metric-1> vs <metric-2>"`
+- `--compare` requires both runs use same program file, goal, program hash, metric command and metric direction; otherwise stop: `"Cannot compare runs of different programs (<field>): <value-1> vs <value-2>"`, `"Cannot compare runs with different metrics: <metric-1> vs <metric-2>"` or `"Cannot compare runs with different metric directions: <direction-1> vs <direction-2>"`
 - Dead iteration threshold (`--threshold`) should match metric's noise floor — default 0.001 for normalized metrics; adjust for raw values (e.g. `--threshold 0.1` for loss in hundreds)
 - Statistical tests assume metric values are independent samples — if iterations highly correlated (e.g. cumulative optimization), note limitation in report
 - **Requires `scipy` in active Python environment** (`pip install scipy`) — `retro_analyze.py` runs Wilcoxon signed-rank test via `scipy.stats`. Without scipy, test skipped and `retro_analyze.py` returns `{"significant": false, "p_value": null, "reason": "scipy not installed"}`; report includes descriptive stats only (mean/median/min/max/std). Install: `pip install scipy` or `uv add scipy`.

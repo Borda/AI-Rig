@@ -40,6 +40,8 @@ Nine packages serve three runtimes: seven marketplace plugins for Claude Code, f
 
 The package pages document every skill's arguments, prerequisites, outputs, stopping conditions, fallbacks, and known boundaries. The repository's [Claude guide](../.claude/README.md) also inventories all Claude agents, rules, and hooks; the [Codex Rig role-card reference](../plugins/codex-rig/roles/README.md) inventories all Codex specialist roles.
 
+For tokens, list-price cost and wall time observed in real runs, see [cost and time envelopes](gallery/cost-envelopes.md).
+
 ## Install for Claude Code
 
 Use a current Claude Code release with plugin support. Register the marketplace once, then install only the packages you need:

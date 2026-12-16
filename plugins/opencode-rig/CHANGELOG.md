@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.21.0
+
+- Release handovers separate release-scope findings from pre-existing findings. Even nits in scope block readiness until fixed or explicitly waived by name in this run. A vulnerability in a shipped dependency is deferred without blocking only if the published baseline is a stable release tag, the release changes no declared requirement or locked package, no requirement moved between extras, and the range changes no `poetry.lock`, `requirements*.txt` or `setup.cfg`. Failed required gates always block, even at the baseline, count as open release-scope findings and cannot be waived or deferred.
+- Review-and-fix loops stop on slow shrinkage and on regressions the previous fix introduced, instead of accepting any score decrease. A later round cannot erase a mandatory stop, and quoted output cannot change a finding's origin or generation.
+  - A round converges only when its weighted score is at most half the previous one; a decrease between half and all of it reads `slow`, and a second consecutive slow round stops like a plateau.
+  - Every round reports OLD (repeated), INDUCED (introduced by the previous fix) and MISSED (coverage gap) shares of the previous open count against limits of 15%, 20% and 15%, plus the plateau kind. A resolver regression or two consecutive all-new rounds stops patching even while the score falls.
+  - A fix on a finding already two fix generations deep is refused: the chain is reverted and escalated, which bounds fix, regress, fix cycles. The reviewer scope (threat model and defect classes) is fixed before the baseline round.
+
 ## 0.20.0
 
 - Concurrent checks retain their individual results. Completion requires every applicable command to pass on the current scope, including full file coverage and matching isolated checks under `all-sandbox`. Changed project check definitions invalidate earlier results. Refresh retires removed checks without losing their history. Commit checks require a matching clean checkout and reject temporary HEAD changes. A rerun that fails after execution supersedes the previous pass. Sandbox checks verify the target bytes of linked project definitions. Documentation fixes can substitute a recorded manual check for recognized test commands with common runner flags. Release readiness also needs a clean scope and a verified package file list.

@@ -22,10 +22,10 @@ IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/nul
 [ "${DIRECT_PATH_MODE:-false}" = "true" ] && exit 0
 PR_HEAD_SHA=$(jq -ber '.headRefOid' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — frozen PR head unavailable"; exit 1; }
 _ORIG_ROOT=$(git rev-parse --show-toplevel) || exit 1
-printf '%s\n' "$_ORIG_ROOT" > "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" -- "$_ORIG_ROOT" || exit $?
 if [ "${WT_ENABLED:-false}" = "true" ]; then
     IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" || exit 1
-    pwd -P > "${TMPDIR:-/tmp}/oss-review-invoking-cwd-${CSID}" || echo "Delivery checkpoint will be written after worktree exit"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-invoking-cwd-${CSID}" -- "$(pwd -P)" || echo "Delivery checkpoint will be written after worktree exit"
     # primary checkout: this one when its git dir is the common dir; from a linked one the first listed entry, only when it
     # is a work tree on that common dir. bare repo, separate git dir, core.worktree → block, never nest or write into git data
     _GIT_DIR=$(git rev-parse --path-format=absolute --git-dir) && _COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
@@ -49,7 +49,7 @@ if [ "${WT_ENABLED:-false}" = "true" ]; then
     git worktree add --detach "$WT" "$PR_HEAD_SHA" || { echo "! BLOCKED — detached PR worktree creation failed"; exit 1; }  # timeout: 15000
     git -C "$_PRIMARY_ROOT" check-ignore -q "$WT" || echo "⚠ $_PRIMARY_ROOT/.claude/worktrees/.gitignore does not ignore new trees — add a '*' line, else git add -A stages them"
     _WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir) && touch "$_WT_GITDIR/ai-rig-managed" || echo "⚠ ownership marker not written"  # marks tree as skill-owned
-    printf '%s\n' "$WT" > "${TMPDIR:-/tmp}/oss-review-wt-${CSID}" || exit 1
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-wt-${CSID}" -- "$WT" || exit $?
     python -I "$PLUGIN_ROOT/bin/worktree_alias.py" "$WT" || echo "⚠ .worktrees link not made — tree still usable"   # other agents look in .worktrees
 fi
 ```
@@ -88,6 +88,7 @@ IFS= read -r CODEMAP_FORCE_OFF < "${TMPDIR:-/tmp}/review-codemap-forced-off-${CS
 > `file-handoff-protocol.md`, `foundry--cross-validation-protocol.md` and `codex-delegation.md` (Steps 5/7/consolidator) ship in **this** plugin's `_shared`, kept identical to foundry's canonical by `propagate_shared.py` (the `foundry--` prefix marks a propagated copy — a plugin-local file can never collide with it). No separate resolution needed — `$_OSS_SHARED` from Step 0 covers them, and none of those steps degrade when foundry is absent.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 [ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REPLY_MODE) REPLY_MODE=$_SV ;; WT_ENABLED) WT_ENABLED=$_SV ;; FILL_GAPS_MODE) FILL_GAPS_MODE=$_SV ;; DIRECT_PATH_MODE) DIRECT_PATH_MODE=$_SV ;; REVIEW_FILE) REVIEW_FILE=$_SV ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
@@ -105,9 +106,9 @@ if [ "$DIRECT_PATH_MODE" = "false" ]; then
     # scope-detection.md/SCOPE block run in fresh shells — w/o these sentinels: empty inputs, file-scope guard aborts, FIX→REFACTOR override never fires
     PR_LABELS=$(jq -r '[.labels[].name] | join(",")' "$SNAP_DIR/pr-meta.json" 2>/dev/null)  # timeout: 5000
     PR_TITLE=$(jq -r .title "$SNAP_DIR/pr-meta.json" 2>/dev/null)  # timeout: 5000
-    printf '%s\n' "$CHANGED_FILES" > "${TMPDIR:-/tmp}/oss-review-changed-files-${CSID}"
-    printf '%s\n' "$PR_LABELS" > "${TMPDIR:-/tmp}/oss-review-pr-labels-${CSID}"
-    printf '%s\n' "$PR_TITLE" > "${TMPDIR:-/tmp}/oss-review-pr-title-${CSID}"
+    printf '%s\n' "$CHANGED_FILES" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-changed-files-${CSID}" - || exit $?
+    printf '%s\n' "$PR_LABELS" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-pr-labels-${CSID}" - || exit $?
+    printf '%s\n' "$PR_TITLE" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-pr-title-${CSID}" - || exit $?
 fi
 ```
 
@@ -176,12 +177,9 @@ echo "→ SCOPE=$SCOPE (py_files=$PY_FILE_COUNT, py_loc=$PY_LOC_DELTA, new_api=$
 # notebooks execute code: keep qa-specialist (OWASP) like a dependency manifest
 echo "$CHANGED_FILES" | grep -qE '(^|/)(requirements.*\.txt|pyproject\.toml|package.*\.json|Pipfile|poetry\.lock|setup\.cfg|.*\.lock|.*\.ipynb)$' && CHORE_DEPS=true || CHORE_DEPS=false
 _REVIEW_SCOPE_FILE="${TMPDIR:-/tmp}/oss-review-scope-${CLEAN_ARGS}-${CSID}"
-{
-    echo "SCOPE=$SCOPE"
-    echo "CHORE_DEPS=$CHORE_DEPS"
-} > "$_REVIEW_SCOPE_FILE"
+printf '%s\n' "SCOPE=$SCOPE" "CHORE_DEPS=$CHORE_DEPS" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_REVIEW_SCOPE_FILE" - || exit $?
 # fail-safe default, cause `codemap unavailable` (codemap disabled or its block never ran); codemap block overrides with review_impact_tier.py verdict or a named cause
-echo "FULL · impact unknown: codemap unavailable" > "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}" "FULL · impact unknown: codemap unavailable" || exit $?
 ```
 
 **Impact tier** — review depth follows the code path the change sits on, never its line or file count. A few-line change to a private helper on the main feature path can break the main user story; a larger tweak to a plotting helper reaches nobody. `review_impact_tier.py` (codemap `diff-impact` + `fn-blast`) prints `FULL` or `LIGHT` plus reason:

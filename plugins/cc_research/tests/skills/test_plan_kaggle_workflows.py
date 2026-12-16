@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from _research_marks import skip_no_symlink
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 
@@ -59,6 +60,9 @@ def shell(tmp_path: Path, request: pytest.FixtureRequest) -> tuple[Path, dict[st
     sentinels = tmp_path / "sentinels"
     sentinels.mkdir()
     env = os.environ.copy()
+    env.pop(
+        "KAGGLE_SLUG", None
+    )  # an ambient override would leak into every block that reads it; tests set it explicitly
     env.update(
         TMPDIR=sentinels.as_posix(),
         CLAUDE_CODE_SESSION_ID="workflow-test",
@@ -269,6 +273,66 @@ def test_kaggle_loads_deadlines_without_enabling_foundry_fallback() -> None:
     assert any("no fallback" in line for line in before_conflict)
 
 
+def test_plan_output_preserves_literal_backslashes(shell: tuple[Path, dict[str, str]]) -> None:
+    """The announced output cannot alias an unchecked file through shell escape processing."""
+    cwd, env = shell
+    (cwd / "README.md").write_bytes(b"existing")
+    (Path(env["TMPDIR"]) / "research-plan-out-arg-workflow-test").write_bytes(b"README.md\\c.md\n")
+    result = _run(_block("plan", "OUTPUT_PATH="), shell)
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == [r"OUTPUT_PATH=README.md\c.md"]
+
+
+def _seed_competition(env: dict[str, str], name: str = "example") -> None:
+    """Persist the competition name Step 1 writes, so the grounding block rehydrates it in a fresh shell."""
+    (Path(env["TMPDIR"]) / "kaggle-competition-name-workflow-test").write_text(
+        name + "\n", encoding="utf-8", newline="\n"
+    )
+
+
+def _grounding_stub(download: str = "return 0") -> str:
+    """Return a kaggle CLI double answering ``files``, ``leaderboard`` and ``download`` for the grounding block.
+
+    The listing rows come from ``LISTING_ROWS``; ``download`` is the shell body run for the ``download`` subcommand,
+    with ``$3`` the slug, ``$5`` the selected file and ``$7`` the target directory.
+    """
+    return (
+        "kaggle() {\n"
+        'case "$2" in\n'
+        'files) printf "name,size\\n%s" "$LISTING_ROWS"; printf "%s\\n" "$3" > listed-slug;;\n'
+        'leaderboard) printf "rank,score\\n1,1\\n";;\n'
+        f"download) {download};;\n"
+        "esac\n}\n"
+    )
+
+
+def _grounding_block() -> str:
+    """Return the single block that lists files, selects the sample and downloads it."""
+    return _block("kaggle", "kaggle competitions download")
+
+
+def test_sample_choice_survives_later_page(shell: tuple[Path, dict[str, str]]) -> None:
+    """The first page cannot supersede the user's selection from the combined listing."""
+    cwd, env = shell
+    _seed_competition(env)
+    env["LISTING_ROWS"] = "sample_submission.csv,1\n" + "train.zip,2\n" * 199
+    choice = cwd / ".temp/kaggle/example-workflow-test-sample-file.txt"
+    choice.parent.mkdir(parents=True)
+    choice.write_bytes(b"sample_submission.csv")
+    stub = _grounding_stub('echo "$5" > picked; echo id > "$7/$5"')
+    result = _run(_grounding_block(), shell, stub)
+    assert "PARTIAL" in result.stdout
+    assert not (cwd / "picked").exists()
+    listing = cwd / ".temp/kaggle/example-workflow-test-files.csv"
+    with listing.open("ab") as stream:
+        stream.write(b"SampleSubmission2.csv,1\n")
+    choice.write_bytes(b"SampleSubmission2.csv")
+    retry = _run(_grounding_block(), shell, stub)
+    assert retry.returncode == 0, retry.stderr
+    assert "PARTIAL" not in retry.stdout
+    assert (cwd / "picked").read_bytes() == b"SampleSubmission2.csv\n"
+
+
 @pytest.mark.parametrize(
     ("listing_rows", "sample", "expected_output"),
     [
@@ -289,30 +353,22 @@ def test_kaggle_downloads_selected_sample_or_skips_absent_sample(
 ) -> None:
     """Select the listed sample filename without inventing an absent or ambiguous download.
 
-    Separate shells cover casing, nested names, no match, and multiple candidates with explicit oracles.
+    One block lists, selects and downloads; casing, nested names, no match and ambiguity have explicit oracles.
     """
     cwd, env = shell
-    sentinels = Path(env["TMPDIR"])
-    (sentinels / "kaggle-competition-name-workflow-test").write_text("example\n", encoding="utf-8", newline="\n")
+    _seed_competition(env)
     env["EXPECTED_SAMPLE"] = sample
     env["LISTING_ROWS"] = listing_rows
-    stub = (
-        "kaggle() {\n"
-        'case "$2" in\n'
-        'files) printf "name,size\\n%s" "$LISTING_ROWS";;\n'
-        'leaderboard) printf "rank,score\\n1,1\\n";;\n'
-        'download) printf "%s\\n" "$@" > download-args;\n'
-        '  [ "$5" = "$EXPECTED_SAMPLE" ] || return 1;\n'
-        '  printf "id,target\\n1,0\\n" > "$7/${5##*/}";;\n'
-        "esac\n}\n"
+    stub = _grounding_stub(
+        'printf "%s\\n" "$@" > download-args; [ "$5" = "$EXPECTED_SAMPLE" ] || return 1; '
+        'printf "id,target\\n1,0\\n" > "$7/${5##*/}"'
     )
 
-    listing = _run(_block("kaggle", "kaggle competitions files"), shell, stub)
-    assert not (cwd / ".experiments").exists()
-    result = _run(_block("kaggle", "kaggle competitions download"), shell, stub)
+    result = _run(_grounding_block(), shell, stub)
 
-    assert listing.returncode == 0, listing.stderr
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "=== files ===" in result.stdout
+    assert "=== leaderboard head ===" in result.stdout
     assert (cwd / "download-args").exists() == bool(sample)
     assert expected_output in result.stdout
 
@@ -323,94 +379,304 @@ def test_ambiguous_samples_print_all_candidates(shell: tuple[Path, dict[str, str
     Neither ambiguous file may be downloaded until the operator resolves the format from the displayed candidates.
     """
     cwd, env = shell
-    (Path(env["TMPDIR"]) / "kaggle-competition-name-workflow-test").write_text(
-        "example\n", encoding="utf-8", newline="\n"
-    )
-    listing = cwd / ".temp/kaggle/example-files.csv"
-    listing.parent.mkdir(parents=True)
-    listing.write_text(
-        "name,size\nSampleSubmission.csv,12\nsample_submission_alt.csv,13\n", encoding="utf-8", newline="\n"
-    )
+    _seed_competition(env)
+    env["LISTING_ROWS"] = "SampleSubmission.csv,12\nsample_submission_alt.csv,13\n"
 
-    result = _run(_block("kaggle", "kaggle competitions download"), shell, "kaggle() { return 99; }\n")
+    result = _run(_grounding_block(), shell, _grounding_stub("touch DOWNLOADED"))
 
     assert result.returncode == 0, result.stderr
     assert "SampleSubmission.csv" in result.stdout
     assert "sample_submission_alt.csv" in result.stdout
     assert "! AMBIGUOUS — submission format ungrounded" in result.stdout
+    assert not (cwd / "DOWNLOADED").exists()
 
 
-def test_sample_override_resolves_ambiguity_without_trailing_newline(shell: tuple[Path, dict[str, str]]) -> None:
+@pytest.mark.parametrize("line_end", [pytest.param("", id="no-line-end"), pytest.param("\r\n", id="crlf")])
+@pytest.mark.parametrize("filename", ["SampleSubmission.csv", "sample_submission,small.csv"])
+def test_sample_override_resolves_ambiguity_whatever_line_end(
+    shell: tuple[Path, dict[str, str]], filename: str, line_end: str
+) -> None:
     """Resolve multiple candidates through the documented project-relative override.
 
-    A Write-tool file without a final newline must still select its exact mixed-case filename.
+    A Write-tool file without a final newline, or ending in CRLF as a Windows editor may save it, must still select its
+    exact mixed-case filename on the rerun.
     """
     cwd, env = shell
-    (Path(env["TMPDIR"]) / "kaggle-competition-name-workflow-test").write_text(
-        "example\n", encoding="utf-8", newline="\n"
-    )
-    listing = cwd / ".temp/kaggle/example-files.csv"
-    listing.parent.mkdir(parents=True)
-    listing.write_text(
-        "name,size\nSampleSubmission.csv,12\nsample_submission_alt.csv,13\n", encoding="utf-8", newline="\n"
-    )
-    listing.with_name("example-sample-file.txt").write_text("SampleSubmission.csv", encoding="utf-8", newline="\n")
+    _seed_competition(env)
+    env["LISTING_ROWS"] = f'"{filename}",12\nsample_submission_alt.csv,13\n'
+    override = cwd / ".temp/kaggle/example-workflow-test-sample-file.txt"
+    first = _run(_grounding_block(), shell, _grounding_stub())
+    assert "! AMBIGUOUS" in first.stdout
+    override.write_bytes((filename + line_end).encode("utf-8"))
+    stub = _grounding_stub('printf "%s\\n" "$5" > selected-sample; printf "id,target\\n" > "$7/$5"')
 
-    result = _run(
-        _block("kaggle", "kaggle competitions download"),
-        shell,
-        'kaggle() { printf "%s\\n" "$5" > selected-sample; printf "id,target\\n" > "$7/$5"; }\n',
-    )
+    result = _run(_grounding_block(), shell, stub)
 
     assert result.returncode == 0, result.stderr
     assert "id,target" in result.stdout
+    assert (cwd / "selected-sample").read_text(encoding="utf-8") == filename + "\n"
+
+
+def test_sample_override_naming_unlisted_file_is_ignored(shell: tuple[Path, dict[str, str]]) -> None:
+    """A leftover override naming the training archive never reaches the download; the listed sample is selected."""
+    cwd, env = shell
+    _seed_competition(env)
+    env["LISTING_ROWS"] = "SampleSubmission.csv,12\ntrain.zip,999999\n"
+    override = cwd / ".temp/kaggle/example-workflow-test-sample-file.txt"
+    override.parent.mkdir(parents=True)
+    override.write_text("train.zip\n", encoding="utf-8", newline="\n")
+    stub = _grounding_stub('printf "%s\\n" "$5" > selected-sample; printf "id,target\\n" > "$7/$5"')
+
+    result = _run(_grounding_block(), shell, stub)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert override.read_bytes() == b""
     assert (cwd / "selected-sample").read_text(encoding="utf-8") == "SampleSubmission.csv\n"
 
 
 @pytest.mark.parametrize("slug", ["my.comp", "https://example.test/competition"])
 def test_sample_download_rejects_invalid_slug(shell: tuple[Path, dict[str, str]], slug: str) -> None:
-    """Reject a dotted or URL slug before any sample download or data-directory creation.
+    """Reject a dotted or URL slug override before any listing, download or data-directory creation.
 
-    A stale slug sentinel cannot bypass the same bare-slug validation performed by the listing block.
+    The one bare-slug guard sits ahead of every kaggle call in the merged block.
     """
     cwd, env = shell
-    sentinels = Path(env["TMPDIR"])
-    (sentinels / "kaggle-competition-name-workflow-test").write_text("example\n", encoding="utf-8", newline="\n")
-    (sentinels / "kaggle-slug-workflow-test").write_text(slug + "\n", encoding="utf-8", newline="\n")
+    _seed_competition(env)
+    env["KAGGLE_SLUG"] = slug
+    env["LISTING_ROWS"] = "SampleSubmission.csv,12\n"
 
-    result = _run(_block("kaggle", "kaggle competitions download"), shell, "kaggle() { touch DOWNLOADED; }\n")
+    result = _run(_grounding_block(), shell, _grounding_stub("touch DOWNLOADED"))
 
     assert result.returncode == 1, result.stderr
     assert "! BLOCKED — competition slug" in result.stdout
+    assert not (cwd / "listed-slug").exists()
     assert not (cwd / "DOWNLOADED").exists()
     assert not (cwd / ".experiments").exists()
 
 
-def test_sample_download_preserves_listing_slug_across_shells(shell: tuple[Path, dict[str, str]]) -> None:
-    """Preserve the listing's competition slug when the notebook has a different local name.
+def test_grounding_blocks_without_a_competition_name(shell: tuple[Path, dict[str, str]]) -> None:
+    """A lost competition sentinel stops before any kaggle call instead of listing an empty slug."""
+    cwd, env = shell
+    env["LISTING_ROWS"] = "SampleSubmission.csv,12\n"
 
-    The download runs in a fresh shell without the override variable and must reload the persisted listing slug.
+    result = _run(_grounding_block(), shell, _grounding_stub())
+
+    assert result.returncode == 1
+    assert "! BLOCKED — competition slug" in result.stdout
+    assert not (cwd / "listed-slug").exists()
+
+
+def test_sample_download_uses_the_slug_override_for_listing_and_download(shell: tuple[Path, dict[str, str]]) -> None:
+    """Use the competition slug for the listing and the download when the notebook has a different local name.
+
+    One block carries the override to both calls and persists it for the later full-data gate.
     """
     cwd, env = shell
-    sentinels = Path(env["TMPDIR"])
-    (sentinels / "kaggle-competition-name-workflow-test").write_text("notebook\n", encoding="utf-8", newline="\n")
+    _seed_competition(env, "notebook")
     env["KAGGLE_SLUG"] = "actual-competition"
-    listing = _run(
-        _block("kaggle", "kaggle competitions files"),
-        shell,
-        'kaggle() { printf "name,size\\nSampleSubmission.csv,12\\n"; }\n',
-    )
-    env.pop("KAGGLE_SLUG")
+    env["LISTING_ROWS"] = "SampleSubmission.csv,12\n"
+    stub = _grounding_stub('printf "%s\\n" "$3" > downloaded-slug; printf "id,target\\n" > "$7/$5"')
 
-    download = _run(
-        _block("kaggle", "kaggle competitions download"),
-        shell,
-        'kaggle() { printf "%s\\n" "$3" > downloaded-slug; printf "id,target\\n" > "$7/$5"; }\n',
-    )
+    result = _run(_grounding_block(), shell, stub)
 
-    assert listing.returncode == 0, listing.stderr
-    assert download.returncode == 0, download.stderr
+    assert result.returncode == 0, result.stderr
+    assert (cwd / "listed-slug").read_text(encoding="utf-8") == "actual-competition\n"
     assert (cwd / "downloaded-slug").read_text(encoding="utf-8") == "actual-competition\n"
+    persisted = Path(env["TMPDIR"]) / "kaggle-slug-workflow-test"
+    assert persisted.read_text(encoding="utf-8") == "actual-competition\n"
+    assert (cwd / ".experiments/kaggle/data/notebook/SampleSubmission.csv").is_file()
+
+
+def test_ambiguity_retry_keeps_slug_override_from_earlier_shell(shell: tuple[Path, dict[str, str]]) -> None:
+    """Reuse the persisted competition slug when the block is rerun after the sample was named.
+
+    The rerun starts in a fresh shell without the override. Falling back to the notebook name would query another
+    competition and ignore the saved selection.
+    """
+    cwd, env = shell
+    _seed_competition(env, "local-demo")
+    env["LISTING_ROWS"] = "SampleSubmission.csv,12\nsample_submission_alt.csv,13\n"
+    stub = _grounding_stub('printf "%s\\n" "$3" > downloaded-slug; printf "id,target\\n" > "$7/$5"')
+    first = _run(_grounding_block(), (cwd, {**env, "KAGGLE_SLUG": "real-demo"}), stub)
+    assert "! AMBIGUOUS" in first.stdout
+    (cwd / ".temp/kaggle/real-demo-workflow-test-sample-file.txt").write_text(
+        "SampleSubmission.csv\n", encoding="utf-8", newline="\n"
+    )
+
+    result = _run(_grounding_block(), shell, stub)
+
+    assert result.returncode == 0, result.stderr
+    assert (cwd / "listed-slug").read_text(encoding="utf-8") == "real-demo\n"
+    assert (cwd / "downloaded-slug").read_text(encoding="utf-8") == "real-demo\n"
+
+
+def test_new_invocation_drops_slug_of_earlier_competition(shell: tuple[Path, dict[str, str]]) -> None:
+    """Start from the new competition name, never from the slug an earlier notebook left in the session."""
+    cwd, env = shell
+    (Path(env["TMPDIR"]) / "kaggle-slug-workflow-test").write_text("earlier-comp\n", encoding="utf-8", newline="\n")
+    env["ARGUMENTS"] = "fresh-comp"
+    started = _run(_block("kaggle", "parse_kaggle_args.py"), shell)
+    assert started.returncode == 0, started.stdout + started.stderr
+    env["LISTING_ROWS"] = "train.csv,12\n"
+
+    result = _run(_grounding_block(), shell, _grounding_stub())
+
+    assert result.returncode == 0, result.stderr
+    assert (cwd / "listed-slug").read_text(encoding="utf-8") == "fresh-comp\n"
+
+
+#: Records the arguments of an approved data download, one per line.
+_DOWNLOAD_STUB = 'kaggle() { printf "%s\\n" "$@" > download-args; }\n'
+
+
+def test_approved_full_download_reloads_slug_and_data_directory(shell: tuple[Path, dict[str, str]]) -> None:
+    """Download the approved competition in the shell that runs after the question, where no variable survives."""
+    cwd, env = shell
+    _seed_competition(env, "local-demo")
+    (Path(env["TMPDIR"]) / "kaggle-slug-workflow-test").write_text("real-demo\n", encoding="utf-8", newline="\n")
+
+    result = _run(_block("kaggle", "=== download all ==="), shell, _DOWNLOAD_STUB)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (cwd / "download-args").read_text(encoding="utf-8").splitlines() == [
+        "competitions",
+        "download",
+        "real-demo",
+        "-p",
+        ".experiments/kaggle/data/local-demo",
+    ]
+
+
+@pytest.mark.parametrize("line_end", [pytest.param(b"", id="no-line-end"), pytest.param(b"\r\n", id="crlf")])
+def test_approved_file_download_reloads_selected_name(shell: tuple[Path, dict[str, str]], line_end: bytes) -> None:
+    """Download only the saved file, with its exact name, when the user approved one file.
+
+    The name is saved with the Write tool, so a CRLF line end must not become part of the requested file name.
+    """
+    cwd, env = shell
+    _seed_competition(env, "local-demo")
+    (Path(env["TMPDIR"]) / "kaggle-slug-workflow-test").write_text("real-demo\n", encoding="utf-8", newline="\n")
+    (cwd / ".temp/kaggle").mkdir(parents=True)
+    (cwd / ".temp/kaggle/real-demo-workflow-test-data-file.txt").write_bytes(b"train images/part 1.zip" + line_end)
+    (cwd / ".temp/kaggle/real-demo-data-file.txt").write_bytes(b"other.zip")
+    (cwd / ".temp/kaggle/real-demo-other-data-file.txt").write_bytes(b"other.zip")
+
+    result = _run(_block("kaggle", "=== download one file ==="), shell, _DOWNLOAD_STUB)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    # split on LF only: ``splitlines`` would also end a line at the CR the block must not pass on
+    assert (cwd / "download-args").read_bytes().decode("utf-8").split("\n") == [
+        "competitions",
+        "download",
+        "real-demo",
+        "-f",
+        "train images/part 1.zip",
+        "-p",
+        ".experiments/kaggle/data/local-demo",
+        "",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("marker", "slug"),
+    [
+        pytest.param("=== download all ===", None, id="all-without-slug"),
+        pytest.param("=== download one file ===", None, id="file-without-slug"),
+        pytest.param("=== download one file ===", "real-demo", id="file-without-selection"),
+    ],
+)
+def test_approved_download_stops_when_target_is_lost(
+    shell: tuple[Path, dict[str, str]], marker: str, slug: str | None
+) -> None:
+    """Never widen a lost selection: without the slug or the approved file name nothing is downloaded."""
+    cwd, env = shell
+    _seed_competition(env, "local-demo")
+    if slug is not None:
+        (Path(env["TMPDIR"]) / "kaggle-slug-workflow-test").write_text(slug + "\n", encoding="utf-8", newline="\n")
+
+    result = _run(_block("kaggle", marker), shell, _DOWNLOAD_STUB)
+
+    assert result.returncode == 1
+    assert "! BLOCKED" in result.stdout
+    assert not (cwd / "download-args").exists()
+
+
+@skip_no_symlink
+def test_generation_block_replaces_linked_output_sentinel(shell: tuple[Path, dict[str, str]]) -> None:
+    """A link planted at the notebook-path session file is replaced by a regular file; its target stays untouched."""
+    cwd, env = shell
+    _seed_competition(env)
+    (cwd / "plugins/cc_foundry/agents").mkdir(parents=True)
+    (cwd / "plugins/cc_foundry/agents/sw-engineer.md").write_text("agent\n", encoding="utf-8")
+    (cwd / ".temp/kaggle").mkdir(parents=True)
+    (cwd / ".temp/kaggle/context.raw.md").write_text("context\n", encoding="utf-8")
+    victim = cwd / "victim.txt"
+    victim.write_text("untouched\n", encoding="utf-8")
+    sentinel = Path(env["TMPDIR"]) / "kaggle-outfile-workflow-test"
+    sentinel.symlink_to(victim)
+
+    result = _run(_block("kaggle", "FOUNDRY_AVAILABLE="), shell)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert victim.read_text(encoding="utf-8") == "untouched\n"
+    assert not sentinel.is_symlink()
+    assert sentinel.read_text(encoding="utf-8").startswith(".experiments/kaggle/")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a read-only leftover needs POSIX permissions")
+def test_generation_block_replaces_unwritable_mode_sentinel_of_earlier_run(shell: tuple[Path, dict[str, str]]) -> None:
+    """A read-only mode file left by a full run cannot make Step 4 verify an inference-only notebook as full."""
+    cwd, env = shell
+    _seed_competition(env)
+    (cwd / "plugins/cc_foundry/agents").mkdir(parents=True)
+    (cwd / "plugins/cc_foundry/agents/sw-engineer.md").write_text("agent\n", encoding="utf-8")
+    (cwd / ".temp/kaggle").mkdir(parents=True)
+    (cwd / ".temp/kaggle/context.raw.md").write_text("context\n", encoding="utf-8")
+    sentinels = Path(env["TMPDIR"])
+    (sentinels / "kaggle-inference-only-workflow-test").write_text("true\n", encoding="utf-8")
+    stale = sentinels / "kaggle-mode-workflow-test"
+    stale.write_text("full\n", encoding="utf-8")
+    stale.chmod(0o400)
+
+    result = _run(_block("kaggle", "FOUNDRY_AVAILABLE="), shell)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert stale.read_text(encoding="utf-8") == "inference-only\n"
+
+
+def test_full_listing_page_without_a_sample_match_stops_as_partial(shell: tuple[Path, dict[str, str]]) -> None:
+    """A full 200-row page with no sample match is partial, never "no sample submission".
+
+    The sample may sit on a later page, so the block prints the partial warning and does not claim absence.
+    """
+    cwd, env = shell
+    _seed_competition(env)
+    env["LISTING_ROWS"] = "".join(f"file_{index}.csv,1\n" for index in range(200))
+
+    result = _run(_grounding_block(), shell, _grounding_stub("touch DOWNLOADED"))
+
+    assert result.returncode == 0, result.stderr
+    assert "! PARTIAL" in result.stdout
+    assert "no sample submission identified" not in result.stdout
+    assert not (cwd / "DOWNLOADED").exists()
+
+
+def test_listing_one_row_short_of_a_full_page_is_not_partial(shell: tuple[Path, dict[str, str]]) -> None:
+    """A 199-row listing fits the page: the header line must not make it look full.
+
+    With no sample match the block reports the absent sample instead of a partial page, as it did before the page check
+    suppressed that result.
+    """
+    cwd, env = shell
+    _seed_competition(env)
+    env["LISTING_ROWS"] = "".join(f"file_{index}.csv,1\n" for index in range(199))
+
+    result = _run(_grounding_block(), shell, _grounding_stub("touch DOWNLOADED"))
+
+    assert result.returncode == 0, result.stderr
+    assert "! PARTIAL" not in result.stdout
+    assert "no sample submission identified" in result.stdout
+    assert not (cwd / "DOWNLOADED").exists()
 
 
 def test_sample_failure_keeps_cli_diagnostic_without_guessing_cause(shell: tuple[Path, dict[str, str]]) -> None:
@@ -418,23 +684,16 @@ def test_sample_failure_keeps_cli_diagnostic_without_guessing_cause(shell: tuple
 
     The CLI's error must survive alongside the blocked status rather than being replaced with a guessed rules error.
     """
-    cwd, env = shell
-    sentinels = Path(env["TMPDIR"])
-    (sentinels / "kaggle-competition-name-workflow-test").write_text("example\n", encoding="utf-8", newline="\n")
-    listing = cwd / ".temp/kaggle/example-files.csv"
-    listing.parent.mkdir(parents=True)
-    listing.write_text("name,size\nSampleSubmission.csv,12\n", encoding="utf-8", newline="\n")
+    _, env = shell
+    _seed_competition(env)
+    env["LISTING_ROWS"] = "SampleSubmission.csv,12\n"
 
-    result = _run(
-        _block("kaggle", "kaggle competitions download"),
-        shell,
-        'kaggle() { echo "download unavailable" >&2; return 1; }\n',
-    )
+    result = _run(_grounding_block(), shell, _grounding_stub('echo "download unavailable" >&2; return 1'))
 
     assert result.returncode == 1
     assert "download unavailable" in result.stderr
     assert "submission format as ungrounded" in result.stdout
-    assert "malformed slug" not in result.stdout
+    assert "malformed slug" not in result.stdout.split("! BLOCKED — sample download failed", 1)[-1]
     assert "rules not accepted" not in result.stdout
 
 
@@ -444,21 +703,27 @@ def test_sample_zip_is_extracted_before_reading_header(shell: tuple[Path, dict[s
     A ZIP-only payload must yield the expected file bytes and printed CSV header through the shipped extraction path.
     """
     cwd, env = shell
-    sentinels = Path(env["TMPDIR"])
-    (sentinels / "kaggle-competition-name-workflow-test").write_text("example\n", encoding="utf-8", newline="\n")
-    listing = cwd / ".temp/kaggle/example-files.csv"
-    listing.parent.mkdir(parents=True)
-    listing.write_text("name,size\nSampleSubmission.csv,12\n", encoding="utf-8", newline="\n")
+    _seed_competition(env)
+    env["LISTING_ROWS"] = "SampleSubmission.csv,12\n"
     data = cwd / ".experiments/kaggle/data/example"
     data.mkdir(parents=True)
     with zipfile.ZipFile(data / "SampleSubmission.csv.zip", "w") as archive:
         archive.writestr("SampleSubmission.csv", "id,target\n1,0\n")
 
-    result = _run(_block("kaggle", "kaggle competitions download"), shell, "kaggle() { return 0; }\n")
+    result = _run(_grounding_block(), shell, _grounding_stub())
 
     assert result.returncode == 0, result.stderr
     assert "id,target\n1,0" in result.stdout
     assert (data / "SampleSubmission.csv").read_bytes() == b"id,target\n1,0\n"
+
+
+#: Distinguishes the (b) resume writer from the Step 3 pre-spawn block, which only reads that sentinel.
+_RESUME_WRITE = 'write_sentinel.py" "${TMPDIR:-/tmp}/kaggle-resume-'
+
+
+def _seed_outfile(env: dict[str, str], path: str) -> None:
+    """Persist the notebook path the Step 3 pre-spawn block writes, so later blocks reload it in a fresh shell."""
+    (Path(env["TMPDIR"]) / "kaggle-outfile-workflow-test").write_text(path + "\n", encoding="utf-8", newline="\n")
 
 
 @pytest.mark.parametrize("inference", ["false", "true"])
@@ -467,32 +732,82 @@ def test_editor_reloads_output_and_prints_path_without_code_cli(
 ) -> None:
     """Print a usable notebook path when the editor CLI is absent.
 
-    Fresh shells must reload the competition name and inference suffix before reporting the script's location.
+    Fresh shells reload the persisted notebook path, including the inference suffix, before reporting its location.
     """
     _, env = shell
-    sentinels = Path(env["TMPDIR"])
-    (sentinels / "kaggle-competition-name-workflow-test").write_text("example\n", encoding="utf-8", newline="\n")
-    (sentinels / "kaggle-inference-only-workflow-test").write_text(inference + "\n", encoding="utf-8", newline="\n")
+    suffix = "-inference" if inference == "true" else ""
+    _seed_outfile(env, f".experiments/kaggle/example{suffix}.py")
     stub = 'command() { case "$*" in "-v code") return 1;; *) builtin command "$@";; esac; }\n'
 
     result = _run(_block("kaggle", "command -v code"), shell, stub)
 
     assert result.returncode == 0, result.stderr
-    suffix = "-inference" if inference == "true" else ""
     assert f".experiments/kaggle/example{suffix}.py" in result.stdout
 
 
 def test_editor_launch_receives_rehydrated_notebook_path(shell: tuple[Path, dict[str, str]]) -> None:
     """Pass the generated notebook path to an available editor in a fresh shell.
 
-    An inference notebook's persisted mode must survive the shell boundary and appear in the editor's argument.
+    An inference notebook's persisted path must survive the shell boundary and appear in the editor's argument.
     """
     cwd, env = shell
-    sentinels = Path(env["TMPDIR"])
-    (sentinels / "kaggle-competition-name-workflow-test").write_text("example\n", encoding="utf-8", newline="\n")
-    (sentinels / "kaggle-inference-only-workflow-test").write_text("true\n", encoding="utf-8", newline="\n")
+    _seed_outfile(env, ".experiments/kaggle/example-inference.py")
 
     result = _run(_block("kaggle", "command -v code"), shell, 'code() { printf "%s\\n" "$@" > editor-args; }\n')
 
     assert result.returncode == 0, result.stderr
     assert (cwd / "editor-args").read_text(encoding="utf-8") == ".experiments/kaggle/example-inference.py\n"
+
+
+def test_resume_block_copies_the_persisted_notebook_path(shell: tuple[Path, dict[str, str]]) -> None:
+    """The extend path hands the persisted notebook path to Step 3's resume reload unchanged."""
+    _, env = shell
+    _seed_outfile(env, ".experiments/kaggle/example-inference.py")
+
+    result = _run(_block("kaggle", _RESUME_WRITE), shell)
+
+    assert result.returncode == 0, result.stderr
+    resume = Path(env["TMPDIR"]) / "kaggle-resume-workflow-test"
+    assert resume.read_text(encoding="utf-8") == ".experiments/kaggle/example-inference.py\n"
+
+
+@pytest.mark.parametrize("marker", ["command -v code", _RESUME_WRITE, "=== Cell count ==="])
+def test_later_notebook_blocks_stop_when_the_path_sentinel_is_missing(
+    shell: tuple[Path, dict[str, str]], marker: str
+) -> None:
+    """Blocks that reload the notebook path stop with a visible message when Step 3 never persisted it."""
+    result = _run(_block("kaggle", marker), shell)
+
+    assert result.returncode == 1
+    assert "! BLOCKED — notebook path missing; Step 3 must run first" in result.stdout
+
+
+def test_pre_spawn_block_stops_when_the_notebook_path_cannot_be_persisted(shell: tuple[Path, dict[str, str]]) -> None:
+    """A failed notebook-path write stops the block before the mode line, so no stale path from an earlier run is used.
+
+    A directory in the sentinel's place makes the redirect fail on every OS, root and Windows included.
+    """
+    cwd, env = shell
+    _seed_competition(env)
+    (cwd / "plugins/cc_foundry/agents").mkdir(parents=True)
+    (cwd / "plugins/cc_foundry/agents/sw-engineer.md").write_text("agent\n", encoding="utf-8", newline="\n")
+    (cwd / ".temp/kaggle").mkdir(parents=True)
+    (cwd / ".temp/kaggle/context.raw.md").write_text("competition context\n", encoding="utf-8", newline="\n")
+    (Path(env["TMPDIR"]) / "kaggle-outfile-workflow-test").mkdir()
+
+    result = _run(_block("kaggle", "FOUNDRY_AVAILABLE="), shell)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "! BLOCKED — cannot write sentinel" in result.stderr
+    assert "Mode:" not in result.stdout
+    assert not (Path(env["TMPDIR"]) / "kaggle-mode-workflow-test").exists()
+
+
+def test_context_fence_precedes_foundry_exit_and_contract_output() -> None:
+    """Raw staging must be fenced and consumed even when the foundry check stops generation."""
+    lines = _block("kaggle", "FOUNDRY_AVAILABLE=").splitlines()
+    gate = next(i for i, line in enumerate(lines) if line.startswith('[ -z "$FOUNDRY_AVAILABLE" ]'))
+    fence = next(i for i, line in enumerate(lines) if "fence_untrusted.py" in line and "context.raw.md" in line)
+    first_print = next(i for i, line in enumerate(lines) if line.startswith(("echo ", "cat ")))
+    assert fence < gate < first_print
+    assert "|| exit 1" in lines[fence]

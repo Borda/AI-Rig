@@ -1,6 +1,7 @@
 // Unit tests for the pure helpers exported by hooks/agent-router.js.
 //
 // Run: node --test plugins/cc_develop/tests/test_agent_router.js
+// CI runs this file through test_agent_router_helpers_js.py.
 //
 // Only the network-free, deterministic helpers are covered here: cosine,
 // findBestCosine, readDescription, buildLlmRequest, parseLlmResponse and

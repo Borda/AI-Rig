@@ -13,31 +13,52 @@
 
 The open weighted total counts only findings whose latest state is `open`.
 
+## Review oracle
+
+Before the baseline, the parent records the threat model and closed lists for `component:` and `class:` (at most 20 entries each) in the reviewer brief and `loop-report.md`. Record findings outside the oracle as `rejected` with that reason. Changing the oracle requires a recorded user decision.
+
 ## Decision
 
-After the baseline `W0`:
+Compare the open weighted total to the immediately preceding validated round.
 
-- Any decrease in the total is convergence.
+- Zero is clean, including at baseline. Otherwise a score at most half the previous score passes the convergence check.
+- A smaller decrease is `slow`. Change the fix approach and apply the tactics for all exceeded shares first. Two consecutive slow rounds stop with `slow` and require the same handoff and user decision as a plateau.
 - Equal totals are a plateau and stop the loop.
 - An increase is non-convergence and stops the loop.
 
 A new finding never resets prior signatures, history, or the baseline. A signature is the changed file plus a normalized invariant, not a line number.
 
+Check plateau kind every round, regardless of score. Baseline and clean rounds read `none`. All repeated open identities read `stuck`, all new read `whack-a-mole`, and a combination reads `mixed`. Two consecutive `whack-a-mole` rounds or any open regression introduced by the previous resolver edit override convergence. Stop patching and put a structural alternative to the user. Record `authority-required` with a note unless consecutive slow rounds already require `slow`. Include all triggers in the handoff.
+
 ## Progress table
 
 | Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score |
 | -- | -- | -- | -- | -- | -- | -- | -- |
-| 1 | 0 + 1 | 0 + 0 | 0 + 2 | 0 + 1 | 0 + 0 | 0 + 0 | 24 |
+| 1 | 0 + 1 | 0 + 0 | 0 + 2 | 0 + 1 | 0 + 0 | 0 + 0 | 36 |
 
-Every numeric cell is `old + new`. Old counts a signature seen in an earlier validated round; new counts a signature that first appears in this round. Keep every row. Print the table at the end of every validated round — before fixes, the next dispatch, or a stop — never only in the final handoff.
+Shares round 1: no previous open count; plateau-kind: none
+
+Each severity cell shows `old + new`. A match on signature, `invariant:` text or the pair of optional `class:` and `component:` evidence lines in any earlier validated round counts as old, even if previously closed. Keep every row. Print the table and legend at the end of every validated round before fixes, the next dispatch, or a stop.
+
+Divide each count by the previous open count. A dash means no denominator. Exclude `origin: original-change` from all shares. Count each remaining open finding once, giving OLD priority. Regression stops still apply to repeated identities. Apply every exceeded limit before proceeding, including after approval to resume.
+
+- **OLD above 15%** covers repeated identities. Stop instance fixes for that component and class. Establish root-cause evidence and ask for a redesign on the third occurrence.
+- **INDUCED above 20%** covers new findings with `origin: resolver-edit`. Halve the source lines allowed per finding. Before another full review, each fix needs one sweep of sibling write sites per defect class, a rerun of every earlier `probe:` and a clean independent review of the fix delta alone.
+- **MISSED above 15%** covers new findings with `origin: earlier-snapshot` or missing origin. Hold fixes and review the same frozen snapshot with another engine or higher effort. Accept the baseline only when a pass adds at most 10% new findings. Stop for a user decision if three passes fail.
 
 ## Finding entries
 
 Every finding the loop records (schema 2), open, fixed or rejected, carries `found` (what is wrong, one line), `evidence` (file and line, or command output) and `why` (the consequence if left), unless it repeats its previous occurrence exactly (same status, severity and entries). A missing entry is rejected with `finding-missing-found`, `finding-missing-evidence` or `finding-missing-why`. Schema 1 ledgers stay readable.
 
+The parent derives `origin: resolver-edit` only from added or changed ranges in `git diff -U0` between the two snapshots, including lines within five lines of those ranges. Use `origin: original-change` for the change as first written and `origin: earlier-snapshot` for earlier coverage gaps. Missing origins remain readable and appear as `origin-unknown` when the split is uncertain.
+
+Record `generation: N` on each finding. Start at zero for the original change. A resolver regression inherits the fixed finding's generation plus one. At generation two or higher the checker refuses `fixed`. Revert that chain to the last reviewed bytes and record `escalate` or `reject` with the reason in the handoff. A revert adds no lines, so the chain cannot produce generation three.
+
 ## Stop reasons
 
-`converged`, `plateau`, `non-converging`, `round-limit`, `unavailable-reviewer`, `authority-required`, `drift`.
+`converged`, `slow`, `plateau`, `non-converging`, `round-limit`, `unavailable-reviewer`, `authority-required`, `drift`.
+
+Continue after a blocking stop only with user approval in a replacement run. Cite the prior run ID, the share or trigger that stopped it and the changed tactic in the continuation handoff or `loop-evidence.json`.
 
 Security or critical residue blocks completion. `round-limit` is a safety ceiling, not a success state.
 
@@ -55,4 +76,4 @@ A validated finding is triaged before it is assigned a fix:
 
 Give every fresh reviewer the contract, the accepted-limit register, and one bounded question: *can a completed run misrepresent its declared work within this contract?* A fresh session is still required; a resumed reviewer carries the previous round's reasoning and is not independent.
 
-Stop the loop when one completed round reports no `contract`-class finding of high severity or above. Limits do not reopen the loop. A round with only limit-class reports is a converged round for this purpose, even when the reviewer labels them high under the generic severity scale; the register decides the class, not the label.
+Record accepted limits as `rejected` with evidence from the register, even if a reviewer rates them high. Limits do not reopen the loop. Apply the [decision rules](#decision) to all remaining open findings, including lower severities.

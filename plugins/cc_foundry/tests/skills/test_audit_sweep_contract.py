@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _audit_source_checkout import bind_plugin_root, install_checkout, isolated_env
 from _hook_env import _bash_runs_posix_script
 
 _AUDIT = Path(__file__).resolve().parents[2] / "skills" / "audit"
@@ -63,7 +64,7 @@ def test_health_sweep_reports_dispatch_inside_mode_file(tmp_path: Path, dispatch
     (skill / "SKILL.md").write_text(f"# Inspect\nRead {relative} and execute it.\n", encoding="utf-8")
     child.write_text(dispatch + "\n", encoding="utf-8")
     blocks = _blocks("templates/checks-skills-sweep.md", "## Check C35")
-    _run(blocks[0], tmp_path)
+    _run_with_helpers(blocks[0], tmp_path)
     checked = _run(blocks[1], tmp_path)
     assert "C35a:" in checked.stdout
     assert "inspect/SKILL.md" in checked.stdout
@@ -78,10 +79,27 @@ def test_health_sweep_accepts_owner_protocol_for_child(tmp_path: Path) -> None:
     (skill / "SKILL.md").write_text("Load agent-spawn-protocol.md\n", encoding="utf-8")
     (skill / "modes" / "run.md").write_text('Agent(subagent_type="general-purpose")\n', encoding="utf-8")
     blocks = _blocks("templates/checks-skills-sweep.md", "## Check C35")
-    _run(blocks[0], tmp_path)
+    _run_with_helpers(blocks[0], tmp_path)
     checked = _run(blocks[1], tmp_path)
     assert "references agent-spawn-protocol.md" in checked.stdout
     assert "C35a:" not in checked.stdout
+
+
+def _run_with_helpers(block: str, root: Path) -> subprocess.CompletedProcess[str]:
+    """Run a shipped snippet that resolves ``PLUGIN_ROOT``, inside a throwaway checkout holding its helper."""
+    plugin = install_checkout(root, "agent_frontmatter.py")
+    state = root / "audit-state-sweep"
+    state.mkdir(exist_ok=True)
+    (state / "local-mode").write_text("true\n", encoding="utf-8")
+    return subprocess.run(
+        ["bash", "-c", bind_plugin_root(block, plugin)],
+        cwd=root,
+        env=isolated_env(root, "sweep"),
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
 
 
 @pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX Bash is unavailable")
@@ -90,10 +108,22 @@ def test_model_check_reads_nested_local_agents(tmp_path: Path) -> None:
     agents = tmp_path / "plugins" / "sample" / "agents" / "nested"
     agents.mkdir(parents=True)
     (agents / "worker.md").write_text("---\nmodel: sonnet\n---\n", encoding="utf-8")
-    checked = _run(_blocks("templates/checks-agents.md", "## Check 19")[0], tmp_path)
-    assert checked.returncode == 0
-    assert "worker" in checked.stdout
-    assert "sonnet" in checked.stdout
+    checked = _run_with_helpers(_blocks("templates/checks-agents.md", "## Check 19")[0], tmp_path)
+    assert checked.returncode == 0, checked.stderr
+    assert checked.stderr == ""
+    assert checked.stdout.splitlines() == [f"{'AGENT':<30} MODEL", f"{'worker':<30} sonnet"]
+
+
+@pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX Bash is unavailable")
+def test_description_check_reads_nested_local_agents(tmp_path: Path) -> None:
+    """Local description checks inspect nested plugin agents and print the raw description text."""
+    agents = tmp_path / "plugins" / "sample" / "agents" / "nested"
+    agents.mkdir(parents=True)
+    (agents / "worker.md").write_text("---\ndescription: Routes nested work\n---\n", encoding="utf-8")
+    checked = _run_with_helpers(_blocks("templates/checks-agents.md", "## Check 20")[0], tmp_path)
+    assert checked.returncode == 0, checked.stderr
+    assert checked.stderr == ""
+    assert checked.stdout.splitlines() == [f"{'AGENT':<25} DESCRIPTION", f"{'worker':<25} Routes nested work"]
 
 
 @pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX Bash is unavailable")
@@ -111,7 +141,7 @@ def test_precommit_handoff_persists_validation_outcome(
     """The consolidator can distinguish unavailable validation from a passing empty output."""
     (tmp_path / ".pre-commit-config.yaml").write_text("repos: []\n", encoding="utf-8")
     block = _blocks("SKILL.md", "## Step 1: Validate pre-commit configuration")[0]
-    result = _run(command + "\n" + block, tmp_path)
+    result = _run_with_helpers(command + "\n" + block, tmp_path)
     assert result.returncode == exitcode, result.stderr
     saved = (tmp_path / "audit-state-sweep/precommit-status.txt").read_text(encoding="utf-8")
     assert f"validation_status={expected}" in saved.splitlines()

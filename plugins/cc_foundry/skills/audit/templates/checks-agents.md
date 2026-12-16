@@ -6,20 +6,14 @@ Capability tiers: canonical tier → model → agent table lives in `foundry:cur
 
 Frontmatter declares aliases only; a pinned model ID freezes the version and is a finding.
 
-Extract declared models:
+Extract declared models (an agent with no `model` prints `(inherit)`; a value line with no agent name continues the row above: a duplicate `model:` field, itself a finding; `(unreadable: …)` plus exit 1 = that agent was not checked):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 [ "$LOCAL_MODE" = "true" ] && _ROOT="plugins" || _ROOT=".claude"
-printf "%-30s %s\n" "AGENT" "MODEL"
-NO_MODEL="(inherit)"
-find "$_ROOT" -type f -path '*/agents/*.md' ! -path '*/tests/*' ! -path '*/worktrees/*' 2>/dev/null |
-while IFS= read -r f; do # timeout: 5000
-    name=$(basename "$f" .md)
-    model=$(awk '/^---$/{c++; if(c==2)exit} c==1 && /^model:/{sub(/^model: /,""); print}' "$f")
-    printf "%-30s %s\n" "$name" "${model:-$NO_MODEL}"
-done
+python -I "$PLUGIN_ROOT/bin/agent_frontmatter.py" --field model --root "$_ROOT"  # timeout: 5000
 ```
 
 Use model reasoning. Classify each agent by tier from `<role>`, `description`, workflow body. Cross-ref vs declared model:
@@ -42,16 +36,11 @@ Canonical roster-consistency check. Three routing sub-checks + one decision chec
 Extract all agent descriptions:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 [ "$LOCAL_MODE" = "true" ] && _ROOT="plugins" || _ROOT=".claude"
-printf "%-25s %s\n" "AGENT" "DESCRIPTION"
-find "$_ROOT" -type f -path '*/agents/*.md' ! -path '*/tests/*' ! -path '*/worktrees/*' 2>/dev/null |
-while IFS= read -r f; do # timeout: 5000
-    name=$(basename "$f" .md)
-    desc=$(awk '/^---$/{c++; if(c==2)exit} c==1 && /^description:/{sub(/^description: /,""); print}' "$f")
-    printf "%-25s %s\n" "$name" "$desc"
-done
+python -I "$PLUGIN_ROOT/bin/agent_frontmatter.py" --field description --root "$_ROOT"  # timeout: 5000
 ```
 
 ### Apply model reasoning:

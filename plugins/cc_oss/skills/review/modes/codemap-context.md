@@ -18,6 +18,8 @@
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 codemap_available=false
+# reload the PR tag: every path below carries it, and the supplement and run-record blocks read them back under it
+IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 IFS= read -r CODEMAP_ENABLED  2>/dev/null < "${TMPDIR:-/tmp}/review-codemap-enabled-${CSID}" || CODEMAP_ENABLED="false"
 IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/review-codemap-currency-${CSID}" || CODEMAP_CURRENCY="no_index"
 # caller's own freeze binds the per-head context index too; the stale-derived export below covers only this checkout's index
@@ -29,7 +31,11 @@ CODEMAP_CONTEXT_STAGE="${TMPDIR:-/tmp}/oss-review-codemap-context-${CLEAN_ARGS}-
 [ -f "${TMPDIR:-/tmp}/oss-review-mode-flags-${CLEAN_ARGS}-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in PR_TYPE) PR_TYPE=$_SV ;; DOCS_TYPING_MODE) DOCS_TYPING_MODE=$_SV ;; TESTS_CI_MODE) TESTS_CI_MODE=$_SV ;; CICD_ONLY_MODE) CICD_ONLY_MODE=$_SV ;; DOCS_ONLY_MODE) DOCS_ONLY_MODE=$_SV ;; DOCS_CICD_MODE) DOCS_CICD_MODE=$_SV ;; esac; done < "${TMPDIR:-/tmp}/oss-review-mode-flags-${CLEAN_ARGS}-${CSID}"
 CICD_ONLY_MODE="${CICD_ONLY_MODE:-false}"; DOCS_ONLY_MODE="${DOCS_ONLY_MODE:-false}"; DOCS_CICD_MODE="${DOCS_CICD_MODE:-false}"
 if [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py >/dev/null 2>&1; then
+    IFS= read -r _SNAP_DIR 2>/dev/null < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" || _SNAP_DIR=""
+    [ -n "$_SNAP_DIR" ] || { echo "! BLOCKED — frozen snapshot directory missing" >&2; exit 1; }
     codemap_available=true
+    _STAGE_SCRATCH=$(mktemp "${TMPDIR:-/tmp}/oss-review-codemap-stage-XXXXXX") || exit $?  # private scratch the group writes into; published through the writer below
+    trap 'python -I -c "import os, sys; os.unlink(sys.argv[1])" "$_STAGE_SCRATCH"' EXIT
     {
         echo "## Structural Context (codemap-py)"
         echo
@@ -38,45 +44,45 @@ if [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py >/dev/null 2>&1; the
         echo
         echo "### Change-set blast radius (diff-impact)"
         # PR diff not in local git objects — feed the Step-0 snapshot (no re-fetch); captured (not streamed) so fn-rdeps/fn-blast loop below reuses its qname derivation
-        IFS= read -r _SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || _SNAP_DIR=""
         # PR context requires the committed Python source at the snapshot head; Step 2 copies the staged record to $RUN_DIR
         _CONTEXT_JSON="${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.json"
         _CONTEXT_ERR="${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.err"
-        : > "$_CONTEXT_JSON"
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_CONTEXT_JSON" || exit $?
         _PR_HEAD_SHA=$(jq -br '.headRefOid // empty' "$_SNAP_DIR/pr-meta.json" 2>/dev/null)
-        SCAN_NO_AUTOBUILD="$_INHERITED_FREEZE" codemap-py context --root "$(git rev-parse --show-toplevel)" --diff-file "$_SNAP_DIR/pr.diff" --expect-head "$_PR_HEAD_SHA" --index-dir "${TMPDIR:-/tmp}/codemap-context" --timeout 60 --out "$_CONTEXT_JSON" >/dev/null 2>"$_CONTEXT_ERR";  # timeout: 450000 — whole battery: context build+query ≤2×60 s + fn-rdeps/fn-blast loop + ≤12 tier fn-blast queries
+        _CONTEXT_ERR_TEXT=$(SCAN_NO_AUTOBUILD="$_INHERITED_FREEZE" codemap-py context --root "$(git rev-parse --show-toplevel)" --diff-file "$_SNAP_DIR/pr.diff" --expect-head "$_PR_HEAD_SHA" --index-dir "${TMPDIR:-/tmp}/codemap-context" --timeout 60 --out "$_CONTEXT_JSON" 2>&1 >/dev/null);  # timeout: 450000 — whole battery: context build+query ≤2×60 s + fn-rdeps/fn-blast loop + ≤12 tier fn-blast queries
         _CONTEXT_RC=$?
+        printf '%s\n' "$_CONTEXT_ERR_TEXT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_CONTEXT_ERR" - || exit $?
         # review depth from code path, not diff size — overrides Step 1's fail-safe FULL default; stdout to sentinel, not stage. Unavailable record, error answer, stale/root-mismatch index → FULL with that cause named; text-search fallback is evidence only, never the tier
         if [ -s "$_CONTEXT_JSON" ]; then
             _DIFF_IMPACT_JSON=$(jq -c '.diff_impact // empty' "$_CONTEXT_JSON" 2>/dev/null)
             printf '%s\n' "$_DIFF_IMPACT_JSON"
             jq -c '{context: .status, cause, detail, index: .index.action, degraded_reasons}' "$_CONTEXT_JSON" 2>/dev/null
             jq -e '.fallback != null' "$_CONTEXT_JSON" >/dev/null 2>&1 && echo "#### Text-search fallback (method: text-search, confidence: low — candidate files, not resolved edges; zero hits = unknown, never no impact)" && jq -c '.fallback | {modules: [(.modules // [])[] | {path, importer_files, importer_truncated}], symbols: [(.symbols // [])[] | {name, path, reference_files, reference_truncated}], not_covered}' "$_CONTEXT_JSON" 2>/dev/null
-            python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --context-record "$_CONTEXT_JSON" --expect-head "$_PR_HEAD_SHA" > "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}" 2>/dev/null
+            python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --context-record "$_CONTEXT_JSON" --expect-head "$_PR_HEAD_SHA" 2>/dev/null | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}" - || exit $?
         elif [ "$_CONTEXT_RC" = 127 ]; then
             _DIFF_IMPACT_JSON=""
-            python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --unknown codemap-interpreter-unsupported > "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}"
+            python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --unknown codemap-interpreter-unsupported | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}" - || exit $?
         elif [ "$_CONTEXT_RC" = 2 ] && grep -q -e "unknown command 'context'" -e "invalid choice: 'context'" "$_CONTEXT_ERR" 2>/dev/null; then
             # The older provider cannot verify the source revision for us.
             if [ -n "$_PR_HEAD_SHA" ] && _CHECKOUT_HEAD=$(git rev-parse --verify HEAD 2>/dev/null) && [ "$_CHECKOUT_HEAD" = "$_PR_HEAD_SHA" ]; then
                 if _DIFF_IMPACT_JSON=$(codemap-py query --timeout 15 --no-heal diff-impact --diff-file "$_SNAP_DIR/pr.diff" 2>/dev/null); then
                     printf '%s\n' "$_DIFF_IMPACT_JSON"
-                    printf '%s\n' "$_DIFF_IMPACT_JSON" | python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" > "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}" 2>/dev/null
+                    printf '%s\n' "$_DIFF_IMPACT_JSON" | python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" 2>/dev/null | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}" - || exit $?
                 else
                     _DIFF_IMPACT_JSON=""
-                    python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --unknown query-failed > "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}"
+                    python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --unknown query-failed | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}" - || exit $?
                 fi
             else
                 _DIFF_IMPACT_JSON=""
-                python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --unknown head-mismatch > "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}"
+                python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --unknown head-mismatch | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}" - || exit $?
             fi
         elif [ "$_CONTEXT_RC" = 2 ] && grep -q -e '"invalid_context_request"' "$_CONTEXT_ERR" 2>/dev/null; then
             _DIFF_IMPACT_JSON=""
-            python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --unknown context-request-invalid > "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}"
+            python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --unknown context-request-invalid | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}" - || exit $?
         else
             # provider has `context` but wrote no record (unwritten --out, crash): name it; this checkout's index is not the reviewed head's
             _DIFF_IMPACT_JSON=""
-            python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --unknown query-failed > "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}"
+            python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --unknown query-failed | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}" - || exit $?
         fi
         echo
         echo "### Changed-function callers (fn-rdeps/fn-blast)"
@@ -125,13 +131,14 @@ if [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py >/dev/null 2>&1; the
             echo "caller evidence unavailable: checkout not at reviewed head"
         fi
         # mock-rdeps/uncovered/xrefs/undocumented moved to the post-ranking supplement below — 57% of query volume, consumed only by qa-specialist/doc-scribe; run only when the final lineup spawns them
-    } > "$CODEMAP_CONTEXT_STAGE"
+    } >> "$_STAGE_SCRATCH" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CODEMAP_CONTEXT_STAGE" - < "$_STAGE_SCRATCH" || exit $?
 elif [ "$CODEMAP_ENABLED" = "true" ]; then
     # enabled but no binary: name that cause instead of keeping the generic `codemap unavailable` default
-    python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --unknown codemap-not-installed > "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}"
+    python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --unknown codemap-not-installed | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}" - || exit $?
 fi
-echo "$codemap_available"      > "${TMPDIR:-/tmp}/oss-review-codemap-available-${CLEAN_ARGS}-${CSID}"
-echo "$CODEMAP_CONTEXT_STAGE"  > "${TMPDIR:-/tmp}/oss-review-codemap-context-stage-${CLEAN_ARGS}-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-codemap-available-${CLEAN_ARGS}-${CSID}" -- "$codemap_available" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-codemap-context-stage-${CLEAN_ARGS}-${CSID}" -- "$CODEMAP_CONTEXT_STAGE" || exit $?
 ```
 
 ## Dimension-gated supplement — Step 2, AFTER lineup ranking, BEFORE the `$RUN_DIR` copy
@@ -157,44 +164,9 @@ IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/nul
 IFS= read -r CODEMAP_CONTEXT_STAGE < "${TMPDIR:-/tmp}/oss-review-codemap-context-stage-${CLEAN_ARGS}-${CSID}" 2>/dev/null || CODEMAP_CONTEXT_STAGE=""
 [ -n "$CODEMAP_CONTEXT_STAGE" ] && [ -f "$CODEMAP_CONTEXT_STAGE" ] || exit 0
 IFS= read -r _SNAP_DIR 2>/dev/null < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" || _SNAP_DIR=""
-_PR_HEAD_SHA=""
-[ -n "$_SNAP_DIR" ] && _PR_HEAD_SHA=$(jq -br '.headRefOid // empty' "$_SNAP_DIR/pr-meta.json" 2>/dev/null)
-_CONTEXT_JSON="${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.json"
-if ! jq -be --arg head "$_PR_HEAD_SHA" '
-    .schema == "codemap-py.structural-context"
-    and ($head | test("^([0-9a-f]{40}|[0-9a-f]{64})$"))
-    and .head == $head and .expected_head == $head
-    and (.status == "available" or .status == "degraded")
-    and (.index.path | type == "string" and length > 0)
-    and (.root | type == "string" and length > 0)
-    and (.diff_impact.changed_modules | type == "array")
-' "$_CONTEXT_JSON" >/dev/null 2>&1; then
-    grep -Fxq "QA/docs evidence unavailable: checkout not at reviewed head" "$CODEMAP_CONTEXT_STAGE" ||
-        printf '%s\n' "QA/docs evidence unavailable: checkout not at reviewed head" >> "$CODEMAP_CONTEXT_STAGE"
-    exit 0
-fi
-_REVIEWED_INDEX=$(jq -br '.index.path' "$_CONTEXT_JSON") || exit 1
-_REVIEWED_INDEX_DIR=$(jq -br '.index.dir // empty' "$_CONTEXT_JSON") || exit 1
-_REVIEWED_ROOT=$(jq -br '.root' "$_CONTEXT_JSON") || exit 1
-_MODS="${TMPDIR:-/tmp}/oss-review-changed-mods-${CLEAN_ARGS}-${CSID}"
-jq -br '[.diff_impact.changed_modules[] | .module | strings | select(length > 0)][:10][]' "$_CONTEXT_JSON" > "$_MODS" || exit 1
-[ -s "$_MODS" ] || exit 0
-grep -q '^### QA queries: ' "$CODEMAP_CONTEXT_STAGE" && exit 0
-_REQUEST=$(python -I "$PLUGIN_ROOT/bin/codemap_batch.py" build qa "$_MODS") || exit 1
-_N=$(wc -l < "$_MODS")
-query_supplement_index() {
-    CODEMAP_INDEX_DIR="$_REVIEWED_INDEX_DIR" codemap-py query --index "$_REVIEWED_INDEX" --root "$_REVIEWED_ROOT" --no-heal --timeout "$1" batch - 2>/dev/null
-}
-_BATCH=$(printf '%s\n' "$_REQUEST" | query_supplement_index "$((_N * 10))")
-# Retry unanswered positions with the same explicit index; keep an empty result slot if the retry fails.
-printf '%s\n' "$_BATCH" | jq -bRcs --argjson requests "$_REQUEST" '
-    (try (fromjson | .batch | arrays) catch [] // []) as $batch
-    | $requests | to_entries[] | {answer: $batch[.key], request: [.value]}
-' | while IFS= read -r _ITEM; do
-    if ! printf '%s\n' "$_ITEM" | jq -bce '.answer | select(.result != null)'; then
-        printf '%s\n' "$_ITEM" | jq -bc .request | query_supplement_index 5 | jq -bce '.batch[0] | objects' || printf '{}\n'
-    fi
-done | jq -bcs '{batch: .}' | python -I "$PLUGIN_ROOT/bin/codemap_batch.py" render qa "$_MODS" >> "$CODEMAP_CONTEXT_STAGE";  # timeout: 330000
+# helper: record must match the reviewed head, else stages the unavailable line; queries only that index; idempotent on resume
+# An empty operand cannot name a regular snapshot, so the helper stages unavailable evidence without a query.
+python -I "$PLUGIN_ROOT/bin/codemap_batch.py" supplement qa --context "${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.json" --snapshot "${_SNAP_DIR:+$_SNAP_DIR/pr-meta.json}" --stage "$CODEMAP_CONTEXT_STAGE" >> "$CODEMAP_CONTEXT_STAGE";  # timeout: 330000
 ```
 
 docs block (stale doc refs v4.5 + doc coverage v4.4):
@@ -210,44 +182,9 @@ IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/nul
 IFS= read -r CODEMAP_CONTEXT_STAGE < "${TMPDIR:-/tmp}/oss-review-codemap-context-stage-${CLEAN_ARGS}-${CSID}" 2>/dev/null || CODEMAP_CONTEXT_STAGE=""
 [ -n "$CODEMAP_CONTEXT_STAGE" ] && [ -f "$CODEMAP_CONTEXT_STAGE" ] || exit 0
 IFS= read -r _SNAP_DIR 2>/dev/null < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" || _SNAP_DIR=""
-_PR_HEAD_SHA=""
-[ -n "$_SNAP_DIR" ] && _PR_HEAD_SHA=$(jq -br '.headRefOid // empty' "$_SNAP_DIR/pr-meta.json" 2>/dev/null)
-_CONTEXT_JSON="${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.json"
-if ! jq -be --arg head "$_PR_HEAD_SHA" '
-    .schema == "codemap-py.structural-context"
-    and ($head | test("^([0-9a-f]{40}|[0-9a-f]{64})$"))
-    and .head == $head and .expected_head == $head
-    and (.status == "available" or .status == "degraded")
-    and (.index.path | type == "string" and length > 0)
-    and (.root | type == "string" and length > 0)
-    and (.diff_impact.changed_modules | type == "array")
-' "$_CONTEXT_JSON" >/dev/null 2>&1; then
-    grep -Fxq "QA/docs evidence unavailable: checkout not at reviewed head" "$CODEMAP_CONTEXT_STAGE" ||
-        printf '%s\n' "QA/docs evidence unavailable: checkout not at reviewed head" >> "$CODEMAP_CONTEXT_STAGE"
-    exit 0
-fi
-_REVIEWED_INDEX=$(jq -br '.index.path' "$_CONTEXT_JSON") || exit 1
-_REVIEWED_INDEX_DIR=$(jq -br '.index.dir // empty' "$_CONTEXT_JSON") || exit 1
-_REVIEWED_ROOT=$(jq -br '.root' "$_CONTEXT_JSON") || exit 1
-_MODS="${TMPDIR:-/tmp}/oss-review-changed-mods-${CLEAN_ARGS}-${CSID}"
-jq -br '[.diff_impact.changed_modules[] | .module | strings | select(length > 0)][:10][]' "$_CONTEXT_JSON" > "$_MODS" || exit 1
-[ -s "$_MODS" ] || exit 0
-grep -q '^### Docs queries: ' "$CODEMAP_CONTEXT_STAGE" && exit 0
-_REQUEST=$(python -I "$PLUGIN_ROOT/bin/codemap_batch.py" build docs "$_MODS") || exit 1
-_N=$(wc -l < "$_MODS")
-query_supplement_index() {
-    CODEMAP_INDEX_DIR="$_REVIEWED_INDEX_DIR" codemap-py query --index "$_REVIEWED_INDEX" --root "$_REVIEWED_ROOT" --no-heal --timeout "$1" batch - 2>/dev/null
-}
-_BATCH=$(printf '%s\n' "$_REQUEST" | query_supplement_index "$((_N * 10))")
-# Retry unanswered positions with the same explicit index; keep an empty result slot if the retry fails.
-printf '%s\n' "$_BATCH" | jq -bRcs --argjson requests "$_REQUEST" '
-    (try (fromjson | .batch | arrays) catch [] // []) as $batch
-    | $requests | to_entries[] | {answer: $batch[.key], request: [.value]}
-' | while IFS= read -r _ITEM; do
-    if ! printf '%s\n' "$_ITEM" | jq -bce '.answer | select(.result != null)'; then
-        printf '%s\n' "$_ITEM" | jq -bc .request | query_supplement_index 5 | jq -bce '.batch[0] | objects' || printf '{}\n'
-    fi
-done | jq -bcs '{batch: .}' | python -I "$PLUGIN_ROOT/bin/codemap_batch.py" render docs "$_MODS" >> "$CODEMAP_CONTEXT_STAGE";  # timeout: 330000
+# helper: record must match the reviewed head, else stages the unavailable line; queries only that index; idempotent on resume
+# An empty operand cannot name a regular snapshot, so the helper stages unavailable evidence without a query.
+python -I "$PLUGIN_ROOT/bin/codemap_batch.py" supplement docs --context "${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.json" --snapshot "${_SNAP_DIR:+$_SNAP_DIR/pr-meta.json}" --stage "$CODEMAP_CONTEXT_STAGE" >> "$CODEMAP_CONTEXT_STAGE";  # timeout: 330000
 ```
 
 `codemap_available=true`: Step 2 copies `$CODEMAP_CONTEXT_STAGE` to `$RUN_DIR/codemap-context.md` after `$RUN_DIR` created. Every dimension-agent spawn prompt in Step 2 must then include a literal block (substituted from `$RUN_DIR/codemap-context.md`):
@@ -293,7 +230,7 @@ jq -bcn --arg enabled "$CODEMAP_ENABLED" --arg currency "$CODEMAP_CURRENCY" --ar
 
 ### Resume — after a compaction, spawn failure or restart in Step 2
 
-Run this block before re-deriving codemap state. `check` passes → the printed `codemap-context` value is the state: `impact_tier` and `impact` feed the report's `Impact:` field, and `supplement_qa` or `supplement_docs` true means that supplement block already appended to the stage, so never re-run it. Nothing printed → recover the final lineup from the persisted launch lineup (the sealed fill-gaps plan for fill-gaps runs), or finish ranking if it was never saved. When codemap is available, rebuild the staged context from the frozen snapshot if the stage is missing. Run the supplement blocks above for any required family missing from the stage, then rerun the context copy block in `agent-launch.md` even if an initial copy exists. Confirm the refreshed copy before running the record block above. `check` fails → stop with the printed reason (`run-record-missing`, `run-record-unreadable`, `run-record-version-unsupported`, `run-record-stale-head`, `run-record-wrong-skill`) and offer a fresh review start. Never infer codemap state from report text, branch names, fences or conversation.
+Run this block before re-deriving codemap state. `check` passes → the printed `codemap-context` value is the state: `impact_tier` and `impact` feed the report's `Impact:` field, and `supplement_qa` or `supplement_docs` true is only a record, never a reason to skip a supplement block: each block is idempotent per module, so a re-run queries just the modules the stage still lacks. Nothing printed → recover the final lineup from the persisted launch lineup (the sealed fill-gaps plan for fill-gaps runs), or finish ranking if it was never saved. When codemap is available, rebuild the staged context from the frozen snapshot if the stage is missing. Run the supplement blocks above for every required family, then rerun the context copy block in `agent-launch.md` even if an initial copy exists. Confirm the refreshed copy before running the record block above. `check` fails → stop with the printed reason (`run-record-missing`, `run-record-unreadable`, `run-record-version-unsupported`, `run-record-stale-head`, `run-record-wrong-skill`) and offer a fresh review start. Never infer codemap state from report text, branch names, fences or conversation.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT

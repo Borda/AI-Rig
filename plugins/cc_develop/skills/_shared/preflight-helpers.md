@@ -25,8 +25,8 @@ if [ -n "$PLAN_FILE" ] && [ ! -f "$PLAN_FILE" ]; then
   exit 1
 fi
 # persist so later cross-Bash-call reads (compaction-contract boundaries in feature/fix/refactor) resolve it — shell var is lost between Bash() calls
-echo "$PLAN_FILE" > "${TMPDIR:-/tmp}/dev-plan-file-${CSID}"
-python -I "$PLUGIN_ROOT/bin/plan_hash.py" record "$PLAN_FILE"  # timeout: 5000 — .plans/ is gitignored; hash lets Final Report detect mid-build edits (empty path clears a stale hash)
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-plan-file-${CSID}" - <<< "$PLAN_FILE" || exit $?
+python -I "$PLUGIN_ROOT/bin/plan_hash.py" record -- "$PLAN_FILE"  # timeout: 5000 — .plans/ is gitignored; hash lets Final Report detect mid-build edits (empty path clears a stale hash)
 ```
 
 ## Team Spawn Template

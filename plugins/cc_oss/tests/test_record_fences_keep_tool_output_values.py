@@ -107,6 +107,20 @@ class TestReviewHeadReadsOnCrlfJq:
 class TestHookDecisionMirror:
     """The resolve hook decision mirror records what ``approved-hooks.txt`` authorizes."""
 
+    def test_withdrawal_disarms_child_approval_before_dispatch(self, tmp_path: Path) -> None:
+        """A child reading only the approval file cannot load a digest left behind after withdrawal."""
+        harness = FenceHarness(tmp_path)
+        impl = tmp_path / "impl"
+        init_record(impl, "resolve")
+        harness.sentinel("resolve-impl-dir", impl)
+        (impl / "hooks-decision.txt").write_bytes(b"stale\r\n")
+        approval = impl / "approved-hooks.txt"
+        approval.write_bytes(b"c" * 64 + b"\n")
+        done = harness.run(fence_containing(RESOLVE_MODES / "dispatch-prelude.md", "--decision hooks-approval"))
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert record(impl)["decisions"]["hooks-approval"]["value"]["hooks"] == "disabled"
+        assert approval.read_bytes() == b""
+
     @pytest.mark.parametrize(
         ("content", "expected"),
         [

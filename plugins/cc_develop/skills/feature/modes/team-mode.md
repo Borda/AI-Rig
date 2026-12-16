@@ -35,6 +35,7 @@ python -I "$PLUGIN_ROOT/bin/dev_setup_worktree_wrap.py" feature  # timeout: 5000
 
 ```bash
 # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r TS < "${TMPDIR:-/tmp}/dev-feature-team-ts-${CSID}" 2>/dev/null || TS=""        # re-derive — bash resets between calls
 [ -n "$TS" ] || { echo "! dev-feature-team-ts missing — cannot build teammate output paths; aborting team mode"; exit 1; }
@@ -43,7 +44,7 @@ _SPAWN_TS="$TS"
 _SPAWN_TEAM_DIR="$TEAM_DIR"
 [ -d "$TEAM_DIR" ] || { echo "! BLOCKED — team run directory missing"; exit 1; }
 DEMO_TEAM_NONCE="$$.$RANDOM.$RANDOM"
-printf '%s\n' "$DEMO_TEAM_NONCE" > "$TEAM_DIR/demo-red-nonce"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$TEAM_DIR/demo-red-nonce" "$DEMO_TEAM_NONCE" || exit $?
 echo "DEMO_TEAM_NONCE=$DEMO_TEAM_NONCE"
 ```
 

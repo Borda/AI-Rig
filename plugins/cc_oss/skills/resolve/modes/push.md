@@ -12,15 +12,8 @@
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
-[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; the run record cannot be located"; exit 1; }
-_PIN_SHA=""
-if [ -e "$IMPL_DIR/pr-head-pin.txt" ] || [ -L "$IMPL_DIR/pr-head-pin.txt" ]; then
-    IFS= read -r _PIN_SHA < "$IMPL_DIR/pr-head-pin.txt" && [ -n "$_PIN_SHA" ] || { echo "! BLOCKED — Step 4 head pin unreadable"; exit 1; }
-fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$IMPL_DIR" --skill resolve --head "$_PIN_SHA" || { echo "! BLOCKED — run record unusable (reason above): start the run fresh, never guess a push intent"; exit 1; }  # timeout: 5000
-_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$IMPL_DIR") || { echo "! BLOCKED — run record unreadable after its check (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-_CHECKOUT_HEAD=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["checkout-head"].value // (if .decisions | has("pr-ref") then .frozen_head else empty end)') || { echo "! BLOCKED — checkout decision unreadable"; exit 1; }
-[ -z "$_CHECKOUT_HEAD" ] || [ "$_PIN_SHA" = "$_CHECKOUT_HEAD" ] || { echo "! BLOCKED — Step 4 head pin missing or inconsistent with the run record"; exit 1; }
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
+_RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
 if printf '%s\n' "$_RECORD" | jq -be '.decisions | has("push-status")' >/dev/null; then
     _OUTCOME=$(printf '%s\n' "$_RECORD" | jq -ber '.decisions["push-status"].value | strings | select(length > 0)') || { echo "! BLOCKED — recorded push outcome unreadable"; exit 1; }
     printf 'PUSH_ALREADY_RECORDED=%s\n' "$_OUTCOME"
@@ -28,7 +21,7 @@ if printf '%s\n' "$_RECORD" | jq -be '.decisions | has("push-status")' >/dev/nul
 fi
 _REC=$(printf '%s\n' "$_RECORD" | jq -br '.decisions["step-3d-answers"].value.push_auth // empty') || { echo "! BLOCKED — recorded push intent unreadable"; exit 1; }
 case "$_REC" in
-    skip|push|push-run|unset) printf '%s\n' "$_REC" > "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" || { echo "! BLOCKED — cannot restore the recorded push intent"; exit 1; } ;;
+    skip|push|push-run|unset) python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" -- "$_REC" || { echo "! BLOCKED — cannot restore the recorded push intent"; exit 1; } ;;
     "") ;;
     *) echo "! BLOCKED — recorded push intent invalid"; exit 1 ;;
 esac
@@ -57,12 +50,11 @@ IFS= read -r FORK_REPO < "${TMPDIR:-/tmp}/resolve-head-repo-name-${CSID}" 2>/dev
 # --worktree: an approval is bound to the checkout it was asked from, so the push must name the worktree (`git -C <path> push …`)
 IFS= read -r _WTON < "${TMPDIR:-/tmp}/oss-resolve-worktree-${CSID}" 2>/dev/null || _WTON=false
 _WTF="${TMPDIR:-/tmp}/resolve-push-worktree-${CSID}"
-echo none > "$_WTF"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_WTF" none || exit $?
 if [ "$_WTON" = true ]; then
-    git rev-parse --show-toplevel > "$_WTF.top"
-    IFS= read -r _WT < "$_WTF.top" 2>/dev/null || _WT=""
+    _WT=$(git rev-parse --show-toplevel 2>/dev/null) || _WT=""
     case "$_WT" in ''|*[!A-Za-z0-9_./:-]*) _WT=unusable ;; /*|[A-Za-z]:/*) ;; *) _WT=unusable ;; esac
-    printf '%s\n' "$_WT" > "$_WTF"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_WTF" -- "$_WT" || exit $?
 fi
 printf 'WT_PUSH='; cat "$_WTF"
 # target may have moved since Step 9 (push question idles for hours); runs first so derive_fork_remote's exit stays the block's
@@ -177,14 +169,17 @@ The block exits non-zero → record `not-attempted`. Otherwise print `→ Push n
 Verify push reached GitHub — the PR head oid must equal local HEAD (headlines alone pass on matching subjects pushed to another ref); the last headlines are printed for the report:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER=""
 case "$PR_NUMBER" in ''|n/a|*[!0-9]*) echo "! BLOCKED — Step 10 PR number sentinel missing or invalid; cannot verify push"; exit 1 ;; esac
 IFS= read -r PR_HTML_URL < "${TMPDIR:-/tmp}/resolve-pr-html-url-${CSID}" 2>/dev/null || PR_HTML_URL=""
 _PR_HEAD_FILE="${TMPDIR:-/tmp}/resolve-pr-head-${CSID}"
 _LOCAL_HEAD_FILE="${TMPDIR:-/tmp}/resolve-local-head-${CSID}"
-gh pr view "${PR_HTML_URL:-$PR_NUMBER}" --json headRefOid,commits --jq '.headRefOid, (.commits[-3:] | .[].messageHeadline)' > "$_PR_HEAD_FILE" || : > "$_PR_HEAD_FILE";  # timeout: 6000
-git rev-parse HEAD > "$_LOCAL_HEAD_FILE" || : > "$_LOCAL_HEAD_FILE";  # timeout: 3000
+_PR_HEAD_OUT=$(gh pr view "${PR_HTML_URL:-$PR_NUMBER}" --json headRefOid,commits --jq '.headRefOid, (.commits[-3:] | .[].messageHeadline)') || _PR_HEAD_OUT="";  # timeout: 6000
+_NL=$'\n'; printf '%s' "${_PR_HEAD_OUT:+$_PR_HEAD_OUT$_NL}" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_PR_HEAD_FILE" - || exit $?
+_LOCAL_HEAD_OUT=$(git rev-parse HEAD) || _LOCAL_HEAD_OUT="";  # timeout: 3000
+_NL=$'\n'; printf '%s' "${_LOCAL_HEAD_OUT:+$_LOCAL_HEAD_OUT$_NL}" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_LOCAL_HEAD_FILE" - || exit $?
 IFS= read -r _LOCAL_HEAD < "$_LOCAL_HEAD_FILE" || _LOCAL_HEAD=""
 IFS= read -r _PR_HEAD < "$_PR_HEAD_FILE" || _PR_HEAD=""
 _OID_RE='^([0-9a-f]{40}|[0-9a-f]{64})$'  # SHA-1 or SHA-256 object id; a variable keeps ( | ) out of the =~ word
@@ -199,57 +194,65 @@ Unverified → re-run the block once (GitHub lags a few seconds); still unverifi
 `pushed`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo pushed > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" pushed || exit $?;  # timeout: 3000
 ```
 
 `blocked-guard`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo blocked-guard > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" blocked-guard || exit $?;  # timeout: 3000
 ```
 
 `blocked-permission`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo blocked-permission > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" blocked-permission || exit $?;  # timeout: 3000
 ```
 
 `blocked-needs-manual-push`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo blocked-needs-manual-push > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" blocked-needs-manual-push || exit $?;  # timeout: 3000
 ```
 
 `rejected-non-ff`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo rejected-non-ff > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" rejected-non-ff || exit $?;  # timeout: 3000
 ```
 
 `rejected-remote`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo rejected-remote > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" rejected-remote || exit $?;  # timeout: 3000
 ```
 
 `skipped-by-user`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo skipped-by-user > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" skipped-by-user || exit $?;  # timeout: 3000
 ```
 
 `not-attempted`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo not-attempted > "${TMPDIR:-/tmp}/resolve-push-status-${CSID}";  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-push-status-${CSID}" not-attempted || exit $?;  # timeout: 3000
 ```
 
 **Retire the run approval** — run this fence after the outcome block and before the record mirror, whatever the outcome. Also run before every terminal stop after the Step 3d push question and at Step 11 entry. Pending primary and slot grants are revoked across worktrees; spent claims and active reservations stay intact. A refusal leaves retirement unverified: report it as the blocker.

@@ -64,6 +64,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _sentinel_io import sentinel_dir  # noqa: E402
 from resolve_index_env import (  # noqa: E402  (needs the sys.path insert above)
     _resolve_csid,
     _resolve_tmpdir,
@@ -115,7 +116,8 @@ def _load_json(source: str) -> Any:
         if source == "-":
             text = sys.stdin.read(MAX_INPUT_SIZE + 1)
         else:
-            with Path(source).open(encoding="utf-8") as handle:
+            path = Path(source)
+            with (sentinel_dir(path.parent) / path.name).open(encoding="utf-8") as handle:
                 text = handle.read(MAX_INPUT_SIZE + 1)
         if len(text.encode("utf-8")) > MAX_INPUT_SIZE:
             raise ValueError(f"JSON input too large (max {MAX_INPUT_SIZE} bytes)")

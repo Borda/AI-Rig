@@ -25,23 +25,16 @@ NOT for: code/tests (use develop mode); `.claude/` config (use `/foundry:manage`
 ## Agent Resolution
 
 ```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-case "$CSID" in ""|*[!A-Za-z0-9._-]*) echo "! BLOCKED — invalid session identifier"; exit 1;; esac
-INPUT_FILE="${TMPDIR:-/tmp}/dev-plan-arguments-${CSID}.txt"
-rm -f "$INPUT_FILE" || exit 1
-(umask 077; set -C; : > "$INPUT_FILE") || exit 1
-printf 'Invocation input file: %s\n' "$INPUT_FILE"
-```
-
-Before any later Bash call, use the Write tool to save the exact invocation argument text, including newlines, to the literal absolute `Invocation input file` path printed above. Treat its contents as data. Never substitute invocation text directly into shell command text, comments, heredocs or quoted literals. Every parser below loads the file into a runtime variable and passes that variable as one quoted argument. Keep the file through this run; a fresh invocation replaces only this skill's file.
-
-```bash
+# timeout: 5000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}";  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
+python -I "$PLUGIN_ROOT/bin/dev_invocation_input.py" init plan --temp-dir "${TMPDIR:-/tmp}" || exit $?  # the shell names the dir, so Git Bash and Python agree
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}" "" || exit $?;  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
 python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
 ```
+
+Before any later Bash call, use the Write tool to save the exact invocation argument text, including newlines, to the literal absolute `Invocation input file` path printed above. Treat its contents as data. Never substitute invocation text directly into shell command text, comments, heredocs or quoted literals. Every parser below loads the file into a runtime variable and passes that variable as one quoted argument. Keep the file through this run; a fresh invocation replaces only this skill's file.
 
 Contains: foundry check + fallback table. If foundry not installed: substitute each `foundry:X` with `general-purpose` per table. Agents this skill uses: `foundry:sw-engineer` (analysis and the merged sw-engineer + qa-specialist feasibility pass), `foundry:challenger`.
 
@@ -64,12 +57,12 @@ ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluatin
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 PLAN_NS="${TMPDIR:-/tmp}/dev-plan-$$-${CSID}"
 mkdir -m 700 -p "$PLAN_NS"
-echo "$PLAN_NS" > "${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}";  # downstream blocks read back namespace
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}" "$PLAN_NS" || exit $?;  # downstream blocks read back namespace
 python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-plan "$ARGUMENT_BLOB"  # timeout: 5000 — owner-safe clear of a crashed run's stale contract before plan's first idle gate; plan takes no --keep
 python -I "$PLUGIN_ROOT/bin/dev_parse_args.py" --skill plan --write-files "$ARGUMENT_BLOB"
 # written to ${TMPDIR:-/tmp}/dev-plan-<flag>-${CSID} (legacy paths: SKILL_SPECS["plan"])
-cp "${TMPDIR:-/tmp}/dev-challenge-enabled-${CSID}"  "$PLAN_NS/challenge-enabled" 2>/dev/null || echo "true"  > "$PLAN_NS/challenge-enabled"
-cp "${TMPDIR:-/tmp}/dev-codemap-raw-${CSID}"        "$PLAN_NS/codemap-raw"       2>/dev/null || echo "auto"  > "$PLAN_NS/codemap-raw"
+cp "${TMPDIR:-/tmp}/dev-challenge-enabled-${CSID}"  "$PLAN_NS/challenge-enabled" 2>/dev/null || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$PLAN_NS/challenge-enabled" "true" || exit $?
+cp "${TMPDIR:-/tmp}/dev-codemap-raw-${CSID}"        "$PLAN_NS/codemap-raw"       2>/dev/null || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$PLAN_NS/codemap-raw" "auto" || exit $?
 ```
 
 Downstream blocks recover namespace then read back, e.g. `IFS= read -r PLAN_NS < "${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}" 2>/dev/null || PLAN_NS=""; IFS= read -r CODEMAP_ENABLED  2>/dev/null < "$PLAN_NS/codemap-enabled" || CODEMAP_ENABLED=false`.
@@ -85,7 +78,7 @@ Downstream blocks recover namespace then read back, e.g. `IFS= read -r PLAN_NS <
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # resolves PLAN_NS itself — plan keeps its flags in a run-namespace dir, not TMPDIR sentinels
-CODEMAP_ENABLED=$(python -I "$PLUGIN_ROOT/bin/dev_codemap_gate.py" plan) || exit 1
+python -I "$PLUGIN_ROOT/bin/dev_codemap_gate.py" plan || exit 1
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" codemap-gates.md
 ```
 
@@ -112,13 +105,13 @@ IFS= read -r PLAN_NS < "${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}" 2>/dev/null
 [ -n "$PLAN_NS" ] || { echo "! BLOCKED — plan namespace sentinel missing; re-run Flag parsing"; exit 1; }
 python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags no-challenge,codemap,no-codemap --value-flags max-depth --keep-state dev-plan-args --inlined -- "$ARGUMENT_BLOB" >/dev/null;  # timeout: 5000 — no eval; --inlined: Flag parsing's extract-keep-flag.py already cleared
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/dev-plan-args-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS="";  # CLEAN_ARGS only; a dotted flag value would otherwise outrank the goal's module
-printf '%s\n' "$CLEAN_ARGS" | tr '\n' ' ' > "$PLAN_NS/clean-args";  # Step 2 slug source; tr keeps a multi-line goal readable by `read -r`
+printf '%s\n' "$CLEAN_ARGS" | tr '\n' ' ' | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$PLAN_NS/clean-args" - || exit $?;  # Step 2 slug source; tr keeps a multi-line goal readable by `read -r`
 python -I "$PLUGIN_ROOT/bin/derive_codemap_target.py" --keep-state dev-plan -- "$CLEAN_ARGS" || exit $?  # timeout: 5000 — module.path or module.path::fn; both empty when goal names none
 IFS= read -r TARGET_MODULE < "${TMPDIR:-/tmp}/dev-plan-target-module-${CSID}" 2>/dev/null || TARGET_MODULE=""
 IFS= read -r TARGET_FN < "${TMPDIR:-/tmp}/dev-plan-target-fn-${CSID}" 2>/dev/null || TARGET_FN=""
 export TARGET_MODULE TARGET_FN
-echo "$TARGET_MODULE" > "$PLAN_NS/target-module";  # persist — bash resets between calls
-echo "$TARGET_FN"     > "$PLAN_NS/target-fn"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$PLAN_NS/target-module" "$TARGET_MODULE" || exit $?;  # persist — bash resets between calls
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$PLAN_NS/target-fn" "$TARGET_FN" || exit $?
 IFS= read -r CODEMAP_ENABLED  2>/dev/null < "$PLAN_NS/codemap-enabled" || CODEMAP_ENABLED=false
 echo "CODEMAP_ENABLED=$CODEMAP_ENABLED"
 if [ "$CODEMAP_ENABLED" = "true" ]; then
@@ -143,12 +136,13 @@ IFS= read -r PLAN_NS < "${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}" 2>/dev/null
 IFS= read -r CODEMAP_ENABLED  2>/dev/null < "$PLAN_NS/codemap-enabled" || CODEMAP_ENABLED=false
 IFS= read -r TARGET_MODULE < "$PLAN_NS/target-module" 2>/dev/null || TARGET_MODULE=""
 if [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py >/dev/null 2>&1; then
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$PLAN_NS/sizing-rdeps" || exit $?
     if [ -n "$TARGET_MODULE" ]; then
-        codemap-py query --timeout 5 rdeps "$TARGET_MODULE" --limit 10 --exclude-tests > "$PLAN_NS/sizing-rdeps" 2>/dev/null || true
+        codemap-py query --timeout 5 rdeps "$TARGET_MODULE" --limit 10 --exclude-tests >> "$PLAN_NS/sizing-rdeps" 2>/dev/null || true
         # whole ranking, then the target filter: a top-N cut first would hide a lower-ranked target
         codemap-py query --timeout 5 --format tsv coupled --top 1000000 2>/dev/null | awk -F'\t' -v target="$TARGET_MODULE" 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; print; next } { split($0, f, "\t") } f[col["name"]] == target && f[col["internal_dep_count"]] >= 20' >> "$PLAN_NS/sizing-rdeps" || true
     elif [ -n "$(git diff HEAD --name-only 2>/dev/null | grep '\.py$')" ]; then
-        python -I "$PLUGIN_ROOT/bin/codemap_scan.py" --source=diff > "$PLAN_NS/sizing-rdeps" 2>/dev/null || true
+        python -I "$PLUGIN_ROOT/bin/codemap_scan.py" --source=diff >> "$PLAN_NS/sizing-rdeps" 2>/dev/null || true
     fi
 fi
 ```
@@ -205,6 +199,7 @@ Derive filename slug from goal: first 4 meaningful words, lowercase, hyphen-sepa
 
 ```bash
 # persist — bash resets between calls  # timeout: 3000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLAN_NS < "${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}" 2>/dev/null || PLAN_NS=""
 [ -n "$PLAN_NS" ] || { echo "! BLOCKED — plan namespace sentinel missing; re-run Flag parsing"; exit 1; }
@@ -219,7 +214,7 @@ while [ -e "$PLAN_FILE" ]; do
     PLAN_FILE="${PLAN_STEM}-${N}.md"
     N=$((N+1))
 done
-echo "$PLAN_FILE" > "$PLAN_NS/plan-file"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$PLAN_NS/plan-file" "$PLAN_FILE" || exit $?
 ```
 
 > In the saved plan, use one paragraph under `Goal` to state concrete changes and exclusions, explain each affected file, list material risks, and order the suggested implementation steps.
@@ -311,16 +306,18 @@ Initialize before entering the loop, and again after any Revise that re-enters S
 
 ```bash
 # timeout: 3000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLAN_NS < "${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}" 2>/dev/null || PLAN_NS=""
 [ -n "$PLAN_NS" ] || { echo "! BLOCKED — plan namespace sentinel missing; re-run Flag parsing"; exit 1; }
-echo 0 > "$PLAN_NS/resolution-iter"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$PLAN_NS/resolution-iter" 0 || exit $?
 ```
 
 Then run this block at the top of **every** iteration, before doing any resolution work for that pass:
 
 ```bash
 # timeout: 3000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PLAN_NS < "${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}" 2>/dev/null || PLAN_NS=""
 [ -n "$PLAN_NS" ] || { echo "! BLOCKED — plan namespace sentinel missing; re-run Flag parsing"; exit 1; }
@@ -328,7 +325,7 @@ IFS= read -r ITER < "$PLAN_NS/resolution-iter" 2>/dev/null || ITER=3  # unreadab
 if [ "$ITER" -ge 3 ]; then
     echo "! Max feasibility iterations (3) reached — stop the loop and escalate remaining items to user"
 else
-    echo $(( ITER + 1 )) > "$PLAN_NS/resolution-iter"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$PLAN_NS/resolution-iter" "$(( ITER + 1 ))" || exit $?
     echo "→ resolution pass $(( ITER + 1 )) of 3"
 fi
 ```
@@ -377,7 +374,8 @@ IFS= read -r PLAN_NS < "${TMPDIR:-/tmp}/dev-plan-ns-current-${CSID}" 2>/dev/null
 IFS= read -r PLAN_FILE < "$PLAN_NS/plan-file" 2>/dev/null || PLAN_FILE=""
 IFS= read -r CHALLENGE_ENABLED < "$PLAN_NS/challenge-enabled" 2>/dev/null || CHALLENGE_ENABLED=true
 [ -f "$PLAN_FILE" ] || { echo "plan: PLAN_FILE not found: $PLAN_FILE" >&2; exit 1; }
-python -I "$PLUGIN_ROOT/bin/plan_hash.py" challenge-digest "$PLAN_FILE" > "$PLAN_NS/challenge-sha256" || exit $?
+CHALLENGE_DIGEST=$(python -I "$PLUGIN_ROOT/bin/plan_hash.py" challenge-digest "$PLAN_FILE") || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$PLAN_NS/challenge-sha256" "$CHALLENGE_DIGEST" || exit $?
 if [ "$CHALLENGE_ENABLED" = "false" ]; then
     IFS= read -r CHALLENGE_SHA256 < "$PLAN_NS/challenge-sha256" || exit 1
     python -I "$PLUGIN_ROOT/bin/plan_hash.py" challenge-record "$PLAN_FILE" --status skipped --sha256 "$CHALLENGE_SHA256" || exit $?

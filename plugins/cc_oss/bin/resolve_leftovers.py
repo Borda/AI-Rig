@@ -49,6 +49,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _sentinel_io import sentinel_dir  # noqa: E402
 from resolve_commit_hooks import CallBudget  # noqa: E402
 
 #: Seconds allowed for each local git call.
@@ -327,8 +328,13 @@ def main(argv: list[str] | None = None) -> int:
         branches = recovery_branches(impl_dir, budget)
         deleting = {f"refs/heads/{branch.target}" for branch in branches if not branch.inspect}
         leftovers += unreported_worktrees(impl_dir, budget, deleting=deleting) + branches
-    before = _lines(Path(args.stash_before)) if args.stash_before else [_UNAVAILABLE]
-    if _UNAVAILABLE in before or not Path(args.stash_before).is_file():
+    stash = Path(args.stash_before)
+    try:
+        stash = sentinel_dir(stash.parent) / stash.name
+        before = _lines(stash) if args.stash_before and stash.is_file() else [_UNAVAILABLE]
+    except OSError:
+        before = [_UNAVAILABLE]
+    if _UNAVAILABLE in before:
         print("STASH_CHECK=unavailable (no stash list saved at run start)")
     else:
         leftovers += new_stashes(set(before), budget)

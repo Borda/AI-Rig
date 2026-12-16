@@ -18,7 +18,7 @@ description: Run a bounded adversarial convergence loop with an independent chal
 
 1. **Freeze the baseline.** Detect gates using `rig_gate` with `action: "detect"`. If there is no configured gate, pass `gate_exemption` naming the reason and manual substitute at start. Start a run with `rig_evidence` (`action: "start"`, `skill: "rig-challenge"`, and `paths` naming the exact target source files) and record the exact source and acceptance criteria.
 
-2. **Round 1 — independent challenge.** Dispatch `rig-challenger` with the complete source and criteria. The challenger returns structured findings: invariant, counterexample, severity, file reference, and for each finding `found` (what is wrong), `evidence` (file and line, or command output) and `why` (the consequence if left). The parent does not challenge its own work. Ensure correctness is covered (the challenger must examine logic/control flow).
+2. **Round 1 — independent challenge.** Before dispatch, freeze the review oracle in the reviewer brief and `loop-report.md` per [Convergence](../../references/convergence.md). Dispatch `rig-challenger` with the complete source and criteria. The challenger returns structured findings: invariant, counterexample, severity, file reference, and for each finding `found` (what is wrong), `evidence` (file and line, or command output) and `why` (the consequence if left). The parent does not challenge its own work. Ensure correctness is covered (the challenger must examine logic/control flow).
 
 3. **Validate.** Check each finding against the source. Reject back to the challenger any finding lacking `found`, `evidence` or `why`. Record a stable signature: file plus normalized invariant. Use `rig_loop` with `action: "start"` and `reviewer` naming the independent challenger; the baseline round's weighted total is `W0`. If `W0` is zero, print the returned progress table and proceed directly to step 8.
 
@@ -28,17 +28,19 @@ description: Run a bounded adversarial convergence loop with an independent chal
 
 6. **Score and decide.** Append the round with `rig_loop` (`action: "append"`, `reviewer`, and every prior signature assessed; findings carry `found`, `evidence`, `why`). Score per [Convergence](../../references/convergence.md), using the tool's decision.
 
-   - Strictly decreasing total: continue or stop as converged.
+   - Check every round for a resolver regression or consecutive `whack-a-mole` readings. Stop patching and put a structural alternative to the user on either trigger.
+   - A clean round or a drop of at least half passes the score check.
+   - A smaller drop is `slow`. Apply each tripped share's tactic before another dispatch and never repeat the same fix approach. Stop on consecutive slow rounds and hand off for a user decision.
    - Equal total: plateau; stop.
    - Increasing total: non-converging; stop.
 
 7. **Print progress.** After each validated round, print the cumulative table returned by `rig_loop` per [Convergence](../../references/convergence.md):
 
-   | Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score |
-   | -- | -- | -- | -- | -- | -- | -- | -- |
-   | 1 | 0 + 1 | 0 + 0 | 0 + 2 | 0 + 1 | 0 + 0 | 0 + 0 | 24 |
+   | Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score | OLD | INDUCED | MISSED | Plateau kind |
+   | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+   | 1 | 0 + 1 | 0 + 0 | 0 + 2 | 0 + 1 | 0 + 0 | 0 + 0 | 36 | — | — | — | none |
 
-   Every numeric cell is literal `old + new`: `old` is an open signature seen in any earlier validated round (including a reopened one), `new` is a signature first seen in this round. Include `0 + 0`. Keep every row; print the table once per new round, never as a placeholder or repeated status update. State the legend beside it. **End every round with this table**, before fixes, the next dispatch, or a stop; a table that appears only in the final handoff is incomplete.
+   Each severity cell shows literal `old + new`. Count earlier identities including reopened findings as old and first sightings as new. Include `0 + 0`. Keep every row and print the table once per new round, never as a placeholder or repeated status update. State the legend and applicable tactics beside it. **End every round with this table**, before fixes, the next dispatch, or a stop. A table that appears only in the final handoff is incomplete.
 
 8. **Run configured gates.** Use `rig_gate` (`action: "detect"`), then run all configured gates with `action: "run"`, even when the baseline has no findings and no fixes were made. When no gate is configured, perform the recorded manual substitute. If there is neither a configured gate nor a recorded exemption, report the missing gate and stop; do not claim completion. If any gate fails, do not finalize the loop; treat the failure as a finding, fix it, refresh the scope with `rig_evidence` (`action: "refresh"`, `message` giving the reason), and return to step 5 for an independent reassessment before rerunning gates.
 

@@ -35,7 +35,7 @@ case "$old_file_path" in
         ;;
 esac
 [ -f "$old_file_path" ] || { printf "! File not found: %s\n" "$old_file_path" >&2; exit 1; }
-printf '%s\n' "$old_file_path" > "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-old-file-path-${CSID}"
+printf '%s\n' "$old_file_path" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-old-file-path-${CSID}" - || exit $?
 git ls-files --error-unmatch -- "$old_file_path" >/dev/null 2>&1 || { printf "! Untracked source — tracked-file module moves require Git tracking\n" >&2; exit 1; }
 git status --porcelain -- "$old_file_path"
 ```

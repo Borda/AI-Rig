@@ -66,7 +66,7 @@ class TestWriteAtomic:
 
     def test_raises_oserror_for_missing_directory(self, tmp_path: Path) -> None:
         """A destination directory that does not exist surfaces as ``OSError`` for the caller to report."""
-        with pytest.raises(OSError, match="No such file"):
+        with pytest.raises(FileNotFoundError):
             dev_run_dir.write_atomic(tmp_path / "absent" / "value", "x")
 
 

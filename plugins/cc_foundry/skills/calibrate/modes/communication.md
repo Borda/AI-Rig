@@ -47,7 +47,17 @@ IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/calibrate-state-${CSID}/local-mode" 2
 python -I "$PLUGIN_ROOT/bin/load_mode.py" calibrate templates pipeline-prompt.md $([ "$LOCAL_MODE" = "true" ] && echo --local)  # timeout: 5000
 ```
 
-Use the standard pipeline template printed above with `<TARGET>` = `foundry:curator`, `<DOMAIN>` = domain string above, `<N>` = 3 (fast) or 5 (full), `<TIMESTAMP>` = current run timestamp, `<MODE>` = `fast` or `full`, `<AB_MODE>` = `true` or `false`, `<LOCAL_MODE>` = persisted local mode, `<TARGET_LABEL>` = `<RUN_SLUG>` = `communication`, `<PROBLEM_SET_VERSION>` = SKILL.md constant, `<FLOORS_ARG>` = empty. Domain keys (`mode:`, `haystack:`, `template_sections_not_fp:`, `sev_label:`, `real_fixtures:`, `fetch_store:`, `precision_gate:`) are read by the pipeline from `<DOMAIN>` itself, empty when absent. Spawn **single** `general-purpose` pipeline subagent with `model="sonnet"` — runs curator against synthetic agent responses, full/compact response pairs, team transcripts with injected violations.
+Resolve the target's source file once here (the pipeline's local pre-flight only checks the path it receives, never searches), in the same response as the load above. Installed mode reads no source file, so it prints an empty `agent-file=` without a lookup:
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/calibrate-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
+[ "$LOCAL_MODE" = "true" ] || { echo "agent-file="; exit 0; }
+python -I "$PLUGIN_ROOT/bin/resolve_agent_file.py" --name foundry:curator --run-slug communication --local  # timeout: 10000
+```
+
+Use the standard pipeline template printed above with `<TARGET>` = `foundry:curator`, `<TARGET_SOURCE_PATH>` = the `agent-file=` value printed above (empty in installed mode), `<DOMAIN>` = domain string above, `<N>` = 3 (fast) or 5 (full), `<TIMESTAMP>` = current run timestamp, `<MODE>` = `fast` or `full`, `<AB_MODE>` = `true` or `false`, `<LOCAL_MODE>` = persisted local mode, `<TARGET_LABEL>` = `<RUN_SLUG>` = `communication`, `<PROBLEM_SET_VERSION>` = SKILL.md constant, `<FLOORS_ARG>` = empty. Domain keys (`mode:`, `haystack:`, `template_sections_not_fp:`, `sev_label:`, `real_fixtures:`, `fetch_store:`, `precision_gate:`) are read by the pipeline from `<DOMAIN>` itself, empty when absent. Spawn **single** `general-purpose` pipeline subagent with `model="sonnet"` — runs curator against synthetic agent responses, full/compact response pairs, team transcripts with injected violations.
 
 **Phase 2 batching**: pipeline spawns Phase 2 target agents one at a time, collecting each result before dispatching the next, within SKILL.md's session-wide spawn budget. Each curator response ~1–4KB; Sonnet/Opus scorers and curator proposals also remain serial, while Haiku probes may use the reserved limit up to 4.
 

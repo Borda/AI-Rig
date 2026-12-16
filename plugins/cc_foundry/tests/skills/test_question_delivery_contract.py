@@ -193,6 +193,7 @@ _FINDINGS_LABELS = ("**Findings table**", "**Findings list**")
 _DISTILL_EXCLUSIONS = ("`--project` picker", "per-item approval after printed diff", "follow-up within printed gate")
 _DISTILL_FILES = (
     "distill/SKILL.md",
+    "distill/modes/default.md",
     "distill/modes/executables.md",
     "distill/modes/external.md",
     "distill/modes/memory.md",
@@ -256,6 +257,7 @@ _REVIEWED_STATEMENTS: frozenset[str] = frozenset(
         "31408564e45860fd",
         "35539e5c084a457c",
         "35896e5f0cca24bc",
+        "35dab9c6efeaa5d9",
         "3704af166335f252",
         "3ee4f79c15916a69",
         "49f488f6d90756f5",
@@ -290,6 +292,7 @@ _REVIEWED_STATEMENTS: frozenset[str] = frozenset(
         "942361ba525fef22",
         "96ac230e0b0ddb3c",
         "9ae634a6fa861b90",
+        "af7844ee192970e5",
         "b1169feab5940a55",
         "b1213378d9ba16e1",
         "b283b240c60e2217",
@@ -365,7 +368,7 @@ _DISTILL_ZERO_RESULTS = [
 _ASK_REGIONS = [
     *((param.values[0], param.values[1], param.values[2]) for param in _DISTILL_GATES),
     *((param.values[0], param.values[1], "\n") for param in _DISTILL_ZERO_RESULTS),
-    ("distill/SKILL.md", "## Step 5: Report", "## Mode: Memory Pruning — only when first token is `prune`"),
+    ("distill/modes/default.md", "## Step 5: Report", "rm -f .temp/state/skill-contract.md"),
 ]
 
 
@@ -676,7 +679,7 @@ def test_every_distill_ask_uses_a_legal_form(relative: str) -> None:
 
 
 @pytest.mark.parametrize("phrase", _PLAIN_TEXT_ASKS)
-@pytest.mark.parametrize("relative", _DISTILL_FILES)
+@pytest.mark.parametrize("relative", [rel for rel in _DISTILL_FILES if rel != "distill/SKILL.md"])
 def test_plain_text_ask_fails_in_every_region_until_tagged(relative: str, phrase: str) -> None:
     """Each plain-text ask inserted into a region (plain or bold) or appended to a region line fails; tagged, it passes.
 
@@ -701,7 +704,9 @@ def test_plain_text_ask_fails_in_every_region_until_tagged(relative: str, phrase
         assert _unrecorded_sentences(relative, appended) != [], number
 
 
-@pytest.mark.parametrize("relative", [rel for rel in _DISTILL_FILES if rel != "distill/SKILL.md"])
+@pytest.mark.parametrize(
+    "relative", [rel for rel in _DISTILL_FILES if rel not in ("distill/SKILL.md", "distill/modes/default.md")]
+)
 def test_question_line_without_its_options_fails(relative: str) -> None:
     """A bare ``- question:`` line in a gate, with no option lines after it, is not a legal ask; with options it is."""
     text = (_SKILLS / relative).read_text(encoding="utf-8")
@@ -902,9 +907,8 @@ def test_distill_report_first_rule_covers_every_mode() -> None:
 
 def test_distill_default_report_follows_gate_part_order_without_a_question() -> None:
     """The default Step 5 report lists the five parts in the gate order, states empty parts, and never asks."""
-    lines = (_SKILLS / "distill/SKILL.md").read_text(encoding="utf-8").splitlines()
-    end = lines.index("## Mode: Memory Pruning — only when first token is `prune`")
-    step5 = "\n".join(lines[lines.index("## Step 5: Report") : end])
+    lines = (_SKILLS / "distill/modes/default.md").read_text(encoding="utf-8").splitlines()
+    step5 = "\n".join(lines[lines.index("## Step 5: Report") :])
     positions = _label_positions(step5)
     assert -1 not in positions, positions
     assert positions == sorted(positions), positions

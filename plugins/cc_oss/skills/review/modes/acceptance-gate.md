@@ -5,6 +5,7 @@
 > **Why this gate exists**: Step 2's fanout runs up to ~8 spawns at the Spawn-count gate's per-agent overhead under `--full` (5 units + pinned qa + issue agent + Agent 0; the bridge review is a `Skill()` call, not a spawn) — never spend that on a PR whose premise is already fatal. Gate must stay cheap (a `gh pr view` + at most one `foundry:challenger` call) — never grow it into anything resembling the full fanout it exists to avoid paying for.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 IFS= read -r PR_LABELS < "${TMPDIR:-/tmp}/oss-review-pr-labels-${CSID}" 2>/dev/null || PR_LABELS=""
@@ -12,7 +13,7 @@ CHANGED_FILES=$(cat "${TMPDIR:-/tmp}/oss-review-changed-files-${CSID}" 2>/dev/nu
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 PR_BODY=$(jq -r '.body // ""' "$SNAP_DIR/pr-meta.json" 2>/dev/null)  # timeout: 5000
 PR_HEAD_SHA=$(jq -r '.headRefOid // ""' "$SNAP_DIR/pr-meta.json" 2>/dev/null)  # timeout: 5000
-printf '%s\n' "$PR_BODY" > "${TMPDIR:-/tmp}/oss-review-pr-body-${CSID}"
+printf '%s\n' "$PR_BODY" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-pr-body-${CSID}" - || exit $?
 
 # cheap mechanical signals for grounds 3/5/6 below — reuses data already fetched, one small gh call per linked issue
 SCOPE_LABEL_HIT=false
@@ -90,7 +91,7 @@ IFS= read -r PR_HEAD_SHA < "$REPORT_DIR/head-sha.txt" 2>/dev/null || PR_HEAD_SHA
 _HEAD_RE='^([0-9a-f]{7,40}|[0-9a-f]{64})$'
 [[ "$PR_HEAD_SHA" =~ $_HEAD_RE ]] &&
     cmp -s "$RUN_DIR/head-sha.txt" "$REPORT_DIR/head-sha.txt" || { echo "[gate] parent evidence: head-sha.txt"; exit 1; }
-[[ ! -L "$REPORT_DIR/review-publication.pending" ]] && : > "$REPORT_DIR/review-publication.pending" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$REPORT_DIR/review-publication.pending" || exit $?
 printf 'REPORT_DIR=%s\nPR_HEAD_SHA=%s\n' "$REPORT_DIR" "$PR_HEAD_SHA"
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
@@ -109,21 +110,12 @@ After the block above succeeds, Write the canonical ground code (one line ending
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-_CR=$'\r'
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; the gate cannot reach the run record"; exit 1; }
 IFS= read -r REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || REPORT_DIR=""
-[[ -n "$REPORT_DIR" && -d "$REPORT_DIR" ]] || { echo "! BLOCKED — original report directory unavailable"; exit 1; }
-_GROUND=""; IFS= read -r _GROUND < "$REPORT_DIR/reject-ground.txt" 2>/dev/null || [ -n "$_GROUND" ] || _GROUND=""
-_GROUND=${_GROUND%$_CR}
-case "$_GROUND" in
-    REJECT_GOAL|REJECT_CONDUCT|REJECT_SCOPE|REJECT_LICENSE|REJECT_DUPLICATE|REJECT_REVERTED|REJECT_SPAM|REJECT_PHILOSOPHY) ;;
-    *) echo "! BLOCKED — reject-ground.txt holds no canonical ground code; write one of the eight and rerun"; exit 1 ;;
-esac
-_EVIDENCE="$REPORT_DIR/reject-evidence.md"
-[[ -f "$_EVIDENCE" && ! -L "$_EVIDENCE" && -s "$_EVIDENCE" ]] || { echo "! BLOCKED — reject-evidence.md missing, empty or a symlink"; exit 1; }
-jq -bcn --arg ground "$_GROUND" --arg evidence "$_EVIDENCE" --arg dir "$REPORT_DIR" '{state: "reject-prepared", route: "initial", ground: $ground, evidence: $evidence, report_dir: $dir}' |
-    python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision acceptance-gate --step acceptance-gate --value-stdin || { echo "! BLOCKED — run record refused the gate decision (reason above)"; exit 1; }  # timeout: 5000
+# capture first: piped, a refused helper would hand `set` empty input (no pipefail); refusal prints the BLOCKED line on stdout
+_GATE=$(python -I "$PLUGIN_ROOT/bin/review_reject_gate.py" value --route initial --report-dir "$REPORT_DIR") || { printf '%s\n' "$_GATE"; exit 1; }  # timeout: 5000
+printf '%s\n' "$_GATE" | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision acceptance-gate --step acceptance-gate --value-stdin || { echo "! BLOCKED — run record refused the gate decision (reason above)"; exit 1; }  # timeout: 5000
 ```
 
 **Late route**:
@@ -131,21 +123,12 @@ jq -bcn --arg ground "$_GROUND" --arg evidence "$_EVIDENCE" --arg dir "$REPORT_D
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-_CR=$'\r'
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — run-dir sentinel empty; the gate cannot reach the run record"; exit 1; }
 IFS= read -r REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || REPORT_DIR=""
-[[ -n "$REPORT_DIR" && -d "$REPORT_DIR" ]] || { echo "! BLOCKED — original report directory unavailable"; exit 1; }
-_GROUND=""; IFS= read -r _GROUND < "$REPORT_DIR/reject-ground.txt" 2>/dev/null || [ -n "$_GROUND" ] || _GROUND=""
-_GROUND=${_GROUND%$_CR}
-case "$_GROUND" in
-    REJECT_GOAL|REJECT_CONDUCT|REJECT_SCOPE|REJECT_LICENSE|REJECT_DUPLICATE|REJECT_REVERTED|REJECT_SPAM|REJECT_PHILOSOPHY) ;;
-    *) echo "! BLOCKED — reject-ground.txt holds no canonical ground code; write one of the eight and rerun"; exit 1 ;;
-esac
-_EVIDENCE="$REPORT_DIR/reject-evidence.md"
-[[ -f "$_EVIDENCE" && ! -L "$_EVIDENCE" && -s "$_EVIDENCE" ]] || { echo "! BLOCKED — reject-evidence.md missing, empty or a symlink"; exit 1; }
-jq -bcn --arg ground "$_GROUND" --arg evidence "$_EVIDENCE" --arg dir "$REPORT_DIR" '{state: "reject-prepared", route: "late", ground: $ground, evidence: $evidence, report_dir: $dir}' |
-    python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision acceptance-gate --step acceptance-gate --value-stdin || { echo "! BLOCKED — run record refused the gate decision (reason above)"; exit 1; }  # timeout: 5000
+# capture first: piped, a refused helper would hand `set` empty input (no pipefail); refusal prints the BLOCKED line on stdout
+_GATE=$(python -I "$PLUGIN_ROOT/bin/review_reject_gate.py" value --route late --report-dir "$REPORT_DIR") || { printf '%s\n' "$_GATE"; exit 1; }  # timeout: 5000
+printf '%s\n' "$_GATE" | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision acceptance-gate --step acceptance-gate --value-stdin || { echo "! BLOCKED — run record refused the gate decision (reason above)"; exit 1; }  # timeout: 5000
 ```
 
 **Resume.** After a compaction run the run-record resume check in `modes/post-agent.md` (Step 5, before the restore block). If `publication.state` is `rejected`, restore parent evidence and resume at Step 5b using the saved publication. `decisions.acceptance-gate` with `value.state` = `reject-prepared` → the terminal route is open: skip Step 2 launch and Steps 3–4; never re-run Stage 1 and never run Step 2's allocation block again. Restore the report-dir sentinel with the fixed parent recovery block in `modes/post-agent.md`; the restored directory must equal the recorded `value.report_dir`, otherwise stop. Take the ground from `value.ground`, the evidence from the file at `value.evidence` and the route from `value.route`. When `$REPORT_DIR/review-report.md` exists, its `Gate:` line must name the recorded ground; any other ground → rewrite the report from the recorded evidence before release. Otherwise write the report from the recorded evidence, then continue at terminal release. Record missing or refused, a bare `reject-prepared` value from an older run, or a value without `ground`, `evidence` and `route` → stop with its named reason and a fresh `/oss:review <N>`, never infer the route from report text.

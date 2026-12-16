@@ -127,8 +127,8 @@ From `$ARGUMENTS`, determine:
   python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags fast,full,ab-test,apply,skip-gate,local --keep-state calibrate-state --out-file "${TMPDIR:-/tmp}/calibrate-state-${CSID}/keep-items" -- "$ARGUMENTS" >/dev/null;  # timeout: 5000 — no eval; calibrate-state-<flag>-${CSID} sentinels, keep-items into the state dir it makes, clears stale contract
   IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/calibrate-state-local-${CSID}" 2>/dev/null || LOCAL_MODE=false
   IFS= read -r ARGUMENTS < "${TMPDIR:-/tmp}/calibrate-state-clean-args-${CSID}" 2>/dev/null || ARGUMENTS=""
-  mkdir -p "${TMPDIR:-/tmp}/calibrate-state-${CSID}"
-  echo "$LOCAL_MODE" > "${TMPDIR:-/tmp}/calibrate-state-${CSID}/local-mode"
+  mkdir -p "${TMPDIR:-/tmp}/calibrate-state-${CSID}" || exit 1
+  python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/calibrate-state-${CSID}/local-mode" "$LOCAL_MODE" || exit $?
   ```
 - **Target list** — remaining tokens after flag-strip; union of resolved targets:
   - `all` or omitted → all agents + `/foundry:audit` + routing + communication + all rules
@@ -176,11 +176,12 @@ printf 'target-label=%s\nrun-slug=%s\n' "$TARGET_LABEL" "$RUN_SLUG"
 Benchmark will run (every invocation except pure apply mode — `--apply` alone; no pace flag defaults to `--fast`): generate timestamp `YYYY-MM-DDTHH-MM-SSZ` (UTC, e.g. `2026-03-03T13-44-48Z`) explicitly via Bash tool, persist for downstream steps (fresh-shell state loss between Bash() calls):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 TIMESTAMP=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 echo "Calibration timestamp: $TIMESTAMP"
 mkdir -p "${TMPDIR:-/tmp}/calibrate-state-${CSID}"
-echo "$TIMESTAMP" > "${TMPDIR:-/tmp}/calibrate-state-${CSID}/timestamp"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/calibrate-state-${CSID}/timestamp" "$TIMESTAMP" || exit $?
 ```
 
 Every subsequent Bash block in Steps 2–6 that uses `$TIMESTAMP` must re-read it at the top of the block:

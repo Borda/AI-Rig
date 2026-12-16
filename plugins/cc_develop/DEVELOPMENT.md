@@ -91,6 +91,7 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `derive_codemap_target.py` | Derive TARGET_MODULE/TARGET_FN from a skill goal; `--keep-state <prefix>` writes each value to a per-session sentinel the skill reads with `IFS= read -r`, so no `eval`. |
 | `dev_batch_gate.py` | Decide whether feature/refactor run in batch mode (`--no-batch` opts out); when on, record the calling skill in `dev-batch-skill`. |
 | `dev_codemap_gate.py` | Normalize and persist Codemap mode for all six workflows. |
+| `dev_invocation_input.py` | `init <skill> --temp-dir "${TMPDIR:-/tmp}"`: validate the session identifier, replace the skill's invocation-input file in the caller's temp dir with a fresh empty one (a planted symlink is removed, never followed) and print its path. On POSIX the file is owner-only (mode 0600); native Windows has no mode bits, so the file takes the access rules of the temp dir it is created in. |
 | `dev_issue_fetch_wrap.py` | Fetch and persist upstream issue context for development skills. |
 | `dev_load_shared.py` | Print one `skills/_shared` document (warm `dev-shared` sentinel, else a fresh resolve); `--optional` turns a missing document into a skip warning. A cold resolve outside the develop source repository with no install exits 1. |
 | `dev_parse_args.py` | Parse development-skill arguments into shell-safe assignments. |
@@ -120,6 +121,7 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `sync_rules.py` | Install namespaced rule symlinks into `~/.claude/rules/`. |
 | `verify_blueprint_audit.py` | Verify and prune the auto-allow audit log. |
 | `write_skill_contract.py` | Write the compaction-boundary contract the PreCompact hook appends verbatim. |
+| `write_sentinel.py` | Write one session state file (`PATH [VALUE \| -]`): removes whatever sits at `PATH` (link, hard link, FIFO, stale or read-only file), atomically publishes a fresh file with mode 0600 on POSIX, and exits 1 with `! BLOCKED` when the entry cannot be replaced. On native Windows the file inherits the directory ACL. The writer sets no private ACL. Use this CLI for direct shell state writes. Python helpers also persist state separately. For example, `dev_run_dir.py --persist feature` calls `dev_run_dir.write_sentinel`, which uses `write_atomic` to replace the run-directory sentinel; `tests/skills/test_skill_sentinel_writes.py` fails on a redirect into a `TMPDIR`/`CSID` path. Byte-identical copy of the cc_oss canonical. |
 
 - `merge_settings_permissions.py` (a byte-identical copy propagated from foundry) merges the plugin's shipped `permissions-allow.json` / `permissions-deny.json` into `~/.claude/settings.json` in one atomic write for `/develop:setup`.
 - `write_skill_contract.py --keep-sentinel dev-<skill>-keep-items` reads the user's `--keep` text from the session sentinel and appends it to the contract's `preserve:` line.

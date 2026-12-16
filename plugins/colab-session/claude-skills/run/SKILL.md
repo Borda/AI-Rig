@@ -1,7 +1,7 @@
 ---
 name: run
 description: 'Run work that needs a real CUDA GPU or TPU on Google Colab when this machine has none: availability check, user approval before anything is billed, upload, remote job, result download, verified release. TRIGGER when: the user asks to run GPU or CUDA tests, a task, test, benchmark, profiler run or script needs CUDA or a TPU and the machine lacks it (Apple MPS and ROCm do not count), the user asks to run something on Colab or a Colab GPU/TPU, or an agent returns needs_colab_approval (a handoff, not a result: follow this skill and always release). SKIP: a local CUDA device satisfies the need and Colab was not asked for; CPU-only work; a research campaign, whose own skills drive Colab.'
-allowed-tools: Read, Write, Bash, Grep, Glob, Agent, AskUserQuestion
+allowed-tools: Read, Bash, Grep, Glob, Agent, AskUserQuestion
 effort: medium
 ---
 

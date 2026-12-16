@@ -36,9 +36,10 @@ def render_shell(body: str, root: Path, plugin: str) -> str:
     renderer = shlex.quote((root / "bin/render_plugin_root.py").as_posix())
     render_code = (
         "import sys; from pathlib import Path; "
-        f"sys.path.insert(0, {str(Path(__file__).resolve().parent.parent / 'bin')!r}); "
+        f"sys.path.insert(0, {(Path(__file__).resolve().parent.parent / 'bin').as_posix()!r}); "
         "from render_plugin_root import render_document; "
-        "sys.stdout.write(render_document(Path(sys.argv[2]).read_text(encoding='utf-8'), sys.argv[1]))"
+        "document = Path(sys.argv[2]).read_bytes().decode('utf-8'); "
+        "sys.stdout.buffer.write(render_document(document, sys.argv[1]).encode('utf-8'))"
     )
     bootstrap = (
         'PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" '
@@ -54,7 +55,7 @@ def render_shell(body: str, root: Path, plugin: str) -> str:
         f"    printf '%s\\n' {selected}\n"
         f'  elif [ "${{2:-}}" = {renderer} ]; then\n'
         '    [ "$#" -eq 3 ] && [ "$1" = -I ] || return 2\n'
-        f'    {shlex.quote(sys.executable)} -I -c {shlex.quote(render_code)} {selected} "$3"\n'
+        f'    {shlex.quote(Path(sys.executable).as_posix())} -I -c {shlex.quote(render_code)} {selected} "$3"\n'
         "  elif command -v workflow_python >/dev/null 2>&1; then\n"
         '    workflow_python "$@"\n'
         '  else\n    command python "$@"\n  fi\n}\n'

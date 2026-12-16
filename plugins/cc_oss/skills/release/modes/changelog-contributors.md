@@ -34,9 +34,9 @@ IFS= read -r FROZEN_BRANCH < "${TMPDIR:-/tmp}/release-append-branch-${CSID}" 2>/
 FROZEN_TAGS_FILE="${TMPDIR:-/tmp}/release-append-tags-${CSID}"
 IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT=""
 [ -n "${CHANGELOG_FILE:-}" ] || CHANGELOG_FILE=$(python -I "$PLUGIN_ROOT/bin/resolve_changelog_file.py" --repo-root "${REPO_ROOT:-.}") || { echo "Error: changelog path unresolved" >&2; exit 1; }  # timeout: 5000
-printf '%s\n' "$CHANGELOG_FILE" > "${TMPDIR:-/tmp}/release-changelog-file-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-changelog-file-${CSID}" -- "$CHANGELOG_FILE" || exit $?
 EDIT_CHANGELOG_FILE="$CHANGELOG_FILE"
-: > "${TMPDIR:-/tmp}/release-append-stage-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-append-stage-${CSID}" || exit $?
 if [ "$RELEASE_MODE" = notes ]; then
     [ -n "$FROZEN_HEAD" ] && [ -n "$FROZEN_BRANCH" ] && [ -f "$FROZEN_TAGS_FILE" ] || { echo "Error: frozen append source missing" >&2; exit 1; }
     python -I "$PLUGIN_ROOT/bin/release_append_publish.py" check --branch "$BRANCH" --head-sha "$FROZEN_HEAD" --branch-ref "$FROZEN_BRANCH" --tag-state-file "$FROZEN_TAGS_FILE" || exit 1
@@ -54,7 +54,7 @@ if [ "$RELEASE_MODE" = notes ]; then
         [ "$DO_MIGRATION" != true ] || { EXTRA_ARGS[_EXTRA_N]=--output; _EXTRA_N=$((_EXTRA_N+1)); EXTRA_ARGS[_EXTRA_N]=".temp/output-release-migration-$BRANCH-$DATE.md"; _EXTRA_N=$((_EXTRA_N+1)); }
     fi
     APPEND_STAGE=$(python -I "$PLUGIN_ROOT/bin/release_append_publish.py" begin --branch "$BRANCH" --changelog "$CHANGELOG_FILE" --head-sha "$FROZEN_HEAD" --marker-sha "$FROZEN_END" --range-start "$FROZEN_START" --last-tag "$LAST_TAG" "${START_ARG[@]}" "${EXTRA_ARGS[@]}" --branch-ref "$FROZEN_BRANCH" --tag-state-file "$FROZEN_TAGS_FILE") || exit 1
-    printf '%s\n' "$APPEND_STAGE" > "${TMPDIR:-/tmp}/release-append-stage-${CSID}"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-append-stage-${CSID}" -- "$APPEND_STAGE" || exit $?
     EDIT_CHANGELOG_FILE="$APPEND_STAGE/$CHANGELOG_FILE"
 fi
 ```
@@ -72,6 +72,7 @@ If missing: create `$EDIT_CHANGELOG_FILE` (inside the candidate for notes, or th
 After resolving or creating `$CHANGELOG_FILE`, persist its exact path for fresh-shell append validation:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -n "$CHANGELOG_FILE" ] || IFS= read -r CHANGELOG_FILE < "${TMPDIR:-/tmp}/release-changelog-file-${CSID}" 2>/dev/null || CHANGELOG_FILE=""
 IFS= read -r RELEASE_MODE < "${TMPDIR:-/tmp}/release-mode-${CSID}" 2>/dev/null || RELEASE_MODE=""
@@ -82,7 +83,7 @@ if [ "$RELEASE_MODE" = notes ]; then
     EDIT_CHANGELOG_FILE="$APPEND_STAGE/$CHANGELOG_FILE"
 fi
 [ -n "$CHANGELOG_FILE" ] && [ -f "$EDIT_CHANGELOG_FILE" ] || { echo "Error: changelog path unresolved" >&2; exit 1; }
-printf '%s\n' "$CHANGELOG_FILE" > "${TMPDIR:-/tmp}/release-changelog-file-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-changelog-file-${CSID}" -- "$CHANGELOG_FILE" || exit $?
 ```
 
 **Scope check** (same rule as delegated Agent A — see `modes/changelog-audit-prompt.md`): `git log --merges --pretty='%H %P %s' --end-of-options "$RANGE"`, keep rows whose subject doesn't match `merge pull request #[0-9]+|\(#[0-9]+\)` — a raw branch merge landed inside `$RANGE`, not a real PR merge. Diff each such commit's two parents to list what it pulled in; a pulled-in commit is `critical` only when a matching commit or verified PR entry in a prior CHANGELOG section has verified prior shipment — confirmed in the changelog at the earlier release tag or in the earlier published release record; it's about to appear a second time in the wrong release under this PR by accident. A match only in Unreleased or an unverified version section, or no prior CHANGELOG entry, is `medium`, "unreviewed branch merge" — confirm it belongs to this release before merging the PR. Report as its own line, never folded into the add/flag count silently.

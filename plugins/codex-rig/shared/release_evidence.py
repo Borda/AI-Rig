@@ -33,7 +33,7 @@ patch equivalence fails closed rather than being inferred from subjects, titles,
 
 ## Used by
 
-``shared/validate-artifacts.py`` invokes this helper for release contract version one. ``skills/release`` documents the
+``shared/validate-artifacts.py`` checks v2 and historical v1 releases here. ``skills/release`` documents the
 receipt producer contract. ``tests/packaging/release/test_release_artifacts.py`` uses real temporary Git histories to
 exercise the public validator entrypoint.
 """
@@ -1141,7 +1141,7 @@ def _validate_demo(receipt: dict[str, Any], artifacts: dict[str, Path]) -> None:
 def validate_release_evidence(
     metadata: dict[str, Any], out_dir: Path, requested_artifacts: set[str], *, expected_repository: Path | None = None
 ) -> None:
-    """Validate the release-specific receipt required for a passing contract-v1 result."""
+    """Validate the evidence receipt shared by passing v2 and historical v1 release results."""
     receipt = _require_receipt(metadata)
     if expected_repository is None:
         _fail("repository-source-missing")

@@ -34,6 +34,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _sentinel_io import sentinel_dir  # noqa: E402
 from summarize_test_impact import describe_failure, diff_summary, extract_payload  # noqa: E402
 
 _SRC = Path(__file__).resolve().parent.parent / "src"
@@ -161,7 +162,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("diff_impact", type=Path, help="Path containing the captured diff-impact stdout")
     args = parser.parse_args(argv)
     try:
-        diff = extract_payload(args.diff_impact.read_text(encoding="utf-8"))
+        path = sentinel_dir(args.diff_impact.parent) / args.diff_impact.name
+        diff = extract_payload(path.read_text(encoding="utf-8"))
         if diff is None:
             raise ValueError("diff-impact input is not JSON")
         targets = batch_targets(diff)

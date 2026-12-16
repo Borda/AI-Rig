@@ -532,7 +532,8 @@ def _validate_inputs(args: argparse.Namespace) -> int:
         return _error(f"--pytest-cmd is not an allowlisted pytest runner: {args.pytest_cmd.strip()!r}")
     if args.env is not None and not run_pytest_short.is_allowed_pytest_cmd(args.pytest_cmd.strip(), provisioned=True):
         return _error("--env requires pytest or python -m pytest")
-    if args.record_dir and not run_pytest_short.within_run_directory(args.record_dir):
+    # A linked directory is traversed, never replaced. Fence the entry we actually append to.
+    if args.record_dir and not run_pytest_short.within_run_directory(str(Path(args.record_dir) / "test-targets.jsonl")):
         return _error("--record-dir resolves outside the active run directory")
     values = [args.base] if args.base else list(args.files or [])
     if any(value.startswith("-") for value in values):

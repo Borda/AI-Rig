@@ -119,6 +119,7 @@ def shell_env(tmp_path: Path) -> dict[str, str]:
     (state / "verify-latest-tag-test").write_bytes(b"run\n")
     (state / "verify-run-run-dir-test").write_bytes(f"{run.as_posix()}\n".encode())
     (state / "verify-run-out-test").write_bytes(f"{(tmp_path / 'report.md').as_posix()}\n".encode())
+    (state / "verify-run-v2-status-test").write_bytes(b"ok\n")
     env = os.environ.copy()
     env.pop("RUN_DIR", None)
     env.update(
@@ -274,6 +275,115 @@ def test_derived_fence_block_rehydrates_in_a_fresh_shell(tmp_path: Path, shell_e
     assert not (run / "scope.raw.md").exists()
 
 
+def test_v3_opens_with_gate_before_codemap_and_staged_files() -> None:
+    """The validation gate is the first block of V3, ahead of the codemap context and every staged input file."""
+    lines = section(_SKILL, "### Step V3:", "**Scientist prompt**")
+    gate = next(index for index, line in enumerate(lines) if "gate-on-sentinel.py" in line)
+    assert gate < next(index for index, line in enumerate(lines) if "codemap-context.md" in line)
+    assert gate < next(index for index, line in enumerate(lines) if "claims.raw.md" in line)
+    assert sum(line == "```bash" for line in lines[:gate]) == 1
+    assert sum("gate-on-sentinel.py" in line for line in _SKILL.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_fence_block_repeats_gate_before_any_fence_call() -> None:
+    """The pre-spawn fence block checks the same confirmed status before its first fence call."""
+    lines = _bash_block('/claims.raw.md"').splitlines()
+    gate = next(index for index, line in enumerate(lines) if "gate-on-sentinel.py" in line)
+    fence = next(index for index, line in enumerate(lines) if "fence_untrusted.py" in line)
+    assert gate < fence
+    assert " ok missing " in lines[gate]
+
+
+@_requires_bash
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "status",
+    [pytest.param(b"failed\n", id="failed"), pytest.param(None, id="missing"), pytest.param(b"ok", id="unterminated")],
+)
+def test_fence_block_stops_without_confirmed_validation(
+    tmp_path: Path, shell_env: dict[str, str], status: bytes | None
+) -> None:
+    """A status other than a complete ``ok`` line exits the fence block before anything is fenced."""
+    run = tmp_path / "run directory"
+    (run / "claims.raw.md").write_text("claims", encoding="utf-8")
+    sentinel = Path(shell_env["TMPDIR"]) / "verify-run-v2-status-test"
+    sentinel.unlink()
+    if status is not None:
+        sentinel.write_bytes(status)
+
+    result = _run_block(tmp_path, shell_env, '/claims.raw.md"')
+
+    assert result.returncode == 1
+    assert "dimension validation not confirmed" in result.stdout + result.stderr
+    assert not (run / "claims.md").exists()
+
+
+@_requires_bash
+@pytest.mark.integration
+@pytest.mark.parametrize("codemap", ["true", "false"])
+def test_v3_entry_loads_codemap_context_only_when_enabled(
+    tmp_path: Path, shell_env: dict[str, str], codemap: str
+) -> None:
+    """A confirmed validation passes the entry block, which then prints codemap context only when it is enabled."""
+    state = Path(shell_env["TMPDIR"])
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "shared" / "codemap-context.md").write_text("CODEMAP CONTEXT\n", encoding="utf-8")
+    (state / "research-shared-test").write_bytes(f"{(tmp_path / 'shared').as_posix()}\n".encode())
+    (state / "research-verify-codemap-enabled-test").write_bytes(f"{codemap}\n".encode())
+
+    result = _run_block(tmp_path, shell_env, "gate-on-sentinel.py")
+
+    assert result.returncode == 0, result.stderr
+    assert ("CODEMAP CONTEXT" in result.stdout) is (codemap == "true")
+
+
+def test_v4_audit_fence_prints_run_directory_and_contract_follows_partial_fence() -> None:
+    """The audit-fence block prints RUN_DIR last; the partial-report fence precedes the contract in one block."""
+    audit = _bash_block('"$RUN_DIR/audit-raw.md" "$RUN_DIR/audit.md"').splitlines()
+    assert audit[-1] == 'echo "$RUN_DIR"'
+    strict = _bash_block("write_skill_contract.py").splitlines()
+    fence = next(i for i, line in enumerate(strict) if "/partial-report.raw.md" in line and "|| exit 1" in line)
+    contract = next(i for i, line in enumerate(strict) if "write_skill_contract.py" in line)
+    boundary = next(i for i, line in enumerate(strict) if "compaction_boundary.py" in line)
+    assert fence < contract < boundary
+    assert not any("run dir unresolved" in line for line in _SKILL.read_text(encoding="utf-8").splitlines())
+
+
+@_requires_bash
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "status",
+    [
+        pytest.param(b"failed\n", id="failed"),
+        pytest.param(None, id="missing"),
+        pytest.param(b"", id="empty"),
+        pytest.param(b"ok", id="unterminated"),
+    ],
+)
+def test_v3_gate_opens_only_for_confirmed_validation(
+    tmp_path: Path, shell_env: dict[str, str], status: bytes | None
+) -> None:
+    """Any status but a complete ``ok`` line stops V3 before codemap context is printed.
+
+    V1 always records a status, so a lost or truncated one means an unknown result rather than a skipped check.
+    """
+    state = Path(shell_env["TMPDIR"])
+    sentinel = state / "verify-run-v2-status-test"
+    sentinel.unlink()
+    if status is not None:
+        sentinel.write_bytes(status)
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "shared" / "codemap-context.md").write_text("CODEMAP CONTEXT\n", encoding="utf-8")
+    (state / "research-shared-test").write_bytes(f"{(tmp_path / 'shared').as_posix()}\n".encode())
+    (state / "research-verify-codemap-enabled-test").write_bytes(b"true\n")
+
+    result = _run_block(tmp_path, shell_env, "gate-on-sentinel.py")
+
+    assert result.returncode == 1
+    assert "dimension validation not confirmed" in result.stdout + result.stderr
+    assert "CODEMAP CONTEXT" not in result.stdout
+
+
 def test_rehydration_prints_run_directory_before_literal_path_writes() -> None:
     """After compaction, the Write tool can recover the concrete run directory."""
     block = _bash_block('bin/require-vars.py" "$RUN_DIR"')
@@ -376,3 +486,30 @@ def test_downstream_full_audit_links_use_the_fenced_copy(prefix: str) -> None:
     links = [line for line in lines if line.startswith(prefix)]
     assert links
     assert all(line.endswith("/audit.md") for line in links)
+
+
+@_requires_bash
+@pytest.mark.integration
+def test_detached_branch_rehydrates_run_tag(tmp_path: Path, shell_env: dict[str, str]) -> None:
+    """An empty branch still yields a bounded session tag for subsequent blocks."""
+    script = 'git() { return 0; }\npython() { "$TEST_PYTHON" "$@"; }\n' + _bash_block("_VTAG=")
+    result = subprocess.run([_BASH, "-c", script], env=shell_env, cwd=tmp_path, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    state = tmp_path / "state"
+    tag = (state / "verify-latest-tag-test").read_text(encoding="utf-8").strip()
+    assert len(tag) == 32
+    assert (state / f"verify-{tag}-v2-status-test").read_bytes() == b"ok\n"
+
+
+@_requires_bash
+@pytest.mark.integration
+def test_long_branch_fits_atomic_sentinel_names(tmp_path: Path, shell_env: dict[str, str]) -> None:
+    """Temporary sibling names fit even when the report branch uses 179 bytes."""
+    session = "s" * 36
+    shell_env.update(CLAUDE_CODE_SESSION_ID=session, LONG_BRANCH="b" * 179)
+    script = 'git() { echo "$LONG_BRANCH"; }\npython() { "$TEST_PYTHON" "$@"; }\n' + _bash_block("_VTAG=")
+    result = subprocess.run([_BASH, "-c", script], env=shell_env, cwd=tmp_path, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    state = tmp_path / "state"
+    tag = (state / f"verify-latest-tag-{session}").read_text(encoding="utf-8").strip()
+    assert (state / f"verify-{tag}-v2-status-{session}").read_bytes() == b"ok\n"

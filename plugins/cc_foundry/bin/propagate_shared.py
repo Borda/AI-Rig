@@ -360,6 +360,13 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/cc_develop/skills/_shared/foundry--quality-stack.md",
         ],
     },
+    {
+        # Unprefixed copy: the quality-stack.md stub loads it by this literal basename in every plugin.
+        "canonical": "plugins/cc_foundry/skills/_shared/progressive-review-loop.md",
+        "copies": [
+            "plugins/cc_develop/skills/_shared/progressive-review-loop.md",
+        ],
+    },
     # No installed rules/*.md entries belong here: the flat ~/.claude/rules/ namespace makes
     # cross-plugin copies collide, and per-plugin quality-gates variants legitimately differ.
     # This on-demand body is the explicit exception: Codex owns the canonical source and
@@ -531,6 +538,30 @@ MANIFEST: list[dict[str, object]] = [
         "canonical": "plugins/cc_oss/bin/_sentinel_io.py",
         "copies": [
             "plugins/cc_research/bin/_sentinel_io.py",
+            "plugins/cc_foundry/bin/_sentinel_io.py",
+            "plugins/cc_develop/bin/_sentinel_io.py",
+            "plugins/codemap-py/bin/_sentinel_io.py",
+        ],
+    },
+    {
+        # Shell-block front end of the private writer: skills call it instead of redirecting into a predictable
+        # ${TMPDIR} sentinel, so a planted link, hard link, FIFO or stale file is replaced, never written through.
+        "canonical": "plugins/cc_oss/bin/write_sentinel.py",
+        "copies": [
+            "plugins/cc_foundry/bin/write_sentinel.py",
+            "plugins/cc_research/bin/write_sentinel.py",
+            "plugins/cc_develop/bin/write_sentinel.py",
+            "plugins/codemap-py/bin/write_sentinel.py",
+        ],
+    },
+    {
+        # PATH-only executable lookup and Windows .cmd argument quoting: review_impact_tier.py runs codemap-py
+        # through it, and develop ships its own copy of that script, so it needs the helper beside it.
+        # research resolves git and bash through it so a native Windows run never picks them from the cwd.
+        "canonical": "plugins/cc_oss/bin/_path_executable.py",
+        "copies": [
+            "plugins/cc_develop/bin/_path_executable.py",
+            "plugins/cc_research/bin/_path_executable.py",
         ],
     },
     {

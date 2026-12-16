@@ -41,7 +41,7 @@ else
     RUN_DIR=$_ALLOCATED_RUN
 fi
 # Keep the handoff path usable across agent shells and after worktree exit.
-printf '%s\n' "${RUN_DIR%$_CR}" > "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" -- "${RUN_DIR%$_CR}" || exit $?
 [ -n "$_REPORT_BASE" ] || _REPORT_BASE="$(pwd)"
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 # fail closed: a lost/emptied sentinel must never fall through into a bare "pr-" directory nothing can find later
@@ -54,7 +54,7 @@ IFS= read -r _FILL_HEAD < "${TMPDIR:-/tmp}/oss-review-fill-head-${CSID}" 2>/dev/
 PR_REPORT_DIR="$_REPORT_BASE/.reports/review/pr-$CLEAN_ARGS"
 REPORT_DIR=$(python -I "$PLUGIN_ROOT/bin/next_run_dir.py" --pr-dir "$PR_REPORT_DIR") || { echo "! BLOCKED — report directory allocation failed"; exit 1; } # timeout: 5000
 [ -n "$REPORT_DIR" ] && [ -d "$REPORT_DIR" ] || { echo "! BLOCKED — report allocator returned no directory"; exit 1; }
-printf '%s\n' "${REPORT_DIR%$_CR}" > "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}";  # persist for contract-write
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" -- "${REPORT_DIR%$_CR}" || exit $?;  # persist for contract-write
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 _HEAD_SHA=$(jq -br '.headRefOid // empty' "$SNAP_DIR/pr-meta.json" 2>/dev/null)
 _FROZEN_HEAD="$_HEAD_SHA"  # full snapshot head: the run record freezes it; head-sha.txt keeps the fill-gaps plan string
@@ -68,11 +68,11 @@ if [ -n "$_FILL_HEAD" ]; then
 fi
 _HEAD_RE='^([0-9a-f]{7,40}|[0-9a-f]{64})$'
 [[ "$_HEAD_SHA" =~ $_HEAD_RE ]] || { echo "! BLOCKED — frozen review head unavailable"; exit 1; }
-printf '%s\n' "$_HEAD_SHA" > "$RUN_DIR/head-sha.txt" &&
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/head-sha.txt" -- "$_HEAD_SHA" &&
     cp "$RUN_DIR/head-sha.txt" "$REPORT_DIR/head-sha.txt" &&
-    printf '%s\n' "$_RUN_MODE" > "$RUN_DIR/review-mode.txt" &&
-    printf '%s\n' "$REPORT_DIR" > "$RUN_DIR/report-dir.txt" &&
-    printf '%s\n' "$SNAP_DIR" > "$RUN_DIR/snapshot-dir.txt" || exit 1
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/review-mode.txt" -- "$_RUN_MODE" &&
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/report-dir.txt" -- "$REPORT_DIR" &&
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/snapshot-dir.txt" -- "$SNAP_DIR" || exit $?
 # _OSS_SHARED + REVIEW_SKILL_DIR were persisted by Step 0 (Check 41)
 IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/review-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""
 IFS= read -r REVIEW_SKILL_DIR < "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" 2>/dev/null || REVIEW_SKILL_DIR=""
@@ -89,8 +89,9 @@ jq -bn --arg pr "$CLEAN_ARGS" --arg mode "$_RUN_MODE" --arg identity "$_HEAD_SHA
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --section scope --value-stdin || { echo "! BLOCKED — run record scope write refused (reason above)"; exit 1; }  # timeout: 5000
 cat "$_OSS_SHARED/file-handoff-protocol.md" 2>/dev/null || echo "⚠ file-handoff-protocol.md absent — continuing without it"
 CODEX_STATUS=$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo "absent")
+_CR=$'\r'; CODEX_STATUS=${CODEX_STATUS%$_CR}  # native Windows Python ends the line with CR, which command substitution keeps
 if [ "$CODEX_STATUS" = "available" ]; then CODEX_AVAILABLE=1; echo "bridge@borda-ai-rig available"; else CODEX_AVAILABLE=0; echo "⚠ bridge@borda-ai-rig is ${CODEX_STATUS} — skipping co-review"; fi
-printf '%s\n' "$CODEX_AVAILABLE" > "${TMPDIR:-/tmp}/oss-review-codex-available-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-codex-available-${CSID}" -- "$CODEX_AVAILABLE" || exit $?
 python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/templates/agent-prompts.md"  # timeout: 10000
 ```
 
@@ -106,7 +107,7 @@ Follow the handoff protocol above. File absent → warn and continue without it.
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REVIEW_SKILL_DIR < "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" 2>/dev/null || REVIEW_SKILL_DIR=""
-python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/provision-env.md"  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/provision-env.md" || exit $?  # timeout: 10000
 python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/claim-repro.md"  # timeout: 10000
 ```
 

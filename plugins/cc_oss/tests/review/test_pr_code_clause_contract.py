@@ -507,7 +507,14 @@ class TestResolveNoPrClause:
             (tmp_path / "resolve-is-cross-repo-s").write_text(sentinel + "\n", encoding="utf-8", newline="\n")
         if existing is not None:
             (impl / "pr-code-clause.txt").write_text(existing, encoding="utf-8", newline="\n")
-        env = {**os.environ, "TMPDIR": str(tmp_path), "CSID": "s", "IMPL_DIR": str(impl)}
+        env = {
+            **os.environ,
+            "TMPDIR": str(tmp_path),
+            "CSID": "s",
+            "IMPL_DIR": str(impl),
+            "PLUGIN_ROOT": str(_SKILLS.parent),
+            "CLAUDE_PLUGIN_ROOT": str(_SKILLS.parent),
+        }
         done = subprocess.run([_BASH, "-c", script], env=env, capture_output=True, text=True, timeout=20, check=False)
         assert done.returncode == 0, done.stderr
         clause = impl / "pr-code-clause.txt"
@@ -707,7 +714,13 @@ class TestResolveStepEightReconcile:
         if sentinel is not None:
             (tmp_path / "resolve-is-cross-repo-s").write_text(sentinel + "\n", encoding="utf-8", newline="\n")
         (impl / "pr-code-clause.txt").write_text(existing, encoding="utf-8", newline="\n")
-        env = {**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "s"}
+        env = {
+            **os.environ,
+            "TMPDIR": str(tmp_path),
+            "CLAUDE_CODE_SESSION_ID": "s",
+            "PLUGIN_ROOT": str(_SKILLS.parent),
+            "CLAUDE_PLUGIN_ROOT": str(_SKILLS.parent),
+        }
         script = "\n".join(lines[start:end])
         done = subprocess.run([_BASH, "-c", script], env=env, capture_output=True, text=True, timeout=20, check=False)
         assert done.returncode == 0, done.stderr

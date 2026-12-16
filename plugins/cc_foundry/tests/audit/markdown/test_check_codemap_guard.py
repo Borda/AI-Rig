@@ -11,12 +11,14 @@ Two layers:
 
 from __future__ import annotations
 
+import ast
 import shutil
 from pathlib import Path
 from unittest import mock
 
 import pytest
-from check_codemap_guard import Guard, _scannable, check, guard_lines, invariant_findings, manifest_paths
+from check_codemap_guard import REGISTRY, Guard, _scannable, check, guard_lines, invariant_findings, manifest_paths
+from codemap_preflight import PROFILES
 from resolve_centrality import match_module
 
 _FOUNDRY = Path(__file__).resolve().parents[3]
@@ -37,9 +39,8 @@ _UNANCHORED_LINE = '_IDX="${CODEMAP_INDEX_DIR:-.cache/codemap}"'
 _NEW_SKILL = "plugins/cc_new/skills/thing/SKILL.md"
 _REGISTER_NEW_SKILL = mock.patch("check_codemap_guard.REGISTRY", {_NEW_SKILL: Guard("bash-preamble", "test")})
 _QUALITY_STACK = _FOUNDRY / "skills" / "_shared" / "quality-stack.md"
-_ROOT_ANCHORED_FILES = [pytest.param(_FOUNDRY / "agents" / agent, id=agent) for agent in _GUARD_AGENTS] + [
-    pytest.param(_QUALITY_STACK, id="quality-stack.md")
-]
+_ROOT_ANCHORED_FILES = [pytest.param(_QUALITY_STACK, id="quality-stack.md")]
+_PREFLIGHT = "bin/codemap_preflight.py"
 
 
 def _tree(root: Path, rel: str, body: str) -> Path:
@@ -53,13 +54,6 @@ def _tree(root: Path, rel: str, body: str) -> Path:
 def _agent_text(agent: str) -> str:
     """Return the text of one real foundry agent definition."""
     return (_FOUNDRY / "agents" / agent).read_text(encoding="utf-8")
-
-
-def _preamble(agent: str) -> str:
-    """Return the four-line guard preamble starting at the agent's ``_ROOT=`` line."""
-    lines = _agent_text(agent).splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("_ROOT="))
-    return "\n".join(lines[start : start + 4])
 
 
 @pytest.fixture
@@ -219,7 +213,7 @@ class TestManifestCoverage:
 
 
 class TestAgentGuardContracts:
-    """Contracts over the real foundry agent pre-flight blocks."""
+    """Contracts over the real foundry agent pre-flight calls."""
 
     @pytest.mark.parametrize("agent", _GUARD_AGENTS)
     def test_no_sed_module_derivation(self, agent: str) -> None:
@@ -227,20 +221,46 @@ class TestAgentGuardContracts:
         assert "sed 's|^src/" not in _agent_text(agent)
 
     @pytest.mark.parametrize("agent", _GUARD_AGENTS)
-    def test_modules_derived_from_index(self, agent: str) -> None:
-        """Changed-file module names come from the shared script, which resolves them through the index.
+    def test_agent_calls_shared_preflight_with_own_profile(self, agent: str) -> None:
+        """Each agent makes exactly one call to the shared helper, naming its own profile.
 
-        The agent no longer re-derives them itself; the script's own tests pin the index-name behaviour
-        (``pkg/__init__.py`` resolves to ``pkg``).
+        The guard and the query table live in ``codemap_preflight.py``, so six agent files cannot drift apart.
         """
         text = _agent_text(agent)
 
-        assert text.count("bin/codemap_changed_modules.py") == 1
+        assert text.count(_PREFLIGHT) == 1
+        assert f"--profile {agent.removesuffix('.md')} " in text
+
+    @pytest.mark.parametrize("agent", _GUARD_AGENTS)
+    def test_agent_holds_no_index_path_or_module_derivation(self, agent: str) -> None:
+        """The agent file spells no index location and names no module-derivation script; the helper owns both."""
+        path = _FOUNDRY / "agents" / agent
+        text = _agent_text(agent)
+
+        assert guard_lines(path) == []
+        assert "bin/codemap_changed_modules.py" not in text
         assert "resolve_centrality.py" not in text
 
-    def test_guard_preamble_identical_across_agents(self) -> None:
-        """All six copies must stay one text; drift here is the whole finding."""
-        assert len({_preamble(agent) for agent in _GUARD_AGENTS}) == 1
+    def test_profiles_are_exactly_the_guarded_agents(self) -> None:
+        """A new agent needs a profile row and a helper call, so the two sets move together."""
+        assert set(PROFILES) == {agent.removesuffix(".md") for agent in _GUARD_AGENTS}
+
+    def test_helper_registered_and_agents_not(self) -> None:
+        """The helper is the one foundry guard copy the registry names; an agent entry would now be stale."""
+        assert REGISTRY["plugins/cc_foundry/bin/codemap_preflight.py"].shape == "python-local"
+        assert not [path for path in REGISTRY if path.startswith("plugins/cc_foundry/agents/")]
+
+    def test_helper_derives_modules_from_index(self) -> None:
+        """Changed-file module names come from the index-resolving script, never a path transform in the helper."""
+        source = (_FOUNDRY / "bin" / "codemap_preflight.py").read_text(encoding="utf-8")
+
+        imported = [
+            alias.name
+            for node in ast.parse(source).body
+            if isinstance(node, ast.ImportFrom) and node.module == "codemap_changed_modules"
+            for alias in node.names
+        ]
+        assert "changed_modules" in imported
 
 
 class TestRootAnchoring:
@@ -248,7 +268,7 @@ class TestRootAnchoring:
 
     @pytest.mark.parametrize("path", _ROOT_ANCHORED_FILES)
     def test_guard_is_root_anchored(self, path: Path) -> None:
-        """Every agent pre-flight and the quality-stack snippet pass the production invariants."""
+        """The quality-stack snippet passes the production invariants (the helper's own tests pin its Python copy)."""
         assert invariant_findings(path.name, Guard("bash-preamble", ""), guard_lines(path)) == []
 
     def test_quality_stack_requires_index_not_just_binary(self) -> None:

@@ -58,7 +58,7 @@ Conclude supported, contradicted or unverified per claim, with provenance, teste
   - `--full`: run **every** dimension classification preselected, instead of only the `FANOUT_MAX` most relevant. Never widens preselection — a dimension the FIX/CHORE/impact-tier rules ruled out stays out. **Not free**: each extra agent costs ~120,851 tok fixed overhead however little work it does. Default stays capped; pass this when depth matters more than cost.
   - `--codemap`: strict mode — stop and report if codemap not installed (on by default when installed; use `--no-codemap` to opt out)
 
-**PR#/filename disambiguation gate** (its block runs in §Flag parsing, right after the flag block — BEFORE Worktree isolation and Step 1): valid PR# is positive integer (optional leading `#`) with no extension and no existing file at that path.
+**PR#/filename disambiguation gate** (its check runs at the end of the §Flag parsing block — BEFORE Worktree isolation and Step 1): valid PR# is positive integer (optional leading `#`) with no extension and no existing file at that path.
 
 - Filenames that look like numbers (e.g. `42.py`) must NOT trigger PR mode.
 - `dev_parse_args.py` classifies the flag-stripped target, so `42 --full` still counts, and writes the bare number or empty to the `dev-review-pr-number` sentinel; the gate block reads it, checks oss through the install record and prints `OSS_AVAILABLE=` and `PR_NUMBER=`.
@@ -79,10 +79,11 @@ Answer handling:
 Persist block for Q2 (shared by both branches) — substitute `<Q2 path>` with the user's answer; it replaces the PR number in the clean-args sentinel Step 1 re-reads:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 Q2_PATH='<Q2 path>'
 case "$Q2_PATH" in *'<'*'>'*|"") echo "! BLOCKED — Q2 path unsubstituted"; exit 1;; esac
-printf '%s\n' "$Q2_PATH" > "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}" - <<< "$Q2_PATH" || exit $?
 ```
 
 `$OSS_AVAILABLE` is `false` → call `AskUserQuestion` ONCE with BOTH questions — Q1: "Looks like you passed a PR/issue number, but oss plugin not installed — `/oss:review` unavailable. Review local code instead?" Options: (a) "Yes — review local code" · (b) "I need oss plugin". Q2: "If reviewing local code: provide the file path or directory (free text; skip if Q1 = b)". On (a): persist the Q2 response with the block above, proceed to Step 1 (Q2 empty → ask once more). On (b): inform user: install with `claude plugin install oss@borda-ai-rig`, then stop — do not enter Step 1.
@@ -129,14 +130,10 @@ CODEMAP_ENABLED=auto    # on by default if codemap installed + index found; --no
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-case "$CSID" in ""|*[!A-Za-z0-9._-]*) echo "! BLOCKED — invalid session identifier"; exit 1;; esac
-INPUT_FILE="${TMPDIR:-/tmp}/dev-review-arguments-${CSID}.txt"
-rm -f "$INPUT_FILE" || exit 1
+python -I "$PLUGIN_ROOT/bin/dev_invocation_input.py" init review --temp-dir "${TMPDIR:-/tmp}" || exit $?  # the shell names the dir, so Git Bash and Python agree
 # A fresh invocation can follow an interruption before intake consumed the staged scope.
 rm -f -- "${TMPDIR:-/tmp}/dev-review-admitted-scope-${CSID}" || exit $?
-(umask 077; set -C; : > "$INPUT_FILE") || exit 1
-printf 'Invocation input file: %s\n' "$INPUT_FILE"
-echo "" > "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}";  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}" "" || exit $?;  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
 python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
 # loads: compaction-contract.md
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" agent-resolution.md
@@ -177,6 +174,7 @@ After Step 1 completes (scope and `TARGET` known), create these tasks **before a
 Strip flags from `$ARGUMENTS` before using as path:
 
 ```bash
+# timeout: 5000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 INPUT_FILE="${TMPDIR:-/tmp}/dev-review-arguments-${CSID}.txt"
@@ -192,20 +190,13 @@ REVIEW_ARGS=$(printf '%s\n' "$REVIEW_ARGS" | sed -E 's/ *--keep +"[^"]+"//' | xa
 IFS= read -r CHALLENGE_ENABLED < "${TMPDIR:-/tmp}/dev-review-challenge-enabled-${CSID}" 2>/dev/null || CHALLENGE_ENABLED="true"
 IFS= read -r CHALLENGE_FORCED < "${TMPDIR:-/tmp}/dev-review-challenge-forced-${CSID}" 2>/dev/null || CHALLENGE_FORCED="false"  # --challenge: no-op, challenger always runs
 # fail-safe impact default — codemap block overrides with review_impact_tier.py verdict; codemap off keeps FULL
-echo "FULL · impact unknown: codemap unavailable" > "${TMPDIR:-/tmp}/dev-review-impact-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-impact-${CSID}" "FULL · impact unknown: codemap unavailable" || exit $?
 IFS= read -r CODEMAP_RAW < "${TMPDIR:-/tmp}/dev-review-codemap-${CSID}" 2>/dev/null || CODEMAP_RAW="auto"
 IFS= read -r FANOUT_FULL < "${TMPDIR:-/tmp}/dev-review-fanout-full-${CSID}" 2>/dev/null || FANOUT_FULL="false"
 FANOUT_CAP=3  # single numeric default for FANOUT_MAX
 [ "$FANOUT_FULL" = "true" ] && FANOUT_CAP=0  # 0 = no cap: all preselected dimensions
 echo "REVIEW_ARGS=$REVIEW_ARGS CHALLENGE_ENABLED=$CHALLENGE_ENABLED FANOUT_CAP=$FANOUT_CAP"  # prose below branches on these — shell state dies with the call
-```
-
-PR#/filename disambiguation gate — reads the classified sentinel, never the raw arguments; branch on the printed values per `<inputs>`:
-
-```bash
 # timeout: 5000
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/dev-review-pr-number-${CSID}" 2>/dev/null || PR_NUMBER=""
 if [ -n "$PR_NUMBER" ]; then
     echo "PR number detected — checking oss plugin availability"
@@ -216,6 +207,8 @@ else
 fi
 echo "OSS_AVAILABLE=$OSS_AVAILABLE PR_NUMBER=$PR_NUMBER"  # <inputs> prose branches on these — shell state dies with the call
 ```
+
+The same block ends with the PR#/filename disambiguation gate — it reads the classified sentinel, never the raw arguments; branch on the printed values per `<inputs>`.
 
 **Unsupported flag check** — after all supported flags extracted, scan `$ARGUMENTS` for remaining `--<token>` tokens not in the supported list below. Found → invoke `AskUserQuestion` with question text `` ! Unknown flag(s): `--<token>`. Supported: `--no-challenge`, `--challenge`, `--codemap`, `--no-codemap`, `--worktree`, `--full`, `--keep`. `` — (a) **Abort** (stop, re-invoke with correct flags) · (b) **Continue ignoring** (skip unknown flags, proceed). On Abort: stop.
 
@@ -232,14 +225,14 @@ The flag parser writes the goal slug to `dev-review-worktree-slug-${CSID}` for �
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-review-worktree-${CSID}" 2>/dev/null; [ "$WORKTREE_ENABLED" = "true" ] || WORKTREE_ENABLED=false
-printf '%s\n' review > "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-worktree-skill-${CSID}" review || exit $?
 IFS= read -r REVIEW_ARGS < "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}" 2>/dev/null || REVIEW_ARGS=""
 if [ "$WORKTREE_ENABLED" = "true" ]; then
     GIT_DIR=$(git rev-parse --path-format=absolute --git-dir) || exit $?
     COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir) || exit $?
     if [ "$GIT_DIR" != "$COMMON_DIR" ]; then
         WORKTREE_ENABLED=false
-        printf '%s\n' false > "${TMPDIR:-/tmp}/dev-review-worktree-${CSID}" || exit $?
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-worktree-${CSID}" false || exit $?
         echo '⚠ already in worktree — --worktree no-op'
     fi
 fi
@@ -261,7 +254,7 @@ Else skip — run in main tree (doc not loaded).
 # CODEMAP_RAW → true/false; strict exits on unavailability  # timeout: 5000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-CODEMAP_ENABLED=$(python -I "$PLUGIN_ROOT/bin/dev_codemap_gate.py" review) || exit 1
+python -I "$PLUGIN_ROOT/bin/dev_codemap_gate.py" review || exit 1
 # codemap: integrated-via-shared
 python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" codemap-gates.md
 ```
@@ -278,6 +271,7 @@ Capture the target repository's full Git HEAD once, before source inspection. A 
 
 ```bash
 # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REVIEW_ARGS < "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}" 2>/dev/null || REVIEW_ARGS=""
 REVIEW_SOURCE_DIR="."
@@ -288,9 +282,9 @@ REVIEWED_COMMIT_SHA=$(git -C "$REVIEW_SOURCE_DIR" rev-parse --verify HEAD 2>/dev
 REVIEWED_COMMIT_KIND="working-tree base; reviewed files may include uncommitted changes"
 IFS= read -r WORKTREE_ENABLED < "${TMPDIR:-/tmp}/dev-review-worktree-${CSID}" 2>/dev/null || WORKTREE_ENABLED=false
 if [ "$WORKTREE_ENABLED" = "true" ] && [ -z "$REVIEW_ARGS" ]; then REVIEWED_COMMIT_KIND="committed worktree source"; fi
-printf '%s\n' "$REVIEWED_COMMIT_SHA" > "${TMPDIR:-/tmp}/dev-review-commit-sha-${CSID}"
-printf '%s\n' "$REVIEWED_COMMIT_KIND" > "${TMPDIR:-/tmp}/dev-review-commit-kind-${CSID}"
-printf '%s\n' "$REVIEW_SOURCE_DIR" > "${TMPDIR:-/tmp}/dev-review-source-dir-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-commit-sha-${CSID}" "$REVIEWED_COMMIT_SHA" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-commit-kind-${CSID}" "$REVIEWED_COMMIT_KIND" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-source-dir-${CSID}" "$REVIEW_SOURCE_DIR" || exit $?
 printf 'Commit SHA: %s (%s)\n' "$REVIEWED_COMMIT_SHA" "$REVIEWED_COMMIT_KIND"
 ```
 
@@ -326,28 +320,33 @@ Before spawning agents, classify diff:
 Persist the classification decision for compaction-safe reuse in later steps and the boundary-1 contract. Closed set, no shell variable — run the ONE block below matching the classification just made:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "FIX" > "${TMPDIR:-/tmp}/dev-review-classification-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-classification-${CSID}" "FIX" || exit $?
 ```
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "REFACTOR" > "${TMPDIR:-/tmp}/dev-review-classification-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-classification-${CSID}" "REFACTOR" || exit $?
 ```
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "FEATURE" > "${TMPDIR:-/tmp}/dev-review-classification-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-classification-${CSID}" "FEATURE" || exit $?
 ```
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "CHORE" > "${TMPDIR:-/tmp}/dev-review-classification-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-classification-${CSID}" "CHORE" || exit $?
 ```
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "MIXED" > "${TMPDIR:-/tmp}/dev-review-classification-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-classification-${CSID}" "MIXED" || exit $?
 ```
 
 Skip optional agents by classification:
@@ -419,14 +418,15 @@ jq -bc --arg target "$REVIEW_ARGS" --arg kind "$TARGET_KIND" --arg source "$SOUR
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --section scope --value-stdin || exit $?
 jq -bcn --arg classification "$CLASSIFICATION" '$classification' |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision classification --step intake --value-stdin || exit $?
-printf '%s\n' "${RUN_DIR%$_CR}" > "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" "${RUN_DIR%$_CR}" || exit $?
 rm -f -- "$ADMITTED_SCOPE_PATH" || exit $?
 printf 'Review record: %s/run-record.json\n' "$RUN_DIR"
+if [ "$CODEMAP_ENABLED" = "true" ]; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" review-codemap-preflight.md; fi  # timeout: 5000
 ```
 
 ### Review record recovery
 
-Run the fence at each resume and before entering a later phase. If the locator disappeared, use the Write tool to restore its single line, ending in a newline, from the preserved absolute record path, using its containing directory. If no exact path is available, stop with `run-record-missing`; a fresh review creates a new run. On any refusal, report its named reason and stop the affected run. Never choose a timestamp by recency or rebuild progress from sentinels, filenames, or conversation.
+Run the fence at each resume and before entering a later phase. If the locator disappeared, use the Write tool to restore its single line, ending in a newline, from the preserved absolute record path, using its containing directory. If no exact path is available, stop with `run-record-missing`; a fresh review creates a new run. On any refusal, report its named reason and stop the affected run. Never choose a timestamp by recency or rebuild progress from sentinels, filenames, or conversation. If `scope.codemap_enabled` is true, a resume before the Step 3 dispatch reloads `review-codemap-preflight.md` (`dev_load_shared.py`) on every route, because its slicing rules, query allocation and query budget govern that dispatch; run its block before Step 2 only when `scope.codemap_available` is absent.
 
 ```bash
 # Review record recovery
@@ -455,7 +455,7 @@ if ! LIVE_HEAD=$(git -C "$SOURCE_DIR" rev-parse --verify HEAD 2>/dev/null); then
 fi
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review --head "$LIVE_HEAD" || exit $?
 if REPORT_DIR=$(jq -ber '.scope.report_dir | strings | select(length > 0)' <<< "$RECORD"); then
-    printf '%s\n' "$REPORT_DIR" > "${TMPDIR:-/tmp}/dev-review-report-dir-${CSID}" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-report-dir-${CSID}" "$REPORT_DIR" || exit $?
 fi
 printf '%s\n' "$RECORD"
 ```
@@ -464,92 +464,9 @@ Route from the record: pending recorded roles await their own notification or de
 
 ### Structural context + review pre-flight (codemap-py — only if `CODEMAP_ENABLED=true`)
 
-**Skip entire section if `CODEMAP_ENABLED=false`** — sets `codemap_available=false` for downstream agent prompts; agents fall back to file reads.
+`CODEMAP_ENABLED=true` → the intake block above loads `review-codemap-preflight.md`; run its block before Step 2. Disabled → nothing loaded; `scope.codemap_available` stays unset and reads as false (Step 3 preamble) and agents fall back to file reads.
 
-Extended scan for changed modules — runs v5 pre-flight queries per module, persists structured output to `$RUN_DIR/codemap-context.md`, and sets `codemap_available` flag for Step 3 agent spawns:
-
-Use the dotted modules saved in `scope.target_modules` at admission. An unmappable target gets an empty list and file-read fallback. Path/directory and committed worktree reviews keep `FULL` because working-tree `diff-impact` measures a different target.
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-_CR=$'\r'
-set -o pipefail
-if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" || [ -n "$RUN_DIR" ] || RUN_DIR=""; fi
-python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
-SCOPE=$(python -I "$PLUGIN_ROOT/bin/run_record.py" read --run-dir "$RUN_DIR" --section scope) || exit $?
-CODEMAP_CURRENCY=$(jq -ber '.codemap_currency' <<< "$SCOPE") || exit $?
-if [ "$CODEMAP_CURRENCY" = "stale" ]; then export SCAN_NO_AUTOBUILD=1; fi
-codemap_available=false
-CODEMAP_ENABLED=$(jq -ber '.codemap_enabled | tostring' <<< "$SCOPE") || exit $?
-REVIEW_ARGS=$(jq -ber '.target' <<< "$SCOPE") || exit $?
-WORKTREE_ENABLED=$(jq -ber '.worktree | tostring' <<< "$SCOPE") || exit $?
-IMPACT_LINE=$(jq -ber '.impact' <<< "$SCOPE") || exit $?
-RANGE_BASE=$(jq -br '.range_base // "HEAD"' <<< "$SCOPE") || exit $?
-RANGE_BASE=${RANGE_BASE%$_CR}
-TARGET_MODULES=$(jq -ber '.target_modules | join(" ")' <<< "$SCOPE") || exit $?
-if [ -n "$REVIEW_ARGS" ] || [ "$WORKTREE_ENABLED" = "true" ]; then
-    IMPACT_LINE="FULL · impact unknown: review target is not the working-tree diff"
-fi
-if [ -z "$TARGET_MODULES" ]; then CODEMAP_ENABLED=false; echo "⚠ target modules unavailable — use file reads and FULL impact"; fi
-CODEMAP_CONTEXT_STAGE=""
-if [ "$CODEMAP_ENABLED" = "true" ]; then
-    codemap_available=true
-    CODEMAP_CONTEXT_STAGE="$RUN_DIR/codemap-context.stage.md"
-    BATCH_REQ="$RUN_DIR/dev-review-codemap-batch.json-${CSID}"
-    # explicit target modules prevent unrelated dirty files from selecting structural context
-    python -I "$PLUGIN_ROOT/bin/build_codemap_batch.py" "$BATCH_REQ" --modules "$TARGET_MODULES" || exit 1  # timeout: 5000
-    {
-        echo "## Structural Context (codemap-py)"
-        echo
-        echo "### Batched query results (one shared coverage block)"
-        codemap-py query --timeout 20 batch "$BATCH_REQ" 2>/dev/null
-        if [ -z "$REVIEW_ARGS" ] && [ "$WORKTREE_ENABLED" != "true" ]; then
-            echo
-            echo "### Change-set blast radius (diff-impact)"
-            # fn-level context batch can't give: fn-rdeps per symbol (line-range, methods), unioned test-impact, risk tiers
-            _DIFF_IMPACT_JSON=$(codemap-py query --timeout 15 diff-impact --base "$RANGE_BASE" 2>/dev/null)
-            printf '%s\n' "$_DIFF_IMPACT_JSON"
-            IMPACT_LINE=$(printf '%s\n' "$_DIFF_IMPACT_JSON" | python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" 2>/dev/null) || IMPACT_LINE="FULL · impact unknown: codemap unavailable"  # timeout: 300000 — batch + diff-impact + ≤12 tier fn-blast queries
-        fi
-    } > "$CODEMAP_CONTEXT_STAGE"
-fi
-jq -bcn --arg available "$codemap_available" --arg stage "$CODEMAP_CONTEXT_STAGE" --arg impact "$IMPACT_LINE" '{codemap_available: ($available == "true"), codemap_stage: $stage, impact: $impact}' |
-    python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --section scope --value-stdin || exit $?
-```
-
-Codemap context propagation in Step 3:
-
-- `codemap_available=true` → copy `$CODEMAP_CONTEXT_STAGE` to `$RUN_DIR/codemap-context.md` once in Step 2, reusing the directory created before pre-flight. Each dimension spawn prompt gets a literal block holding only ITS slice of the batch results (the whole block in every prompt re-bills every query result to consumers that never read it; results for skipped agents injected nowhere):
-
-  - qa unit → `uncovered` + `mock-rdeps` entries
-  - doc unit → `undocumented` + `xrefs --broken` entries
-  - sw-engineer → `rdeps` + `central` + `diff-impact`
-
-  Entries whose only consumer was skipped by classification aren't injected anywhere:
-
-  ```text
-  ## Structural Context (codemap-py, codemap_available=true)
-  <this agent's slice of $RUN_DIR/codemap-context.md>
-
-  Read this section first. The payload contains a `batch` array: each entry has `cmd`, `ok`, an ordinal `index`, and `result`. Each child's `result.index` describes its own scope and completeness; the outer `index` is only a conservative summary. Retain child metadata when slicing results for agents. For successful entries passing the reuse gate, skip only equivalent structural retrieval. A valid empty list is not a failed query; failed or unjoinable children remain explicit gaps. Source and test reads for specific findings remain required.
-
-  > Reuse gate: reuse a supplied answer only for the same project, current index, target, query and flags; skip its duplicate pre-flight call. Require success and direction-complete metadata. For batch children require `ok: true` and inspect `result.index`; `ok: false` is a failure, never an empty answer. Missing metadata, `stale`, root mismatch, degraded or incomplete results need targeted fallback. Use legacy `exhaustive: true` only when `query_complete` is absent. A valid empty list settles that scoped query; truncation does not enumerate all matches. Necessary source-body reads, test-quality checks, dynamic behavior and required independent verification remain allowed.
-
-  **Query choice inheritance**: the orchestrator supplies the invocation’s exact enabled/currency sentinel paths in this prompt. Before every fresh shell that queries Codemap or runs a querying helper, reload those files; disabled means no queries, stale means `export SCAN_NO_AUTOBUILD=1` before the command. Retain an inherited freeze. This also applies to fallback and impact/test-selection helpers. **Bounded call budget**: symbol not covered by the batch above → up to 3 additional `codemap-py query` calls this review pass. **Hard stop on `query_complete: true`** (legacy `exhaustive: true` only when `query_complete` is absent): a result passing the reuse gate is final for its direction — no follow-up Grep/Read/query to re-confirm it.
-
-  Per-agent priority (skip redundant reads for symbols the listed query already covers):
-  - qa-specialist (Agent 2): `uncovered` + `mock-rdeps` first
-  - doc-scribe (Agent 4): `undocumented` + `xrefs --broken` first
-  - sw-engineer (Agent 1): `rdeps` first (importers per changed module)
-  - challenger (Agent 7): unchanged — always reads source directly
-  ```
-
-- `codemap_available=false` → omit block; agents proceed with current file-read behaviour.
-
-> Per-agent consumption guidance kept in sync with `$_DEV_SHARED/codemap-context.md` §Review-pipeline injection — update both on change.
-
-Tier annotation for Agent 1 (sw-engineer) only: label each module's `imported_by` count — **high risk** (>20), **moderate** (5–20), **low** (\<5). Agent 1 uses this to prioritize: high `imported_by` modules warrant deeper scrutiny on API compatibility, error handling, behavioural correctness — downstream callers outside diff otherwise invisible.
+> loads: review-codemap-preflight.md
 
 ## Step 2: Codex co-review
 
@@ -573,13 +490,15 @@ if jq -be '.publication == null' <<< "$RECORD" >/dev/null; then
     jq -bc '{state: "pending", report: null, head: .frozen_head}' <<< "$RECORD" |
         python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --section publication --value-stdin || exit $?
 fi
-printf '%s\n' "$REPORT_DIR" > "${TMPDIR:-/tmp}/dev-review-report-dir-${CSID}";  # persist for contract-write
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-report-dir-${CSID}" "$REPORT_DIR" || exit $?;  # persist for contract-write
 REPORT_DIR_LITERAL="$REPORT_DIR"
 CODEX_STATUS=$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo "absent")  # timeout: 5000
 [ "$CODEX_STATUS" = "available" ] && echo "bridge@borda-ai-rig available" || echo "⚠ bridge@borda-ai-rig is ${CODEX_STATUS} — skipping co-review"
 CODEMAP_CONTEXT_STAGE=$(jq -ber '.scope.codemap_stage' <<< "$RECORD") || exit $?
 if [ -n "$CODEMAP_CONTEXT_STAGE" ]; then
-    cp -- "$CODEMAP_CONTEXT_STAGE" "$RUN_DIR/codemap-context.md" || exit $?
+    # the writer replaces whatever sits at the copy name and stops on an entry it cannot replace, a directory included
+    [ -f "$CODEMAP_CONTEXT_STAGE" ] || { echo "! BLOCKED — codemap context stage is not a regular file"; exit 1; }
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/codemap-context.md" - < "$CODEMAP_CONTEXT_STAGE" || exit $?
 fi
 IMPACT_LINE=$(jq -ber '.scope.impact' <<< "$RECORD") || exit $?
 echo "IMPACT_TIER=${IMPACT_LINE%% *}"
@@ -700,7 +619,7 @@ PRE_REF=${PRE_REF%$_CR}
 PLAN=$(jq -ber '.decisions["matched-plan"].value.path | strings' <<< "$RECORD") || { echo '! BLOCKED — run-record-matched-plan-missing' >&2; exit 1; }
 if [ -n "$PLAN" ]; then
   CHANGED=$(jq -bce '.scope.paths | arrays | select(length > 0)' <<< "$RECORD") || exit $?
-  { echo "## Plan: $PLAN"; sed -n '1,120p' "$PLAN"; echo; echo "## Changed files (names only)"; printf '%s\n' "$CHANGED"; echo; echo "PRE_REF=$PRE_REF"; } > "$RUN_DIR/blind-solve-input.md"
+  { echo "## Plan: $PLAN"; sed -n '1,120p' "$PLAN"; echo; echo "## Changed files (names only)"; printf '%s\n' "$CHANGED"; echo; echo "PRE_REF=$PRE_REF"; } | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/blind-solve-input.md" - || exit $?
   echo "blind-solve input: $RUN_DIR/blind-solve-input.md plan=$PLAN pre-ref=$PRE_REF"
 else
   echo "blind-solve: skipped — no unambiguous .plans/active/*.md Affected files match"
@@ -830,7 +749,7 @@ Launch spawn units simultaneously with Agent tool (security augmentation folded 
 
 **Codemap-py context preamble (substituted by orchestrator)**: use `scope.codemap_available` from the checked record, defaulting to false if pre-flight was disabled.
 
-- When `codemap_available=true`, each dimension spawn prompt is prefixed with its `## Structural Context (codemap-py, codemap_available=true)` slice from `$RUN_DIR/codemap-context.md` per the per-agent slicing rules in Step 1.
+- When `codemap_available=true`, each dimension spawn prompt is prefixed with its `## Structural Context (codemap-py, codemap_available=true)` slice from `$RUN_DIR/codemap-context.md` per the per-agent slicing rules in `review-codemap-preflight.md`. Those rules are not in context after a resume: reload that document with `dev_load_shared.py` before this dispatch, never slice from memory.
 - Agents must read that block first and skip redundant Grep/Read on symbols already covered by codemap output.
 - Block absent → fall back to current file-read behaviour.
 - Challenger (Agent 7) unchanged.

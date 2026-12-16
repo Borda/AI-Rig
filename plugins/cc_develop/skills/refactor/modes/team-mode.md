@@ -17,7 +17,7 @@ python -I "$PLUGIN_ROOT/bin/dev_setup_worktree_wrap.py" refactor
 IFS= read -r TS < "${TMPDIR:-/tmp}/dev-refactor-team-ts-${CSID}" 2>/dev/null || TS=""
 IFS= read -r RUN_DIR_LITERAL < "${TMPDIR:-/tmp}/dev-refactor-run-dir-${CSID}" 2>/dev/null || RUN_DIR_LITERAL=""
 [ -n "$TS" ] && [ -n "$RUN_DIR_LITERAL" ] || { echo "! dev-refactor-team-ts or dev-refactor-run-dir missing — cannot build teammate output paths; aborting team mode"; exit 1; }
-: > "${TMPDIR:-/tmp}/dev-refactor-char-test-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-refactor-char-test-${CSID}" || exit $?
 # first T1 entry: no map or acceptance from an earlier pass carries over
 IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-refactor-dev-dir-${CSID}" 2>/dev/null || DEV_DIR=""
 python -I "$PLUGIN_ROOT/bin/dev_scope_findings.py" reset "$DEV_DIR" || exit 1
@@ -58,12 +58,13 @@ You are a foundry:qa-specialist teammate refactoring: [target]. Read ~/.claude/T
 
 ```bash
 # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CHAR_TEST_FILE <<'CHAR_PATH'
 <char_test_file>
 CHAR_PATH
 case "$CHAR_TEST_FILE" in *'<'*'>'*|*/../*|*/..) echo "! BLOCKED — unresolved or invalid characterization path"; exit 1 ;; tests/*) ;; *) echo "! BLOCKED — characterization path must be under tests/"; exit 1 ;; esac
-printf '%s\n' "$CHAR_TEST_FILE" > "${TMPDIR:-/tmp}/dev-refactor-char-test-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-refactor-char-test-${CSID}" "$CHAR_TEST_FILE" || exit $?
 ```
 
 ```bash

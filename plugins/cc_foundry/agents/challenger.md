@@ -45,27 +45,14 @@ Attack target across 6 dimensions:
 
 <codemap-context>
 
-Codemap pre-flight (availability + index guarded in-block; requires `codemap-py` plugin) — blast-radius context before challenging. Runs in every invocation type: worktree, review, direct.
+Codemap pre-flight (availability + index guarded by the helper; requires `codemap-py` plugin) — blast-radius context before challenging. Runs in every invocation type: worktree, review, direct.
 
 Before running the block, prepend explicit `TARGET_MODULE` and `TARGET_FN` assignments to the same Bash call: use the exact module name from the current index and function name from the reviewed target; set both to empty strings for an untargeted review, when codemap or its index is unavailable, or when the target is unindexed; set only `TARGET_FN` to an empty string for a module-only review. Never rely on variables from an earlier tool call or guess an unindexed module name.
 
+`SKIP_QUERIES`: prepend it to the same Bash call as the comma-separated queries a supplied answer already settles under the reuse gate below, each named with the exact target that answer was verified for: `central`, else `<query>=<target>` (e.g. `rdeps=pkg.a`); else an empty string. Keep spaces in targets. Omit targets containing a comma from `SKIP_QUERIES` and rerun those queries with the original quoted targets. Keep other valid skips. The helper runs every other query, including the same query for any other module; a bare per-target name is refused.
+
 ```bash
-# index dir anchors at git root, not cwd — subdir invocation else reports no_index despite an existing index. PROJ = raw basename, unsanitized (space/+/non-ASCII survive).
-_ROOT=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$_ROOT" ] || _ROOT="$PWD"
-PROJ=$(basename "$_ROOT")
-_IDX="${CODEMAP_INDEX_DIR:-$_ROOT/.cache/codemap}"
-if command -v codemap-py >/dev/null 2>&1 && [ -f "${_IDX}/${PROJ}.json" ]; then
-    codemap-py query central --top 5 2>/dev/null;  # always run; highest-blast modules = highest challenge priority
-    if [ -n "$TARGET_MODULE" ]; then
-        codemap-py query rdeps "$TARGET_MODULE" 2>/dev/null
-        [ -n "$TARGET_FN" ] && codemap-py query fn-blast "${TARGET_MODULE}::${TARGET_FN}" 2>/dev/null
-    else
-        # module names from index `name` field, never sed: `pkg/__init__.py` → `pkg`, not `pkg.__init__`. Unindexed files resolve to nothing, never a guessed name.
-        for _MOD in $(python -I "${CLAUDE_PLUGIN_ROOT}/bin/codemap_changed_modules.py"); do
-            codemap-py query rdeps "$_MOD" 2>/dev/null
-        done
-    fi
-fi
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/codemap_preflight.py" --profile challenger --module "$TARGET_MODULE" --fn "$TARGET_FN" --skip "$SKIP_QUERIES"
 ```
 
 > `central`: highest blast-radius modules — challenge severity scales with caller count. `rdeps`: what breaks if challenged module changes — ground truth for feasibility challenges. `fn-blast`: transitive caller count before challenging a function signature.

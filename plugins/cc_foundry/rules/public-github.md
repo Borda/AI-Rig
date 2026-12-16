@@ -50,7 +50,7 @@ Every write on any repo (issue/PR/release/gist create-comment-edit-close-merge-d
 Interpret as: **draft X for user review**.
 
 - Show draft in terminal
-- Call `AskUserQuestion` before any external GitHub action — must be actual tool invocation, not text. Non-compliant: prose questions ("Should I post this?"), bracketed simulations ("[AskUserQuestion would be invoked here]"), backtick inline text (`` `AskUserQuestion(questions=[...])` `` in prose), compliance notes ("In a live session I would call AskUserQuestion here"), intent narration ("I would call AskUserQuestion"). Only executing tool satisfies this.
+- Call `AskUserQuestion` before any external GitHub action — must be actual tool invocation, not text. Non-compliant: prose questions ("Should I post this?"), backtick inline text (`` `AskUserQuestion(questions=[...])` `` in prose), compliance notes ("In a live session I would call AskUserQuestion here"), and every bracketed or narrated form in `communication.md` §Interactive Questions. Only executing tool satisfies this.
 - Never delegate to a subagent assuming it will invoke AskUserQuestion — orchestrator must invoke it itself, same response turn, actual tool call, before dispatching any agent with GitHub write intent.
 
 ### PR body structure

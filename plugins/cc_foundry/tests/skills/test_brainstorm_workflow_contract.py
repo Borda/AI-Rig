@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from _hook_env import _bash_runs_posix_script
+from _hook_env import _bash_runs_posix_script, _symlinks_supported
 from _plugin_payload import install_foundry
 
 _SKILLS = Path(__file__).resolve().parents[2] / "skills"
@@ -27,7 +27,7 @@ def test_viewer_setup_exposes_only_copied_viewer_and_live_state(tmp_path: Path, 
     """Run the setup recipe and keep unrelated home files outside its document root."""
     tmp_path = tmp_path / project_name
     tmp_path.mkdir()
-    section = _section("brainstorm/SKILL.md", "On **(a)**:", "**Persistence note**")
+    section = _section("brainstorm/SKILL.md", "On **(a)**:", "Later blocks re-read")
     script = section.split("```bash\n", 1)[1].split("```", 1)[0]
     plugin = install_foundry(tmp_path)
     scripts = plugin / "skills" / "brainstorm" / "scripts"
@@ -58,7 +58,7 @@ def test_viewer_setup_exposes_only_copied_viewer_and_live_state(tmp_path: Path, 
     assert (sidecar.parent / "tree-viewer.html").read_text(encoding="utf-8") == "viewer"
     assert not (sidecar.parent / "tree-viewer.html").is_symlink()
     assert not (sidecar.parent / "private-key").exists()
-    launch = _section("brainstorm/SKILL.md", "Print launch note:", "## Step 2")
+    launch = (_SKILLS / "brainstorm/modes/viewer.md").read_text(encoding="utf-8").split("Print launch note:", 1)[1]
     assert "```text" in launch
     assert "```bash" not in launch
     assert "export CSID" not in launch
@@ -113,21 +113,85 @@ def test_viewer_setup_exposes_only_copied_viewer_and_live_state(tmp_path: Path, 
 
 @_requires_bash
 def test_viewer_opt_out_clears_sidecar_in_a_fresh_shell(tmp_path: Path) -> None:
-    """The fixed opt-out recipe clears an earlier viewer path without inherited shell variables."""
-    section = _section("brainstorm/SKILL.md", "On **(b)**:", "On **(a)**:")
-    script = section.split("```bash\n", 1)[1].split("```", 1)[0]
-    assert len(script.splitlines()) == 2
+    """Step 0 clears an earlier viewer path, so the opt-out branch needs no shell call of its own."""
+    setup = _section("brainstorm/SKILL.md", "## Step 0", "## Step 1").split("```bash\n", 1)[1].split("```", 1)[0]
+    line = next(row for row in setup.splitlines() if "brainstorm-state-sidecar-" in row)
+    script = 'python() { "$TEST_PYTHON" "$@"; }\nexport CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"\n' + line
+    assert "On **(b)**: no shell call" in _section("brainstorm/SKILL.md", "On **(b)**:", "On **(a)**:")
     sentinel = tmp_path / "brainstorm-state-sidecar-opt-out"
     sentinel.write_text("old-viewer/tree.json\n", encoding="utf-8")
     subprocess.run(
         ["bash", "-eu", "-c", script],
         cwd=tmp_path,
-        env={**os.environ, "TMPDIR": tmp_path.as_posix(), "CLAUDE_CODE_SESSION_ID": "opt-out"},
+        env={
+            **os.environ,
+            "TMPDIR": tmp_path.as_posix(),
+            "CLAUDE_CODE_SESSION_ID": "opt-out",
+            "PLUGIN_ROOT": _SKILLS.parent.as_posix(),
+            "TEST_PYTHON": sys.executable,
+        },
         capture_output=True,
         text=True,
         check=True,
     )
-    assert sentinel.read_text(encoding="utf-8") == "\n"
+    assert sentinel.read_text(encoding="utf-8") == ""
+
+
+def _run_setup(tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    """Run the Step 0 block with the root resolver and flag parser stubbed; the sentinel writer stays real."""
+    setup = _section("brainstorm/SKILL.md", "## Step 0", "## Step 1").split("```bash\n", 1)[1].split("```", 1)[0]
+    stub = (
+        'python() { case "$*" in *resolve_plugin_root.py*) printf "%s\\n" "$PLUGIN_DIR";; *parse-skill-flags.py*) ;; '
+        '*) "$TEST_PYTHON" "$@";; esac; }\n'
+    )
+    return subprocess.run(
+        ["bash", "-c", stub + setup],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "TMPDIR": tmp_path.as_posix(),
+            "CLAUDE_CODE_SESSION_ID": "setup",
+            "ARGUMENTS": "idea",
+            "PLUGIN_DIR": _SKILLS.parent.as_posix(),
+            "TEST_PYTHON": sys.executable,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@_requires_bash
+@pytest.mark.parametrize("sentinel", ["brainstorm-state-sidecar-setup", "brainstorm-state-report-dir-setup"])
+def test_setup_fails_when_sentinel_cannot_be_reset(tmp_path: Path, sentinel: str) -> None:
+    """A state file that keeps an earlier run's value stops Step 0, so a later step never reads it.
+
+    A directory at the sentinel name stands for any file this run cannot rewrite.
+    """
+    (tmp_path / sentinel).mkdir()
+    result = _run_setup(tmp_path)
+    assert result.returncode != 0
+    assert "! BLOCKED" in result.stdout
+    assert "report dir:" not in result.stdout
+
+
+@_requires_bash
+@pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
+@pytest.mark.parametrize("sentinel", ["brainstorm-state-sidecar-setup", "brainstorm-state-report-dir-setup"])
+def test_setup_replaces_linked_sentinel(tmp_path: Path, sentinel: str, link_kind: str) -> None:
+    """A link planted at a state file name is replaced by a private file; the linked file keeps its text."""
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    if link_kind == "symlink":
+        (tmp_path / sentinel).symlink_to(victim)
+    else:
+        os.link(victim, tmp_path / sentinel)
+    result = _run_setup(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert victim.read_text(encoding="utf-8") == "keep"
+    assert not (tmp_path / sentinel).is_symlink()
+    assert not os.path.samefile(tmp_path / sentinel, victim)
 
 
 def test_viewer_completion_names_server_stop_and_normal_artifact_cleanup() -> None:
@@ -185,7 +249,7 @@ def test_report_identity_survives_compaction_and_slug_precedes_artifacts() -> No
     setup = _section("brainstorm/SKILL.md", "## Step 0", "## Step 1")
     save = _section("brainstorm/SKILL.md", "## Step 4", "## Step 5")
     build = _section("brainstorm/SKILL.md", "## Step 3", "### Pre-seeding exchange")
-    assert 'echo "$REPORT_DIR" > "${TMPDIR:-/tmp}/brainstorm-state-report-dir-${CSID}"' in setup
+    assert 'write_sentinel.py" "${TMPDIR:-/tmp}/brainstorm-state-report-dir-${CSID}" "$REPORT_DIR"' in setup
     assert 'IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/brainstorm-state-report-dir-${CSID}"' in save
     assert '"$_REPORT_DIR" "$_PRESERVE"' in save
     assert "report-dir=$_REPORT_DIR" in save
@@ -222,6 +286,34 @@ def test_boundary_contract_records_persisted_report_directory(tmp_path: Path) ->
     assert f"- run-dir: {report}" in contract
     assert f"report-dir={report}" in contract
     assert f"tree-file={tree.as_posix()}" in contract
+
+
+@_requires_bash
+def test_failed_contract_write_stops_the_boundary_block(tmp_path: Path) -> None:
+    """A checkpoint that cannot be written stops the block, so Step 5 never starts without its refreshed contract."""
+    save = _section("brainstorm/SKILL.md", "## Step 4", "## Step 5").split("```bash\n", 1)[1].split("```", 1)[0]
+    save = save.replace('python "', f'"{Path(sys.executable).as_posix()}" "')
+    tree = tmp_path / "tree.md"
+    tree.write_text("# Direction\n", encoding="utf-8")
+    (tmp_path / "brainstorm-state-report-dir-contract-fail").write_text(".reports/brainstorm/x\n", encoding="utf-8")
+    (tmp_path / ".temp").write_text("a file where the state directory belongs", encoding="utf-8")
+    result = subprocess.run(
+        ["bash", "-c", save.replace("<tree-file-path>", tree.as_posix())],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "TMPDIR": tmp_path.as_posix(),
+            "HOME": str(tmp_path),
+            "USERPROFILE": str(tmp_path),
+            "CLAUDE_CODE_SESSION_ID": "contract-fail",
+            "CLAUDE_PLUGIN_ROOT": install_foundry(tmp_path).as_posix(),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert "BLOCKED" not in result.stdout, result.stderr
+    assert result.returncode != 0
+    assert "TS=" not in result.stdout
 
 
 @_requires_bash
@@ -364,3 +456,16 @@ def test_similarity_report_prefers_efficiency_without_duplicating_live_check_out
     omission = next(line for line in lines if line.startswith("Omit section only if"))
     assert "non-efficiency Check 33 files" in omission
     assert "legacy" not in omission
+
+
+def test_viewer_detail_loads_only_on_the_viewer_option() -> None:
+    """Sidecar schema and launch note live in the viewer mode, loaded beside the option (a) setup block."""
+    skill = (_SKILLS / "brainstorm/SKILL.md").read_text(encoding="utf-8")
+    mode = (_SKILLS / "brainstorm/modes/viewer.md").read_text(encoding="utf-8")
+    option_a = _section("brainstorm/SKILL.md", "On **(a)**:", "## Step 2")
+    assert 'load_mode.py" brainstorm modes viewer.md' in option_a
+    assert "same response as the setup block" in option_a
+    assert '"schema_version": 1' in mode
+    assert "**Persistence note**" in mode
+    assert '"schema_version"' not in skill
+    assert "Print launch note:" not in skill

@@ -58,10 +58,12 @@ python -I "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "$RUN_DIR/fix-pass-$PASS
 - List the skipped Codex work in `fix-summary.md` as `codex-blocked:quota`, never as a no-op or a failure. The stop adds no question.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — audit run-dir sentinel missing; cannot record the quota stop"; exit 1; }
-printf '%s\n' codex-blocked:quota > "$RUN_DIR/codex-blocked.txt"; echo "codex-blocked:quota recorded in $RUN_DIR"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/codex-blocked.txt" codex-blocked:quota || exit $?
+echo "codex-blocked:quota recorded in $RUN_DIR"
 ```
 
 Once a gate returns a verbatim replacement string, every downstream call is transcription; a gate that must derive correct wording from history, runtime behavior, or conflicting sources earns `opus` regardless of the resulting diff size.
@@ -111,12 +113,14 @@ After all fix agents complete: **Step R1 — curator re-audit**: spawn foundry:c
 **Convergence — inside this sub-agent**: before each fix pass read `<RUN_DIR>/fix-passes.txt` (missing = 0); at 5 stop without dispatch, otherwise increment and persist it, using the new value as N. Run this block before any gate or fix dispatch; on its limit exit, return the terminal summary instead of dispatching:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" || exit 1
 [ -n "$RUN_DIR" ] || exit 1
 IFS= read -r PASS_COUNT < "$RUN_DIR/fix-passes.txt" 2>/dev/null || PASS_COUNT=0
 [ "$PASS_COUNT" -lt 5 ] || { echo "⚠ CONVERGENCE LIMIT"; exit 0; }
-PASS_COUNT=$((PASS_COUNT + 1)); echo "$PASS_COUNT" > "$RUN_DIR/fix-passes.txt"
+PASS_COUNT=$((PASS_COUNT + 1))
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/fix-passes.txt" "$PASS_COUNT" || exit $?
 mkdir -p "$RUN_DIR/fix-pass-$PASS_COUNT"
 ```
 
@@ -129,10 +133,12 @@ Run gates, Phase 1/2, the Step 9 Codex cross-file check from fix.md (when more t
 Set `re_audit_clean: true` only when all changed files were re-audited, all fixes held, residual_criticals = 0, all applicable cross-file checks completed, and no eligible fixable findings remain.
 
 - On `re_audit_clean: false`, repeat the fix/gate/re-audit pass only for unresolved eligible findings, up to **5 total fix passes** including the initial pass.
-- Compute W_n with severity-table.md weights on the unresolved findings under the same selected scope; it must strictly decrease after the first pass, otherwise stop with `⚠ NOT CONVERGING`.
+- Compute W_n with severity-table.md weights on the unresolved findings under the same selected scope; it must strictly decrease after the first pass and pass the gates in `_full/adversarial-loop.md`, otherwise stop with `⚠ NOT CONVERGING`. With the review oracle fixed before baseline and a mandatory revert at generation 2, report OLD/INDUCED/MISSED shares every round and stop patching for the user's structural decision if the last fix caused a regression or two consecutive rounds show `whack-a-mole`. A weighted ratio `0 < r_n <= 0.5` is converging, `0.5 < r_n < 1` is `slow` (apply the triggered share's tactic before fixing), and a second consecutive `slow` stops like a plateau.
 - At pass 5 stop with `⚠ CONVERGENCE LIMIT`; unavailable verification or only blocked/excluded findings stops with those gaps, never retries them without new authority.
 - Never suppress findings to declare clean.
-- Return to the parent only after clean or a stated stop; the parent proceeds to Step 11 without rerunning Steps 8–10.
+- Report a second consecutive `slow` as `plateau` and a structural stop as `blocked`, naming the trigger in the summary. Return to the parent only after clean or a stated stop; the parent proceeds to Step 11 without rerunning Steps 8–10.
+
+<!-- policy-sibling: plugins/cc_foundry/rules/quality-gates.md, plugins/cc_foundry/skills/audit/modes/fix.md (loop decisions) -->
 
 Write a completion summary to `<RUN_DIR>/fix-summary.md`:
 
